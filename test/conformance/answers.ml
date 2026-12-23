@@ -115,18 +115,22 @@ let output kind ~from ~target q =
   ignore (kind.aggregate from (stages q));
   B.array (kind.find target (Backend.query ~sort:by_id ()))
 
+(* What an update makes of a document, and what is said of that. A replica is told no more, and has to have the same one then. *)
+let update_of ?filters selector u before =
+  let change = Query.Modifier.compile ?filters u in
+  let position = Query.Matcher.position (Query.Matcher.compile selector) before in
+  let after = Query.Modifier.apply ?position change before in
+  let delta = Query.Modifier.delta ?position change ~before ~after in
+  Option.iter (fun delta -> if not (B.same (Query.Delta.apply delta before) after) then failwith "a replica has another document then") delta;
+  (after, delta)
+
 (* what a change stream says of an update *)
 let changes q =
   let before = B.Document (("_id", B.int 1) :: B.fields (field q "d")) in
-  let change = Query.Modifier.compile ?filters:(B.get_list q "filters") (field q "u") in
-  let position = Query.Matcher.position (Query.Matcher.compile (field q "q")) before in
-  let after = Query.Modifier.apply ?position change before in
-  if after == before then B.Null
-  else
-    match Query.Modifier.delta ?position change ~before ~after with
-    | Some delta when B.same (Query.Delta.apply delta before) after -> Query.Delta.describe ~expanded:true delta
-    | Some _ -> B.str "done again it makes another document"
-    | None -> B.str "replace"
+  match update_of ?filters:(B.get_list q "filters") (field q "q") (field q "u") before with
+  | after, _ when after == before -> B.Null
+  | _, Some delta -> Query.Delta.describe ~expanded:true delta
+  | _, None -> B.str "replace"
 
 let expression e =
   let shape = B.doc [ ("_id", B.int 0); ("v", e); ("t", B.doc [ ("$type", e) ]) ] in
@@ -143,11 +147,12 @@ let memory =
     update =
       (fun c ~upsert ?filters q u ->
         let changed = Minimongo.modify c ~upsert ?filters (Backend.query ~selector:q ~limit:1 ()) u in
-        (List.length changed, List.length (List.filter (function Some was, is -> was != is | None, _ -> false) changed)));
+        let is_changed = function Some was, is -> ignore (update_of ?filters q u was); was != is | None, _ -> false in
+        (List.length changed, List.length (List.filter is_changed changed)));
     aggregate = (fun c stages -> Minimongo.aggregate ~others:other c stages);
     distinct = (fun c key selector -> Minimongo.distinct c ~key ~selector ());
     index =
-      (fun c s -> Minimongo.ensure_index c ~name:s.name ~keys:s.keys ~unique:s.unique ~sparse:s.sparse ?partial:(Option.map fst s.partial) ?expire_after:s.expire_after);
+      (fun c s -> Minimongo.ensure_index c ~name:s.name ~keys:s.keys ~unique:s.unique ~sparse:s.sparse ?partial:(Option.map fst s.partial) ?expire_after:s.expire_after ~options:s.options);
     clear = (fun c -> ignore (Minimongo.remove c (B.doc []))) }
 
 let filled ?(indexes = []) name =

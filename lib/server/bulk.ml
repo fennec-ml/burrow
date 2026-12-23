@@ -4,16 +4,16 @@ let ns_info = Fields.(make ~needed:[ "ns" ] [ ("ns", Text); ("collectionUUID", A
 
 let fields =
   Writing.shared
-  @ Fields.[ ("ops", Each anything); ("nsInfo", Each ns_info); ("errorsOnly", Flag); ("let", Object); ("cursor", Part (make [ ("batchSize", Count) ])) ]
+  @ Fields.[ ("ops", Each Object); ("nsInfo", Each (Part ns_info)); ("errorsOnly", Flag); ("let", Object); ("cursor", Part (make [ ("batchSize", Count) ])) ]
 
-let insert_fields = Fields.(make ~needed:[ "document" ] [ ("insert", Count); ("document", Object) ])
+let insert_fields = Fields.(make ~needed:[ "insert"; "document" ] [ ("insert", Count); ("document", Object) ])
 
 let update_fields =
-  Fields.(make ~needed:[ "filter"; "updateMods" ]
-    [ ("update", Count); ("filter", Object); ("updateMods", Any); ("constants", Object); ("arrayFilters", List); ("multi", Flag); ("upsert", Flag);
+  Fields.(make ~needed:[ "update"; "filter"; "updateMods" ]
+    [ ("update", Count); ("filter", Object); ("updateMods", Any); ("constants", Object); ("arrayFilters", Each Object); ("multi", Flag); ("upsert", Flag);
       ("upsertSupplied", Flag); ("collation", Object); ("sort", Object); ("hint", Any) ])
 
-let delete_fields = Fields.(make ~needed:[ "filter" ] [ ("delete", Count); ("filter", Object); ("multi", Flag); ("collation", Object); ("hint", Any) ])
+let delete_fields = Fields.(make ~needed:[ "delete"; "filter" ] [ ("delete", Count); ("filter", Object); ("multi", Flag); ("collation", Object); ("hint", Any) ])
 
 (* ---- where ---------------------------------------------------------------------------------------------- *)
 
@@ -56,7 +56,7 @@ let statement (ask : Ask.t) places index op =
     let into, vars = place () in
     (Delete, Writing.before_that (fun () -> Ask.collation op; Hint.check hint) (Writing.delete ask into ~vars index ~selector:(doc "filter") ~multi:(flag "multi") ~hint))
   | Document ((name, _) :: _) -> Refused.refuse 40415 "BSON field 'bulkWrite.%s' is an unknown field." name
-  | _ -> Refused.refuse 9 "BulkWrite ops entry is empty"
+  | _ -> Refused.refuse 40415 "BSON field 'bulkWrite' is an unknown field."
 
 (* ---- the answer --------------------------------------------------------------------------------------------- *)
 

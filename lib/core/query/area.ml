@@ -5,6 +5,8 @@ type piece = {
   near : float;
   from : float;
   width : float;
+  low : float;
+  high : float;
   starts : int array;
   edges : float array;
   names : int array;
@@ -26,7 +28,7 @@ type lines = { mutable n : int; mutable ends : float array; mutable owners : int
 
 let no_lines () = { n = 0; ends = Array.make 32 0.; owners = Array.make 8 0 }
 
-let add l name u1 v1 u2 v2 =
+let[@inline] add l name u1 v1 u2 v2 =
   if l.n = Array.length l.owners then begin
     l.ends <- Array.append l.ends l.ends;
     l.owners <- Array.append l.owners l.owners
@@ -43,30 +45,43 @@ let few = 8
 
 (* The edges are put into bands from left to right, about as many as there are edges, so that a point is only held against
    the few of its band. *)
-let piece ~face ~around ~counts ~near l =
-  let left i = lesser l.ends.(4 * i) l.ends.((4 * i) + 2) and right i = greater l.ends.(4 * i) l.ends.((4 * i) + 2) in
+let[@inline] band ~from ~width ~bands u = Int.max 0 (Int.min (bands - 1) (int_of_float ((u -. from) /. width)))
+
+let piece ~face ~around ~counts ~near { n; ends; owners } =
   let from = ref Float.infinity and until = ref Float.neg_infinity and widths = ref 0. in
-  for i = 0 to l.n - 1 do
-    from := lesser !from (left i);
-    until := greater !until (right i);
-    widths := !widths +. (right i -. left i)
+  let low = ref Float.infinity and high = ref Float.neg_infinity in
+  for i = 0 to n - 1 do
+    let u1 = ends.(4 * i) and v1 = ends.((4 * i) + 1) and u2 = ends.((4 * i) + 2) and v2 = ends.((4 * i) + 3) in
+    let left = lesser u1 u2 and right = greater u1 u2 in
+    from := lesser !from left;
+    until := greater !until right;
+    widths := !widths +. (right -. left);
+    if owners.(i) >= 0 then (low := lesser !low (lesser v1 v2); high := greater !high (greater v1 v2))
   done;
   let from = !from -. near and until = !until +. near in
-  let bands = if l.n <= few then 1 else 1 + int_of_float (lesser (float_of_int (2 * l.n)) (float_of_int l.n *. (until -. from) /. !widths)) in
+  let bands = if n <= few then 1 else 1 + int_of_float (lesser (float_of_int (2 * n)) (float_of_int n *. (until -. from) /. !widths)) in
   let width = if until > from then (until -. from) /. float_of_int bands else 1. in
-  let band u = max 0 (min (bands - 1) (int_of_float ((u -. from) /. width))) in
-  let each f = for i = 0 to l.n - 1 do for k = band (left i -. near) to band (right i +. near) do f i k done done in
-  let starts = Array.make (bands + 1) 0 in
-  each (fun _ k -> starts.(k + 1) <- starts.(k + 1) + 1);
+  (* between which two each of them is *)
+  let firsts = Array.make n 0 and lasts = Array.make n 0 and starts = Array.make (bands + 1) 0 in
+  for i = 0 to n - 1 do
+    let u1 = ends.(4 * i) and u2 = ends.((4 * i) + 2) in
+    let first = band ~from ~width ~bands (lesser u1 u2 -. near) and last = band ~from ~width ~bands (greater u1 u2 +. near) in
+    firsts.(i) <- first;
+    lasts.(i) <- last;
+    for k = first to last do starts.(k + 1) <- starts.(k + 1) + 1 done
+  done;
   for k = 1 to bands do starts.(k) <- starts.(k) + starts.(k - 1) done;
   let next = Array.copy starts in
   let edges = Array.make (4 * starts.(bands)) 0. and names = Array.make starts.(bands) 0 in
-  each (fun i k ->
+  for i = 0 to n - 1 do
+    for k = firsts.(i) to lasts.(i) do
       let at = next.(k) in
-      Array.blit l.ends (4 * i) edges (4 * at) 4;
-      names.(at) <- l.owners.(i);
-      next.(k) <- at + 1);
-  { face; around; counts; near; from; width; starts; edges; names }
+      for j = 0 to 3 do edges.((4 * at) + j) <- ends.((4 * i) + j) done;
+      names.(at) <- owners.(i);
+      next.(k) <- at + 1
+    done
+  done;
+  { face; around; counts; near; from; width; low = !low; high = !high; starts; edges; names }
 
 (* ---- shapes on the faces ----------------------------------------------------------------------------------- *)
 
@@ -165,7 +180,13 @@ let cap (c : Globe.t) ~least ~most = Cap [| c.x; c.y; c.z; least; most |]
 type where = Outside | Against | Along | Inside
 
 let bands p = Array.length p.starts - 1
-let band p u = max 0 (min (bands p - 1) (int_of_float ((u -. p.from) /. p.width)))
+let[@inline] band p u = band ~from:p.from ~width:p.width ~bands:(bands p) u
+
+(* whether an edge comes into the square around a point, so wide to each side; [above] is how far above the edge the point is,
+   times the length of that *)
+let[@inline] is_near ~near ~above ~right ~up u v u1 v1 u2 v2 =
+  Float.abs above <= near *. (Float.abs right +. Float.abs up)
+  && u >= lesser u1 u2 -. near && u <= greater u1 u2 +. near && v >= lesser v1 v2 -. near && v <= greater v1 v2 +. near
 
 (* How often the border goes around a point: every edge below it counts, in one direction or the other. An edge that the point
    is on does not. Two more bits say that there is one, and whether [du] and [dv] lead along it or against it. *)
@@ -177,9 +198,7 @@ let look p u v ~du ~dv =
       let u1 = p.edges.(4 * i) and v1 = p.edges.((4 * i) + 1) and u2 = p.edges.((4 * i) + 2) and v2 = p.edges.((4 * i) + 3) in
       let right = u2 -. u1 and up = v2 -. v1 in
       let above = (right *. (v -. v1)) -. (up *. (u -. u1)) in
-      if Float.abs above <= p.near *. (Float.abs right +. Float.abs up)
-         && u >= lesser u1 u2 -. p.near && u <= greater u1 u2 +. p.near && v >= lesser v1 v2 -. p.near && v <= greater v1 v2 +. p.near
-      then
+      if is_near ~near:p.near ~above ~right ~up u v u1 v1 u2 v2 then
         if p.near > 0. || right = 0. || up = 0. || (u = u1 && v = v1) || (u = u2 && v = v2) then on := !on lor if (du *. right) +. (dv *. up) >= 0. then 2 else 1
         (* on the plane MongoDB gives a slanting border to what is to the left of it *)
         else ( if right > 0. = (up > 0.) then around := !around + if right > 0. then 1 else -1)
@@ -188,6 +207,20 @@ let look p u v ~du ~dv =
     done
   end;
   (!around * 4) + !on
+
+let comes_near p u v near =
+  let left = u -. near and right = u +. near in
+  v +. near >= p.low && v -. near <= p.high && right >= p.from && left <= p.from +. (p.width *. float_of_int (bands p))
+  &&
+  let until = p.starts.(band p right + 1) in
+  let rec go i =
+    i < until
+    && ((let u1 = p.edges.(4 * i) and v1 = p.edges.((4 * i) + 1) and u2 = p.edges.((4 * i) + 2) and v2 = p.edges.((4 * i) + 3) in
+         let right = u2 -. u1 and up = v2 -. v1 in
+         is_near ~near ~above:((right *. (v -. v1)) -. (up *. (u -. u1))) ~right ~up u v u1 v1 u2 v2)
+        || go (i + 1))
+  in
+  go p.starts.(band p left)
 
 let where p u v ~du ~dv =
   let seen = look p u v ~du ~dv in
@@ -233,15 +266,27 @@ let beside p e f =
     for i = p.starts.(band p left) to p.starts.(band p right + 1) - 1 do if p.names.(i) >= 0 then f (edge p i) done
 
 let pairs p f =
-  let low i = lesser p.edges.((4 * i) + 1) p.edges.((4 * i) + 3) and high i = greater p.edges.((4 * i) + 1) p.edges.((4 * i) + 3) in
+  let all = Array.length p.names in
+  let lows = Array.make all 0. and highs = Array.make all 0. in
+  for i = 0 to all - 1 do
+    let v1 = p.edges.((4 * i) + 1) and v2 = p.edges.((4 * i) + 3) in
+    lows.(i) <- lesser v1 v2;
+    highs.(i) <- greater v1 v2 +. (2. *. p.near)
+  done;
   for k = 0 to bands p - 1 do
-    let first = p.starts.(k) in
-    let n = p.starts.(k + 1) - first in
-    let order = Array.init n (fun i -> first + i) in
+    let n = p.starts.(k + 1) - p.starts.(k) in
+    let order = Array.make n 0 in
+    for i = 0 to n - 1 do order.(i) <- p.starts.(k) + i done;
     (* from below to above, where there are many: then nothing touches an edge that begins higher than it ends *)
-    if n > few then Array.sort (fun i j -> Float.compare (low i) (low j)) order;
-    let rec go i at = if at < n && low order.(at) <= high i then (f i order.(at); go i (at + 1)) else if n <= few && at < n then go i (at + 1) in
-    Array.iteri (fun at i -> go i (at + 1)) order
+    if n > few then Array.sort (fun i j -> Float.compare lows.(i) lows.(j)) order;
+    for at = 0 to n - 1 do
+      let i = order.(at) and next = ref (at + 1) in
+      while !next < n do
+        let j = order.(!next) in
+        if lows.(j) <= highs.(i) then (if highs.(j) >= lows.(i) then f i j) else if n > few then next := n;
+        incr next
+      done
+    done
   done
 
 let around_left p i =

@@ -124,8 +124,8 @@ let database action db = On_database { db; action }
 let of_roles action ask = List.map (fun (r : Role.t) -> database action r.db) (Users.roles_named ask)
 
 let of_privileges action (ask : Ask.t) =
-  let one (p : Privilege.t) = match p.resource with Collections { db; _ } -> database action db | Cluster | Everything -> database action Accounts.home in
-  List.map one (List.map Privilege.of_bson (Fields.list ask.cmd "privileges"))
+  let one (p : Privilege.t) = match p.resource with Collections { db; _ } | Buckets { db; _ } -> database action db | Cluster | Everything -> database action Accounts.home in
+  List.map one (List.map Privilege.given (Fields.list ask.cmd "privileges"))
 
 let there (ask : Ask.t) name action = if Fields.there ask.cmd name then [ action ] else []
 
@@ -185,7 +185,7 @@ let rules : (string * rule) list =
       ("createIndexes", on_collection "createIndex"); ("dropIndexes", on_collection "dropIndex"); ("planCacheClear", on_collection "planCacheWrite");
       ("profile", Needs profiles); ("burrowOplog", Needs written);
       ("killAllSessions", on_cluster "killAnySession"); ("killAllSessionsByPattern", on_cluster "killAnySession");
-      ("currentOp", Needs (fun ask -> if Fields.flag ask.cmd "$ownOps" then [] else [ On_cluster "inprog" ]));
+      ("currentOp", Needs (fun ask -> if Fields.flag ask.cmd "$ownOps" && ask.peer.account <> None then [] else [ On_cluster "inprog" ]));
       ("killOp", Needs (fun ask -> if Operations.is_own ask then [] else [ On_cluster "killop" ]));
       ("replSetInitiate", on_cluster "replSetConfigure"); ("replSetReconfig", on_cluster "replSetConfigure"); ("replSetStepDown", on_cluster "replSetStateChange");
       ("replSetFreeze", on_cluster "replSetStateChange"); ("replSetMaintenance", on_cluster "replSetStateChange");
@@ -198,29 +198,30 @@ let rules : (string * rule) list =
       ("revokeRolesFromRole", Needs (of_roles "revokeRole")); ("grantPrivilegesToRole", Needs (of_privileges "grantRole"));
       ("revokePrivilegesFromRole", Needs (of_privileges "revokeRole")); ("rolesInfo", Needs sees_roles); ("_mergeAuthzCollections", Needs merges_users) ]
 
-let table =
-  let table = Hashtbl.create 128 in
-  List.iter (fun (name, rule) -> Hashtbl.replace table name rule) rules;
-  table
-
-let find name = Hashtbl.find_opt table name
+let table = Named.of_list rules
+let find name = Named.find_opt table name
 
 (* ---- letting them in ----------------------------------------------------------------------------------------------- *)
 
 exception Denied
 
-(* the command inside, by the name that it has in the table *)
-let rec needs ask ~name =
+let needs ask ~name =
   match find name with
   | Some (Needs needs) -> needs ask
   | Some (Free | Logged_in) -> []
-  | None when name = "explain" ->
-    let cmd = Fields.object_ ask.Ask.cmd ask.name in
-    let inner = match cmd with Bson.Document ((name, _) :: _) -> name | _ -> "" in
-    needs { ask with cmd; name = inner } ~name:(if inner = "findandmodify" then "findAndModify" else inner)
   | None -> raise Denied
+
+(* What it explains, by the name that this has in the table. That it cannot explain something it says itself. *)
+let explains (ask : Ask.t) =
+  let cmd = Fields.object_ ask.cmd ask.name in
+  let inner = match cmd with Bson.Document ((name, _) :: _) -> name | _ -> "" in
+  let name = if inner = "findandmodify" then "findAndModify" else inner in
+  if find name = None then [] else needs { ask with cmd; name = inner } ~name
 
 let check_login server peer ~name =
   if (not (is_free server)) && find name <> Some Free && rights server peer = None then Refused.refuse 13 "Command %s requires authentication" name
 
-let check (ask : Ask.t) ~name = if not (is_free ask.server) && not (List.for_all (is_met ask) (needs ask ~name)) then raise Denied
+let check (ask : Ask.t) ~name =
+  if not (is_free ask.server) then
+    let needs = if name = "explain" then explains ask else needs ask ~name in
+    if not (List.for_all (is_met ask) needs) then raise Denied

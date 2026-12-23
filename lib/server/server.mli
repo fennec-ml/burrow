@@ -12,13 +12,17 @@ type t = {
   tuning : Tuning.t;
   secret : string;  (** makes up an answer for a user that there is not *)
   replica_set : Replica_set.t option;
+  mutable defaults : Defaults.t;
+  topology : Bson.t;  (** the [topologyVersion], by which drivers know that nothing has changed here *)
   failing : Failing.t option;  (** if clients may ask for errors *)
   program : Program.t option;  (** if it is there to be a server and nothing else *)
   peers : (int, Peer.t) Hashtbl.t;  (** by their numbers *)
   cursors : Cursors.t;
   sessions : Session.all;
+  snapshots : Snapshots.t;
   ways : (string, Transaction.way) Hashtbl.t;
   counts : Counts.t;
+  mutable top : Top.t option;  (** once somebody has asked for it *)
   ending : unit Eio.Promise.t;  (** once it is resolved nobody comes in any more, and connections end after their next answer *)
   end_ : unit Eio.Promise.u;
 }
@@ -43,7 +47,7 @@ val end_session : t -> string -> unit
 (** With its transaction and its cursors. *)
 
 val look_after : t -> unit
-(** Ends sessions, transactions and cursors that nobody uses, and connections that do not take what they are sent, as long as
+(** Ends sessions, transactions, cursors and snapshots that nobody uses, and connections that do not take what they are sent, as long as
     the switch lives. *)
 
 val finish : t -> unit

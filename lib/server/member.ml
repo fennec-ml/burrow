@@ -1,18 +1,21 @@
 open Burrow
 open Query
 
-let timestamp (t, i) = Bson.Timestamp { t; i }
 let set (ask : Ask.t) = match ask.server.replica_set with Some set -> set | None -> Refused.refuse 76 "not running with --replSet"
 let me (ask : Ask.t) s = Bson.str (Replica_set.host s ~reached:(Lazy.force ask.peer.reached))
 
-let status ask =
+let begun ask =
   let s = set ask in
-  let time = Bson.doc [ ("ts", timestamp (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] and now = Answer.now () in
+  match s.configuration with Some c -> (s, c) | None -> Refused.refuse 94 "no replset config has been received"
+
+let status ask =
+  let s, c = begun ask in
+  let time = Bson.doc [ ("ts", Answer.time (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] and now = Answer.now () in
   let up = Bson.Int (int_of_float (Unix.gettimeofday () -. s.began)) in
   let member =
     Bson.doc
       [ ("_id", Int 0); ("name", me ask s); ("health", Float 1.); ("state", Int 1); ("stateStr", String "PRIMARY"); ("uptime", up); ("optime", time);
-        ("optimeDate", now); ("syncSourceHost", String ""); ("syncSourceId", Int (-1)); ("infoMessage", String ""); ("configVersion", Int 1);
+        ("optimeDate", now); ("syncSourceHost", String ""); ("syncSourceId", Int (-1)); ("infoMessage", String ""); ("configVersion", Int (Configuration.version c));
         ("configTerm", Int Replica_set.term); ("self", Bool true); ("lastHeartbeatMessage", String "") ]
   in
   Answer.values
@@ -24,36 +27,68 @@ let status ask =
       ("members", Array [ member ]) ]
 
 let config ask =
-  let s = set ask in
-  let member =
-    Bson.doc
-      [ ("_id", Int 0); ("host", me ask s); ("arbiterOnly", Bool false); ("buildIndexes", Bool true); ("hidden", Bool false); ("priority", Int 1);
-        ("tags", Bson.doc []); ("secondaryDelaySecs", Int64 0L); ("votes", Int 1) ]
-  in
-  let settings =
-    Bson.doc
-      [ ("chainingAllowed", Bool true); ("heartbeatIntervalMillis", Int 2000); ("heartbeatTimeoutSecs", Int 10); ("electionTimeoutMillis", Int 10000);
-        ("catchUpTimeoutMillis", Int (-1)); ("catchUpTakeoverDelayMillis", Int 30000); ("getLastErrorModes", Bson.doc []);
-        ("getLastErrorDefaults", Bson.doc [ ("w", Int 1); ("wtimeout", Int 0) ]); ("replicaSetId", s.id) ]
-  in
-  Answer.values
-    [ ("config",
-       Bson.doc [ ("_id", String s.name); ("version", Int 1); ("term", Int Replica_set.term); ("members", Array [ member ]); ("protocolVersion", Int64 1L);
-                  ("writeConcernMajorityJournalDefault", Bool true); ("settings", settings) ]) ]
+  let _, c = begun ask in
+  Answer.values [ ("config", Configuration.shown c ~reached:(Lazy.force ask.peer.reached)) ]
 
-(* It is one from the start, and has one member, which tells each client the address that it came by. *)
+(* ---- what it is to be ------------------------------------------------------------------------------------ *)
+
+let configurations = ("local", "system.replset")
+let defaults = ("config", "settings")
+
+let resume (server : Server.t) =
+  let resume_set (s : Replica_set.t) =
+    if s.configuration = None then s.configuration <- Option.bind (Kept.find server configurations (Bson.doc [])) (Configuration.kept ~name:s.name);
+    Option.iter (fun doc -> server.defaults <- Defaults.of_document doc) (Kept.find server defaults Defaults.id)
+  in
+  Option.iter resume_set server.replica_set
+
+let becomes (ask : Ask.t) (s : Replica_set.t) c =
+  Kept.write ask.server configurations ~instead_of:(Bson.doc []) (Configuration.document c);
+  let first = s.configuration = None in
+  s.configuration <- Some c;
+  Peer.tell ask.peer (Configured { first; configuration = Configuration.shown c ~reached:(Lazy.force ask.peer.reached) })
+
+(* Without a configuration, or with none in what is given, it is the usual one, and each client is told the address that it came by. *)
 let initiate (ask : Ask.t) =
-  if ask.server.replica_set = None then Refused.refuse 76 "This node was not started with replication enabled.";
-  Refused.refuse 23 "already initialized"
+  match ask.server.replica_set with
+  | None -> Refused.refuse 76 "This node was not started with replication enabled."
+  | Some { configuration = Some _; _ } -> Refused.refuse 23 "already initialized"
+  | Some s -> (
+    match Bson.get ask.cmd ask.name with
+    | Some (Document (_ :: _) as wanted) -> becomes ask s (Configuration.read ~name:s.name wanted); []
+    | _ ->
+      becomes ask s (Configuration.usual s.name);
+      Answer.values [ ("info2", String "no configuration specified. Using a default configuration for the set"); ("me", me ask s) ])
 
 let configure (ask : Ask.t) =
-  let s = set ask and wanted = Fields.object_ ask.cmd ask.name in
-  if Fields.number wanted "version" = None then Refused.refuse 93 "BSON field 'ReplSetConfig.version' is missing but a required field";
-  match Fields.text wanted "_id" with
-  | Some name when name <> s.name ->
-    Refused.refuse 93
-      "Rejecting reconfig where new config set name differs from command line set name, new config set name: %s, old config set name: %s" name s.name
-  | _ -> Refused.refuse 103 "Burrow is the only member of its replica set, and cannot get others"
+  let s, was = begun ask in
+  match Bson.get ask.cmd ask.name with
+  | Some (Document _ as wanted) -> becomes ask s (Configuration.read ~name:s.name ~was ~force:(Fields.flag ask.cmd "force") wanted); []
+  | _ -> Refused.refuse 2 "no configuration specified"
+
+(* ---- what counts for who says nothing ------------------------------------------------------------------------- *)
+
+let in_a_set (ask : Ask.t) = if ask.server.replica_set = None then Refused.refuse 51300 "'%s' is not supported on standalone nodes." ask.name
+
+let show_defaults (ask : Ask.t) =
+  in_a_set ask;
+  let in_memory = if Fields.flag ask.cmd "inMemory" then [ ("inMemory", Bson.Bool true) ] else [] in
+  Answer.values (Defaults.shown ask.server.defaults @ in_memory @ [ ("localUpdateWallClockTime", Answer.now ()) ])
+
+let default_fields = Fields.[ ("defaultReadConcern", Object); ("defaultWriteConcern", Object) ]
+
+let set_defaults (ask : Ask.t) =
+  in_a_set ask;
+  let given = Fields.object_opt ask.cmd and server = ask.server in
+  let write = given "defaultWriteConcern" and read = given "defaultReadConcern" in
+  if write = None && read = None then
+    Refused.refuse 2 "At least one of the \"defaultReadConcern\" or \"defaultWriteConcern\" fields must be present";
+  let changed = Defaults.change server.defaults ~write ~read ~at:(Answer.time (Clock.now ())) in
+  Option.iter (Kept.write server defaults ~instead_of:Defaults.id) (Defaults.document changed);
+  server.defaults <- changed;
+  show_defaults ask
+
+(* ---- what only others could do ------------------------------------------------------------------------------- *)
 
 let step_down_fields = Fields.[ ("secondaryCatchUpPeriodSecs", Number); ("force", Flag) ]
 

@@ -61,7 +61,7 @@ let mem values v =
 let truncated (v : Bson.t) =
   match v with
   | Float f -> Num.to_int64 (Float (Float.trunc f))
-  | Decimal128 _ -> Decimal.to_int64 (Decimal.round `Down ~places:0 (Bson.decimal v))
+  | Decimal128 _ -> Decimal.to_int64 (Bson.decimal v)
   | v -> Num.to_int64 v
 
 (* what bit a value has at a position, if it has bits; a number goes on with its sign *)
@@ -217,6 +217,8 @@ let mod_ (v : Bson.t) =
 let of_field =
   [ "$eq"; "$ne"; "$gt"; "$gte"; "$lt"; "$lte"; "$in"; "$nin"; "$exists"; "$type"; "$size"; "$all"; "$elemMatch"; "$mod"; "$regex"; "$options";
     "$bitsAllSet"; "$bitsAnySet"; "$bitsAllClear"; "$bitsAnyClear"; "$geoWithin"; "$within"; "$geoIntersects"; "$near"; "$nearSphere"; "$geoNear" ]
+
+let is_condition : Bson.t -> bool = function Regex _ -> true | Document ((k, _) :: _) -> List.mem k of_field | _ -> false
 
 let of_document = [ "$and"; "$or"; "$nor"; "$expr"; "$jsonSchema"; "$comment"; "$where"; "$text"; "$sampleRate"; "$alwaysTrue"; "$alwaysFalse" ]
 

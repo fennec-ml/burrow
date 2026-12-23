@@ -29,6 +29,9 @@ val rename : from:string -> into:string -> t
 val index : string -> int
 (** The element of an array that a name in a path means, or -1. More digits than MongoDB takes for a number are a name. *)
 
+val uses : string -> Bson.t -> bool
+(** Whether a selector has this operator, which is one about a whole document. *)
+
 val selector : Bson.t -> Matcher.t
 (** For the elements of an array, which cannot ask about the document around them.
     @raise Refused.Refused *)

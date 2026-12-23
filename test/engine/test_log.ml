@@ -95,6 +95,7 @@ let some_of_everything db =
   ignore (Engine.update db c ~multi:true ~upsert:false (d [ ("n", i 3) ]) (set [ ("n", i 9) ]));
   ignore (Engine.remove db c (d [ ("n", i 1) ]));
   (try index db c [ ("n", up); ("x", up) ]; index ~unique:true db c [ ("n", down) ] with Refused.Refused (11000, _) -> ());
+  Engine.modify db c (d [ ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 1_000_000) ]) ]);
   Engine.set_validation db u (Validation.make ~level:Moderate (d [ ("a", i 1) ]));
   ignore (Engine.insert db u (doc 1 [ ("a", i 1) ]));
   Engine.drop_collection db "gone";
@@ -132,7 +133,7 @@ let%test_unit "observers of a replica hear of it" =
               let heard = ref [] in
               let c = Engine.collection copy "t" in
               let hear e = heard := e :: !heard in
-              ignore (Engine.observe_changes copy c (Backend.query ()) ~added:(fun id _ -> hear ("+" ^ id)) ~changed:(fun id _ _ -> hear ("~" ^ id)) ~removed:(fun id -> hear ("-" ^ id)) : unit -> unit);
+              ignore (Engine.observe copy c (Backend.query ()) (Observer.by_fields ~added:(fun id _ -> hear ("+" ^ id)) ~changed:(fun id _ _ -> hear ("~" ^ id)) ~removed:(fun id -> hear ("-" ^ id))) : unit -> unit);
               let s = Engine.collection source "t" in
               ignore (Engine.insert source s (doc 1 []));
               ignore (Engine.update source s ~multi:false ~upsert:false all (set [ ("n", i 1) ]));

@@ -5,9 +5,10 @@ type what =
   | Logged_in
   | Login_failed
   | Denied of { command : string; db : string }
-  | Slow of { command : string; db : string; seconds : float }
+  | Slow of { command : string; db : string; seconds : float; asked : Bson.t }
   | Failed of { command : string; db : string; error : exn }
   | Broken of exn
+  | Configured of { first : bool; configuration : Bson.t }
   | Went
 
 type t = { at : float; connection : int; peer : string; user : string option; what : what }
@@ -21,7 +22,9 @@ let pp ppf t =
   | Logged_in -> Format.pp_print_string ppf "logged in"
   | Login_failed -> Format.pp_print_string ppf "failed to log in"
   | Denied { command; db } -> Format.fprintf ppf "may not %s in %s" command db
-  | Slow { command; db; seconds } -> Format.fprintf ppf "%s in %s took %.0f ms" command db (seconds *. 1000.)
+  | Slow { command; db; seconds; _ } -> Format.fprintf ppf "%s in %s took %.0f ms" command db (seconds *. 1000.)
   | Failed { command; db; error } -> Format.fprintf ppf "%s in %s failed: %s" command db (Printexc.to_string error)
   | Broken e -> Format.fprintf ppf "did not end as it should: %s" (Printexc.to_string e)
+  | Configured { first; configuration } ->
+    Format.fprintf ppf "%s the replica set %s" (if first then "began" else "changed") (Bson.to_string configuration)
   | Went -> Format.pp_print_string ppf "is gone"

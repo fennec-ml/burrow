@@ -85,7 +85,7 @@ and of_assoc kvs =
   | [ ("$oid", J.String s) ] -> Object_id s
   | [ ("$date", J.Obj [ ("$numberLong", n) ]) ] -> Date (int64_of_json n)
   | [ ("$date", J.Number ms) ] -> Date (Int64.of_float ms)
-  | [ ("$date", J.String s) ] when Option.is_some (Calendar.read Calendar.utc s) -> Date (Option.get (Calendar.read Calendar.utc s))
+  | [ ("$date", J.String s) ] when Option.is_some (Date_text.read Calendar.utc s) -> Date (Option.get (Date_text.read Calendar.utc s))
   | [ ("$numberLong", n) ] -> Int64 (int64_of_json n)
   | [ ("$numberInt", n) ] -> Int (int_of_json n)
   | [ ("$numberDouble", n) ] -> Float (float_of_json n)
@@ -119,7 +119,7 @@ let float_exact n = Int64.of_float (Int64.to_float n) = n
 let readable_date ms =
   if ms < 0L || ms >= 253_402_300_800_000L then None
   else
-    let s = Calendar.iso ms in
+    let s = Date_text.iso ms in
     Some (if Int64.rem ms 1000L = 0L then String.sub s 0 19 ^ "Z" else s)
 
 let rec to_relaxed_json : t -> J.t = function

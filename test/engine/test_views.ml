@@ -56,7 +56,7 @@ let%test_unit "nothing is written into one" =
       refuses (fun () -> index db adults [ ("a", up) ]);
       refuses (fun () -> Engine.rename_collection db "adults" ~into:"others");
       refuses (fun () -> Engine.aggregate db adults [ d [ ("$out", s "names") ] ]);
-      refuses (fun () -> Engine.observe_changes db adults (Backend.query ()) ~added:(fun _ _ -> ()) ~changed:(fun _ _ _ -> ()) ~removed:ignore))
+      refuses (fun () -> Engine.observe db adults (Backend.query ()) ignore))
 
 let%test_unit "what cannot be one" =
   with_views (fun db _ adults names ->
