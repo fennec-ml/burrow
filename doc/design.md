@@ -111,6 +111,19 @@ there is one for each database however many queries are observed.
 
 `fence` answers the question that comes up after a write: have my observers heard of it?
 
+## The npm package
+
+`npm` makes a package for JavaScript, which is the directory `_build/default/npm`. Its `engine.js` is `lib/core`, compiled once more next to a small
+runtime and to modules that do with what JavaScript has what OCaml brings along itself: `printf`, tables, the time zones, the capital letters.
+That makes it a quarter smaller than a page of OCaml with the same.
+
+- `Value` turns JavaScript's values into those of BSON and back. That is most of what a read costs, so it asks of a document only the
+  fields that a selector or a pipeline names, and gives each out once.
+- `Lists` keeps the live lists. `Live` does not know at which place in the list something came, which an `observe` of Meteor is told.
+- The lite edition is the same with other modules in `npm/lite/engine` for expressions, pipelines, indexes, schemas and places, which refuse. Whoever
+  adds to the interface of one of them adds it there too, or the compiler says so.
+- JavaScript has room for some ten thousand calls, and not for one for each element of an array. `test/js/wide.mjs` runs with less.
+
 ## Tests
 
 | | |
@@ -120,6 +133,6 @@ there is one for each database however many queries are observed.
 | `test/raw` | C against OCaml. |
 | `test/engine` | The rest of the engine: it is killed while it writes, read while its indexes change, given random queries, and compared to the memory. |
 | `test/server`, `test/mongoc` | The protocol, with `mongosh` and with the driver. |
-| `test/js` | The browser. |
+| `test/js` | The browser: a page of OCaml, and the npm package with its types. `@test/js/registry` installs it beside TypeScript, a bundler and `bson`, for which it needs the network, and `@test/js/speed` compares it with mingo. |
 
 What needs a `mongod`, `mongosh` or Node.js is skipped where there is none.

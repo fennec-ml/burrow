@@ -176,6 +176,7 @@ await test("an unknown option", () => {
   refused(72, () => c.updateOne({}, { $set: { a: 1 } }, { hint: "a_1" }));
   refused(72, () => c.insertMany([], { session: {} }));
   refused(72, () => c.createIndex("a", { weights: { a: 1 } }));
+  refused(67, () => c.createIndex({ a: "text" }));
   refused(72, () => new Collection("c", { idGeneration: "MONGO" }));
   equal(c.find({}, { sort: undefined, projection: null, limit: 0 }).count(), 3);
   refused(2, () => c.find({}, { limit: -1 }));
