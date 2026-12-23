@@ -264,13 +264,80 @@ let grouped (w : _ Catalog.work) by batches ~give =
 (* One after the other, so that most are gone before the next batch comes. *)
 let decoded ?only batches = Seq.concat_map (fun batch -> Seq.map (Raw.decode ?only) (List.to_seq batch)) batches
 
-let distinct w c selector key =
-  let path = Distinct.path key in
-  match grouped w (Values path) (all_matching w c selector) ~give:List.of_seq with
-  | Some values -> List.sort Bson.compare values
-  | None ->
-    let batches = all_matching w c selector in
-    Distinct.values path (decoded ~only:[ path.name ] batches)
+(* ---- each value once --------------------------------------------------------------------------------------- *)
+
+(* What all keys begin with that have the same value of this field as a document. That can be said if there are no arrays up to there. *)
+let same_value (i : Catalog.index) name =
+  let rec up_to (fields : Key.field list) arrays =
+    match (fields, arrays) with
+    | f :: _, 0 :: _ when String.equal f.name name -> [ f ]
+    | f :: fields, 0 :: arrays -> ( match up_to fields arrays with [] -> [] | more -> f :: more)
+    | _ -> []
+  in
+  let encoded doc (f : Key.field) =
+    let value = Key_codec.encode (Option.value ~default:Bson.Null (Path.find f.path doc)) in
+    if f.down then Key_codec.complement value else value
+  in
+  match up_to i.spec.fields i.arrays with
+  | [] -> None
+  | fields ->
+    let only = List.map (fun (f : Key.field) -> f.path.name) fields in
+    Some (fun raw -> let doc = Raw.decode ~only raw in String.concat "" (List.map (encoded doc) fields))
+
+(* It pays with so many documents of each value, and so many in all. Whether there are, shows after some steps. *)
+let of_each = 16
+let in_all = 256
+let some = 4
+
+(* In an index that has the values in order, from the first document with one to the first with the next. [None] if it turns out that
+   there are too many of them. [there] gives the documents of a range. *)
+let leaping ~there ~same_value ~value ~values ~estimate ~backwards (ranges : Plan.range list) =
+  let too_many n a b = n >= some && n land (n - 1) = 0 && estimate (if backwards then { Plan.lo = b; hi = Some a } else { lo = a; hi = Some b }) < n * of_each in
+  let behind same = if backwards then Some { Plan.everything with hi = Some same } else Option.map (fun lo -> { Plan.everything with lo }) (Key_codec.successor same) in
+  let rec go n first found = function
+    | [] -> Some found
+    | range :: others -> (
+      match there ?limit:(Some 1) range () with
+      | Seq.Nil | Cons ([], _) -> go n first found others
+      | Cons (raw :: _, _) ->
+        let same = same_value raw in
+        let first = if n = 0 then same else first in
+        if too_many n first same then None
+        else
+          (* among documents that have no value there can be one with a null *)
+          let nulls () = Option.fold ~none:[] ~some:(fun range -> values (there ?limit:None range)) (Plan.common range (Plan.point same)) in
+          let here = match value raw with [] -> nulls () | here -> here in
+          go (n + 1) first (List.rev_append here found) (Option.to_list (Option.bind (behind same) (Plan.common range)) @ others))
+  in
+  match if backwards then List.rev ranges else ranges with
+  | first :: _ as all when estimate { first with hi = (List.nth all (List.length all - 1)).hi } >= in_all -> go 0 "" [] ranges
+  | _ -> None
+
+let distinct (w : _ Catalog.work) c selector name =
+  let path = Distinct.path name in
+  let decoded batches = Distinct.values path (decoded ~only:[ path.name ] batches) in
+  let values batches = match grouped w (Values path) batches ~give:List.of_seq with Some values -> values | None -> decoded batches in
+  let value raw = decoded (Seq.return [ raw ]) in
+  let of_table records =
+    let all way = values (matching w records selector way) in
+    let in_order = Way.plan w c records selector (Sorter.compile (Bson.doc [ (name, Bson.int 1) ])) ~reading:true ~wanted:max_int in
+    let there_is =
+      match in_order.scans with
+      | [ ({ source = Entries i; _ } as scan) ] when in_order.sorted && in_order.exact -> Option.map (fun same_value -> (scan, i, same_value)) (same_value i name)
+      | _ -> None
+    in
+    match there_is with
+    | None -> all (Way.choose w c records selector Sorter.none ~reading:true ~wanted:max_int)
+    | Some (scan, i, same_value) -> (
+      let through ranges = { in_order with merged = false; scans = [ { scan with runs = [ { prefix = 0; ranges; inside = [] } ] } ] } in
+      let ranges = List.concat_map Plan.all_ranges scan.runs in
+      let way = Way.again w c (through ranges) in
+      let there ?limit range = matching w records selector ?limit { way with plan = through [ range ] } in
+      match leaping ~there ~same_value ~value ~values ~estimate:(Store.estimate w.txn i.table) ~backwards:scan.backwards ranges with
+      | Some values -> values
+      | None -> all (Way.instead w way (Way.plan w c records selector Sorter.none ~reading:true ~wanted:max_int)))
+  in
+  List.sort_uniq Bson.compare (Option.fold ~none:[] ~some:of_table (Catalog.table w c))
 
 let weighed = 100_000
 

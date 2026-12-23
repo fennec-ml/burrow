@@ -30,12 +30,28 @@ let%test_unit "what was read" =
       costs "no further than needed" (5, 0) (fun effort -> ignore (Engine.count db ~effort ~most:5 c (d [ ("a", i 3) ])));
       costs "all counted" (0, 0) (fun effort -> ignore (Engine.count db ~effort c all));
       costs "different values" (100, 100) (fun effort -> ignore (Engine.distinct db ~effort c "c" (d [ ("a", i 3) ])));
+      costs "one document of each" (10, 10) (fun effort -> ignore (Engine.distinct db ~effort c "a" all));
       costs "one of them updated" (1, 1) (fun effort -> ignore (Engine.update db ~effort c ~multi:false ~upsert:false (d [ ("a", i 3) ]) (set [ ("z", i 1) ])));
       costs "all of them removed" (100, 100) (fun effort -> ignore (Engine.remove db ~effort c (d [ ("a", i 3) ])));
       (* the first looks for all, and the others for what it found *)
       costs "in parts" (100, 193) (fun effort ->
           let cursor = Engine.cursor db c (d [ ("a", i 4) ]) in
           while not (Engine.at_end cursor) do ignore (Engine.next ~effort cursor 7) done))
+
+let%test_unit "different values, from one to the next in an index" =
+  let docs = List.init 2100 (fun n -> d ([ ("_id", i n); ("b", i (n mod 7)) ] @ if n mod 3 = 0 then [] else [ ("a", if n = 100 then Null else i (n mod 3)) ])) in
+  let same what expected got = check_eq what ~show:show_docs ~expected ~got in
+  List.iter
+    (fun order ->
+      with_docs docs (fun db c ->
+          index db c order;
+          let values q = Engine.distinct db c "a" (d q) and least n = ("b", d [ ("$gte", i n) ]) in
+          same "a null that is there" [ Null; i 1; i 2 ] (values []);
+          same "with something behind them" [ Null; i 1; i 2 ] (values [ ("a", d [ ("$in", l [ Null; i 1; i 2; i 5 ]) ]); least 2 ]);
+          same "a null, but not in these" [] (values [ ("a", Null); least 3 ]);
+          same "of one there is one" [ i 2 ] (values [ ("a", i 2) ]);
+          same "of the other field" (List.init 7 i) (Engine.distinct db c "b" (d [ ("a", i 2) ]))))
+    [ [ ("a", up); ("b", up) ]; [ ("a", down); ("b", up) ]; [ ("a", up); ("b", down) ] ]
 
 let%test_unit "what a pipeline takes" =
   with_docs docs (fun db c ->

@@ -108,6 +108,10 @@ val parts : 'i scan -> 'i scan list
 val all_ranges : run -> range list
 
 val everything : range
+
+val common : range -> range -> range option
+(** The keys that both have, if there can be any. *)
+
 val is_everything : 'i scan -> bool
 
 val range : Bounds.range -> range

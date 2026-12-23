@@ -111,18 +111,20 @@ let index_sets : (string * (Engine.t -> Engine.collection -> unit)) list =
 let same_docs = List.equal Bson.same
 let by_id = List.sort (fun a b -> Bson.compare (Option.get (Bson.get a "_id")) (Option.get (Bson.get b "_id")))
 
-let run_one name indexes seed ~arrays =
+(* An index with keys that are too long is in no order, so there have to be collections without any. *)
+let run_one name indexes seed ~arrays ~long =
   with_db (fun db ->
       Random.init seed;
       let c = Engine.collection db "t" and m = Minimongo.create () in
       indexes db c;
-      let rec plain : Bson.t -> Bson.t = function
-        | Array (x :: _) -> plain x
+      let rec fit : Bson.t -> Bson.t = function
+        | Array l when arrays -> Array (List.map fit l)
+        | Array (x :: _) -> fit x
         | Array [] -> Null
-        | Document f -> Document (List.map (fun (k, v) -> (k, plain v)) f)
+        | Document f -> Document (List.map (fun (k, v) -> (k, fit v)) f)
+        | String s when String.length s > 100 && not long -> String (String.sub s 0 8)
         | v -> v
       in
-      let fit v = if arrays then v else plain v in
       let compare_both what q ours theirs =
         match (ours, theirs) with
         | Ok a, Ok b when same_docs a b -> ()
@@ -186,6 +188,27 @@ let run_one name indexes seed ~arrays =
               let contents db = Ok (by_id (Engine.find db (Engine.collection db "t") all)) in
               compare_both "the log, done again elsewhere," "" (contents copy) (contents db))))
 
+(* Many documents that have few values, which an index has one behind the other. *)
+let different_values name indexes seed =
+  with_db (fun db ->
+      Random.init seed;
+      let c = Engine.collection db "t" and m = Minimongo.create () in
+      let value () = pick [ Bson.Null; i 1; i 2; Float 2.; s "x"; s "y"; d [ ("k", i 1) ]; d [ ("k", Null); ("m", i 1) ] ] in
+      indexes db c;
+      let arrays = pick ("" :: fields) in
+      let of_field name = (name, if name = arrays && Random.int 3 = 0 then l [ value (); value () ] else value ()) in
+      let docs = List.init 600 (fun n -> d (("_id", i n) :: List.map of_field (List.filter (fun _ -> Random.int 4 > 0) fields))) in
+      ignore (Engine.insert_many db c docs);
+      List.iter (fun doc -> ignore (Minimongo.insert m doc)) docs;
+      let condition () = match Random.int 4 with 0 -> value () | 1 -> d [ ("$in", l [ value (); value (); value () ]) ] | 2 -> d [ ("$gte", value ()) ] | _ -> d [ ("$ne", value ()) ] in
+      for _ = 1 to 60 do
+        let key = field () and selector = d (List.sort_uniq (fun (a, _) (b, _) -> compare a b) (List.init (Random.int 3) (fun _ -> (field (), condition ())))) in
+        (* 2 or 2.0, whichever is found first *)
+        let encoded = List.map Query.Key_codec.encode in
+        check_eq (Printf.sprintf "%s, seed %d: %s of %s" name seed key (Bson.to_string selector))
+          ~expected:(encoded (Minimongo.distinct m ~key ~selector ())) ~got:(encoded (Engine.distinct db c key selector))
+      done)
+
 (* more of them with BURROW_ROUNDS=1000 *)
 let rounds = Option.value ~default:12 (Option.bind (Sys.getenv_opt "BURROW_ROUNDS") int_of_string_opt)
 
@@ -193,7 +216,8 @@ let () =
   List.iter
     (fun (name, indexes) ->
       test_unit (name ^ " indexes") (fun () ->
-          for seed = 1 to rounds do run_one name indexes seed ~arrays:(seed mod 2 = 0) done))
+          for seed = 1 to rounds do run_one name indexes seed ~arrays:(seed mod 2 = 0) ~long:(seed mod 4 < 2) done;
+          for seed = 1 to rounds / 4 do different_values name indexes seed done))
     index_sets
 
 let () = exit (run ())
