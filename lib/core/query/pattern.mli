@@ -1,13 +1,21 @@
-(** Regular expressions as MongoDB has them: Perl's, over UTF-8, so [K.ln] finds "Köln" and [i] pairs [Ö] with [ö].
+(** Regular expressions as MongoDB has them: those of PCRE2, over UTF-8, so [K.ln] finds "Köln" and [i] pairs [Ö] with [ö].
 
-    Matching takes time linear in the text. Patterns with [\b], look-around or back-references cannot promise that: they
-    backtrack, and are refused once that takes too long. *)
+    {[ Pattern.(matches (compile ~options:"i" "^k.ln$") "Köln") = true ]}
+
+    All of Perl's syntax is there: groups with and without names, lazy and possessive quantifiers, atomic groups, what looks ahead
+    and behind, references, and settings like [(?i)] inside the pattern; and with [( *UCP)] at its beginning [\w], [\d], [\s] and [\b]
+    know all letters instead of ASCII only. Refused with 51091 are scripts as in [\p{Greek}], [\X], a call of a group as in [(?1)], a
+    condition as in [(?(1)a|b)], [(?|...)], and other verbs as in [( *COMMIT)].
+
+    One way after the other is tried until one matches, as Perl does it, because the captures depend on that. A match that takes long
+    begins to remember where a loop has failed, so the likes of [(a+)+$] come to an end; what still takes too long is refused with
+    51156. *)
 
 type t
 
 val compile : ?options:string -> string -> t
 (** [options] are the letters [i], [m], [s], [x] and [u].
-    @raise Refused.Refused for a pattern that does not parse. *)
+    @raise Refused.Refused for a pattern that is not well-formed. *)
 
 val source : t -> string * string
 (** The pattern and its options. *)
@@ -20,3 +28,7 @@ val exec : t -> from:int -> string -> (int * int) array option
 
 val prefix : t -> string option
 (** What every matching text begins with, for a pattern like [^abc]. *)
+
+val categories : (string -> (int * int) list option) ref
+(** From which character to which a general category of Unicode goes, by its name: ["Lu"], or ["L"] for all letters. [\p{Lu}] and
+    [( *UCP)] ask for them. Burrow's engine knows them; a browser knows none unless you set this. *)

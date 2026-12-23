@@ -56,25 +56,20 @@ let mem values v =
   in
   go 0 (Array.length values)
 
-let integer (v : Bson.t) =
+(* the whole number that $mod sees *)
+let truncated (v : Bson.t) =
   match v with
-  | Int n -> Some (Int64.of_int n)
-  | Int64 n -> Some n
-  | Float f when Float.is_integer f && Float.abs f < 9e18 -> Some (Int64.of_float f)
-  | Decimal128 _ -> (
-    match Bson.as_float v with Some f when Float.is_integer f && Float.abs f < 9e18 -> Some (Int64.of_float f) | _ -> None)
-  | _ -> None
+  | Float f -> Num.to_int64 (Float (Float.trunc f))
+  | Decimal128 _ -> Decimal.to_int64 (Decimal.round `Down ~places:0 (Bson.decimal v))
+  | v -> Num.to_int64 v
 
-let truncated v =
-  match integer v with
-  | Some _ as n -> n
-  | None -> ( match Bson.as_float v with Some f when Float.abs f < 9e18 -> Some (Int64.of_float f) | _ -> None)
-
-(* what bit a value has at a position, if it has bits *)
+(* what bit a value has at a position, if it has bits; a number goes on with its sign *)
 let bit (v : Bson.t) : (int -> bool) option =
   match v with
-  | Binary { data; _ } -> Some (fun p -> p / 8 < String.length data && Char.code data.[p / 8] lsr (p land 7) land 1 = 1)
-  | _ -> Option.map (fun n p -> Int64.logand (Int64.shift_right n (min p 63)) 1L = 1L) (integer v)
+  | Binary { subtype; data } ->
+    let data = Bson.payload ~subtype data in
+    Some (fun p -> p / 8 < String.length data && Char.code data.[p / 8] lsr (p land 7) land 1 = 1)
+  | v -> Option.map (fun n p -> Int64.logand (Int64.shift_right n (min p 63)) 1L = 1L) (Num.to_int64 v)
 
 let matches_pattern p (v : Bson.t) =
   match v with
@@ -151,25 +146,45 @@ and foregone = function
 
 (* ---- reading a selector --------------------------------------------------------- *)
 
-let truthy : Bson.t -> bool = function
-  | Bool false | Null -> false
-  | v -> ( match Bson.as_float v with Some 0. -> false | _ -> true)
-
-let bits name (v : Bson.t) =
-  let positions n = List.filter (fun i -> Int64.logand (Int64.shift_right_logical n i) 1L = 1L) (List.init 63 Fun.id) in
-  match v with
-  | Array l ->
-    List.map (fun p -> match integer p with Some n when n >= 0L -> Int64.to_int n | _ -> refuse 2 "bit positions must be >= 0") l
-  | Binary { data; _ } ->
-    List.concat (List.init (String.length data) (fun i ->
-        List.filter_map (fun b -> if Char.code data.[i] lsr b land 1 = 1 then Some ((i * 8) + b) else None) (List.init 8 Fun.id)))
-  | _ -> ( match integer v with Some n when n >= 0L -> positions n | _ -> refuse 2 "%s takes an Array, a number, or a BinData" name)
-
-let is_operators : Bson.t -> bool = function
-  | Document ((k, _) :: _) -> Bson.is_operator_key k && not (List.mem k [ "$ref"; "$id"; "$db" ])
+(* [{$ref: "users", $id: 5}] names another document and is a value. Where a selector could stand just as well, one of its
+   fields is enough. *)
+let is_operators ?(partly = false) : Bson.t -> bool = function
+  | Document ((k, _) :: _ as d) ->
+    let has k = List.mem_assoc k d in
+    Bson.is_operator_key k && not (if partly then has "$ref" || has "$id" || has "$db" else has "$ref" && has "$id")
   | _ -> false
 
-let in_ name (v : Bson.t) =
+let small name v =
+  match Schema.natural ~code:2 name v with
+  | n when n <= 0x7fffffffL -> Int64.to_int n
+  | n -> refuse 2 "%s: %Ld is too large" name n
+
+let bits name (v : Bson.t) =
+  let set n = match bit v with Some bit -> List.filter bit (List.init n Fun.id) | None -> [] in
+  match v with
+  | Array l -> List.map (small "a bit position") l
+  | Binary { subtype; data } -> set (8 * String.length (Bson.payload ~subtype data))
+  | v when Num.is_number v -> ignore (Schema.natural name v); set 63
+  | _ -> refuse 2 "%s takes an Array, a number, or a BinData" name
+
+(* [$regex] and [$options] are one condition, in whatever order they come *)
+let regex all =
+  let pattern, options =
+    List.fold_left
+      (fun (pattern, options) (name, (v : Bson.t)) ->
+        match (name, v) with
+        | "$regex", String p -> (Some p, options)
+        | "$regex", Regex { pattern; options = "" } -> (Some pattern, options)
+        | "$regex", Regex { pattern; options = own } -> if options = "" then (Some pattern, own) else refuse 51074 "options set in both $regex and $options"
+        | "$regex", _ -> refuse 2 "$regex has to be a string"
+        | "$options", String o -> if options = "" then (pattern, o) else refuse 51075 "options set in both $regex and $options"
+        | "$options", _ -> refuse 2 "$options has to be a string"
+        | _ -> (pattern, options))
+      (None, "") all
+  in
+  match pattern with Some p -> Schema.pattern ~options p | None -> refuse 2 "$options needs a $regex"
+
+let in_ (v : Bson.t) =
   match v with
   | Array l ->
     let values, patterns =
@@ -177,76 +192,75 @@ let in_ name (v : Bson.t) =
         (fun (v : Bson.t) ->
           match v with
           | Regex { pattern; options } -> Right (Pattern.compile ~options pattern)
-          | v when is_operators v -> refuse 2 "cannot nest $ under %s" name
+          | v when is_operators v -> refuse 2 "cannot nest $ under $in"
           | v -> Left v)
         l
     in
     In (Array.of_list (List.sort_uniq Bson.compare values), patterns)
-  | _ -> refuse 2 "%s needs an array" name
+  | _ -> refuse 2 "$in needs an array"
 
-let comparison name make (v : Bson.t) = match v with Regex _ -> refuse 2 "Can't have RegEx as arg to %s" name | v -> [ make v ]
-
-let rec condition ?vars (v : Bson.t) =
+let mod_ (v : Bson.t) =
   match v with
-  | Document operators when is_operators v -> List.concat_map (operator ?vars operators) operators
+  | Array [ d; r ] when Num.is_number d && Num.is_number r -> (
+    match (truncated d, truncated r) with
+    | Some 0L, _ -> refuse 2 "divisor cannot be 0"
+    | Some divisor, Some remainder -> Mod { divisor; remainder }
+    | _ -> refuse 2 "malformed mod, divisor and remainder have to fit in 64 bits")
+  | _ -> refuse 2 "malformed mod, needs to be an array of two numbers, the divisor and the remainder"
+
+(* what asks something of a field, and what of a whole document *)
+let of_field =
+  [ "$eq"; "$ne"; "$gt"; "$gte"; "$lt"; "$lte"; "$in"; "$nin"; "$exists"; "$type"; "$size"; "$all"; "$elemMatch"; "$mod"; "$regex"; "$options";
+    "$bitsAllSet"; "$bitsAnySet"; "$bitsAllClear"; "$bitsAnyClear"; "$geoWithin"; "$within"; "$geoIntersects"; "$near"; "$nearSphere"; "$geoNear" ]
+
+let of_document = [ "$and"; "$or"; "$nor"; "$expr"; "$jsonSchema"; "$comment"; "$where"; "$text"; "$sampleRate"; "$alwaysTrue"; "$alwaysFalse" ]
+
+let rec condition (v : Bson.t) =
+  match v with
+  | Document operators when is_operators v -> List.concat_map (operator operators) operators
   | Regex { pattern; options } -> [ Regex (Pattern.compile ~options pattern) ]
   | v -> [ Eq v ]
 
-and operator ?vars all (name, (v : Bson.t)) =
+and operator all (name, (v : Bson.t)) =
+  let bound make = match v with Regex _ -> refuse 2 "Can't have RegEx as arg to %s" name | v -> [ make v ] in
   match name with
   | "$eq" -> [ Eq v ]
-  | "$ne" -> ( match v with Regex _ -> refuse 2 "Can't have regex as arg to $ne." | v -> [ Not [ Eq v ] ])
-  | "$gt" -> comparison name (fun v -> Gt v) v
-  | "$gte" -> comparison name (fun v -> Gte v) v
-  | "$lt" -> comparison name (fun v -> Lt v) v
-  | "$lte" -> comparison name (fun v -> Lte v) v
-  | "$in" -> [ in_ name v ]
-  | "$nin" -> [ Not [ in_ name v ] ]
-  | "$exists" -> if truthy v then [ Exists ] else [ Not [ Exists ] ]
+  | "$ne" -> bound (fun v -> Not [ Eq v ])
+  | "$gt" -> bound (fun v -> Gt v)
+  | "$gte" -> bound (fun v -> Gte v)
+  | "$lt" -> bound (fun v -> Lt v)
+  | "$lte" -> bound (fun v -> Lte v)
+  | "$in" -> [ in_ v ]
+  | "$nin" -> [ Not [ in_ v ] ]
+  | "$exists" -> if Expr.truthy v then [ Exists ] else [ Not [ Exists ] ]
   | "$not" -> (
     match v with
-    | Regex _ -> [ Not (condition ?vars v) ]
-    | Document (_ :: _) when is_operators v -> [ Not (condition ?vars v) ]
-    | _ -> refuse 2 "$not needs a regex or a document")
-  | "$regex" -> (
-    let options = match List.assoc_opt "$options" all with None -> None | Some (String s) -> Some s | Some _ -> refuse 2 "$options has to be a string" in
-    match (v, options) with
-    | String pattern, _ -> [ Regex (Pattern.compile ?options pattern) ]
-    | Regex { pattern; options = own }, _ ->
-      if own <> "" && options <> None then refuse 51074 "options set in both $regex and $options";
-      [ Regex (Pattern.compile ~options:(Option.value ~default:own options) pattern) ]
-    | _ -> refuse 2 "$regex has to be a string")
+    | Regex _ -> [ Not (condition v) ]
+    | Document (_ :: _ as operators) -> [ Not (List.concat_map (operator operators) operators) ]
+    | _ -> refuse 2 "$not needs a regex or a document of operators")
+  | "$regex" -> [ Regex (regex all) ]
   | "$options" -> if List.mem_assoc "$regex" all then [] else refuse 2 "$options needs a $regex"
-  | "$type" ->
-    if v = Array [] then refuse 9 "$type must match at least one type";
-    [ Type (Schema.type_codes v) ]
-  | "$mod" -> (
-    match v with
-    | Array [ d; r ] -> (
-      match (truncated d, truncated r) with
-      | Some 0L, _ -> refuse 2 "divisor cannot be 0"
-      | Some divisor, Some remainder -> [ Mod { divisor; remainder } ]
-      | _ -> refuse 2 "malformed mod, divisor and remainder must be numbers")
-    | _ -> refuse 2 "malformed mod, needs to be an array of a divisor and a remainder")
-  | "$size" -> (
-    match integer v with
-    | Some n when n >= 0L -> [ Size (Int64.to_int n) ]
-    | _ -> refuse 2 "Failed to parse $size. Expected a non-negative integer")
+  | "$type" -> [ Type (Schema.type_codes v) ]
+  | "$mod" -> [ mod_ v ]
+  | "$size" -> [ Size (small name v) ]
   | "$all" -> (
     match v with
     | Array [] -> [ Never ]
+    | Array (Document (("$elemMatch", _) :: _) :: _ as l) ->
+      List.concat_map
+        (function Bson.Document ((("$elemMatch", _) as o) :: _) -> operator [] o | _ -> refuse 2 "$all has $elemMatch everywhere or nowhere")
+        l
     | Array l ->
       List.concat_map
-        (fun (v : Bson.t) ->
-          match v with
-          | Document [ ("$elemMatch", _) ] | Regex _ -> condition ?vars v
-          | v when is_operators v -> refuse 2 "no $ expressions in $all"
+        (function
+          | Bson.Document ((k, _) :: _) when List.mem k of_field -> refuse 2 "no $ expressions in $all"
+          | Regex _ as v -> condition v
           | v -> [ Eq v ])
         l
     | _ -> refuse 2 "$all needs an array")
   | "$elemMatch" -> (
     match v with
-    | Document _ -> let inner = inner ?vars v in [ Element { inner; test = inside inner } ]
+    | Document _ -> let inner = inner v in [ Element { inner; test = inside inner } ]
     | _ -> refuse 2 "$elemMatch needs an Object")
   | "$bitsAllSet" -> [ Bits { set = true; all = true; at = bits name v } ]
   | "$bitsAnySet" -> [ Bits { set = true; all = false; at = bits name v } ]
@@ -256,43 +270,58 @@ and operator ?vars all (name, (v : Bson.t)) =
   | "$geoIntersects" -> [ Place (Geo.intersects v) ]
   | "$near" | "$nearSphere" -> [ Place (Geo.near (Geo.centre ~all (name, v))) ]
   | "$maxDistance" | "$minDistance" when List.mem_assoc "$near" all || List.mem_assoc "$nearSphere" all -> []
-  | "$comment" -> []
   | _ -> refuse 2 "unknown operator: %s" name
 
-and inner ?vars (v : Bson.t) =
-  let logical = List.exists (fun k -> Bson.get v k <> None) [ "$and"; "$or"; "$nor"; "$expr" ] in
-  if is_operators v && not logical then Itself (condition ?vars v)
-  else match read ?vars v with node when simplify node = Or [] -> Itself [ Never ] | node -> Within (prepare node)
+and inner (v : Bson.t) =
+  let of_whole = match v with Document ((k, _) :: _) -> List.mem k of_document | _ -> false in
+  if is_operators ~partly:true v && not of_whole then Itself (condition v)
+  else match read ~nested:true v with node when simplify node = Or [] -> Itself [ Never ] | node -> Within (prepare node)
 
 and inside = function
   | Itself conditions -> holds conditions
-  | Within test -> fun v -> (match v with Document _ | Array _ -> true | _ -> false) && passes test v
+  | Within test -> (
+    function
+    | Document _ as v -> passes test v
+    (* its fields are 0, 1, 2 *)
+    | Array l -> passes test (Document (List.mapi (fun i v -> (string_of_int i, v)) l))
+    | _ -> false)
 
-and read ?vars (selector : Bson.t) =
+and read ?(nested = false) ?vars (selector : Bson.t) =
   match selector with
-  | Document [ one ] -> clause ?vars one
-  | Document clauses -> And (List.map (clause ?vars) clauses)
+  | Document [ one ] -> clause ~nested ?vars one
+  | Document clauses -> And (List.map (clause ~nested ?vars) clauses)
   | _ -> refuse 14 "Expected field filter to be of type object"
 
-and clause ?vars (name, (v : Bson.t)) =
+and clause ~nested ?vars (name, (v : Bson.t)) =
   let list () =
     match v with
-    | Array (_ :: _ as l) -> List.map (function Bson.Document _ as s -> read ?vars s | _ -> refuse 2 "%s entries need to be full objects" name) l
-    | _ -> refuse 2 "%s must be a nonempty array" name
+    | Array (_ :: _ as l) ->
+      List.map (function Bson.Document _ as s -> read ~nested ?vars s | _ -> refuse 2 "%s argument's entries must be objects" name) l
+    | _ -> refuse 2 "%s argument must be a non-empty array" name
   in
+  let field () = match condition v with [ c ] -> Field (name, c) | cs -> And (List.map (fun c -> Field (name, c)) cs) in
   match name with
   | "$and" -> And (list ())
   | "$or" -> Or (list ())
   | "$nor" -> Nor (list ())
+  | "$expr" | "$where" | "$text" | "$sampleRate" when nested -> refuse 2 "%s can only be applied to the top-level document" name
   | "$expr" ->
     let e = Expr.compile ?vars v in
     Doc (fun doc -> Expr.truthy (Expr.run e doc))
   | "$jsonSchema" -> Doc (Schema.compile v)
   | "$comment" -> And []
+  | "$alwaysTrue" | "$alwaysFalse" ->
+    if Schema.natural name v <> 1L then refuse 9 "%s must be an integer value of 1" name;
+    if name = "$alwaysTrue" then And [] else Or []
+  | "$sampleRate" -> (
+    match Bson.as_float v with
+    | Some rate when rate >= 0. && rate <= 1. -> Doc (fun _ -> Id.random () < rate)
+    | _ -> refuse 2 "$sampleRate needs a number from 0 to 1")
   | "$where" -> refuse 2 "$where runs JavaScript, which is not supported; $expr does most of what it is for"
   | "$text" -> refuse 27 "text index required for $text query"
+  | "$ref" | "$id" | "$db" -> Field (name, Eq v)
   | _ when Bson.is_operator_key name -> refuse 2 "unknown top level operator: %s" name
-  | _ -> ( match condition ?vars v with [ c ] -> Field (name, c) | cs -> And (List.map (fun c -> Field (name, c)) cs))
+  | _ -> field ()
 
 (* everything about a condition and its path is found out once *)
 and prepare = function
@@ -327,8 +356,7 @@ let node t = t.node
 let simplified t = simplify t.node
 let test t = t.test
 let source t = t.selector
-let condition v = condition v
-let element ?vars v = inside (inner ?vars v)
+let element v = inside (inner v)
 let all = compile (Document [])
 let is_all t = match t.node with And [] -> true | _ -> false
 let schema = Schema.compile

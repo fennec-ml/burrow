@@ -6,3 +6,9 @@ val type_codes : Bson.t -> int list
 
 val type_code : Bson.t -> int
 val type_name : Bson.t -> string
+
+val pattern : ?options:string -> string -> Pattern.t
+(** {!Pattern.compile} for a selector, which has another number for a null byte. *)
+
+val natural : ?code:int -> string -> Bson.t -> int64
+(** The operand of [name] as a whole number that is not negative, of whatever kind. [code] is the number of the refusal: 9. *)
