@@ -48,7 +48,7 @@ let create (ask : Ask.t) =
   let options = Option.map Validation.options in
   let e = Ask.engine ask in
   let c = Engine.collection e name in
-  (match Engine.collection_opt e name with
+  (match Engine.collection_opt e ?tx:(Ask.tx ask) name with
    | Some _ when ask.place <> None -> Refused.refuse 48 "Collection %s already exists." (Ask.namespace ask name)
    | Some there when Option.equal Bson.same (options (Engine.validation there)) (options validation) -> ()
    | Some _ -> Refused.refuse 48 "namespace '%s' already exists, but with different options" (Ask.namespace ask name)

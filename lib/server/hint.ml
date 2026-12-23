@@ -11,11 +11,11 @@ let both a b : Bson.t = if a = Bson.Document [] then b else Bson.doc [ ("$and", 
 let same keys (spec : Key.spec) = Bson.equal spec.keys keys
 let ids = Key.spec ~unique:true ~name:"_id_" (Bson.doc [ ("_id", Int 1) ])
 
-let within c (hint : Bson.t option) selector =
+let within ?tx c (hint : Bson.t option) selector =
   let of_index is =
     if is ids then selector
     else
-      match List.find_opt is (Engine.indexes c) with
+      match List.find_opt is (Engine.indexes ?tx c) with
       | None -> Refused.refuse 2 "hint provided does not correspond to an existing index"
       | Some { partial = Some (only, _); _ } -> both selector only
       | Some ({ sparse = true; _ } as spec) -> both selector (in_sparse spec)

@@ -1,0 +1,51 @@
+# What a change stream says of an update of the document "d" (with the _id 1): null if nothing was changed, and "replace"
+# if it has the new document instead.
+
+{"d":{"a":1,"c":1},"u":{"$set":{"d":4,"b":1,"c":3,"a":{"$numberDouble":"1.0"}}}}
+=> {"updatedFields":{"a":{"$numberDouble":"1.0"},"c":{"$numberInt":"3"},"b":{"$numberInt":"1"},"d":{"$numberInt":"4"}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":{"x":1},"b":1},"u":{"$set":{"a.y":3,"a.x":2,"b":2}}}
+=> {"updatedFields":{"b":{"$numberInt":"2"},"a.x":{"$numberInt":"2"},"a.y":{"$numberInt":"3"}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":{}},"u":{"$set":{"a.b.c":1,"a.b.d":2,"e.f":3}}}
+=> {"updatedFields":{"e":{"f":{"$numberInt":"3"}},"a.b":{"c":{"$numberInt":"1"},"d":{"$numberInt":"2"}}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":1,"b":1,"c":1},"u":{"$set":{"a":1},"$inc":{"b":1},"$max":{"c":0}}}
+=> {"updatedFields":{"b":{"$numberInt":"2"}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":1},"u":{"$set":{"a":1}}}
+=> null
+{"d":{"a":1,"b":{"c":1}},"u":{"$unset":{"a":1,"b.c":1,"x":1}}}
+=> {"updatedFields":{},"removedFields":["a","b.c"],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":null,"b":null},"u":{"$rename":{"a":"b"}}}
+=> {"updatedFields":{"b":null},"removedFields":["a"],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":[1,{"b":1}]},"u":{"$set":{"a.0":5,"a.1.b":2,"a.4":1}}}
+=> {"updatedFields":{"a.0":{"$numberInt":"5"},"a.1.b":{"$numberInt":"2"},"a.4":{"$numberInt":"1"}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":[1,null,3]},"u":{"$unset":{"a.0":1,"a.1":1}}}
+=> {"updatedFields":{"a.0":null,"a.1":null},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":[1],"b":[],"c":[1]},"u":{"$push":{"a":{"$each":[2,3]},"b":1,"c":{"$each":[2],"$position":0}}}}
+=> {"updatedFields":{"b":[{"$numberInt":"1"}],"c":[{"$numberInt":"2"},{"$numberInt":"1"}],"a.1":{"$numberInt":"2"},"a.2":{"$numberInt":"3"}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":[1],"b":[]},"u":{"$addToSet":{"a":{"$each":[1,2]},"b":1}}}
+=> {"updatedFields":{"a.1":{"$numberInt":"2"},"b.0":{"$numberInt":"1"}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":[1,2],"b":[1,2]},"u":{"$pop":{"a":1},"$pull":{"b":1}}}
+=> {"updatedFields":{"a":[{"$numberInt":"1"}],"b":[{"$numberInt":"2"}]},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":[{"b":1},{"b":2}]},"q":{"a.b":2},"u":{"$set":{"a.$.b":0}}}
+=> {"updatedFields":{"a.1.b":{"$numberInt":"0"}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":[{"b":1,"c":1},{"b":2,"c":1}]},"u":{"$set":{"a.$[].b":0}}}
+=> {"updatedFields":{"a":[{"b":{"$numberInt":"0"},"c":{"$numberInt":"1"}},{"b":{"$numberInt":"0"},"c":{"$numberInt":"1"}}]},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":[{"b":1,"c":1},{"b":0,"c":1}]},"u":{"$set":{"a.$[].b":0}}}
+=> {"updatedFields":{"a.0":{"b":{"$numberInt":"0"},"c":{"$numberInt":"1"}}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"a":[{"b":1,"c":1},{"b":0,"c":1}]},"u":{"$set":{"a.$[x].b":0}},"filters":[{"x.b":1}]}
+=> {"updatedFields":{"a.0.b":{"$numberInt":"0"}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"0":{"1":1,"01":1},"a":{"0":1,"b":[1]}},"u":{"$set":{"0.1":2,"0.01":2,"a.0":2,"a.b.0":2}}}
+=> {"updatedFields":{"0.01":{"$numberInt":"2"},"0.1":{"$numberInt":"2"},"a.0":{"$numberInt":"2"},"a.b.0":{"$numberInt":"2"}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{"0.1":["0","1"],"a.0":["a","0"]}}
+{"d":{"a":1},"u":{"b":1}}
+=> "replace"
+{"d":{"a":1,"b":1},"u":[{"$set":{"a":2}}]}
+=> "replace"
+{"d":{"text":"long enough to be worth it, says MongoDB","a":1,"b":1},"u":[{"$set":{"a":2}},{"$unset":"b"}]}
+=> {"updatedFields":{"a":{"$numberInt":"2"}},"removedFields":["b"],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"text":"long enough to be worth it, says MongoDB","a":1,"b":1},"u":[{"$replaceWith":{"_id":1,"text":"$text","b":"$b","a":"$a"}}]}
+=> {"updatedFields":{"a":{"$numberInt":"1"}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"text":"long enough to be worth it, says MongoDB","a":["one","two","three"],"b":["one","two","three"]},"u":[{"$set":{"a":{"$slice":["$a",2]},"b":["one","2","three","four"]}}]}
+=> {"updatedFields":{"b.1":"2","b.3":"four"},"removedFields":[],"truncatedArrays":[{"field":"a","newSize":{"$numberInt":"2"}}],"disambiguatedPaths":{}}
+{"d":{"text":"long enough to be worth it, says MongoDB","a":{"b":"long too","c":1,"d":[1]}},"u":[{"$set":{"a.c":2,"a.d":3}}]}
+=> {"updatedFields":{"a.c":{"$numberInt":"2"},"a.d":{"$numberInt":"3"}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{}}
+{"d":{"text":"long enough to be worth it, says MongoDB","a":1},"u":[{"$replaceWith":{"$setField":{"field":"a.b","input":"$$ROOT","value":1}}}]}
+=> {"updatedFields":{"a.b":{"$numberInt":"1"}},"removedFields":[],"truncatedArrays":[],"disambiguatedPaths":{"a.b":["a.b"]}}

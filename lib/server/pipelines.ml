@@ -121,7 +121,7 @@ let of_collection ask (e, c) ?vars stages : Cursors.source =
 let hinted (ask : Ask.t) c stages =
   let hint = Bson.get ask.cmd "hint" in
   Hint.check hint;
-  let selector = Hint.within c hint (Document []) and order = Hint.order hint (Document []) in
+  let selector = Hint.within ?tx:(Ask.tx ask) c hint (Document []) and order = Hint.order hint (Document []) in
   let first name = function Bson.Document [] -> [] | v -> [ Bson.doc [ (name, v) ] ] in
   first "$match" selector @ first "$sort" order @ stages
 

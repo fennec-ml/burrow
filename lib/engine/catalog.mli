@@ -32,7 +32,7 @@ val open_ : Store.t -> t
 
 type +'m work = {
   txn : 'm Store.txn;
-  mutable created : (collection * Store.db) list;  (** tables that only this transaction can use so far *)
+  mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
   mutable built : index list;  (** as well *)
   mutable changes : (collection * change) list;  (** the latest first *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
@@ -62,12 +62,14 @@ val reload : t -> [ `W ] Store.txn -> unit
 val collection : t -> string -> collection
 (** Nothing is written for a new one before its first document. *)
 
-val existing : t -> string -> collection option
+val existing : ?within:_ work -> t -> string -> collection option
+(** A listed one, or one that this transaction has made. *)
+
 val all : t -> collection list
 (** The listed ones, by name. *)
 
 val create : t -> [ `W ] work -> collection -> Store.db
-(** Its table, made and listed now if it is not. *)
+(** Its table, made now if it is not listed. It is once the transaction is committed. *)
 
 val drop : t -> [ `W ] work -> collection -> unit
 (** The [collection] stays usable, and comes back with the next document. *)

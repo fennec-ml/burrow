@@ -92,7 +92,7 @@ let sessions =
 let status =
   [ command "hello" ~also:[ "isMaster"; "ismaster" ] Anyone ~transaction:without_meaning_there Hello.fields Hello.run;
     command "ping" Anyone ~transaction:without_meaning_there [] nothing;
-    command "buildInfo" ~also:[ "buildinfo" ] Anyone ~transaction:without_meaning_there [] Status.build_info;
+    command "buildInfo" ~also:[ "buildinfo" ] Anyone [] Status.build_info;
     command "whatsmyuri" Anyone ~transaction:without_meaning_there [] (fun ask -> Answer.values [ ("you", String ask.peer.address) ]);
     command "connectionStatus" Anyone ~transaction:without_meaning_there [ ("showPrivileges", Flag) ] Status.connection_status;
     command "serverStatus" Anyone ~others:true [] Status.server_status;

@@ -215,7 +215,7 @@ let get (w : _ Catalog.work) c id =
 
 let aggregate ?most ?vars (w : _ Catalog.work) catalog c stages =
   let read name selector =
-    match Catalog.existing catalog name with
+    match Catalog.existing ~within:w catalog name with
     | Some c -> Seq.concat_map (fun batch -> List.to_seq (List.map Raw.decode batch)) (all_matching w c (Matcher.compile selector))
     | None -> Seq.empty
   in

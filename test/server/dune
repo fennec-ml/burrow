@@ -5,7 +5,8 @@
   test_frame
   test_login
   test_mongosh
-  test_replication)
+  test_replication
+  test_transactions)
  (package burrow)
  (flags
   (:standard -open Burrow_core -open Burrow_server__))

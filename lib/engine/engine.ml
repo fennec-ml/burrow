@@ -277,7 +277,9 @@ let collection t name =
   if name = "" || String.length name > 255 || String.contains name '\000' || String.contains name '$' then Query.Refused.refuse 73 "Invalid collection name: %S" name;
   Catalog.collection t.catalog name
 
-let collection_opt t name = Catalog.existing t.catalog name
+let collection_opt t ?tx name =
+  match tx with Some (Writing w) -> Catalog.existing ~within:w t.catalog name | Some (Reading _) | None -> Catalog.existing t.catalog name
+
 let collection_names t = List.map (fun (c : collection) -> c.name) (Catalog.all t.catalog)
 let name (c : collection) = c.name
 let insert t ?tx ?make_id c doc = writing t ?tx c (fun w -> Write.insert t.write w c ?make_id doc)
@@ -380,7 +382,10 @@ let command t (w : Write.work) name what v =
   Oplog.append t.log w.txn Command ~ns:name ~id:Bson.Null (Some (Codec.encode (Bson.doc [ (what, v) ])))
 
 let specs (c : collection) = List.map (fun (i : Catalog.index) -> i.spec) c.indexes
-let indexes (c : collection) = List.filter_map (fun (i : Catalog.index) -> if i.ready then Some i.spec else None) c.indexes
+let indexes ?tx (c : collection) =
+  let usable i = match tx with Some (Writing w) -> Catalog.usable w i | Some (Reading _) | None -> i.Catalog.ready in
+  List.filter_map (fun (i : Catalog.index) -> if usable i then Some i.spec else None) c.indexes
+
 let index_names c = List.map (fun (s : Query.Key.spec) -> s.name) (specs c)
 let validation (c : collection) = c.validation
 let at_a_time = 1000
@@ -474,7 +479,7 @@ let drop_index t ?tx c ~name =
     change t ?tx (fun w -> if drop_index_in t w c name then command t w c.name "dropIndex" (String name))
 
 let drop_in t (w : Write.work) name =
-  match Catalog.existing t.catalog name with
+  match Catalog.existing ~within:w t.catalog name with
   | None -> false
   | Some c ->
     if Fanout.count c.fan > 0 then
@@ -485,7 +490,7 @@ let drop_in t (w : Write.work) name =
 let drop_collection t name = submit t ~alone:true (fun w -> if drop_in t w name then command t w name "drop" Null)
 
 let rename_in t (w : Write.work) name into =
-  match Catalog.existing t.catalog name with
+  match Catalog.existing ~within:w t.catalog name with
   | None -> Query.Refused.refuse 26 "Source collection %s does not exist" name
   | Some c when List.exists (fun (i : Catalog.index) -> not i.ready) c.indexes ->
     Query.Refused.refuse 117 "an index of %s is being built" name

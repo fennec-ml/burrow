@@ -8,6 +8,7 @@ module Output = Output
 module Schema = Schema
 module Geo = Geo
 module Diff = Diff
+module Delta = Delta
 module Path = Path
 module Key = Key
 module Key_codec = Key_codec
