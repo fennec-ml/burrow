@@ -16,11 +16,10 @@ let out (spec : Bson.t) =
   match spec with
   | String into -> { db = None; into; how = Anew }
   | Document _ ->
-    let o = read name [ "coll"; "db"; "timeseries" ] spec in
+    let o = read name [ "coll"; "db" ] spec in
     let into = need string o "coll" in
     let db = need string o "db" in
     if db = "" then refuse 73 "%s: the name of a database must not be empty" name;
-    if document o "timeseries" <> None then refuse 72 "%s: there are no time series here" name;
     { db = Some db; into; how = Anew }
   | _ -> refuse 16990 "%s only supports a string or object argument, but found %s" name (Schema.type_name spec)
 
@@ -67,7 +66,7 @@ let merge ?vars (spec : Bson.t) =
       if List.exists (fun (variable, e) -> variable = "new" && e <> own) given then refuse 51273 "'let' may not define a value for the reserved 'new' variable other than '$$ROOT'";
       let lets = lets ?vars (Document (("new", own) :: List.remove_assoc "new" given)) in
       List.iter (fun stage -> ignore (Stage.of_spec stage)) l;
-      let change vars = Modifier.compile ~vars stages in
+      let change own = Modifier.compile ~vars:(own @ Option.value ~default:[] vars) stages in
       (* what else is wrong with it is not found before there is something to write *)
       Pipeline { lets; change; usual = lazy (change lets.vars) }
     | Some v -> refuse 51191 "$merge 'whenMatched' must be either a string or an array, but found %s" (Schema.type_name v)

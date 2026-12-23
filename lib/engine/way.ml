@@ -30,7 +30,6 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.co
     long_ids = c.long_ids;
     ties_by_id = by_id;
     as_inserted = false;
-    by_distance = true;
     documents = Store.entries w.txn records;
     estimate = estimate w.txn records;
     costs = { lying = 5; fetched = 15; placed = 0; sorted = 60 } }
@@ -79,7 +78,7 @@ let instead (w : _ Catalog.work) way plan =
 
 let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~reading ~wanted =
   let all = collection w c records in
-  let choose all = Index.fitting (Plan.choose all selector order ~reading ~wanted) in
+  let choose all = Index.fitting (Plan.choose_near all selector order ~reading ~wanted) in
   match w.hint with
   | Some { on; index; min; max } when String.equal on c.name ->
     if Sorter.natural order then Refused.refuse 2 "index hint not allowed with $natural sort order";
@@ -144,6 +143,18 @@ let nearest txn records ~at_once ?behind { look; _ } (n : Catalog.index Plan.nea
   in
   let tell look near = Effort.read look [| Near.keys near |] ~documents:(Near.documents near) in
   Store.nearest txn ~records ~at_once ?ending:(Option.map tell look) way centre
+
+(* A 2dsphere index has read every shape in its fields. *)
+let read_by (s : Catalog.index Plan.scan) =
+  match s.source with
+  | Entries { spec = { kind = Sphere; fields; _ }; _ } -> List.filter_map (fun (f : Key.field) -> if f.is_place then Some f.name else None) fields
+  | _ -> []
+
+let test { plan; _ } selector =
+  if plan.exact then None
+  else
+    let names = match List.map read_by plan.scans with [] -> [] | first :: others -> List.filter (fun name -> List.for_all (List.mem name) others) first in
+    Some (Raw.test (Matcher.vouched names selector))
 
 let by_key { look; _ } ~found = if found then Option.iter (fun look -> Effort.read look [| 1 |] ~documents:1) look
 let matched { look; _ } n = Option.iter (fun look -> Effort.matched look n) look

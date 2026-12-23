@@ -31,6 +31,8 @@ type t = {
   bell : Bell.t; (* when anything was written *)
   mutable held : (float * Write.work) option; (* a transaction that somebody has begun, and when *)
   mutable expiring : bool;
+  mutable passes : int; (* how often it was looked for what has expired *)
+  mutable expired : int;
 }
 
 (* ---- transactions ---------------------------------------------------------------------------------- *)
@@ -100,10 +102,10 @@ let inside (w : Write.work) body =
   let child =
     { (Catalog.work ~log:w.log (Store.child w.txn)) with
       created = w.created; gone = w.gone; kinds = w.kinds; built = w.built; touched = w.touched; kept = w.kept; pace = w.pace; effort = w.effort; hint = w.hint;
-      unchecked = w.unchecked; verbatim = w.verbatim }
+      misfit = w.misfit; unchecked = w.unchecked; verbatim = w.verbatim }
   in
   match body child with
-  | exception e -> w.clash <- child.clash; give_up child; raise e
+  | exception e -> w.clash <- child.clash; w.invalid <- child.invalid; give_up child; raise e
   | v ->
     (match Store.commit_child child.txn ~into:w.txn with
      | () -> ()
@@ -255,6 +257,12 @@ let together t ?(alone = false) f = submit t ~alone (fun w -> f (Writing w))
 let part tx f = inside (to_write tx) (fun w -> f (Writing w))
 let clash tx = (to_write tx).clash
 let invalid tx = (to_write tx).invalid
+
+let on_misfit tx tell f =
+  let w = to_write tx in
+  let before = w.misfit in
+  w.misfit <- Some tell;
+  Fun.protect (fun () -> f tx) ~finally:(fun () -> w.misfit <- before)
 
 let unchecked tx f =
   let w = to_write tx in
@@ -477,7 +485,7 @@ let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~size =
   let { engine; of_; life; q; tail; hint; from_view; rest } = cursor in
   let some_of made =
     let taken, rest = Reader.take ~docs ~bytes ~give:make ~size (Seq.return made) in
-    (List.map snd taken, match rest with None -> Nothing | Some rest -> Made (List.concat (List.of_seq rest)))
+    (List.map snd taken, match List.concat (List.of_seq (Option.value ~default:Seq.empty rest)) with [] -> Nothing | rest -> Made rest)
   in
   let read from w =
     if from = None && Views.is_one w of_ then some_of (from_view w)
@@ -504,8 +512,9 @@ let next ?tx ?pace ?effort cursor docs =
   next_with ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give:(Reader.project cursor.q) ~make:Fun.id ~size:(fun _ -> 0)
 
 let next_encoded ?tx ?pace ?effort cursor ~docs ~bytes =
-  let give = if cursor.q.projection == Query.Projection.none then Raw.document else fun raw -> Codec.encode (Reader.project cursor.q raw) in
-  next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make:Codec.encode ~size:String.length
+  let project = Reader.project cursor.q in
+  let give = if cursor.q.projection == Query.Projection.none then Raw.document else fun raw -> Limits.encode_made (project raw) in
+  next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make:Limits.encode_made ~size:String.length
 
 let on_scan = Way.on_scan
 
@@ -556,7 +565,8 @@ let kind (c : collection) = c.kind
 let is_view (c : collection) = match c.kind with View _ -> true | Ordinary | Capped _ | Clustered _ | Series _ -> false
 let uuid (c : collection) = c.uuid
 let has_images (c : collection) = c.images
-let options (c : collection) = Bson.Document (Catalog.options c c.kind)
+let options (c : collection) = Create_options.all c.kind ~images:c.images c.validation
+let is_made_with c ~images validation kind = Bson.same (options c) (Create_options.all kind ~images validation)
 let at_a_time = 1000
 
 let described = Collections.described
@@ -620,13 +630,18 @@ let expire t =
       let found = find t c ~limit:at_a_time ~fields:(Bson.doc [ ("_id", Bson.int 1) ]) (Bson.doc [ old ]) in
       if found <> [] then begin
         let these = Bson.doc [ ("_id", Bson.doc [ ("$in", Bson.array (List.filter_map (fun d -> Bson.get d "_id") found)) ]) ] in
-        ignore (remove t c (Bson.doc [ ("$and", Bson.array [ these; Bson.doc [ old ] ]) ]));
+        t.expired <- t.expired + remove t c (Bson.doc [ ("$and", Bson.array [ these; Bson.doc [ old ] ]) ]);
         if List.compare_length_with found at_a_time = 0 then (breathe (); go ())
       end
     in
     go ()
   in
+  t.passes <- t.passes + 1;
   List.iter (fun c -> List.iter (expire_by c) (expiring c)) (Catalog.all t.catalog)
+
+type expired = { passes : int; documents : int }
+
+let expired (t : t) = { passes = t.passes; documents = t.expired }
 
 (* begun by the first collection that needs it *)
 let watch_expiry t =
@@ -689,6 +704,10 @@ let rename_collection t ?tx ?(replace = false) name ~into =
 (* ---- its options ------------------------------------------------------------------------------------- *)
 
 let check_view t ?(shown = Fun.id) name view = reading t (fun w -> Views.check t.catalog w ~shown name view)
+
+let alike t ?tx ?pace (c : collection) name ~bytes =
+  reading t ?tx ?pace (fun w -> Option.fold ~none:([], true) ~some:(fun index -> Reader.alike w c index ~bytes) (Collections.index_named c name))
+
 let modify t ?tx c options =
   change t ?tx (fun w -> Collections.modify t.write w c options);
   watch_expiry t
@@ -713,6 +732,12 @@ let sizes t ?tx ?pace c =
           index_bytes = List.map (fun (i : Catalog.index) -> (i.spec.name, Store.bytes w.txn i.table)) c.indexes })
 
 let check t ?pace c = reading t ?pace (fun w -> Check.collection w c)
+
+let rebuild_indexes t ?pace (c : collection) which =
+  submit t ~alone:true (fun w ->
+      accompanied w ?pace @@ fun w ->
+      let again (i : Catalog.index) = if i.ready && which i.spec then Build.fill t.write (Build.within w) c (Catalog.empty_index t.catalog w c i) in
+      List.iter again c.indexes)
 
 (* ---- notes -------------------------------------------------------------------------------------------------------- *)
 
@@ -809,7 +834,7 @@ let open_ ~sw ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir =
     let t =
       { store; catalog; log; notes; write = { store; catalog; log }; most = query_limit; sw; domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0;
         queue = Eio.Stream.create 4096; closed = Atomic.make false; ended; crowded = false; at_once = 0; seen = -1; elsewhere = 0; turn = Atomic.make 0; commits;
-        others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; expiring = false }
+        others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; expiring = false; passes = 0; expired = 0 }
     in
     heard := (fun () -> try catch_up t with Closed -> ());
     in_background ~sw (fun () -> Fun.protect (fun () -> write_all t) ~finally:(Eio.Promise.resolve ending));

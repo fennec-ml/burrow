@@ -1,4 +1,4 @@
-type side = Outside | Border | Inside
+type side = Area.where = Outside | Border | Inside
 
 (* between which two numbers something is, against the bounds of an area *)
 let between ~nearest ~farthest ~least ~most =
@@ -35,7 +35,7 @@ let side (frame : Cell.frame) (area : Area.t) (cell : Cell.t) =
   (* a little more, for what has been rounded *)
   let half = Cell.half frame cell +. if frame.on_plane then 1e-12 *. frame.width else 2. *. Area.near in
   let of_piece (p : Area.piece) =
-    if p.face <> cell.face then Outside else if Area.comes_near p u v half then Border else if Area.where p u v ~du:0. ~dv:0. = Inside then Inside else Outside
+    if p.face <> cell.face then Outside else if Area.comes_near p u v half then Border else Area.in_piece p u v
   in
   match area with
   | Round pieces ->

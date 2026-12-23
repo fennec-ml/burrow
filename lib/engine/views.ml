@@ -47,7 +47,7 @@ let check catalog w ?(shown = Fun.id) root (view : Kind.view) =
   (* how many views are above each other from here down; [path] is how it came here, the last first *)
   let rec height path (view : Kind.view) = 1 + List.fold_left (fun n name -> max n (height_of path name)) 0 (view.on :: others view.pipeline)
   and height_of path name =
-    if List.mem name path then Refused.refuse 5 "View cycle detected: %s" (String.concat " => " (List.map shown (root :: List.rev (name :: path))));
+    if List.mem name path then Refused.refuse 5 "View cycle detected: %s" (String.concat " => " (List.map shown (root :: name :: path)));
     match Hashtbl.find_opt known name with
     | Some n -> n
     | None ->

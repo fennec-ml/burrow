@@ -121,6 +121,28 @@ let%test_unit "a database that another process has open is not removed" =
       check "until the other one has ended" (Databases.remove dbs "t" && Databases.names dbs = []);
       List.iter Unix.close [ its_out; out; into; its_in ])
 
+let%test_unit "one that ends, or gets another name, in a transaction" =
+  with_db (fun db ->
+      let there () = List.map (fun name -> (name, Engine.count db (Engine.collection db name) all)) (Engine.collection_names db) in
+      let show l = String.concat " " (List.map (fun (name, n) -> Printf.sprintf "%s:%d" name n) l) in
+      ignore (Engine.insert db (Engine.collection db "a") (d []));
+      let transaction over =
+        let tx = Engine.begin_txn db in
+        let made = Engine.collection db "made" in
+        ignore (Engine.insert_many db ~tx made [ d []; d [] ]);
+        Engine.ensure_index db ~tx made ~name:"n_1" ~keys:(d [ ("n", up) ]) ~unique:false ~sparse:false;
+        Engine.modify db ~tx made (d [ ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 1000) ]) ]);
+        refused 48 (fun () -> Engine.rename_collection db ~tx "a" ~into:"made");
+        Engine.rename_collection db ~tx "made" ~into:"b";
+        Engine.drop_collection db ~tx "a";
+        over db tx
+      in
+      transaction Engine.abort_txn;
+      check_eq "nothing has happened" ~show ~expected:[ ("a", 1) ] ~got:(there ());
+      transaction (fun db tx -> Engine.commit_txn db tx);
+      check_eq "all at once" ~show ~expected:[ ("b", 2) ] ~got:(there ());
+      check "with the index" (Bson.get (Engine.explain db (Engine.collection db "b") (d [ ("n", i 1) ])) "stage" = Some (s "IXSCAN")))
+
 let%test_unit "a collection under another name" =
   let dir = directory () in
   let heard = ref [] in

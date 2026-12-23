@@ -54,6 +54,7 @@ type +'m work = {
   mutable hint : hint option;
   mutable clash : (Query.Key.spec * Bson.t list) option;
   mutable invalid : Bson.t option;
+  mutable misfit : (Bson.t -> unit) option;
   mutable unchecked : bool;
   mutable verbatim : bool;
 }
@@ -61,7 +62,7 @@ type +'m work = {
 
 let work ?(log = Oplog.nothing) txn =
   { txn; created = []; gone = []; kinds = []; built = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; effort = None; hint = None; clash = None;
-    invalid = None; unchecked = false; verbatim = false }
+    invalid = None; misfit = None; unchecked = false; verbatim = false }
 
 (* ---- what has changed -------------------------------------------------------------------------------- *)
 
@@ -133,20 +134,10 @@ let announce t w =
   w.after <- (fun () -> t.generation <- next) :: w.after
 
 (* [c] as it is in this transaction, or under another name *)
-let images = "changeStreamPreAndPostImages"
-
-(* in MongoDB's order *)
-let options ?(temporary = false) c kind =
-  let limits, others = match kind with Kind.Capped _ -> (Kind.options kind, []) | _ -> ([], Kind.options kind) in
-  limits
-  @ (if temporary then [ ("temp", Bson.Bool true) ] else [])
-  @ (if c.images then [ (images, Bson.doc [ ("enabled", Bool true) ]) ] else [])
-  @ Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) c.validation
-  @ others
-
 let save_collection t w ?name c =
   let own = [ ("table", Bson.Int c.number); ("longIds", Bool c.long_ids); ("uuid", Binary { subtype = 4; data = c.uuid }) ] in
-  Store.put w.txn t.meta (collection_key (Option.value ~default:c.name name)) (Codec.encode (Bson.doc (own @ options c (kind w c))));
+  let options = Bson.fields (Create_options.all (kind w c) ~images:c.images c.validation) in
+  Store.put w.txn t.meta (collection_key (Option.value ~default:c.name name)) (Codec.encode (Bson.doc (own @ options)));
   announce t w
 
 let save_index t w c index ~ready =
@@ -201,7 +192,6 @@ let know t number table = t.tables <- Numbers.add number table t.tables
 let lies t txn c =
   Option.bind (Store.get txn t.meta (collection_key c.name)) (fun data -> Numbers.find_opt (number_in (Codec.decode data)) t.tables)
 
-let has_images options = Option.bind (Bson.get options images) (fun d -> Bson.get_bool d "enabled") = Some true
 let filling ~ready = if ready then None else Some (Filling.create ())
 
 let load t txn =
@@ -219,7 +209,7 @@ let load t txn =
         c.long_ids <- flag doc "longIds";
         c.validation <- Validation.of_options doc;
         c.kind <- Kind.of_options doc;
-        c.images <- has_images doc;
+        c.images <- Create_options.has_images doc;
         c.uuid <- (match Bson.get doc "uuid" with Some (Binary { data; _ }) -> data | _ -> c.uuid);
         (c, ref []))
       (entries "c")
@@ -237,7 +227,7 @@ let load t txn =
         let spec = Query.Key.of_description (part "spec") and flags = part "flags" in
         let number = number_in doc in
         let table = Option.get (Store.existing txn (entries_table number)) in
-        let arrays = List.map (function Bson.Int n -> n | _ -> 0) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
+        let arrays = List.map (function Bson.Int n -> n | _ -> -1) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
         let ready = flag flags "ready" in
         indexes := { spec; table; number; arrays; cut = flag flags "cut"; ready; building = filling ~ready } :: !indexes)
     (entries "i");
@@ -375,6 +365,11 @@ let set_indexes w c indexes =
   c.indexes <- indexes;
   w.undo <- (fun () -> c.indexes <- was) :: w.undo
 
+(* others may not ask it before it is on disk *)
+let usable_here w index =
+  w.built <- index :: w.built;
+  w.after <- (fun () -> index.ready <- true) :: w.after
+
 let add_index t w c (spec : Query.Key.spec) ~ready =
   ignore (create t w c);
   let number = another (List.concat_map (fun c -> List.map (fun (i : index) -> i.number) c.indexes) (c :: taken t w)) in
@@ -382,12 +377,16 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
   let index = { spec; table; number; arrays = List.map (fun _ -> 0) spec.fields; cut = false; ready = false; building = filling ~ready } in
   save_index t w c index ~ready;
   set_indexes w c (c.indexes @ [ index ]);
-  (* others may not ask it before it is on disk *)
-  if ready then begin
-    w.built <- index :: w.built;
-    w.after <- (fun () -> index.ready <- true) :: w.after
-  end;
+  if ready then usable_here w index;
   index
+
+let empty_index t w c index =
+  Store.clear w.txn index.table;
+  let empty = { index with arrays = List.map (fun _ -> 0) index.spec.fields; cut = false; ready = false } in
+  save_index t w c empty ~ready:true;
+  set_indexes w c (List.map (fun i -> if i == index then empty else i) c.indexes);
+  usable_here w empty;
+  empty
 
 let drop_index t w c index =
   Store.clear w.txn index.table;
@@ -399,6 +398,7 @@ let drop_index t w c index =
 let set_spec t w c index spec =
   let changed = { index with spec } in
   save_index t w c changed ~ready:(usable w index);
+  if List.memq index w.built then usable_here w changed;
   set_indexes w c (List.map (fun i -> if i == index then changed else i) c.indexes)
 
 let set_ready t w c index =

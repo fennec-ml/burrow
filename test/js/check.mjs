@@ -7,7 +7,8 @@ export const test = async (name, f) => {
   try {
     await f();
   } catch (error) {
-    console.error(`${name}: ${error.stack}`);
+    // a command that failed has said why
+    console.error(`${name}: ${error.stdout ?? ""}${error.stack}`);
     process.exitCode = 1;
   }
 };

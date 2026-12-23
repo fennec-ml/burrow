@@ -69,18 +69,64 @@ let%test_unit "only the wanted fields" =
   let d = Codec.encode (Bson.doc [ ("a", Int 1); ("ab", Int 2); ("b", Bson.doc [ ("a", Int 3) ]); ("c", Int 4) ]) in
   check_eq "in the order of the document" ~show:Bson.to_string ~expected:(Bson.doc [ ("ab", Int 2); ("c", Int 4) ]) ~got:(Codec.decode_fields [ "c"; "ab"; "none" ] d)
 
-(* every truncation and every changed byte: an answer or Malformed, nothing else *)
+let malformed = function Codec.Malformed _ -> true | _ -> false
+let too_deep = function Refused.Refused (15, _) -> true | _ -> false
+
+(* a document of so many levels, itself included *)
+let levels n = List.fold_left (fun d _ -> Bson.doc [ ("a", d) ]) (Bson.doc [ ("x", Int 1) ]) (List.init (n - 1) Fun.id)
+
+let%test_unit "what is written has 200 levels at the most, and can be read again" =
+  check "200" (round (levels 200) = levels 200);
+  check_raises "201" too_deep (fun () -> Codec.encode (levels 201));
+  let in_a_message n = Codec.assemble [ ("find", Value (Bson.str "c")); ("filter", Value (levels n)) ] in
+  check "a message has them beside the outermost" (Bson.get (Codec.decode (in_a_message 200)) "filter" = Some (levels 200));
+  let way = "filter" ^ String.concat "" (List.init 200 (fun _ -> ".a")) in
+  let why = Printf.sprintf "BSONObj exceeds maximum nested object depth in element with field name '%s' in object with unknown _id" way in
+  check_raises "and it is said where there are more" (( = ) (Refused.Refused (15, why))) (fun () -> Codec.decode_at (in_a_message 201) 0);
+  check_raises "a well" too_deep (fun () -> Codec.decode (in_a_message 100_000))
+
+let%test_unit "a value that is in it more often than there is room" =
+  let twice v = Bson.doc [ ("a", v); ("b", v) ] in
+  let large = List.fold_left (fun v _ -> twice v) (Bson.str "x") (List.init 100 Fun.id) in
+  let too_large = function Refused.Refused (10334, _) -> true | _ -> false in
+  check_raises "written" too_large (fun () -> Codec.encode large);
+  check_raises "measured" too_large (fun () -> Codec.length large)
+
+(* every truncation, every changed byte, and what has nothing of a document: an answer or one of the two refusals *)
 let%test_unit "made up bytes do no harm" =
   let good = Codec.encode (Bson.doc every) in
-  let try_ s = match Codec.decode s with _ -> () | exception Codec.Malformed _ -> () in
+  let try_ s =
+    List.iter
+      (fun read -> match read s with (_ : Bson.t) -> () | exception e when malformed e || too_deep e -> ())
+      [ Codec.decode; (fun s -> fst (Codec.decode_at s 0)); Codec.decode_fields [ "timestamp"; "x" ] ]
+  in
   for n = 0 to String.length good - 1 do
-    check_raises "cut short" (function Codec.Malformed _ -> true | _ -> false) (fun () -> Codec.decode (String.sub good 0 n))
+    check_raises "cut short" malformed (fun () -> Codec.decode (String.sub good 0 n))
   done;
   for i = 0 to String.length good - 1 do
-    List.iter (fun c -> let b = Bytes.of_string good in Bytes.set b i c; try_ (Bytes.to_string b)) [ '\000'; '\001'; '\127'; '\255'; Char.chr (Char.code good.[i] lxor 5) ]
+    List.iter (fun c -> let b = Bytes.of_string good in Bytes.set b i c; try_ (Bytes.to_string b)) [ '\000'; '\001'; '\127'; '\128'; '\255'; Char.chr (Char.code good.[i] lxor 5) ]
   done;
-  let nested = List.fold_left (fun d _ -> Bson.doc [ ("a", d) ]) (Bson.doc []) (List.init 5000 Fun.id) in
-  check_raises "a well too deep" (function Codec.Malformed _ -> true | _ -> false) (fun () -> round nested)
+  let random = Random.State.make [| 7 |] in
+  let any n = Random.State.int random n in
+  for _ = 1 to 20_000 do
+    let b = if any 4 = 0 then Bytes.init (5 + any 60) (fun _ -> Char.chr (any 256)) else Bytes.of_string good in
+    (* four bytes at once make another length *)
+    for _ = 0 to any 3 do Bytes.set_int32_le b (any (Bytes.length b - 4)) (Int32.of_int (match any 4 with 0 -> -any 100 | 1 -> any 100 | 2 -> min_int | _ -> Random.State.bits random)) done;
+    if any 2 = 0 then Bytes.set_int32_le b 0 (Int32.of_int (Bytes.length b));
+    try_ (Bytes.to_string b)
+  done
+
+let%test_unit "a length below zero" =
+  let of_type tag n =
+    let b = Bytes.make 40 '\000' in
+    Bytes.set_int32_le b 0 40l;
+    Bytes.blit_string (tag ^ "a") 0 b 4 2;
+    Bytes.set_int32_le b 7 n;
+    Bytes.to_string b
+  in
+  List.iter
+    (fun tag -> List.iter (fun n -> check_raises (Printf.sprintf "%S %ld" tag n) malformed (fun () -> Codec.decode (of_type tag n))) [ -1l; -4l; -5l; -20l; Int32.min_int ])
+    [ "\002"; "\003"; "\004"; "\005"; "\013"; "\014"; "\015" ]
 
 let%test_unit "what the bytes say has to be so" =
   let refused what bytes =

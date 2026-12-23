@@ -1,0 +1,28 @@
+(** The machine this runs on, and what this process takes of it.
+
+    {[
+      Machine.system.name (* "Linux" *);
+      (Machine.usage ()).resident (* 73400320 *)
+    ]} *)
+
+type system = { name : string; release : string; version : string; architecture : string }
+
+val system : system
+
+val memory : int
+(** Bytes, all there are. *)
+
+val cores : int
+(** Those that this process may use. *)
+
+type usage = {
+  resident : int;  (** bytes of memory, and what of the databases is mapped into it *)
+  addresses : int;  (** bytes that have an address *)
+  faults : int;  (** pages that had to come from the disk *)
+}
+
+val usage : unit -> usage
+
+(** {1 Commands} *)
+
+val host_info : Ask.t -> Answer.t

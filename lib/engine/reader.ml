@@ -7,8 +7,6 @@ let matches w selector =
   let only = Matcher.fields selector in
   fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (Raw.decode ?only raw) end
 
-let test selector (way : Way.t) = if way.plan.exact then None else Some (Matcher.test selector)
-
 (* ---- the documents bit by bit ---------------------------------------------------------------------- *)
 
 (* [next] gives those that match, no more than so many, and can give none before the end. [pass] is there if nobody has to look at them, and
@@ -23,7 +21,7 @@ type source = {
 }
 
 let scanning (w : _ Catalog.work) records selector ~wanted (way : Way.t) =
-  let matches = matches w selector and test = test selector way in
+  let matches = matches w selector and test = Way.test way selector in
   let scan, close = Way.scan w.txn records way ~at_once:(min at_once wanted) in
   { next = (fun most -> let batch = Scan.next scan test ~most in if way.plan.exact then batch else List.filter matches batch);
     pass = (if way.plan.exact then Some (fun most -> Scan.skip scan ~most) else None);
@@ -40,7 +38,7 @@ let nearing (w : _ Catalog.work) records (near : Matcher.near) ~wanted ?behind w
   let search, close = Way.nearest w.txn records ~at_once:(min at_once wanted) ?behind way n near.centre in
   let most = ref (if wanted <= at_once then wanted else 32) in
   let next wanted =
-    let found = Near.next search ~path ~certain:n.certain ~others:(Matcher.test near.others) ~most:(min wanted !most) ~measure in
+    let found = Near.next search ~path ~certain:n.certain ~others:(Raw.test near.others) ~most:(min wanted !most) ~measure in
     most := min at_once (2 * !most);
     found
   in
@@ -62,8 +60,8 @@ let source w records selector ~wanted ?behind (way : Way.t) =
 let rec drop skip = function _ :: rest when skip > 0 -> drop (skip - 1) rest | batch -> (batch, skip)
 let up_to skip limit = if limit > max_int - skip then max_int else skip + limit
 
-(* The documents that match, [limit] of them but for the first [skip], in batches. *)
-let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int) (way : Way.t) : Raw.t list Seq.t =
+(* The documents that match, [limit] of them but for the first [skip], in batches of no more than [at_once]. *)
+let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int) ?(at_once = at_once) (way : Way.t) : Raw.t list Seq.t =
   match Way.one_id way with
   | Some id -> (
     let found = Store.find w.txn records id in
@@ -100,7 +98,7 @@ let soon (w : _ Catalog.work) s ~skip ~limit ~most =
 (* the same, in another order *)
 let sorted (w : _ Catalog.work) records selector order ~skip ~limit way : Raw.t list Seq.t =
  fun () ->
-  let matches = matches w selector and test = test selector way in
+  let matches = matches w selector and test = Way.test way selector in
   let only = List.map (fun (name, _) -> Path.top name) (Sorter.fields order) in
   let encoded (v, down) = let e = Key_codec.encode v in if down then Key_codec.complement e else e in
   let key raw = String.concat "" (List.map encoded (Sorter.keys order (Raw.decode ~only raw))) in
@@ -161,9 +159,11 @@ let rec follow ?most w records (q : Observer.query) (way : Way.t) =
 let found ?most w c q = match Catalog.table w c with None -> Seq.empty | Some records -> follow ?most w records q (way w c records q)
 let find ?most w c q ~give = List.concat (List.of_seq (Seq.map (List.map give) (found ?most w c q)))
 
-let project (q : Observer.query) raw =
-  if Projection.positional q.projection then Observer.project q (Raw.decode raw)
-  else Projection.apply q.projection (Raw.decode ?only:(Projection.fields q.projection) raw)
+let project (q : Observer.query) =
+  let only = Projection.fields q.projection in
+  if Projection.positional q.projection then fun raw -> Observer.project q (Raw.decode raw)
+  else if Projection.picks q.projection then fun raw -> Raw.decode ?only raw
+  else fun raw -> Projection.apply q.projection (Raw.decode ?only raw)
 
 (* ---- in parts --------------------------------------------------------------------------------------------- *)
 
@@ -185,11 +185,12 @@ let behind key plan =
   let there (s : _ Plan.scan) : Plan.range = if s.backwards then { lo = ""; hi = Some key } else { lo = key ^ "\000"; hi = None } in
   if key = "" then plan else Plan.within there plan
 
+(* Whether there is more behind the last one is not looked for: that could take long. *)
 let take ~docs ~bytes ~give ~size batches =
   let rec go n used taken batch batches =
     match batch with
-    | [] -> ( match batches () with Seq.Nil -> (List.rev taken, None) | Cons (batch, batches) -> go n used taken batch batches)
     | _ when n = docs -> (List.rev taken, Some (Seq.cons batch batches))
+    | [] -> ( match batches () with Seq.Nil -> (List.rev taken, None) | Cons (batch, batches) -> go n used taken batch batches)
     | raw :: rest ->
       let x = give raw in
       let used = used + size x in
@@ -208,26 +209,29 @@ let check_place (w : _ Catalog.work) c records ~tail key =
       (Place.number key)
 
 (* From there on, and where that ends. One with a [tail] has no end: it goes on with what is written later. *)
-let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~take ~look place =
+let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~docs ~take ~look place =
   check_place w c records ~tail place.key;
-  let taken, more = take (matching w records q.selector { Way.plan = behind place.key place.plan; look } ~skip:place.skip ~limit:place.left) in
+  let at_once = if place.skip > 0 then at_once else Int.min docs at_once in
+  let taken, more = take (matching w records q.selector { Way.plan = behind place.key place.plan; look } ~skip:place.skip ~limit:place.left ~at_once) in
   let left = if place.left = max_int then max_int else place.left - List.length taken in
   let from key = Some (After { place with key; skip = 0; left }) in
   match if more = None && tail then Store.first ~rev:true w.txn records else None with
-  | None -> (taken, if more = None then None else from (last taken))
+  | None -> (taken, if more = None || left = 0 then None else from (last taken))
   | Some _ when taken = [] && place.skip > 0 -> ([], Some (After place))
   | Some newest -> (taken, from (Raw.key newest))
 
 (* What is near, and where that ends: so many documents, if they are found among so many. *)
 let approaching (w : _ Catalog.work) records (q : Observer.query) ?behind (way : Way.t) ~skip ~left ~docs ~most ~take =
-  let now = if docs < left then docs + 1 else left in
+  let now = Int.min docs left in
   let source = source w records q.selector ~wanted:(up_to skip now) ?behind way in
   let part found =
-    match (take (Seq.return found), source.far, way.plan.nearest) with
-    | (taken, Some _), Some far, Some { index; _ } ->
-      let last = fst (List.nth taken (List.length taken - 1)) and left = if left = max_int then left else left - List.length taken in
+    let taken, more = take (Seq.return found) in
+    let left = if left = max_int then left else left - List.length taken in
+    match (source.far, way.plan.nearest) with
+    | Some far, Some { index; _ } when more <> None && left > 0 ->
+      let last = fst (List.nth taken (List.length taken - 1)) in
       (taken, Some (Farther { index = index.spec.name; behind = (far last, Raw.key last); left }))
-    | (taken, _), _, _ -> (taken, None)
+    | _ -> (taken, None)
   in
   let part = Option.map part (soon w source ~skip ~limit:now ~most) in
   source.close ();
@@ -241,7 +245,7 @@ let next ?most ?(tail = false) (w : _ Catalog.work) c (q : Observer.query) ~from
     | None, _ -> ([], None)
     | Some records, None -> (
       let left = if q.limit = 0 then max_int else q.limit in
-      let way = way w c records q ~now:(if Matcher.near q.selector = None then max_int else up_to q.skip (up_to docs 1)) in
+      let way = way w c records q ~now:(if Matcher.near q.selector = None then max_int else up_to q.skip docs) in
       (* of the others only the keys are kept *)
       let all way =
         let taken, more = take (follow ?most w records q way) in
@@ -252,11 +256,11 @@ let next ?most ?(tail = false) (w : _ Catalog.work) c (q : Observer.query) ~from
         match approaching w records q way ~skip:q.skip ~left ~docs ~most:(Option.fold ~none:max_int ~some:fst instead) ~take with
         | Some part -> part
         | None -> all (Way.instead w way (snd (Option.get instead))))
-      | plan when tail || as_they_lie q plan -> lying w c records q ~tail ~take ~look:way.look { plan; key = ""; skip = q.skip; left }
+      | plan when tail || as_they_lie q plan -> lying w c records q ~tail ~docs ~take ~look:way.look { plan; key = ""; skip = q.skip; left }
       | _ -> all way)
     | Some records, Some (Farther { index; behind; left }) ->
       Option.get (approaching w records q ~behind (Way.toward w c records ~index q.selector) ~skip:0 ~left ~docs ~most:max_int ~take)
-    | Some records, Some (After place) -> lying w c records q ~tail ~take ~look:(Way.again w c place.plan).look place
+    | Some records, Some (After place) -> lying w c records q ~tail ~docs ~take ~look:(Way.again w c place.plan).look place
     | Some records, Some (Keys all) ->
       let matches = matches w q.selector in
       let still key = match Store.find w.txn records key with Some raw when matches { raw with sure = false } -> [ raw ] | _ -> [] in
@@ -272,7 +276,7 @@ let count (w : _ Catalog.work) c ?(most = max_int) selector =
   | Some records when Matcher.is_all selector && w.hint = None -> min most (Store.entries w.txn records)
   | Some records ->
     let way = Way.choose w c records selector Sorter.none ~reading:false ~wanted:most in
-    let scan, close = Way.scan w.txn records way and test = test selector way and matches = matches w selector in
+    let scan, close = Way.scan w.txn records way and test = Way.test way selector and matches = matches w selector in
     let rec go n =
       Catalog.keep_pace w;
       if n >= most || Scan.at_end scan then (close (); Way.matched way n; min n most)
@@ -282,6 +286,29 @@ let count (w : _ Catalog.work) c ?(most = max_int) selector =
         go (n + sure + List.length (List.filter matches others))
     in
     go 0
+
+(* The entries of one key lie side by side, and each has the key first and then where its document lies. *)
+let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =
+  let left = ref bytes and groups = ref [] in
+  let id place =
+    let found = Option.bind (Catalog.table w c) (fun records -> Store.find w.txn records place) in
+    let it = Option.fold ~none:(Bson.Document []) ~some:(Raw.decode ~only:[ "_id" ]) found in
+    left := !left - Codec.length it;
+    Option.value ~default:Bson.Null (Bson.get it "_id")
+  in
+  let close ids = if ids <> [] then groups := List.rev ids :: !groups in
+  let rec go key first ids entries =
+    match entries () with
+    | Seq.Nil -> close ids; true
+    | Cons _ when !left <= 0 -> close ids; false
+    | Cons ((entry, place), rest) ->
+      Catalog.keep_pace w;
+      let its = String.sub entry 0 (String.length entry - String.length place) in
+      if not (String.equal its key) then (close ids; go its place [] rest)
+      else go key first (id place :: (if ids = [] then [ id first ] else ids)) rest
+  in
+  let all = go "" "" [] (Store.entries_of w.txn index.table Store.everything) in
+  (List.rev !groups, all)
 
 let all_matching (w : _ Catalog.work) c ?limit selector =
   match Catalog.table w c with
@@ -352,7 +379,7 @@ and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
   let run stages docs = aggregate_over ?most w catalog docs stages in
   let came_together n = Option.iter (fun effort -> Effort.together effort n) w.effort in
   match Aggregate.counting rest with
-  | Some (counted, after) when Matcher.near q.selector = None ->
+  | Some (counted, after) when Matcher.near q.selector = None && Sorter.takes_all q.order ->
     let n = Int.max 0 (count w c ~most:(Observer.wanted q) q.selector - q.skip) in
     came_together n;
     run after (List.to_seq (counted n))

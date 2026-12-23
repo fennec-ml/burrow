@@ -3,12 +3,13 @@
 open Burrow
 
 type source =
-  | Found of Engine.cursor  (** documents, read when they are asked for *)
+  | Found of { from : Engine.cursor; mutable most : int }  (** documents, read when they are asked for; there can be so many more of them *)
   | Piped of { from : Engine.cursor; through : Query.Aggregate.t; mutable over : string list }
       (** the same through stages that take one document after the other, and what they gave beyond the last batch *)
   | Tail of { from : Engine.cursor; look_again : seconds:float -> (unit -> string list option) -> string list option; waits : bool }
       (** the documents of a capped collection, also those that are still to come: {!Engine.await} them if it [waits] *)
   | Ready of { mutable rest : string list }  (** what had to be computed as a whole, encoded *)
+  | Listed of { mutable rest : string list }  (** the same, where the client is told with the last one that it is the last *)
   | Changes of Changes.t
 
 type cursor = private {
@@ -28,6 +29,9 @@ type cursor = private {
 }
 
 type t
+
+val found : Engine.cursor -> limit:int option -> Bson.t -> source
+(** Of the documents that match this selector. *)
 
 val create : unit -> t
 val new_id : t -> int64
@@ -62,3 +66,6 @@ val end_transaction : t -> string -> unit
 val expire : t -> known:(string -> bool) -> unused_ms:int -> unit
 (** Those that nobody has used for so long, unless they were asked for without that; and those of sessions that are not
     [known] any more. *)
+
+val bson : t -> Bson.t
+(** How many there are and were, as [serverStatus] tells it. *)

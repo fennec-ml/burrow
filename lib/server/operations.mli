@@ -8,8 +8,6 @@ val in_progress : Ask.t -> all:bool -> idle:bool -> Bson.t list
 val current : Ask.t -> Answer.t
 (** [currentOp] *)
 
-val kill_fields : (string * Fields.kind) list
-
 val is_own : Ask.t -> bool
 (** Whether [killOp] names something that who asks has begun. *)
 

@@ -41,6 +41,7 @@ val fill : t -> work -> Catalog.collection -> Bson.t list -> unit
 (** {2 Indexes} *)
 
 val described : Query.Key.spec -> Bson.t
+val index_named : Catalog.collection -> string -> Catalog.index option
 
 val tell_of_indexes : t -> work -> Catalog.collection -> Query.Key.spec list -> unit
 (** That they are there. Whoever builds them does it when they are ready. *)

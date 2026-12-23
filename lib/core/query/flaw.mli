@@ -1,5 +1,8 @@
 (** What is wrong with a polygon that MongoDB does not take: a border that crosses or touches itself, a hole that is not wholly
-    inside, holes that overlap. A hole may touch the border or another hole in one corner. *)
+    inside, holes that overlap. A hole may touch the border in one corner, and other holes in several, but no two have an edge in
+    common.
 
-val find : Globe.t array list -> Area.piece list -> string option
-(** [None] if nothing is. The pieces are those of the polygon alone. *)
+    {[ Flaw.find (Area.figure (Shape.polygon [ bow_tie ])) = Some "Edges 0 and 2 cross" ]} *)
+
+val find : Area.figure -> string option
+(** [None] if nothing is. *)
