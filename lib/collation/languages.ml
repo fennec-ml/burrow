@@ -46,26 +46,30 @@ let meant name =
   in
   longest (spelled (fst (apart name)))
 
-(* ---- what it answers ----------------------------------------------------------- *)
+let find name =
+  let language, variant = apart name in
+  match known name with None when known language <> None && for_all language variant -> known variant | found -> found
+
+let usual name =
+  match find name with
+  | Some { language; _ } -> Ok language.usual
+  | None ->
+    let language, variant = apart name in
+    if left_out language variant then Refused.refuse 72 "Burrow does not have the order %s" name else Error (meant name)
+
+(* ---- collations ---------------------------------------------------------------- *)
 
 (* The last ones that were asked for, since each query names its collation again. *)
-let made : (Collation.settings * Collation.t) list Atomic.t = Atomic.make []
+let made : (Settings.t * Collation.t) list Atomic.t = Atomic.make []
 let most = 32
 
-let make order settings =
+let make (settings : Settings.t) =
   match List.assoc_opt settings (Atomic.get made) with
   | Some collation -> collation
   | None ->
-    let collation = Sort_key.collation (Once.get order) settings in
+    let collation = Sort_key.collation (Once.get (Option.get (find settings.locale)).order) settings in
     Atomic.set made ((settings, collation) :: List.filteri (fun i _ -> i < most - 1) (Atomic.get made));
     collation
 
-let find name =
-  let language, variant = apart name in
-  let found = match known name with None when known language <> None && for_all language variant -> known variant | found -> found in
-  match found with
-  | Some { language = { usual; _ }; order } -> Ok { Collation.usual; make = make order }
-  | None when left_out language variant -> Refused.refuse 72 "Burrow does not have the order %s" name
-  | None -> Error (meant name)
-
-let install () = Collation.languages := find
+let collation spec = Option.map make (Settings.of_bson ~usual spec)
+let install () = Collation.languages := collation

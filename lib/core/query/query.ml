@@ -41,6 +41,7 @@ module Calendar = Calendar
 module Date_text = Date_text
 module Element_order = Element_order
 module Pattern = Pattern
+module Num = Num
 module Collation = Collation
 module Vars = Vars
 module Pace = Pace

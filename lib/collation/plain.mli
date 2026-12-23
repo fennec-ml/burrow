@@ -6,7 +6,7 @@
     ]}
     lib/raw/collate.c goes the same way with the same table. *)
 
-val table : Order.t -> Query.Collation.settings -> string
+val table : Order.t -> Settings.t -> string
 (** Empty if these settings ask for more. Otherwise three bytes that say how many levels there are, whether two characters can be one
     letter, and nothing; then for each character of ASCII how many bytes its primary weight has, these two, and its third weight; and
     if the second byte says so a bit for each two characters that can be one letter. *)

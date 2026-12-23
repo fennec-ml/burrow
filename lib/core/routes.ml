@@ -10,11 +10,11 @@ type 'a column = { path : Path.t; collation : Collation.t option; values : 'a gr
 
 type key = { name : string; collation : Collation.t option; value : Bson.t  (** as that has it *) }
 type 'a route = { number : int; keys : key list (* none, if every document finds it *) }
-type 'a t = { columns : (string * Collation.settings option, 'a column) Hashtbl.t; mutable others : 'a Numbers.t; mutable next : int }
+type 'a t = { columns : (string * Bson.t option, 'a column) Hashtbl.t; mutable others : 'a Numbers.t; mutable next : int }
 
 let create () = { columns = Hashtbl.create 8; others = Numbers.empty; next = 0 }
 let is_nested : Bson.t -> bool = function Document _ | Array _ -> true | _ -> false
-let column key = (key.name, Option.map (fun (c : Collation.t) -> c.settings) key.collation)
+let column key = (key.name, Option.map Collation.to_bson key.collation)
 
 (* ---- what a selector asks for ------------------------------------------------------------------------ *)
 

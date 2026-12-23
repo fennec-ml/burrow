@@ -7,7 +7,7 @@ type t = {
   mutable unclear : (int list * string * string) list;  (* texts with keys that nobody can read before more is known, see [learn] *)
 }
 
-let settings locale : Query.Collation.settings =
+let settings locale : Settings.t =
   { locale; strength = 4; case_first = Lower; case_level = false; numeric_ordering = false; alternate = Non_ignorable; max_variable = Punct; normalization = false;
     backwards = false }
 

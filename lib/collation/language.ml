@@ -1,10 +1,8 @@
-open Query
-
 type ideographs = As_all | Sorted of { first : int; text : string } | By_reading of string
 
-type t = { name : string; usual : Collation.settings; like : string option; moves : (int * int) list; letters : string; ideographs : ideographs }
+type t = { name : string; usual : Settings.t; like : string option; moves : (int * int) list; letters : string; ideographs : ideographs }
 
-let root : Collation.settings =
+let root : Settings.t =
   { locale = ""; case_level = false; case_first = Off; strength = 3; numeric_ordering = false; alternate = Non_ignorable; max_variable = Punct; normalization = false;
     backwards = false }
 

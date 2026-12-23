@@ -1,10 +1,8 @@
-open Query
-
 let header = 4
 let pairs = header + (4 * 128)
 let unsure = 0xff
 
-let is_enough (s : Collation.settings) =
+let is_enough (s : Settings.t) =
   s.strength <= 3 && s.alternate = Non_ignorable && not (s.case_level || s.numeric_ordering || (s.strength = 3 && s.case_first <> Off))
 
 (* how many bytes the primary weight has, the bytes, and the third weight *)

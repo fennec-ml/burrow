@@ -8,7 +8,7 @@ type ideographs =
 
 type t = private {
   name : string;
-  usual : Query.Collation.settings;
+  usual : Settings.t;
   like : string option;  (** what it says is said to that one, and not to the common order *)
   moves : (int * int) list;  (** other places for whole scripts, see {!Order.derive} *)
   letters : string;
@@ -16,12 +16,12 @@ type t = private {
 }
 
 val make :
-  ?usual:Query.Collation.settings -> ?like:string -> ?moves:(int * int) list -> ?ideographs:ideographs -> string -> string -> t
+  ?usual:Settings.t -> ?like:string -> ?moves:(int * int) list -> ?ideographs:ideographs -> string -> string -> t
 (** The name, and the elements of its letters. A letter can be several characters, and have several elements:
     {[ make "cs" "č=2b04 Č=2b04//86 ch=3802" ]}
     An element is written as its weights, see {!Elements}, without the zeros at their ends, and without those that nearly all letters have. *)
 
-val root : Query.Collation.settings
+val root : Settings.t
 (** What is usual where a language does not say something else. *)
 
 val order : base:Order.t -> t -> Order.t

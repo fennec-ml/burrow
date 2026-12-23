@@ -89,7 +89,7 @@ let cases out e ~upper_first ~with_accents =
   for i = 0 to ((n + 1) / 2) - 1 do Buffer.add_uint8 out ((half (2 * i) lsl 4) lor half ((2 * i) + 1)) done
 
 (* with small and capital in it, unless they have a level of their own or do not come first *)
-let tertiary out e (case_first : Collation.case_first) =
+let tertiary out e (case_first : Settings.case_first) =
   let row, mask =
     match case_first with
     | Off -> (row out 0x05 0x65 0xc5, 0x3f3f)
@@ -181,7 +181,7 @@ let identical out cs n =
 
 (* ---- the whole ---------------------------------------------------------------- *)
 
-let make order (s : Collation.settings) text =
+let make order (s : Settings.t) text =
   let out = Buffer.create (16 + (2 * String.length text)) in
   let all = Text.elements order ~normal:s.normalization ~numbers:s.numeric_ordering text in
   let below = match s.alternate with Non_ignorable -> 0 | Shifted -> if s.max_variable = Space then 0x05000000 else 0x0c000000 in
@@ -198,6 +198,6 @@ let make order (s : Collation.settings) text =
       identical out cs n);
   Buffer.contents out
 
-let collation order (settings : Collation.settings) : Collation.t =
+let collation order settings : Collation.t =
   let plain = Plain.table order settings and make = make order settings in
-  { settings; key = (fun text -> match Plain.key plain text with Some key -> key | None -> make text); plain }
+  { document = Settings.to_bson settings; key = (fun text -> match Plain.key plain text with Some key -> key | None -> make text); plain }
