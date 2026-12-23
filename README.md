@@ -52,8 +52,8 @@ when the program starts. MongoDB's C driver is built in: nothing has to be there
 
 ## What it does
 
-- **MongoDB's language.** Every query operator, every update operator, every aggregation stage for documents and about 150
-  expressions, with its rules for arrays, for missing fields and for numbers of different kinds. 1300 answers of a real server
+- **MongoDB's language.** Every query operator, every update operator, every aggregation stage for documents and about 170
+  expressions, with its rules for arrays, for missing fields and for numbers of different kinds. 2700 answers of a real server
   are recorded in this repository, and memory, disk and JavaScript have to give the same.
 - **Writes that last.** A write that has returned survives a crash and a power failure. Those that wait at the same time share one
   trip to the disk.

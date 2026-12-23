@@ -1,4 +1,5 @@
-(** Dates: the calendar behind the date expressions. Times are milliseconds since 1970, in UTC.
+(** Dates: the calendar behind the date expressions. Times are milliseconds since 1970, in UTC. JavaScript has 32 bits for the days:
+    enough for 5.8 million years, while its own dates end after 275,760.
 
     {[
       let berlin = Calendar.zone "+01:00" in

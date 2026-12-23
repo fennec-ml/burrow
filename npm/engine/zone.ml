@@ -34,10 +34,11 @@ let by_day ask =
 let format name shown = Js.(make (expr "Intl.DateTimeFormat") [| text "en"; obj [| ("timeZone", text name); ("timeZoneName", text shown) |] |])
 let written format ms = Js.(to_text (meth format "format" [| float ms |]))
 
-(* It takes "europe/berlin" for "Europe/Berlin", and MongoDB does not. *)
+(* It takes "us/eastern" and "Europe/berlin" too, and MongoDB does not. All names begin with a capital letter. *)
 let is_spelled_so format name =
   let known = Js.(to_text (get (meth format "resolvedOptions" [||]) (text "timeZone"))) in
-  String.equal known name || not (String.equal (String.lowercase_ascii known) (String.lowercase_ascii name))
+  let is_other_case = String.equal (String.lowercase_ascii known) (String.lowercase_ascii name) && not (String.equal known name) in
+  name >= "A" && name < "[" && not is_other_case
 
 (* It is called "Central European Summer Time" or "Eastern Daylight Time". Before 1970 nothing has a name, and it is taken for summer
    time when clocks are ahead of those in January or in July. *)
