@@ -18,7 +18,9 @@ val put : string -> 'a -> (string * 'a) list -> (string * 'a) list
 (** In the place of the field with this name, or behind the others. *)
 
 val table : Bson.t list -> unit Table.t
-(** To ask whether a value is one of these. *)
+
+val among : Bson.t list -> Bson.t -> bool
+(** Whether a value is one of these, however many they are and however many are asked for. *)
 
 type t = { add : Bson.t -> unit; result : unit -> Bson.t  (** of all so far; more can be added after it *) }
 

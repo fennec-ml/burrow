@@ -197,7 +197,7 @@ let compile ?(vars = Vars.none) ?filters:(specs = []) ?verbatim (update : Bson.t
     let filters = filters ?collation specs in
     match fields with
     | (name, _) :: _ when Bson.is_operator_key name ->
-      let now = match List.assoc_opt "NOW" vars.named with Some { contents = Bson.Date ms } -> Some ms | _ -> None in
+      let now = match Vars.find vars "NOW" with Some { contents = Bson.Date ms } -> Some ms | _ -> None in
       let edit = List.fold_left (operators ?now ?collation filters) Names.empty fields in
       let unused (f : Edit.filter) =
         if not f.used then refuse 9 "The array filter for identifier '%s' was not used in the update %s" f.identifier (Bson.to_string update)

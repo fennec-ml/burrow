@@ -160,15 +160,16 @@ let rec add_digits o n =
 let start_nth o tag n = add_byte o tag; add_digits o n; add_byte o 0
 
 let rec add_field o name v = start o (tag v) name; add_value o v
-and add_fields o d = List.iter (fun (name, v) -> add_field o name v) d; add_byte o 0
-and add_document o d = measured o (fun () -> add_fields o d)
+and add_fields o i = function [] -> add_byte o 0 | (name, v) :: rest -> Pace.at i; add_field o name v; add_fields o (i + 1) rest
+and add_elements o i = function [] -> add_byte o 0 | v :: rest -> Pace.at i; start_nth o (tag v) i; add_value o v; add_elements o (i + 1) rest
+and add_document o d = measured o (fun () -> add_fields o 0 d)
 
 and add_value o (v : Bson.t) =
   match v with
   | Float f -> add_int64 o (Int64.bits_of_float f)
   | String s | Code s | Symbol s -> add_string o s
   | Document d -> add_document o d
-  | Array l -> measured o (fun () -> List.iteri (fun i v -> start_nth o (tag v) i; add_value o v) l; add_byte o 0)
+  | Array l -> measured o (fun () -> add_elements o 0 l)
   | Binary { subtype; data } ->
     add_int32 o (String.length data + if subtype = 2 then 4 else 0);
     add_byte o subtype;
@@ -225,11 +226,16 @@ let length ?(deepest = max_int) doc =
     | String s | Code s | Symbol s -> n + 5 + String.length s
     | Binary { subtype; data } -> n + 5 + String.length data + if subtype = 2 then 4 else 0
     | Regex { pattern; options } -> n + 2 + String.length pattern + String.length options
-    | Document fields -> named (level + 1) (n + 5) fields
+    | Document fields -> named (level + 1) (n + 5) 0 fields
     | Array elements -> numbered (level + 1) (n + 5) 0 elements
-    | Code_with_scope (code, scope) -> named (level + 2) (n + 14 + String.length code) scope
-  and named level n = function [] -> Pace.step (); n | (name, v) :: rest -> named level (value level (n + 2 + String.length name) v) rest
-  and numbered level n i = function [] -> Pace.step (); n | v :: rest -> numbered level (value level (n + 2 + digits i) v) (i + 1) rest in
+    | Code_with_scope (code, scope) -> named (level + 2) (n + 14 + String.length code) 0 scope
+  and named level n i = function
+    | [] -> Pace.step (); n
+    | (name, v) :: rest -> Pace.at i; named level (value level (n + 2 + String.length name) v) (i + 1) rest
+  and numbered level n i = function
+    | [] -> Pace.step (); n
+    | v :: rest -> Pace.at i; numbered level (value level (n + 2 + digits i) v) (i + 1) rest
+  in
   value 0 0 doc
 
 let assemble parts = written ~deepest:max_int (fun o -> add_parts o parts)
@@ -248,7 +254,10 @@ let assemble_after n parts =
 
 (* ---- reading ---------------------------------------------------------------------------------
 
-   Every reader is given the end of the document it is in and stays before it. [depth] is how many documents are around it. *)
+   Every reader is given the end of the document it is in and stays before it. [depth] is how many documents are around it. After so
+   many bytes others go on. *)
+
+let before_a_pause = 0x8000
 
 let need at n stop = if n < 0 || n > stop - at then malformed "a length leads out of the document"
 let int32 s at stop = need at 4 stop; Int32.to_int (String.get_int32_le s at)
@@ -292,6 +301,8 @@ let size s tag at stop =
   need at n stop;
   n
 
+let next_pause at stop = Pace.now (); min stop (at + before_a_pause)
+
 let rec value s tag at stop depth : Bson.t =
   match tag with
   | 0x01 -> Float (Int64.float_of_bits (String.get_int64_le s at))
@@ -332,28 +343,30 @@ let rec value s tag at stop depth : Bson.t =
 and document s at stop depth =
   if depth > deepest then too_deep ();
   let stop = inner s at stop - 1 in
-  let rec go at all =
-    if at >= stop then if at = stop then List.rev all else malformed "a value leads out of the document"
+  let rec go at pause all =
+    if at >= pause then
+      if at < stop then go at (next_pause at stop) all else if at = stop then List.rev all else malformed "a value leads out of the document"
     else
       let tag = Char.code s.[at] in
       let e = name_end s (at + 1) stop in
       let n = size s tag (e + 1) stop in
-      go (e + 1 + n) ((String.sub s (at + 1) (e - at - 1), value s tag (e + 1) stop (depth + 1)) :: all)
+      go (e + 1 + n) pause ((String.sub s (at + 1) (e - at - 1), value s tag (e + 1) stop (depth + 1)) :: all)
   in
-  go (at + 4) []
+  go (at + 4) (min stop (at + before_a_pause)) []
 
 and elements s at stop depth =
   if depth > deepest then too_deep ();
   let stop = inner s at stop - 1 in
-  let rec go at all =
-    if at >= stop then if at = stop then List.rev all else malformed "a value leads out of the document"
+  let rec go at pause all =
+    if at >= pause then
+      if at < stop then go at (next_pause at stop) all else if at = stop then List.rev all else malformed "a value leads out of the document"
     else
       let tag = Char.code s.[at] in
       let e = name_end s (at + 1) stop in
       let n = size s tag (e + 1) stop in
-      go (e + 1 + n) (value s tag (e + 1) stop (depth + 1) :: all)
+      go (e + 1 + n) pause (value s tag (e + 1) stop (depth + 1) :: all)
   in
-  go (at + 4) []
+  go (at + 4) (min stop (at + before_a_pause)) []
 
 let length_at s at = int32 s at (String.length s)
 

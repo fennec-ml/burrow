@@ -101,7 +101,7 @@ let selector_of vars stages : (Pipeline.host -> Bson.t) * Pipeline.t =
   let own, stages =
     match stages with
     | { kind = Match conditions; _ } :: rest ->
-      let bound, own = List.partition (mentions (List.map fst vars.Vars.named)) conditions in
+      let bound, own = List.partition (mentions vars) conditions in
       (own, match bound with [] -> rest | _ -> Pipeline.matching ~vars bound :: rest)
     | _ -> ([], stages)
   in
@@ -157,7 +157,7 @@ let lookup context spec =
   if pipeline = None && lets <> None then refuse 9 "%s with a 'let' argument must also specify 'pipeline'" name;
   let { named; bind } = Options.lets ~vars:context.vars (Option.value ~default:everything lets) in
   let vars = Vars.and_ named context.vars in
-  let varies = mentions (List.map fst named) in
+  let varies = mentions (Vars.make named) in
   let pipeline = Option.value ~default:[] pipeline in
   let read, stages = source vars name from pipeline in
   let stages = context.compile ~vars ~inside:name ?from stages in
@@ -247,7 +247,7 @@ let graph context spec =
     | Some v -> ( match Num.to_int64 v with Some n -> Num.clamp n | None -> refuse 40102 "maxDepth could not be represented as a long long: %s" (Bson.to_string v))
   in
   let restriction = Option.value ~default:everything (document ~wrong:40185 o "restrictSearchWithMatch") in
-  let restricts = selector ~vars:context.vars restriction and is_bound = mentions (List.map fst context.vars.named) restriction in
+  let restricts = selector ~vars:context.vars restriction and is_bound = mentions context.vars restriction in
   (* a collection knows nothing of variables *)
   let read ~asked (host : Pipeline.host) selector =
     let ways = [ "_id"; Path.top into; Path.top (Path.to_string out) ] in

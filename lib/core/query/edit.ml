@@ -103,6 +103,7 @@ let rec picked above i e tree = function
 
 (* The value a place has afterwards, by == the same if nothing changes. *)
 let rec change c place tree (v : Bson.t) : Bson.t =
+  Pace.step ();
   match (tree, v) with
   | Leaf operator, _ -> Option.value ~default:v (operator.change c place v)
   | Fields { named; matched }, Document fields ->

@@ -9,6 +9,8 @@ let table l =
   List.iteri (fun i v -> Pace.at i; Table.replace t v ()) l;
   t
 
+let among l = if Wide.few l then fun v -> List.exists (Bson.equal v) l else Table.mem (table l)
+
 type t = { add : Bson.t -> unit; result : unit -> Bson.t }
 
 let nothing (v : Bson.t) = match v with Null -> true | _ -> v == missing
