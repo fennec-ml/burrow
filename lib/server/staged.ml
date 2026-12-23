@@ -58,7 +58,7 @@ let in_parts (ask : Ask.t) e t =
 
 let cursor ask e t : Cursors.source =
   match in_parts ask e t with
-  | Some (Some first, from, rest) when Aggregate.is_empty rest -> Cursors.found from ~limit:first.limit first.selector
+  | Some (Some first, from, rest) when Aggregate.(is_empty rest || only_picks rest) -> Cursors.found from ~limit:first.limit first.selector
   | Some (_, from, rest) -> Piped { from; through = rest; over = [] }
   | None -> Ready { rest = List.map Limits.encode_made (results ask e t) }
 
