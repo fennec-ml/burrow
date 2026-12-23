@@ -89,7 +89,7 @@ let similarity measure score c =
           let a = List.map (number 10413203) a in
           let near = measure a (List.map (number 10413204) b) in
           Float (if scored then score near else near))
-  | l -> wrong_count 10413209 c.op "two vectors" l
+  | _ -> refuse 10413209 "%s requires exactly two vectors" c.op
 
 let find : string -> (call -> t) option = function
   | "$similarityCosine" -> Some (similarity cosine (fun x -> (1. +. x) /. 2.))

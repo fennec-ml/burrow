@@ -43,7 +43,7 @@ let part_of_date read c =
   let parts =
     match c.arg with
     | Array [ e ] -> date e
-    | Array l -> wrong_count 40536 c.op "one argument" l
+    | Array l -> refuse 40536 "%s accepts exactly one argument if given an array, but was given %d" c.op (List.length l)
     | Document ((name, _) :: _) when String.starts_with ~prefix:"$" name -> date c.arg
     | Document _ -> named c ~not_object:40539 ~unknown:40535 [ "date"; "timezone" ]
     | e -> date e

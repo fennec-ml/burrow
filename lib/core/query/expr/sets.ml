@@ -56,7 +56,7 @@ let is_subset c =
 (* All are held against one, and the first that is not equal ends it: against the first constant, or else the first of all. *)
 let equal c =
   let terms = List.map (seen c) (all c) in
-  if List.compare_length_with terms 2 < 0 then wrong_count 17045 c.op "two arguments or more" terms;
+  if List.compare_length_with terms 2 < 0 then Refused.refuse 17045 "%s needs at least two arguments had: %d" c.op (List.length terms);
   let one = Option.value ~default:(List.hd terms) (List.find_opt is_constant terms) in
   let set t = once c [ t ] (fun env -> sorted Bson.compare (elements (if is_constant t then 5887502 else 17044) c.op (value env t))) in
   let one = set one and others = List.map set (List.filter (fun t -> t != one) terms) in

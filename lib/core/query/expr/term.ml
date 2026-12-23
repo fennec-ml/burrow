@@ -154,15 +154,15 @@ let at_once c = { c with scope = { c.scope with late = false } }
 
 let arguments c = match c.arg with Array l -> l | e -> [ e ]
 let all c = List.map (build c) (arguments c)
-let wrong_count code op wanted l = refuse code "%s takes %s, not %d" op wanted (List.length l)
-let exactly c n l = wrong_count 16020 c.op (if n = 1 then "one argument" else Printf.sprintf "%d arguments" n) l
+let exactly c n l = refuse 16020 "Expression %s takes exactly %d arguments. %d were passed in." c.op n (List.length l)
 let one c = match all c with [ a ] -> a | l -> exactly c 1 l
 let two c = match all c with [ a; b ] -> (a, b) | l -> exactly c 2 l
 let three c = match all c with [ a; b; d ] -> (a, b, d) | l -> exactly c 3 l
 
 let between least most c =
   let l = all c in
-  if List.compare_length_with l least < 0 || List.compare_length_with l most > 0 then wrong_count 28667 c.op (Printf.sprintf "%d to %d arguments" least most) l;
+  let n = List.length l in
+  if n < least || n > most then refuse 28667 "Expression %s takes at least %d arguments, and at most %d, but %d were passed in." c.op least most n;
   l
 
 let as_long (v : Bson.t) =

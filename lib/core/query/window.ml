@@ -337,7 +337,7 @@ let function_ ?vars order (name, (spec : Bson.t)) : output =
 let put paths =
   let cells = List.mapi (fun i path -> (path, ("v" ^ string_of_int i, ref Bson.Null))) paths in
   let spec = Bson.Document (List.map (fun (path, (name, _)) -> (path, Bson.String ("$$" ^ name))) cells) in
-  let t = Projection.add_fields ~vars:(Vars.make (List.map snd cells)) spec in
+  let t = Projection.add_fields ~stage:"$setWindowFields" ~vars:(Vars.make (List.map snd cells)) spec in
   fun doc values ->
     List.iter2 (fun (_, (_, cell)) v -> cell := v) cells values;
     Projection.apply t doc

@@ -208,7 +208,7 @@ let refused v name = refuse 241 "%s, a value of type %s, cannot become a value o
 
 let to_type ?(how = plainly) name c =
   let convert v = if nothing v then Bson.Null else try conversion name how v with Unfit -> refused v name in
-  match all c with [ a ] -> map c convert a | l -> wrong_count 50723 c.op "one argument" l
+  match all c with [ a ] -> map c convert a | l -> refuse 50723 "%s requires a single argument, got %d" c.op (List.length l)
 
 let target to_ =
   let v = match to_ with Bson.Document d -> Option.value ~default:missing (Bson.field "type" d) | v -> v in

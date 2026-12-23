@@ -37,7 +37,7 @@ let cond c =
 
 let if_null c =
   let terms = all c in
-  if List.compare_length_with terms 2 < 0 then wrong_count 1257300 c.op "two arguments or more" terms;
+  if List.compare_length_with terms 2 < 0 then refuse 1257300 "%s needs at least two arguments, had: %d" c.op (List.length terms);
   let rec needed = function
     | Constant v :: (_ :: _ as rest) when nothing v -> needed rest
     | (Constant _ as t) :: _ -> [ t ]

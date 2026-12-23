@@ -52,7 +52,7 @@ let variable scope name =
     | "REMOVE", None -> Constant missing
     | "CLUSTER_TIME", None -> Constant (Timestamp { t = Int64.to_int (Int64.div (now scope) 1000L); i = 1 })
     | "USER_ROLES", None -> Constant (Array [])
-    | _ -> refuse 17276 "there is no variable '%s'" name)
+    | _ -> refuse 17276 "Use of undefined variable: %s" name)
 
 let path scope s =
   if String.starts_with ~prefix:"$$" s then begin
@@ -103,13 +103,12 @@ and term scope (e : Bson.t) =
   match e with
   | String s when Bson.is_operator_key s -> path scope s
   | Document [ (op, arg) ] when Bson.is_operator_key op -> (
-    match operator op with Some f -> f { op; arg; scope } | None -> refuse 168 "there is no operator '%s'" op)
-  | Document ((op, _) :: _) when Bson.is_operator_key op -> refuse 15983 "nothing can stand beside an operator: %s" (Bson.to_string e)
+    match operator op with Some f -> f { op; arg; scope } | None -> refuse 168 "Unrecognized expression '%s'" op)
+  | Document ((op, _) :: _) when Bson.is_operator_key op -> refuse 15983 "An object representing an expression must have exactly one field: %s" (Bson.to_string e)
   | Document fields ->
     let seen = Hashtbl.create 8 in
     let add read (name, e) =
-      Path.check_name name;
-      if String.contains name '.' then refuse 16412 "'%s' is a path, and no name for a field" name;
+      Path.check_name ~alone:true name;
       if Hashtbl.mem seen name then refuse 16406 "there are two fields '%s'" name;
       Hashtbl.add seen name ();
       (name, build scope e) :: read

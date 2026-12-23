@@ -26,7 +26,7 @@ let root ?vars ?late e =
 let unset : Bson.t -> string list = function
   | String name -> [ name ]
   | Array [] -> refuse 31119 "$unset specification must be a string or an array with at least one field"
-  | Array l -> List.map (function Bson.String name -> name | _ -> refuse 31120 "$unset specification must be an array of strings") l
+  | Array l -> List.map (function Bson.String name -> name | _ -> refuse 31120 "$unset specification must be a string or an array containing only string values") l
   | _ -> refuse 31002 "$unset specification must be a string or an array"
 
 (* What is made of a document has its score. *)
@@ -39,7 +39,7 @@ let change ?(vars = Vars.none) ?late name spec =
   match name with
   | "$project" -> Some (scored vars (fields ~spec (Projection.project ~vars ?late spec) ~changed:(inside (names spec))))
   (* a field that is there keeps its place *)
-  | "$addFields" | "$set" -> Some (fields ~spec (Projection.add_fields ~vars ?late spec) ~changed:(names spec))
+  | "$addFields" | "$set" -> Some (fields ~spec (Projection.add_fields ~stage:name ~vars ?late spec) ~changed:(names spec))
   | "$unset" -> let paths = unset spec in Some (fields (Projection.remove paths) ~changed:(inside paths))
   | "$replaceRoot" -> Some (scored vars (root ~vars ?late (need any (read name [ "newRoot" ] spec ~wrong:40229) "newRoot")))
   | "$replaceWith" -> Some (scored vars (root ~vars ?late spec))
@@ -173,7 +173,7 @@ let update ?(vars = Vars.none) stages =
   let vars = Expr.at_one_time { vars with meta = Missing } in
   let read (name, spec) =
     match name with
-    | "$set" | "$addFields" -> `Sets [ Projection.add_fields ~vars ~late:true spec ]
+    | "$set" | "$addFields" -> `Sets [ Projection.add_fields ~stage:name ~vars ~late:true spec ]
     | _ -> `Other (name, change ~vars ~late:true name spec)
   in
   let join stage rest = match (stage, rest) with `Sets a, `Sets b :: rest -> `Sets (a @ b) :: rest | _ -> stage :: rest in

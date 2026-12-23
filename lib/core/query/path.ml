@@ -11,10 +11,14 @@ let index_of ~digits s =
 
 let is_reference name = name = "$ref" || name = "$id" || name = "$db"
 
-let check_name name =
-  if name = "" then Refused.refuse 15998 "FieldPath field names may not be empty strings";
-  if Bson.is_operator_key name && not (is_reference name) then Refused.refuse 16410 "FieldPath field names may not start with '$': '%s'" name;
-  if String.contains name '\000' then Refused.refuse 16411 "FieldPath field names may not contain null bytes: %S" name
+let check_name ?(alone = false) name =
+  let refuse code why =
+    Refused.refuse code "Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not %s." why
+  in
+  if name = "" then refuse 15998 "be empty strings";
+  if Bson.is_operator_key name && not (is_reference name) then refuse 16410 ("start with '$', given '" ^ name ^ "'");
+  if String.contains name '\000' then refuse 16411 "contain null bytes";
+  if alone && String.contains name '.' then refuse 16412 ("contain '.', given '" ^ name ^ "'")
 
 let is_longer path ~than = String.length path >= than && List.compare_length_with (String.split_on_char '.' path) than > 0
 let most = 200
@@ -22,7 +26,7 @@ let check_length path = if is_longer path ~than:255 then Refused.refuse 10396001
 
 let names ?(most = most) path =
   if path = "" then Refused.refuse 40352 "FieldPath cannot be constructed with empty string";
-  if String.ends_with ~suffix:"." path then Refused.refuse 40353 "FieldPath must not end with a '.'";
+  if String.ends_with ~suffix:"." path then Refused.refuse 40353 "FieldPath must not end with a '.'.";
   if is_longer path ~than:most then Refused.refuse 15 "FieldPath is too long";
   let names = String.split_on_char '.' path in
   List.iter check_name names;

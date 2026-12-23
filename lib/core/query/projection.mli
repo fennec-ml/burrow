@@ -18,8 +18,11 @@ val project : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
 val choose : Bson.t -> t
 (** That of a wildcard index, which computes nothing. *)
 
-val add_fields : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
+val add_fields : stage:string -> ?vars:Vars.t -> ?late:bool -> Bson.t -> t
+(** [$addFields], or by whichever name the stage goes. *)
+
 val remove : string list -> t
+(** [$unset]. *)
 
 val apply : ?position:int -> t -> Bson.t -> Bson.t
 (** [position] is the array element that [emails.$] stands for; see {!Matcher.position}. *)

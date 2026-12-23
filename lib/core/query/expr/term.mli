@@ -145,7 +145,6 @@ val all : call -> t list
 val exactly : call -> int -> 'a list -> 'b
 (** Refuses these: the operator takes so many. *)
 
-val wrong_count : int -> string -> string -> 'a list -> 'b
 val one : call -> t
 val two : call -> t * t
 val three : call -> t * t * t

@@ -38,7 +38,7 @@ val names : ?most:int -> string -> string list
     @param most how many there may be, {!val:most} if it is not given
     @raise Refused.Refused for more of them, and for names that MongoDB does not allow there: empty ones, and those that begin with [$] *)
 
-val check_name : string -> unit
+val check_name : ?alone:bool -> string -> unit
 (** The same for one name. *)
 
 val is_reference : string -> bool
