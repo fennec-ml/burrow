@@ -9,6 +9,9 @@ val outside : t -> string -> (unit -> unit) -> unit
 val on_commit : (unit -> unit) -> unit
 val current : unit -> t option
 
+val scheduled : unit -> bool
+(* whether there are fibers at all, which a plain unit test has none of *)
+
 val step : t -> (unit -> 'a) -> 'a
 (* One operation in it. If that is refused, all later ones are, and so is the transaction. *)
 

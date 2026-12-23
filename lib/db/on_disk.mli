@@ -4,6 +4,10 @@ open Burrow
 
 type place = Engine.t * Engine.collection
 
+val pace : Engine.session option -> (unit -> unit) option
+(* For a call that can take long: every two milliseconds others go on. But not in a transaction, where another fiber can belong to the
+   same one, and change what is being read. *)
+
 val write : place -> ?tx:Engine.session -> ordered:bool -> Backend.write list -> Backend.written
 (* in one commit *)
 

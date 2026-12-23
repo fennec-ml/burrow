@@ -13,7 +13,7 @@ type t = {
 
 let key : t Eio.Fiber.key = Eio.Fiber.create_key ()
 
-(* outside a scheduler, as in a plain unit test, there are no fibers to tell apart *)
+(* without fibers there are none to tell apart *)
 let plain : t option ref = ref None
 let scheduled () = match Eio.Fiber.get key with _ -> true | exception Stdlib.Effect.Unhandled _ -> false
 

@@ -373,10 +373,20 @@ let one_of_each (w : _ Catalog.work) c selector key =
     | None -> matching w records selector (Way.instead w way other))
   | _ -> all_matching w c selector
 
+(* there can be as many as documents *)
+let in_order w values =
+  let compared = ref 0 in
+  let compare a b =
+    incr compared;
+    if !compared land 1023 = 0 then Catalog.keep_pace w;
+    Bson.compare a b
+  in
+  List.sort compare (List.of_seq values)
+
 let distinct w c selector key =
   let path = Distinct.path key in
-  match grouped w (Values path) (one_of_each w c selector key) ~give:List.of_seq with
-  | Some values -> List.sort Bson.compare values
+  match grouped w (Values path) (one_of_each w c selector key) ~give:(in_order w) with
+  | Some values -> values
   | None ->
     let batches = one_of_each w c selector key in
     Distinct.values path (decoded ~only:[ path.name ] batches)
