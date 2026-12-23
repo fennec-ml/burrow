@@ -6,7 +6,7 @@ type found = { docs : (int * Bson.t) Seq.t; sorted : bool; exact : bool; count :
 type t = {
   all : index list;
   move : at:int -> before:Bson.t option -> after:Bson.t option -> t;
-  find : ids:Entries.t -> docs:Docs.t -> Matcher.t -> Sorter.t -> wanted:int -> found option;
+  find : ids:Entries.t -> docs:Docs.t -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> found option;
 }
 
 let specs t = List.map (fun i -> i.spec) t.all
@@ -75,11 +75,12 @@ let soon matches ~wanted ~most docs =
   in
   go [] wanted most docs
 
-let find all ~ids ~docs selector order ~wanted =
+let find all ~ids ~docs selector order ~reading ~wanted =
   let table (scan : _ Plan.scan) = match scan.source with Records -> ids | Entries i -> i.entries in
   let count scan = Entries.count (table scan) scan in
   let choice : _ Plan.collection =
     { indexes = all;
+      insisted = false;
       about = (fun i -> { spec = i.spec; arrays = i.arrays; cut = false });
       by_id = true;
       long_ids = false;
@@ -87,9 +88,10 @@ let find all ~ids ~docs selector order ~wanted =
       as_inserted = true;
       by_distance = false;
       documents = Entries.size ids;
-      estimate = count }
+      estimate = count;
+      costs = { lying = 10; fetched = 25; placed = 8; sorted = 60 } }
   in
-  let { Plan.scans; sorted; loose; instead; _ } as plan = Plan.choose choice selector order ~reading:true ~wanted in
+  let { Plan.scans; sorted; loose; instead; _ } as plan = Plan.choose choice selector order ~reading ~wanted in
   let doc at = (at, Docs.find docs at) and next = Docs.next docs in
   let is_all = function [ ({ Plan.source = Records; _ } as scan) ] -> Plan.is_everything scan | _ -> false in
   let as_inserted scans () =

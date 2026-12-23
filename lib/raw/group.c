@@ -41,7 +41,7 @@ static state *states_of(table *t, group *g) { return (state *)(values_of(g) + t-
 /* ---- sums: Query.Total does the same with the same numbers ------------------------------------------- */
 
 static void add_double(total *t, double x) {
-  double sum = t->sum, part = x + t->lost, back = part - x, taken = x - (part - back) + (t->lost - back);
+  double sum = t->sum, part = x + t->lost, taken = t->lost - (part - x), back;
   t->sum = sum + part;
   back = t->sum - sum;
   t->lost = taken + (sum - (t->sum - back) + (part - back));

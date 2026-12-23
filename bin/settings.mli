@@ -36,6 +36,12 @@ exception Refused of int * string
 
 val usual_log : log
 
+val everywhere : string list
+(** The hosts of [--bind_ip_all]. *)
+
+val is_given : t -> string -> bool
+(** Whether somebody chose this option, by its key, as in [is_given settings "net.bindIp"]. *)
+
 val of_command_line : Command_line.t -> t
 (** Reads the file that it names.
     @raise Refused

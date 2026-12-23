@@ -54,9 +54,11 @@ let at_top (c : Operator.context) fields ((name, tree) as child) =
   end;
   after
 
-(* A document that takes the place of another keeps its _id. *)
+(* A document that takes the place of another keeps its _id. One that comes without it is a change even if all else is the same,
+   but for an empty one in the place of an empty one. *)
 let instead (c : Operator.context) (given : Bson.t) =
-  if Bson.same given c.doc then c.doc
+  let is_same = match (given, c.doc) with Document [], Document [ ("_id", _) ] -> not c.insert | _ -> Bson.same given c.doc in
+  if is_same then c.doc
   else begin
     let old = Bson.get c.doc "_id" in
     let doc = match (old, Bson.get given "_id") with Some id, None -> Bson.Document (("_id", id) :: Bson.fields given) | _ -> Id.first given in
@@ -185,7 +187,9 @@ let compile ?vars ?filters:(specs = []) ?verbatim (update : Bson.t) =
       let edit = List.fold_left (operators ?now filters) [] fields in
       let unused (f : Edit.filter) = if not f.used then refuse 9 "The array filter for identifier '%s' was not used in the update" f.identifier in
       List.iter unused filters;
-      Operators { edit; guarded = List.exists is_guarded edit }
+      (* an _id can be made and not changed, and the second operator in it does that *)
+      let one_by_one = function "_id", tree -> List.map (fun tree -> ("_id", tree)) (Edit.apart tree) | child -> [ child ] in
+      Operators { edit = List.concat_map one_by_one edit; guarded = List.exists is_guarded edit }
     | _ -> replace ?verbatim update)
   | _ -> refuse 9 "Update argument must be either an object or an array"
 

@@ -89,7 +89,6 @@ val combine : call -> t list -> (env -> Bson.t) -> t
 (** What is computed from these terms; a constant if they are. *)
 
 val map : call -> (Bson.t -> Bson.t) -> t -> t
-val map2 : call -> (Bson.t -> Bson.t -> Bson.t) -> t -> t -> t
 
 val prepared : t list -> (env -> 'a) -> env -> 'a
 (** Something other than a value, worked out once if it needs no more than constants. *)
@@ -99,6 +98,9 @@ val once : call -> t list -> (env -> 'a) -> env -> 'a
 
 val late : call -> call
 (** For the operators that leave the constants among their arguments alone until they are asked for. *)
+
+val at_once : call -> call
+(** For an argument that has to be a constant, wherever the expression stands. *)
 
 (** {2 Parts that may be dropped} *)
 

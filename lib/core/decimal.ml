@@ -28,10 +28,10 @@ let shorten mode ~neg s n =
   in
   if up then Natural.(to_string (add (of_string kept) (of_int 1))) else kept
 
-let make ?(precision = digits_kept) ~neg ~digits ~exp () =
+let make ?(precision = digits_kept) ?(mode = `Even) ~neg ~digits ~exp () =
   let digits = strip digits in
   let extra = Int.max (String.length digits - precision) (least - exp) in
-  let digits, exp = if extra > 0 then (shorten `Even ~neg digits extra, exp + extra) else (digits, exp) in
+  let digits, exp = if extra > 0 then (shorten mode ~neg digits extra, exp + extra) else (digits, exp) in
   (* 99…9 rounds up to a digit more, which is a zero *)
   let digits, exp = if String.length digits > precision then (String.sub digits 0 precision, exp + 1) else (digits, exp) in
   if exp <= most then Finite { neg; digits; exp }
@@ -61,7 +61,7 @@ let of_string s =
       (* one that is out of reach is none *)
       let dropped = Int.min (String.length all) (least - exp) in
       if dropped > 0 && not (is_zero (String.sub all (String.length all - dropped) dropped)) then None
-      else match make ~neg ~digits:all ~exp () with Finite _ as d -> Some d | _ -> None
+      else match make ~mode:`Down ~neg ~digits:all ~exp () with Finite _ as d -> Some d | _ -> None
     in
     if last = n then finished 0
     else

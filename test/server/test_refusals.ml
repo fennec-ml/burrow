@@ -54,8 +54,7 @@ let%test_unit "collections and indexes" =
   let make ?(on = "a") more = [ ("createIndexes", s "c"); ("indexes", l [ d (("key", d [ (on, i 1) ]) :: more) ]) ] in
   all_refused
     [ (72, index []); (72, index [ ("name", s "x") ]); (72, index [ ("name", s "a_1"); ("expireAfterSeconds", i (-1)) ]); (27, index [ ("name", s "x"); ("expireAfterSeconds", i 1) ]);
-      (2, index [ ("name", s "_id_"); ("hidden", yes) ]); (72, index [ ("name", s "_id_"); ("expireAfterSeconds", i 1) ]); (0, index [ ("name", s "a_1"); ("hidden", no) ]);
-      (0, index [ ("name", s "a_1"); ("expireAfterSeconds", i 1_000_000) ]); (48, [ ("create", s "c"); ("validator", d [ ("$nope", i 1) ]) ]); (0, [ ("create", s "c") ]);
+      (0, index [ ("name", s "a_1"); ("expireAfterSeconds", i 1_000_000) ]); (72, index [ ("name", s "a_1"); ("unique", yes) ]); (2, index [ ("name", s "_id_"); ("hidden", yes) ]); (48, [ ("create", s "c"); ("validator", d [ ("$nope", i 1) ]) ]); (0, [ ("create", s "c") ]);
       (85, make [ ("name", s "a_1") ]); (85, make [ ("name", s "b") ]); (86, make [ ("name", s "a_1"); ("sparse", yes) ]); (0, make [ ("name", s "b"); ("sparse", yes) ]);
       (67, make ~on:"y" [ ("name", s "x"); ("expireAfterSeconds", nan) ]); (197, make [ ("name", s "x"); ("nope", i 1) ]);
       (68, [ ("createIndexes", s "new"); ("indexes", l [ d [ ("key", d [ ("z", i 1) ]); ("name", s "z") ]; d [ ("key", d [ ("z", i 1) ]); ("name", s "z") ] ]) ]);

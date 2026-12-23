@@ -71,6 +71,8 @@ let how_many cursor =
   let n = max 0 (Minimongo.count cursor - skip) in
   int (if limit = 0 then n else min n limit)
 
+let explain cursor = value Bson.(doc [ ("queryPlanner", doc [ ("winningPlan", Minimongo.explain cursor) ]) ]) undefined
+
 let distinct c key selector big =
   values big (Minimongo.distinct (Lists.data c) ~key:(to_text key) ~selector:(Value.selector selector) ())
 
@@ -85,26 +87,6 @@ let aggregate c stages other big =
   let docs = match Minimongo.aggregate ~others:find (Lists.data c) (Choices.documents stages) with docs -> Ok docs | exception e -> Error e in
   List.iter Lists.let_know !seen;
   match docs with Ok docs -> values big docs | Error e -> raise e
-
-(* ---- indexes and rules --------------------------------------------------------------------------- *)
-
-let id_index = Bson.doc [ ("v", Int 2); ("key", Bson.doc [ ("_id", Int 1) ]); ("name", String "_id_") ]
-
-let create_index c keys options =
-  Choices.only [ "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds"; "2dsphereIndexVersion"; "bits"; "min"; "max" ] options;
-  let keys = if is keys "string" || is_array keys then Choices.sort keys else Value.document keys in
-  let spec = Query.Key.of_description (Document (("key", keys) :: Bson.fields (Choices.shape options))) in
-  Minimongo.ensure_index (Lists.data c) ~name:spec.name ~keys:spec.keys ~unique:spec.unique ~sparse:spec.sparse
-    ?partial:(Option.map fst spec.partial) ?expire_after:spec.expire_after ~options:spec.options;
-  text spec.name
-
-let drop_index c name =
-  if String.equal (to_text name) "_id_" then Refused.refuse 72 "cannot drop _id index";
-  Minimongo.drop_index (Lists.data c) ~name:(to_text name);
-  undefined
-
-let indexes c =
-  values undefined (id_index :: List.map (fun spec -> Bson.Document (Query.Key.description spec)) (Minimongo.indexes (Lists.data c)))
 
 let set_validator c v = Minimongo.set_validator (Lists.data c) (if nothing v then None else Some (Value.document v)); undefined
 
@@ -224,11 +206,12 @@ let () =
        ("value", two value);
        ("show", four show);
        ("count", one how_many);
+       ("explain", one explain);
        ("distinct", four distinct);
        ("aggregate", four aggregate);
-       ("createIndex", three create_index);
-       ("dropIndex", two drop_index);
-       ("indexes", one indexes);
+       ("createIndex", three (fun c keys options -> text (Index.create c keys options)));
+       ("dropIndex", two (fun c name -> Index.drop c (to_text name); undefined));
+       ("indexes", one (fun c -> values undefined (Index.all c)));
        ("setValidator", two set_validator);
        ("follow", three follow);
        ("stop", two stop);

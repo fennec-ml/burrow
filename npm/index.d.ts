@@ -254,6 +254,8 @@ export interface Cursor<T, D = WithId<T>> extends Iterable<D> {
   map<R>(f: (doc: D, index: number, cursor: this) => R, self?: unknown): R[];
   /** How many there are, within `skip` and `limit`. */
   count(): number;
+  /** How they are found: by an index the `stage` is `IXSCAN`, by the `_id` it is `IDHACK`, and `COLLSCAN` is a look at every document. */
+  explain(): { queryPlanner: { winningPlan: Document } };
 
   /**
    * Calls the listener with the documents, now and after every write that changes them. Each time it is a new array, in which a

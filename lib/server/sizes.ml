@@ -1,10 +1,14 @@
 open Burrow
 open Query
 
-type t = Engine.sizes option
+type t = { kind : Kind.t; sizes : Engine.sizes }
 
-let of_ ask name : t = Option.map (fun (e, c) -> Engine.sizes e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) c) (Ask.existing ask name)
+let of_ ask name =
+  let sizes (e, c) = { kind = Engine.kind c; sizes = Engine.sizes e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) c } in
+  Option.map sizes (Ask.existing ask name)
+
 let nothing : Engine.sizes = { documents = 0; weight = 0; exact = true; bytes = 0; index_bytes = [] }
+let sizes_of = Option.fold ~none:nothing ~some:(fun t -> t.sizes)
 let of_indexes (t : Engine.sizes) = List.fold_left (fun n (_, m) -> n + m) 0 t.index_bytes
 
 let scale options =
@@ -15,16 +19,22 @@ let scale options =
 
 (* ---- of a collection ---------------------------------------------------------------------------------- *)
 
-let of_collection ?(scale = 1) (t : t) : (string * Bson.t) list =
-  let scaled n = Bson.Int (n / scale) and there = Option.is_some t in
-  let t = Option.value ~default:nothing t in
-  let on_id = if there then [ ("_id_", Bson.Int 0) ] else [] in
+let of_collection ?(scale = 1) found : (string * Bson.t) list =
+  let scaled n = Bson.Int (n / scale) and t = sizes_of found in
+  let on_id = if found = None then [] else [ ("_id_", Bson.Int 0) ] in
+  let limits =
+    match found with
+    | Some { kind = Capped { size; most }; _ } ->
+      (("capped", Bson.Bool true) :: Option.fold ~none:[] ~some:(fun n -> [ ("max", Bson.Int n) ]) most) @ [ ("maxSize", scaled size) ]
+    | _ -> [ ("capped", Bool false) ]
+  in
   let indexes = on_id @ List.map (fun (name, n) -> (name, scaled n)) t.index_bytes in
-  [ ("size", scaled t.weight); ("count", Int t.documents) ]
+  [ ("size", scaled t.weight); ("count", Bson.Int t.documents) ]
   @ (if t.documents = 0 then [] else [ ("avgObjSize", Bson.Int (t.weight / t.documents)) ])
-  @ [ ("numOrphanDocs", Int 0); ("storageSize", scaled t.bytes); ("freeStorageSize", Int 0); ("capped", Bool false); ("nindexes", Int (List.length indexes));
-      ("indexBuilds", Array []); ("totalIndexSize", scaled (of_indexes t)); ("totalSize", scaled (t.bytes + of_indexes t)); ("indexSizes", Document indexes);
-      ("scaleFactor", Int scale) ]
+  @ [ ("numOrphanDocs", Bson.Int 0); ("storageSize", scaled t.bytes); ("freeStorageSize", Int 0) ]
+  @ limits
+  @ [ ("nindexes", Bson.Int (List.length indexes)); ("indexBuilds", Array []); ("totalIndexSize", scaled (of_indexes t)); ("totalSize", scaled (t.bytes + of_indexes t));
+      ("indexSizes", Document indexes); ("scaleFactor", Int scale) ]
 
 let collection_fields = Fields.[ ("scale", Number) ]
 
@@ -40,7 +50,7 @@ let data (ask : Ask.t) =
   let whole = Option.value ~default:"" (Fields.text ask.cmd ask.name) in
   let name = match String.index_opt whole '.' with Some i -> String.sub whole (i + 1) (String.length whole - i - 1) | None -> whole in
   List.iter (fun option -> if Fields.there ask.cmd option then Ask.refuse_option option) [ "keyPattern"; "min"; "max" ];
-  let t = Option.value ~default:nothing (of_ ask (Ask.collection_name ask (Some (String name)))) in
+  let t = sizes_of (of_ ask (Ask.collection_name ask (Some (String name)))) in
   let long n = Bson.Int64 (Int64.of_int n) and estimate = Fields.flag ask.cmd "estimate" || not t.exact in
   Answer.values
     [ ("size", long t.weight); ("numObjects", long t.documents); ("millis", long (int_of_float ((Unix.gettimeofday () -. start) *. 1000.))); ("estimate", Bool estimate) ]
@@ -53,7 +63,7 @@ let database (ask : Ask.t) =
   let scale = scale ask.cmd in
   if scale > 1 lsl 50 then Refused.refuse 2 "Scale factor must be greater than zero and less than or equal to 2^50";
   let names = Option.fold ~none:[] ~some:Engine.collection_names (Ask.engine_opt ask) in
-  let all = List.filter_map (of_ ask) names in
+  let all = List.filter_map (fun name -> Option.map (fun t -> t.sizes) (of_ ask name)) names in
   let total f = List.fold_left (fun n t -> n + f t) 0 all in
   let weight = total (fun t -> t.weight) and bytes = total (fun t -> t.bytes) and documents = total (fun t -> t.documents) and of_indexes = total of_indexes in
   let count n = Bson.Int64 (Int64.of_int n) and scaled n = Bson.Float (float_of_int n /. float_of_int scale) in

@@ -1,0 +1,108 @@
+open Query
+
+type plan = Catalog.index Plan.t
+type t = { plan : plan; look : Effort.look option }
+
+let on_scan : (string -> selector:Bson.t -> unit) ref = ref (fun _ ~selector:_ -> ())
+
+(* ---- choosing ------------------------------------------------------------------------------------- *)
+
+let table records (s : Catalog.index Plan.scan) = match s.source with Records -> records | Entries i -> i.table
+
+(* of many ranges only some are looked at *)
+let estimate txn records scan =
+  let ranges = List.concat_map Plan.all_ranges (Index.fit scan).runs and table = table records scan in
+  let count = List.fold_left (fun n range -> n + Store.estimate txn table range) 0 in
+  let all = List.length ranges and most = 16 in
+  if all <= most then count ranges
+  else
+    let some = List.filteri (fun i _ -> i mod (all / most) = 0) ranges in
+    count some * all / List.length some
+
+let about (i : Catalog.index) : Plan.about = { spec = i.spec; arrays = i.arrays; cut = i.cut }
+
+let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.collection =
+  let by_id = Place.by_id w c in
+  { indexes = List.filter (Catalog.usable w) c.indexes;
+    insisted = false;
+    about;
+    by_id;
+    long_ids = c.long_ids;
+    ties_by_id = by_id;
+    as_inserted = false;
+    by_distance = true;
+    documents = Store.entries w.txn records;
+    estimate = estimate w.txn records;
+    costs = { lying = 5; fetched = 15; placed = 0; sorted = 60 } }
+
+let insisting (w : _ Catalog.work) (c : Catalog.collection) name (all : _ Plan.collection) =
+  let id_index = match Catalog.kind w c with Clustered { name; _ } -> name | _ -> Key.id.name in
+  let indexes = List.filter (fun (i : Catalog.index) -> String.equal i.spec.name name && not i.spec.hidden) all.indexes in
+  let by_id = all.by_id && String.equal name id_index in
+  if indexes = [] && not by_id then Refused.refuse 2 "hint provided does not correspond to an existing index";
+  { all with indexes; by_id; insisted = indexes <> [] }
+
+let shown plan = Plan.map about plan
+let again (w : _ Catalog.work) (c : Catalog.collection) plan = { plan; look = Option.map (fun effort -> Effort.look effort c.name (shown plan)) w.effort }
+
+let instead (w : _ Catalog.work) way plan =
+  match (w.effort, way.look) with
+  | Some effort, Some look -> { plan; look = Some (Effort.instead effort look (shown plan)) }
+  | _ -> { plan; look = None }
+
+let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~reading ~wanted =
+  let all = collection w c records in
+  let all = match w.hint with Some (name, index) when String.equal name c.name -> insisting w c index all | _ -> all in
+  Index.fitting (Plan.choose all selector order ~reading ~wanted)
+
+let choose w (c : Catalog.collection) records selector order ~reading ~wanted =
+  let plan = plan w c records selector order ~reading ~wanted in
+  if plan.whole then !on_scan c.name ~selector:(Matcher.source selector);
+  again w c plan
+
+let explain w c records plan = Plan.explain (collection w c records) plan
+
+(* ---- following ---------------------------------------------------------------------------------------- *)
+
+let one_id way =
+  match way.plan.scans with [ { source = Records; points = true; runs = [ { ranges = [ { lo; _ } ]; _ } ]; _ } ] -> Some lo | _ -> None
+
+let run records (s : _ Plan.scan) (r : Plan.run) : Scan.run =
+  let index = match s.source with Records -> false | Entries _ -> true in
+  (* in the range of an id there is room for one key *)
+  let only (r : Plan.range) = { r with hi = Some (r.lo ^ "\000") } in
+  { table = table records s; index; prefix = r.prefix; ranges = (if s.points && not index then List.map only r.ranges else r.ranges); values = s.values }
+
+let part records scans : Scan.part =
+  { backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) scans;
+    runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run records s) s.runs) scans;
+    certain = List.for_all (fun (s : _ Plan.scan) -> s.certain) scans }
+
+(* What was read of each run, scan by scan. If there are two parts of one scan, both have all of its runs. *)
+let passed (plan : plan) counts =
+  let at = ref 0 in
+  let of_scan (s : _ Plan.scan) =
+    let runs = List.length s.runs and parts = if plan.merged then 1 else List.length (Plan.parts s) in
+    let sum = Array.make runs 0 in
+    Array.iteri (fun i n -> sum.(i mod runs) <- sum.(i mod runs) + n) (Array.sub counts !at (runs * parts));
+    at := !at + (runs * parts);
+    sum
+  in
+  Array.concat (List.map of_scan plan.scans)
+
+let scan txn records ?at_once { plan; look } =
+  let parts = if plan.merged then [ plan.scans ] else List.map (fun s -> [ s ]) (List.concat_map Plan.parts plan.scans) in
+  let once = List.exists (fun (s : _ Plan.scan) -> s.once) plan.scans in
+  let whole = if plan.exact then max_int else Index.whole (Entries ()) in
+  let tell look scan = Effort.read look (passed plan (Scan.passed scan)) ~documents:(Scan.documents scan) in
+  Store.scan txn ~records ~how:{ once; each = 0; whole } ?at_once ?ending:(Option.map tell look) (List.map (part records) parts)
+
+let nearest txn records ~at_once { look; _ } (n : Catalog.index Plan.nearest) centre =
+  let way : Near.way =
+    { table = n.index.table; begins = n.begins; values = n.beside; frame = n.frame; points = n.points; once = n.again; whole = Index.whole (Entries n.index) }
+  in
+  let tell look near = Effort.read look [| Near.keys near |] ~documents:(Near.documents near) in
+  Store.nearest txn ~records ~at_once ?ending:(Option.map tell look) way centre
+
+let by_key { look; _ } ~found = if found then Option.iter (fun look -> Effort.read look [| 1 |] ~documents:1) look
+let matched { look; _ } n = Option.iter (fun look -> Effort.matched look n) look
