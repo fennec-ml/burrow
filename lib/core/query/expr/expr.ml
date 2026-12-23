@@ -62,7 +62,7 @@ let path scope s =
   end
   else if s = "$" then refuse 16872 "'$' is no path"
   else
-    match (names_of (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals) with
+    match (names_of (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals || List.mem_assoc "CURRENT" scope.vars) with
     | [ name ], false -> Computed (fun env -> match env.root with Document d -> field name d | _ -> missing)
     | names, _ -> along names (variable scope "CURRENT")
 
@@ -84,7 +84,9 @@ let array terms =
 
 let operator op =
   let rec first = function [] -> None | find :: rest -> ( match find op with None -> first rest | found -> found) in
-  first [ Arithmetic.find; Logic.find; Strings.find; Regexes.find; Types.find; Convert.find; Objects.find; Arrays.find; Loops.find; Sets.find; Gather.find; Dates.find; Hashes.find; Vectors.find; Fresh.find ]
+  first
+    [ Arithmetic.find; Logic.find; Strings.find; Regexes.find; Types.find; Convert.find; Objects.find; Arrays.find; Loops.find; Sets.find; Gather.find; Dates.find;
+      Hashes.find; Vectors.find; Fresh.find ]
 
 let rec build scope e = match term scope e with Constant v when scope.late -> Computed (fun _ -> v) | t -> t
 

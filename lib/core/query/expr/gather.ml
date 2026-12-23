@@ -7,13 +7,10 @@ let result fold each =
   f.result ()
 
 (* the accumulators, over the arguments or over the array that a single one is *)
-let over fold c =
-  let terms = all c in
-  combine c terms (fun env ->
-      result fold (fun add ->
-          match terms with
-          | [ t ] -> ( match value env t with Array l -> List.iter add l | v -> add v)
-          | _ -> List.iter (fun t -> add (value env t)) terms))
+let over ?(order = As_written) fold c =
+  match arguments c with
+  | [ _ ] -> map c (fun v -> result fold (fun add -> match v with Bson.Array l -> List.iter add l | v -> add v)) (one c)
+  | _ -> nary order (fun _ env terms -> result fold (fun add -> List.iter (fun t -> add (value env t)) terms)) c
 
 let some_n ~not_object fold c =
   let parts = named (late c) ~not_object ~unknown:5787901 [ "input"; "n" ] in
@@ -40,14 +37,14 @@ let share op v =
 
 let percentiles c =
   let median = c.op = "$median" in
-  let parts = unread c ~not_object:(if median then 7436201 else 7436200) ~unknown:40415 (if median then [ "input"; "method" ] else [ "input"; "p"; "method" ]) in
-  let need which = need c 40414 which parts in
-  let input = build (late c) (need "input") in
-  let way = match need "method" with String s -> s | v -> needs (if v = Null then 40414 else 14) c.op "a string as 'method'" v in
+  let names = if median then [ "input"; "method" ] else [ "input"; "p"; "method" ] in
+  let parts = unread c ~needed:(List.map (fun name -> (40414, name)) names) ~not_object:(if median then 7436201 else 7436200) ~unknown:40415 names in
+  let way = match get "method" parts with String s -> s | v -> needs (if v = Null then 40414 else 14) c.op "a string as 'method'" v in
+  let input = build (late c) (get "input" parts) in
   let ps, make =
     if median then ([ 0.5 ], List.hd)
     else
-      match build c (need "p") with
+      match build c (get "p" parts) with
       | Constant (Array (_ :: _ as l)) -> (List.map (share c.op) l, fun l -> Bson.Array l)
       | Constant v -> needs 7750301 c.op shares v
       | Computed _ -> refuse 7750300 "%s needs constants as 'p'" c.op
@@ -56,10 +53,10 @@ let percentiles c =
   Computed (fun env -> result (Fold.percentiles ps make) (fun add -> match value env input with Array l -> List.iter add l | v -> add v))
 
 let find : string -> (call -> t) option = function
-  | "$sum" -> Some (over Fold.sum)
+  | "$sum" -> Some (over ~order:In_any_order Fold.sum)
   | "$avg" -> Some (over Fold.average)
-  | "$min" -> Some (over Fold.min)
-  | "$max" -> Some (over Fold.max)
+  | "$min" -> Some (over ~order:In_any_order Fold.min)
+  | "$max" -> Some (over ~order:In_any_order Fold.max)
   | "$stdDevPop" -> Some (over (Fold.deviation ~sample:false))
   | "$stdDevSamp" -> Some (over (Fold.deviation ~sample:true))
   | "$mergeObjects" -> Some (over Fold.merge)

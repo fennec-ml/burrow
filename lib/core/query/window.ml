@@ -355,7 +355,7 @@ let set_fields ?vars spec : Flow.stage =
         match Fold.Table.find_opt partitions by with Some rows -> rows := row :: !rows | None -> Fold.Table.add partitions by (ref [ row ])
       in
       let result () =
-        let in_order = List.sort (fun (a, _) (b, _) -> Bson.compare a b) (List.of_seq (Fold.Table.to_seq partitions)) in
+        let in_order = List.sort (fun (a, _) (b, _) -> Bson.compare a b) (Fold.Table.fold (fun by rows all -> (by, rows) :: all) partitions []) in
         Seq.concat_map computed (List.to_seq in_order)
       in
       { add; result })

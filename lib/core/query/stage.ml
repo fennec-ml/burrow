@@ -187,7 +187,7 @@ let geo_near ?vars ?(indexes = []) spec =
   let distance_field = path ~wrong:16606 o "distanceField" and place_field = path ~wrong:16607 o "includeLocs" in
   let key = string o "key" in
   if key = Some "" then refuse 2 "$geoNear parameter 'key' cannot be the empty string";
-  let key = Option.map (fun key -> String.concat "." (Path.names key)) key in
+  Option.iter (fun key -> ignore (Path.names key)) key;
   let set field v doc = match field with None -> doc | Some names -> Path.put names v doc in
   let sorted limit =
     let at = Path.parse (match key with Some key -> key | None -> place indexes) in
