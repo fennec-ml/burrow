@@ -33,6 +33,8 @@ type +'m work = {
   mutable undo : (unit -> unit) list;
   mutable after : (unit -> unit) list;
   mutable pace : (unit -> unit) option;
+  mutable effort : Effort.t option;
+  mutable hint : (string * string) option;
   mutable clash : (Query.Key.spec * Bson.t list) option;
   mutable invalid : Bson.t option;
   mutable unchecked : bool;
@@ -41,7 +43,8 @@ type +'m work = {
   constraint 'm = [< `R | `W ]
 
 let work txn =
-  { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; clash = None; invalid = None; unchecked = false; verbatim = false }
+  { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; effort = None; hint = None; clash = None; invalid = None;
+    unchecked = false; verbatim = false }
 
 let changed w c ?before ?after () = w.changes <- (c, Live.written ?before ?after ()) :: w.changes
 

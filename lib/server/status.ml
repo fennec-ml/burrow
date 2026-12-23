@@ -1,9 +1,9 @@
 open Query
 
-(* what drivers and tools expect of a server that has the commands and stages that are here *)
-let version = "8.0.0"
-let wire_version = 25
-let compatibility = "8.0"
+(* of the MongoDB that the answers are compared with *)
+let version = "8.3.0"
+let wire_version = 28
+let compatibility = "8.3"
 let largest_document = 16 * 1024 * 1024
 let largest_batch = 100_000
 let started = Unix.gettimeofday ()

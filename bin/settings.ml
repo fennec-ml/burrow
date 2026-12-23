@@ -112,6 +112,8 @@ let effect_of (key, _) =
   | Some { use = Used; _ } -> None
   | None -> if String.starts_with ~prefix:"systemLog.component." key then Some (key, Options.about_mongod) else None
 
+let is_given t key = List.fold_left (fun v name -> Option.bind v (fun v -> Bson.get v name)) (Some t.given) (String.split_on_char '.' key) <> None
+
 (* some settings have a parameter for the time after the start as well *)
 let parameter (key, v) =
   let prefix = "setParameter." in

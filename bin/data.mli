@@ -18,6 +18,9 @@ val was_in_use : t -> bool
 
 val close : t -> unit
 
+val remove : string -> unit
+(** A file, or a directory with all that is in it. *)
+
 val abandon : t -> unit
 (** For a server that ends at once: a temporary one is removed, and any other one is left as it is. *)
 

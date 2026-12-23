@@ -54,8 +54,10 @@ let%test_unit "what happens to a collection" =
       let from name n = kinds (watch run ~more:[ (name, get (Printf.sprintf "cursor.nextBatch.%d._id" n) last) ]) in
       same "which comes again after the drop" [ "invalidate" ] (from "resumeAfter" 0);
       refused 260 (fun () -> from "resumeAfter" 1);
+      let new_one = watch run ~more:[ ("startAfter", get "cursor.nextBatch.1._id" last) ] in
+      same "after which a new one can begin" [] (kinds new_one);
       ignore (run (insert (i 7)));
-      same "and after which a new one can begin" [ "insert 7" ] (from "startAfter" 1);
+      same "and again, from where it was" [ "insert 7" ] (kinds (watch run ~more:[ ("startAfter", get "cursor.postBatchResumeToken" new_one) ]));
       refused 40647 (fun () -> watch run ~more:[ ("resumeAfter", d [ ("x", i 1) ]) ]);
       refused 9 (fun () -> watch run ~more:[ ("resumeAfter", d [ ("_data", s "xy") ]) ]))
 

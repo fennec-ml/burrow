@@ -18,8 +18,9 @@ type t = private {
   move : at:int -> before:Bson.t option -> after:Bson.t option -> t;
       (** A document was, or is now, at this place.
           @raise Query.Refused.Refused if another has a key of a unique index, or no index can hold it *)
-  find : ids:Entries.t -> docs:Docs.t -> Query.Matcher.t -> Query.Sorter.t -> wanted:int -> found option;
-      (** [ids] has the places by the [_id]. [None] if it is best to look at all documents as they were inserted. *)
+  find : ids:Entries.t -> docs:Docs.t -> Query.Matcher.t -> Query.Sorter.t -> reading:bool -> wanted:int -> found option;
+      (** [ids] has the places by the [_id], and the rest is as {!Query.Plan.choose} has it. [None] if it is best to look at all
+          documents as they were inserted. *)
 }
 
 val specs : t -> Query.Key.spec list

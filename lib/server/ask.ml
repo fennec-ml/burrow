@@ -15,15 +15,17 @@ type t = {
   place : Transaction.place option;
   snapshot : Snapshots.state option;
   retry : retry option;
+  seen : Seen.t;
 }
 
 let pace ask () = Running.step ask.running
+let effort ask = Seen.effort ask.seen
 let tx ask = match ask.place with Some p -> Some p.tx | None -> Option.bind ask.snapshot Snapshots.tx
 
 let within ask snapshot f =
   match snapshot with Some state -> Snapshots.reading ask.server.snapshots state (fun () -> f { ask with snapshot }) | None -> f ask
 
-let seen ask = match ask.snapshot with Some state -> [ ("atClusterTime", Answer.time (Snapshots.time state)) ] | None -> []
+let as_of ask = match ask.snapshot with Some state -> [ ("atClusterTime", Answer.time (Snapshots.time state)) ] | None -> []
 let made ask f = match ask.place with Some p -> Made.value p.made f | None -> f ()
 
 let done_before ask engine =

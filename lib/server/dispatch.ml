@@ -44,18 +44,19 @@ let statement (ask : Ask.t) (c : Commands.t) ~writes ~key ~number ~first =
     Refused.refuse 72 "Only the first command in a transaction may specify a readConcern";
   if first && c.name = "killCursors" then Refused.refuse 263 "Cannot run killCursors as the first operation in a multi-document transaction.";
   let server = ask.server in
-  let db =
+  let way =
     match c.about ask with
     | [ db ] when db = "local" || db = "config" -> Refused.refuse 263 "Cannot run command against the '%s' database in a transaction." db
-    | [ db ] -> db
+    | [ db ] -> fun _ -> Server.way server db
+    | [] -> fun t -> ( match Transaction.where t with Some way -> way | None -> Server.way server ask.db)
     | _ -> Refused.refuse 263 "a transaction of Burrow stays within one database"
   in
   let s = Session.get server.sessions key in
   Eio.Mutex.use_ro s.lock (fun () ->
-      let t = if first then Session.begin_transaction s number else Session.open_transaction s number in
+      let t = (if first then Session.begin_transaction else Session.open_transaction) s number ask.cmd in
       let again place = c.run { ask with place = Some place } in
       Fun.protect
-        (fun () -> Transaction.run ~sw:server.sw t (Server.way server db) ask.running ~writes ~size:ask.size again)
+        (fun () -> Transaction.run ~sw:server.sw t (way t) ask.running ~writes ~size:ask.size again)
         ~finally:(fun () -> if Transaction.is_over t then Cursors.end_transaction server.cursors key))
 
 let numbered (ask : Ask.t) (c : Commands.t) ~key ~number =
@@ -105,7 +106,8 @@ let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   let session = Option.map (fun lsid -> Session.key ~owner:peer.owner (Option.get (Bson.get lsid "id"))) (Fields.object_opt cmd "lsid") in
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
   Option.iter (Session.use server.sessions) session;
-  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; snapshot = None; retry = None }
+  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; snapshot = None;
+    retry = None; seen = Seen.start ~each:false () }
 
 let run server peer running ~size cmd =
   match
