@@ -44,23 +44,28 @@ let remove at t =
   in
   { t with tree = without t.bits t.tree }
 
+(* the array with this place, or the empty tree, and how many bits tell the places in it apart *)
+let rec around tree bits at = match tree with Trees trees -> around (Array.unsafe_get trees (within bits at)) (bits - width) at | _ -> (tree, bits + width)
+
 let to_seq ?(backwards = false) keep t =
-  let nth i = if backwards then size - 1 - i else i in
-  (* those of a tree that begins at the place [from], and then the [next] *)
-  let rec walk bits from tree next () =
-    match tree with
-    | Nothing -> next ()
-    | Docs docs ->
-      let rec go i () =
-        if i = size then next ()
-        else match docs.(nth i) with Bson.Document _ as doc when keep doc -> Seq.Cons ((from + nth i, doc), go (i + 1)) | _ -> go (i + 1) ()
-      in
-      go 0 ()
-    | Trees trees ->
-      let rec go i () = if i = size then next () else walk (bits - width) (from + (nth i lsl bits)) trees.(nth i) (go (i + 1)) () in
-      go 0 ()
+  let step = if backwards then -1 else 1 in
+  let behind bits at = if backwards then ((at lsr bits) lsl bits) - 1 else ((at lsr bits) + 1) lsl bits in
+  (* Those of an array, [until] the next one begins. This calls itself and nothing in between, which makes it a loop in JavaScript
+     too: its stack would not last for all the arrays without any that passes. *)
+  let rec go docs at until =
+    if at <> until then
+      let next = at + step in
+      match Array.unsafe_get docs (within 0 at) with
+      | Bson.Document _ as doc when keep doc -> Seq.Cons ((at, doc), fun () -> go docs next until)
+      | _ -> go docs next until
+    else if at < 0 || at >= t.next then Seq.Nil
+    else
+      match around t.tree t.bits at with
+      | Docs docs, bits -> go docs at (behind bits at)
+      | _, bits -> let at = behind bits at in go [||] at at
   in
-  walk t.bits 0 t.tree Seq.empty
+  let start = if backwards then t.next - 1 else 0 in
+  fun () -> go [||] start start
 
 let rec changes a b =
   if a.bits < b.bits then changes (higher a) b

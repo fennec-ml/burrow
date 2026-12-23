@@ -142,6 +142,7 @@ struct pool {
   pthread_mutex_t lock;
   queue reads, others; /* that wait for any connection */
   uint64_t turns;
+  connection *woken; /* is told so when the lock is free */
   connection **all, *resting, *reserve; /* which was lost once and is not in use */
   int count, size, most, threads;       /* size is without the lost ones */
   int listening; /* these are not among the most that there may be */
@@ -171,6 +172,19 @@ static void leave(pool *p) {
   bson_free(p->all);
   pthread_mutex_destroy(&p->lock);
   bson_free(p);
+}
+
+static void lock(pool *p) { pthread_mutex_lock(&p->lock); }
+
+/* The pool is there until the other one has been told. */
+static void unlock(pool *p) {
+  connection *c = p->woken;
+  p->woken = NULL;
+  if (c) atomic_fetch_add(&p->users, 1);
+  pthread_mutex_unlock(&p->lock);
+  if (!c) return;
+  pthread_cond_signal(&c->wake);
+  leave(p);
 }
 
 static void forget_address(pool *p) {
@@ -239,10 +253,13 @@ static connection *from(connection **list) {
   return c;
 }
 
+/* If it heard of that at once it would have to wait for the lock. */
 static void wake(connection *c) {
+  pool *p = c->pool;
   if (!c->rests) return;
   c->rests = false;
-  pthread_cond_signal(&c->wake);
+  if (p->woken) pthread_cond_signal(&p->woken->wake);
+  p->woken = c;
 }
 
 static bool is_full(const pool *p) { return p->size - p->listening >= p->most; }
@@ -358,9 +375,9 @@ static void note_question(const mongoc_apm_command_started_t *event) {
   c->asked = bson_get_monotonic_time();
   c->server = mongoc_apm_command_started_get_server_id(event);
   if (strcmp(c->host, host)) {
-    pthread_mutex_lock(&c->pool->lock);
+    lock(c->pool);
     bson_strncpy(c->host, host, sizeof c->host);
-    pthread_mutex_unlock(&c->pool->lock);
+    unlock(c->pool);
   }
   atomic_store(&c->asks, !c->sure);
 }
@@ -552,6 +569,7 @@ static job *next_job(connection *c) {
   for (;;) {
     bool pledged = c->transactions || c->cursors;
     job *j = take(&c->mail);
+    if (!j && !pledged) stop_listening(c);
     if (!j && !c->lost && !c->listens && (!pledged || is_full(p))) j = c->transactions ? take(&p->reads) : take_either(&p->reads, &p->others);
     if (j || (p->closed && !c->transactions)) return j;
     if (!pledged) {
@@ -568,20 +586,19 @@ static void *serve(void *own) {
   connection *c = self = own;
   pool *p = c->pool;
   c->client = mongoc_client_pool_pop(p->clients);
-  pthread_mutex_lock(&p->lock);
+  lock(p);
   for (job *j; (j = next_job(c));) {
     outcome o = {0};
     bson_init(&o.reply);
     c->does = j;
     atomic_store(&c->asks, false);
-    pthread_mutex_unlock(&p->lock);
+    unlock(p);
     work(c, j, &o);
     c->used = bson_get_monotonic_time();
-    pthread_mutex_lock(&p->lock);
+    lock(p);
     c->transactions -= is_end(j);
     o.open = open_after(c, j, &o);
     if (!j->within) c->cursors += !!o.open - !!j->reads;
-    if (!c->cursors) stop_listening(c);
     bool given_up = c->does != j, awaited = !given_up && j->home;
     c->does = NULL;
     if (o.open && !awaited) forget(o.open);
@@ -594,19 +611,19 @@ static void *serve(void *own) {
       bson_steal(&j->came.reply, &o.reply);
       j->done = true;
     }
-    pthread_mutex_unlock(&p->lock);
+    unlock(p);
     if (awaited) hand_in(j); else release(j);
     end_session(c, &c->ended);
     /* cursors that are still open are read on in it */
     if (c->session && mongoc_client_session_get_dirty(c->session) && !c->cursors && o.error.domain != MONGOC_ERROR_SERVER_SELECTION)
       end_session(c, &c->session);
-    pthread_mutex_lock(&p->lock);
+    lock(p);
   }
   if (!c->lost) p->size--;
   job *word = p->closed && !p->size ? p->last_word : NULL;
-  if (word) p->last_word = NULL;
+  if (word) word->done = true, p->last_word = NULL;
   bool last = !--p->threads;
-  pthread_mutex_unlock(&p->lock);
+  unlock(p);
   if (word) hand_in(word);
   if (last) end(p); else leave(p);
   return NULL;
@@ -636,12 +653,12 @@ static void note_silence(const mongoc_apm_server_heartbeat_failed_t *event) {
   int64_t least = p->connect + (mongoc_apm_server_heartbeat_failed_get_awaited(event) ? p->heartbeat : 0);
   if (mongoc_apm_server_heartbeat_failed_get_duration(event) < least * 900) return; /* it did answer: that it is not there */
   const char *host = mongoc_apm_server_heartbeat_failed_get_host(event)->host_and_port;
-  pthread_mutex_lock(&p->lock);
+  lock(p);
   for (int i = p->count; i-- > 0;) {
     connection *c = p->all[i];
     if (c->does && atomic_load(&c->asks) && !strcmp(c->host, host)) give_up(c);
   }
-  pthread_mutex_unlock(&p->lock);
+  unlock(p);
 }
 
 /* ---- for OCaml ---------------------------------------------------------------------------------------------------- */
@@ -753,7 +770,7 @@ value burrow_mongoc_open(value address) {
 value burrow_mongoc_close(value v, value home, value ticket) {
   pool *p = Pool_val(v);
   job *word = new_job(p, PLAIN, Address_val(inbox, home), Long_val(ticket), "", "", 0);
-  pthread_mutex_lock(&p->lock);
+  lock(p);
   p->closed = true;
   p->resting = p->reserve = NULL;
   for (int i = 0; i < p->count; i++) {
@@ -763,7 +780,7 @@ value burrow_mongoc_close(value v, value home, value ticket) {
   }
   bool done = !p->size, gone = !p->threads;
   if (!done) p->last_word = word;
-  pthread_mutex_unlock(&p->lock);
+  unlock(p);
   if (done) hand_in(word);
   if (gone) start(p, end, p);
   return Val_address(word);
@@ -772,10 +789,10 @@ value burrow_mongoc_close(value v, value home, value ticket) {
 /* When the pool is closed only transactions can go on. */
 static value submit(job *j) {
   pool *p = j->pool;
-  pthread_mutex_lock(&p->lock);
+  lock(p);
   bool closed = p->closed && !j->within;
   if (!closed) post(p, j);
-  pthread_mutex_unlock(&p->lock);
+  unlock(p);
   if (!closed) return Val_address(j);
   bson_free(j->reads);
   release(j);
@@ -805,16 +822,16 @@ value burrow_mongoc_command_bytecode(value *a, int n) {
 
 value burrow_mongoc_forget(value v, value k) {
   pool *p = Pool_val(v);
-  pthread_mutex_lock(&p->lock);
+  lock(p);
   if (p->closed) bson_free(Address_val(cursor, k)); else forget(Address_val(cursor, k));
-  pthread_mutex_unlock(&p->lock);
+  unlock(p);
   return Val_unit;
 }
 
 /* A transaction gets its connection here, but the server hears of it with the first command. */
 value burrow_mongoc_begin(value v) {
   pool *p = Pool_val(v);
-  pthread_mutex_lock(&p->lock);
+  lock(p);
   connection *c = NULL;
   if (!p->closed && !(c = from(&p->resting)) && !(c = grow(p)))
     /* the one that has least to do for others */
@@ -823,7 +840,7 @@ value burrow_mongoc_begin(value v) {
       if (!d->lost && !d->listens && (!c || d->transactions + d->cursors < c->transactions + c->cursors)) c = d;
     }
   if (c) c->transactions++;
-  pthread_mutex_unlock(&p->lock);
+  unlock(p);
   if (!c) caml_failwith("there is no connection");
   transaction *t = bson_malloc0(sizeof *t);
   t->on = c;
@@ -839,35 +856,40 @@ value burrow_mongoc_abort(value t) {
   return Val_unit;
 }
 
-/* Whose error it is, its number, its text, the answer, and the cursor that it has left open. The job is gone then. */
-value burrow_mongoc_answer(value v) {
+/* Whose error it is, its number, its text, where the answer is and its size, and the cursor that it has left open. */
+value burrow_mongoc_reply(value v) {
   CAMLparam0();
-  CAMLlocal4(result, why, answer, open);
-  job *j = Address_val(job, v);
-  outcome *o = &j->came;
+  CAMLlocal3(result, why, open);
+  const outcome *o = &Address_val(job, v)->came;
   why = caml_copy_string(o->ok ? "" : o->error.message);
-  answer = caml_alloc_initialized_string(o->reply.len, (const char *)bson_get_data(&o->reply));
   open = Val_none;
   if (o->open) open = caml_alloc_some(Val_address(o->open));
-  result = caml_alloc_small(5, 0);
+  result = caml_alloc_small(6, 0);
   bool of_server = o->error.domain == MONGOC_ERROR_SERVER || o->error.domain == MONGOC_ERROR_WRITE_CONCERN;
   Field(result, 0) = Val_int(o->ok ? 0 : of_server ? 1 : o->unsure ? 3 : 2);
   Field(result, 1) = Val_int(o->ok ? 0 : o->error.code);
   Field(result, 2) = why;
-  Field(result, 3) = answer;
-  Field(result, 4) = open;
-  release(j);
+  Field(result, 3) = Val_long(bson_get_data(&o->reply));
+  Field(result, 4) = Val_int(o->reply.len);
+  Field(result, 5) = open;
   CAMLreturn(result);
+}
+
+value burrow_mongoc_release(value v) {
+  release(Address_val(job, v));
+  return Val_unit;
 }
 
 value burrow_mongoc_queue_time(value v) { return Val_int(Pool_val(v)->queue_time); }
 
-/* It has not begun, because there is no connection for it. */
-value burrow_mongoc_waits(value v) {
+/* It was still waiting for a connection, and will not be done. */
+value burrow_mongoc_take_back(value v) {
   job *j = Address_val(job, v);
-  pthread_mutex_lock(&j->pool->lock);
+  lock(j->pool);
   bool waits = j->in && !j->on;
-  pthread_mutex_unlock(&j->pool->lock);
+  if (waits) withdraw(j);
+  unlock(j->pool);
+  if (waits) release(j);
   return Val_bool(waits);
 }
 
@@ -875,7 +897,7 @@ value burrow_mongoc_waits(value v) {
 value burrow_mongoc_drop(value v) {
   job *j = Address_val(job, v);
   pool *p = j->pool;
-  pthread_mutex_lock(&p->lock);
+  lock(p);
   if (j->done) {
     if (j->came.open) forget(j->came.open);
   } else if (j->in && !is_end(j)) {
@@ -887,7 +909,7 @@ value burrow_mongoc_drop(value v) {
     if (j->reads) interrupt(j->reads);
     j->home = NULL;
   }
-  pthread_mutex_unlock(&p->lock);
+  unlock(p);
   release(j);
   return Val_unit;
 }

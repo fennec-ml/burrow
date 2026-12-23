@@ -55,7 +55,7 @@ and of_test : Matcher.test -> Bson.t list = function
 let rec named : Matcher.node -> Bson.t list = function
   | Field (_, condition) -> of_condition condition
   | And nodes | Or nodes | Nor nodes -> List.concat_map named nodes
-  | Doc _ -> []
+  | Text _ | Doc _ -> []
 
 (* ---- where they lie --------------------------------------------------------------------------------------------- *)
 
@@ -129,12 +129,11 @@ let interval places ~down (r : Plan.range) =
   let upto = Option.bind r.hi (fun hi -> Keys.find_opt hi side.ends) in
   { from = Option.value ~default:all.from (Keys.find_opt r.lo side.begins); upto = Option.value ~default:all.upto upto }
 
-(* a place is the number of the cell that it is in, as in MongoDB *)
+(* the cells of a place, by their numbers: they are eight bytes, of which a range can leave out the last ones *)
 let cells (r : Plan.range) =
-  let number key = if String.length key < Cell.size then None else Some (String.get_int64_be key 0) in
-  match (number r.lo, Option.bind r.hi number) with
-  | Some first, Some behind -> { from = (Bson.Int64 first, true); upto = (Int64 (Int64.max first (Int64.pred behind)), true) }
-  | _ -> everything false
+  let number key = Int64.to_int (String.get_int64_be (key ^ String.make Cell.size '\000') 0) in
+  let last hi = if String.length hi > Cell.size then number hi else number hi - 1 in
+  match r.hi with Some hi when r.lo <> "" -> { from = (Int (number r.lo), true); upto = (Int (last hi), true) } | _ -> everything false
 
 let rec intervals places (fields : Key.field list) (r : Plan.range) =
   match fields with
@@ -151,7 +150,8 @@ let rec intervals places (fields : Key.field list) (r : Plan.range) =
 
 let of_scan (spec : Key.spec) selector (scan : _ Plan.scan) =
   let places = places (named (Matcher.node selector)) in
-  let ranges = List.concat_map (fun (run : Plan.run) -> if run.inside = [] then run.ranges else List.sort compare (Plan.all_ranges run)) scan.runs in
+  let in_order (a : Plan.range) (b : Plan.range) = String.compare a.lo b.lo in
+  let ranges = List.concat_map (fun (run : Plan.run) -> if run.inside = [] then run.ranges else List.merge in_order run.ranges run.inside) scan.runs in
   let rows = List.map (intervals places spec.fields) ranges in
   let distinct l =
     let key { from = v, first; upto = w, last } = (Key_codec.encode v, first, Key_codec.encode w, last) and known = Hashtbl.create 16 in

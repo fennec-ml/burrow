@@ -28,6 +28,3 @@ val connection_status : Ask.t -> Answer.t
 
 val fail_point : Ask.t -> Answer.t
 (** See {!Failing}. *)
-
-val profile_fields : (string * Fields.kind) list
-val profile : Ask.t -> Answer.t

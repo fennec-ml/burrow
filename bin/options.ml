@@ -16,6 +16,9 @@ let general =
     used "security.authorization" [] Text "enabled: everybody has to log in, as --auth says";
     used "security.keyFile" [ "keyFile" ] Text "implies --auth; there are no other members that it could be for";
     used "operationProfiling.slowOpThresholdMs" [ "slowms" ] Whole "commands that take so many milliseconds go to the log, 100 if not given";
+    used "operationProfiling.slowOpSampleRate" [ "slowOpSampleRate" ] Number "how many of them, from 0 to 1";
+    used "operationProfiling.filter" [ "profileFilter" ] Text "these instead, as a query about the documents of system.profile in JSON";
+    used "operationProfiling.mode" [ "profile" ] Mode "0 off, 1 slowOp or 2 all: what is recorded in system.profile of each database";
     used "processManagement.fork" [ "fork" ] Flag "goes to the background once it can be reached; needs --logpath";
     used "processManagement.pidFilePath" [ "pidfilepath" ] Text "writes its process id into this file";
     used "processManagement.timeZoneInfo" [ "timeZoneInfo" ] Text "the directory of the time zones, if the system has it elsewhere" ]
@@ -55,7 +58,6 @@ let saves_often = "Burrow saves what was written ten times a second, and at once
 let one_server = "Burrow is one server, and there are no other members that this could be about"
 let uncompressed = "Burrow answers without compression, which clients take"
 let no_javascript = "there is no JavaScript in Burrow"
-let no_profiler = "Burrow has no profiler: commands that are slow go to the log, all of them"
 let about_mongod = "it is about the inside of mongod"
 
 let without_effect =
@@ -90,9 +92,7 @@ let without_effect =
     idle no_javascript "security.javascriptEnabled" [] Flag;
     idle uncompressed "net.compression.compressors" [ "networkMessageCompressors" ] Text;
     idle "connections are taken as they come" "net.listenBacklog" [ "listenBacklog" ] Whole;
-    idle no_profiler "operationProfiling.mode" [ "profile" ] Mode;
-    idle no_profiler "operationProfiling.slowOpSampleRate" [ "slowOpSampleRate" ] Number;
-    idle no_profiler "operationProfiling.defaultSlowInProgMS" [ "defaultSlowInProgMS" ] Whole;
+    idle about_mongod "operationProfiling.defaultSlowInProgMS" [ "defaultSlowInProgMS" ] Whole;
     idle about_mongod "operationProfiling.slowTaskWaitTimeProfilingMs" [ "slowTaskWaitTimeProfilingMs" ] Whole;
     idle about_mongod "systemLog.traceAllExceptions" [] Flag;
     idle about_mongod "net.tls.logVersions" [ "tlsLogVersions"; "sslLogVersions" ] Text;
@@ -110,7 +110,6 @@ let not_here =
     refused "Burrow does not refuse queries for which there is no index" "notablescan" [ "notablescan" ] Flag;
     refused "Burrow writes its log to a file or to the standard output" "systemLog.syslogFacility" [ "syslogFacility" ] Text;
     refused "Burrow cannot let clients in who failed to log in" "security.transitionToAuth" [ "transitionToAuth" ] Flag;
-    refused "Burrow tells of all commands that are slow" "operationProfiling.filter" [ "profileFilter" ] Text;
     refused "Burrow does not read a key that is locked with a password" "net.tls.certificateKeyFilePassword" [ "tlsCertificateKeyFilePassword"; "sslPEMKeyPassword" ] Text;
     refused "Burrow does not know which certificates were revoked" "net.tls.CRLFile" [ "tlsCRLFile"; "sslCRLFile" ] Text;
     refused "Burrow reads its certificate from a file" "net.tls.certificateSelector" [ "tlsCertificateSelector"; "sslCertificateSelector" ] Text;
