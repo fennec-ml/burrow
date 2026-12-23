@@ -244,19 +244,18 @@ let fill t (w : work) c (index : Catalog.index) ~from ~most =
   | None -> None
   | Some records ->
     let scan, close = Store.walk w.txn records { lo = from; hi = None } and decode = Raw.decode ?only:(Key.reads index.spec) in
-    let read raw = let doc = decode raw in (Raw.key raw, doc, Index.entries index.spec doc) in
     (* where the documents lie, so nothing is written before all are read *)
     let rec batches left =
       if left = 0 || Scan.at_end scan then []
-      else let batch = List.map read (Scan.next scan None ~most:left) in batch :: batches (left - List.length batch)
+      else
+        let batch = List.map (fun raw -> (Raw.key raw, decode raw)) (Scan.next scan None ~most:left) in
+        batch :: batches (left - List.length batch)
     in
     let found = List.concat (batches most) in
     close ();
     List.iter
-      (fun (id, doc, (e : Index.entries)) ->
+      (fun (id, doc) ->
         Catalog.keep_pace w;
-        check_unique w index ~id doc e.keys;
-        note t w c index e;
-        List.iter (enter w index ~id) e.keys)
+        enter_all t w c index ~id doc)
       found;
-    if List.compare_length_with found most < 0 then None else Option.map (fun (id, _, _) -> id ^ "\000") (List.nth_opt found (most - 1))
+    if List.compare_length_with found most < 0 then None else Option.map (fun (id, _) -> id ^ "\000") (List.nth_opt found (most - 1))

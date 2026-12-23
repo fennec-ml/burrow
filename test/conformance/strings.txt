@@ -234,6 +234,8 @@
 => {"v":{"$binary":{"base64":"AAABAg==","subType":"00"}},"t":"binData"}
 {"$convert":{"input":1.5,"to":"binData","byteOrder":"big"}}
 => {"v":{"$binary":{"base64":"P/gAAAAAAAA=","subType":"00"}},"t":"binData"}
+{"$convert":{"input":[0.5],"to":{"type":"binData","subtype":100}}}
+=> {"error":{"$numberInt":"4341107"}}
 {"$convert":{"input":{"$binary":{"base64":"AQI=","subType":"00"}},"to":"int"}}
 => {"v":{"$numberInt":"513"},"t":"int"}
 {"$convert":{"input":{"$binary":{"base64":"AQI=","subType":"00"}},"to":"int","byteOrder":"big"}}

@@ -73,12 +73,12 @@ val minus : string list -> string list -> string list
 val values : spec -> Bson.t -> of_key:(string -> bool) -> Bson.t list
 (** What the first of a document's keys that passes was made of: a value for each field. *)
 
+val reads : spec -> string list option
+(** The top-level fields of a document that its entries depend on; [None] if that is all of it. *)
+
 val text_document : spec -> Text_index.t -> id:string -> Bson.t -> Text_index.document option
 (** What a text index is given of one, if it speaks of it.
     @raise Refused.Refused for an array in an ordinary field *)
-
-val reads : spec -> string list option
-(** The top-level fields of a document that its entries depend on; [None] if that is all of it. *)
 
 val untouched : spec -> Bson.t -> Bson.t -> bool
 (** Whether an update left alone all that the index looks at. Says no when in doubt. *)

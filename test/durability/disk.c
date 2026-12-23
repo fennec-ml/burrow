@@ -82,6 +82,8 @@ int burrow_disk_put(int fd, const void *data, size_t size, off_t at) {
   return rc;
 }
 
+void *burrow_disk_place(burrow_disk *d, size_t size, off_t at) { (void)d; (void)size; (void)at; return NULL; }
+
 int burrow_disk_write(burrow_disk *d, const struct iovec *parts, int n, size_t size, off_t at) {
   int rc = 0;
   pthread_mutex_lock(&mutex);

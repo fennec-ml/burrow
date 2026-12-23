@@ -98,18 +98,23 @@ let switch c =
 (* A variable that is a constant is replaced by it, and one that nothing uses is not computed. *)
 let let_ c =
   let parts = unread c ~needed:[ (16876, "vars"); (16877, "in") ] ~not_object:16874 ~unknown:16875 [ "vars"; "in" ] in
-  let vars = match get "vars" parts with Document d -> d | v -> needs 10065 c.op "an object as 'vars'" v in
+  let given =
+    match get "vars" parts with
+    | Document d -> d
+    | Array l -> List.mapi (fun i e -> (string_of_int i, e)) l
+    | v -> needs 10065 c.op "an object as 'vars'" v
+  in
   let add (inner, vars) (name, e) =
     (* not where the variable before it is kept *)
     let part = apart c (c.scope.build { c.scope with depth = inner.depth }) e in
-    check_name name;
     match part.term with
     | Constant _ ->
       keep_error c part;
       ({ inner with locals = (name, part.term) :: inner.locals }, vars)
     | Computed f -> let inner, variable = bind inner name in (inner, (variable, part, f) :: vars)
   in
-  let inner, vars = List.fold_left add (c.scope, []) vars in
+  let inner, vars = List.fold_left add (c.scope, []) given in
+  List.iter (fun (name, _) -> check_name name) given;
   let body = c.scope.build inner (get "in" parts) in
   let vars = List.filter (fun (variable, part, _) -> keep_error c part; is_used c variable) (List.rev vars) in
   List.iter (fun (_, part, _) -> ignore (keep c part)) vars;

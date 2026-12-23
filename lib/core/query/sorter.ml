@@ -24,7 +24,7 @@ let make ?(alone = true) ?(natural = false) ?(backwards = false) fields =
 
 let none = make []
 
-let best_first = { name = Scored.field; path = Path.field Scored.field; dir = -1 }
+let best_first = { name = Scored.field; path = Path.of_name Scored.field; dir = -1 }
 
 let compile ?alone ?(scored = false) (spec : Bson.t) =
   let field fields (name, (v : Bson.t)) =
@@ -69,6 +69,12 @@ let compare_keys t a b =
   in
   go t.fields a b
 
+(* that of an empty array is behind the one of MinKey, and before all others *)
+let prefix t key =
+  match (t.fields, key) with
+  | f :: _, v :: _ -> f.dir * if v == Path.empty then 1 else Bson.prefix v
+  | _ -> 0
+
 let key t doc =
   if t.whole then [ Option.value ~default:Bson.Null (Bson.get doc "_id") ]
   else
@@ -83,7 +89,7 @@ let compare t a b = compare_keys t (key t a) (key t b)
 let sort_by ?(limit = max_int) t doc xs =
   if t.fields = [] || limit = 0 then List.of_seq (Seq.take limit xs)
   else begin
-    let best = Best.make limit (fun (a, _) (b, _) -> compare_keys t a b) in
+    let best = Best.make ~prefix:(fun (key, _) -> prefix t key) limit (fun (a, _) (b, _) -> compare_keys t a b) in
     Seq.iter (fun x -> Best.add best (key t (doc x), x)) xs;
     List.map snd (Best.list best)
   end
