@@ -24,7 +24,8 @@ val read_format : string -> Calendar.zone -> string -> int64 option
 val read : Calendar.zone -> string -> int64 option
 (** The date in a text in any of the usual forms: ISO 8601, those of mails, of JavaScript, of web servers, [3/4/2026] (March 4),
     [4.3.2026], [4 March 2026] or [March 4th, 2026, 5pm]. MongoDB also understands words that count from the rest of the text ("noon",
-    "tomorrow", "+1 day") and seconds since 1970 ("@1772600767"); these are not known here. *)
+    "tomorrow", "+1 day"), seconds since 1970 ("@1772600767") and the names of zones that no clock has had since then ("PMT"); these
+    are not known here. *)
 
 val weekday : string -> int option
 (** From 0, Sunday: ["Mon"], ["monday"]. *)

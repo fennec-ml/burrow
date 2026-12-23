@@ -140,10 +140,10 @@ let hash answer c =
   Computed
     (fun env ->
       match value env input with
-      | String s -> hashed s env
+      | String s when Text.is_valid s -> hashed s env
       | Binary { subtype; data } -> hashed (Notation.stored subtype data) env
       | v when nothing v -> Null
-      | v -> needs 10754000 c.op "a string or binary data" v)
+      | v -> needs 10754000 c.op "a string in UTF-8 or binary data" v)
 
 let find : string -> (call -> t) option = function
   | "$toHashedIndexKey" -> Some (fun c -> let e = build (late c) c.arg in Computed (fun env -> Int64 (index_key (value env e))))
