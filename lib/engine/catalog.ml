@@ -16,10 +16,8 @@ type collection = {
   mutable validation : Validation.t option;
   mutable kind : Kind.t;
   mutable uuid : string;
-  fan : (int * change) Fanout.t;
+  live : Live.t;
 }
-
-and change = { before : Bson.t option; after : Bson.t option }
 
 module Names = Map.Make (String)
 
@@ -31,18 +29,21 @@ type +'m work = {
   mutable created : (collection * Store.db) list;
   mutable kinds : (collection * Kind.t) list;
   mutable built : index list;
-  mutable changes : (collection * change) list;
+  mutable changes : (collection * Live.written) list;
   mutable undo : (unit -> unit) list;
   mutable after : (unit -> unit) list;
   mutable pace : (unit -> unit) option;
   mutable clash : (Query.Key.spec * Bson.t list) option;
   mutable invalid : Bson.t option;
   mutable unchecked : bool;
+  mutable verbatim : bool;
 }
   constraint 'm = [< `R | `W ]
 
 let work txn =
-  { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; clash = None; invalid = None; unchecked = false }
+  { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; clash = None; invalid = None; unchecked = false; verbatim = false }
+
+let changed w c ?before ?after () = w.changes <- (c, Live.written ?before ?after ()) :: w.changes
 
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
@@ -98,7 +99,7 @@ let new_uuid () =
 
 let nothing name =
   { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; validation = None; kind = Kind.ordinary; uuid = new_uuid ();
-    fan = Fanout.create () }
+    live = Live.create () }
 
 let made w c = match w with Some w -> List.mem_assq c w.created | None -> false
 

@@ -38,12 +38,10 @@ let fit (scan : _ Plan.scan) =
   let is_long (r : Plan.range) = long r.lo || Option.fold ~none:false ~some:long r.hi in
   if List.exists (fun (r : Plan.run) -> List.exists is_long r.ranges) scan.runs then
     let ranges = Bounds.union (List.concat_map (fun (r : Plan.run) -> List.map cut r.ranges) scan.runs) in
-    { scan with backwards = false; once = true; runs = [ { prefix = 0; ranges = List.map Plan.range ranges } ] }
+    { scan with points = false; backwards = false; once = true; runs = [ { prefix = 0; ranges = List.map Plan.range ranges } ] }
   else scan
 
 let rec fitting (plan : _ Plan.t) =
   let scans = List.map fit plan.scans in
   let fits = List.for_all2 ( == ) scans plan.scans in
   { plan with scans; merged = plan.merged && fits; sorted = plan.sorted && fits; exact = plan.exact && fits; instead = Option.map (fun (most, p) -> (most, fitting p)) plan.instead }
-
-let is_id (r : Plan.range) = String.length r.lo < longest_id - hash && r.lo <> "" && r = Plan.point r.lo

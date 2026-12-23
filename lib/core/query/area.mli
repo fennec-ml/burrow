@@ -15,6 +15,8 @@ type piece = {
   near : float;  (** what is not farther than this from an edge is on it, and that is in the area *)
   from : float;  (** the left end, where the first band begins *)
   width : float;  (** of a band *)
+  low : float;  (** the least and the greatest [v] of all edges *)
+  high : float;
   starts : int array;  (** where each band begins among the edges; one more has the end *)
   edges : float array;  (** four for each: from where, [u] and [v], to where. It is in every band that it touches *)
   names : int array;  (** of each: its number among all edges of the shapes; -1 if it stands for one that is on no face *)
@@ -59,6 +61,9 @@ type where = Outside | Against | Along | Inside
 val where : piece -> float -> float -> du:float -> dv:float -> where
 (** Of a point that one passes in the direction [du], [dv]. On the border one goes along with it, the inside to the left, or
     against it. *)
+
+val comes_near : piece -> float -> float -> float -> bool
+(** Whether some of the border is in the square around a point, so wide to each side. If not, all of that is on one side of it. *)
 
 type edge = { u1 : float; v1 : float; u2 : float; v2 : float }
 

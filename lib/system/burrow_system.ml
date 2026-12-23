@@ -131,7 +131,8 @@ let offset z at =
     let rec go lo hi = if hi - lo <= 1 then z.offsets.(lo) else let mid = (lo + hi) / 2 in if at >= z.changes.(mid) then go mid hi else go lo mid in
     go 0 n
 
-let folders = [ "/usr/share/zoneinfo"; "/usr/lib/zoneinfo"; "/usr/share/lib/zoneinfo"; "/etc/zoneinfo" ]
+let folders = ref [ "/usr/share/zoneinfo"; "/usr/lib/zoneinfo"; "/usr/share/lib/zoneinfo"; "/etc/zoneinfo" ]
+let look_in folder = folders := folder :: !folders
 
 let read name =
   (* the name comes with a query: nothing but Region/City *)
@@ -143,7 +144,7 @@ let read name =
         match In_channel.with_open_bin (Filename.concat folder name) In_channel.input_all with
         | s -> ( match parse s with z -> Some z | exception (No | Invalid_argument _) -> None)
         | exception Sys_error _ -> None)
-      folders
+      !folders
 
 (* a zone is read once *)
 let known : (string * file) list Atomic.t = Atomic.make []

@@ -19,6 +19,17 @@
 
 #include "disk.h"
 
+/* The functions of the same name that the test of power failures brings along are taken instead. */
+#pragma weak burrow_disk_open
+#pragma weak burrow_disk_close
+#pragma weak burrow_disk_write
+#pragma weak burrow_disk_publish
+#pragma weak burrow_disk_put
+#pragma weak burrow_disk_order
+#pragma weak burrow_disk_sync
+#pragma weak burrow_disk_sync_names
+#pragma weak burrow_disk_run
+
 /* ---- writing ------------------------------------------------------------------------------------------------------- */
 
 /* A small commit writes a dozen pages all over the file, and a pwrite for each takes several times as long as everything

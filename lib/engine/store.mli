@@ -34,6 +34,8 @@ val confirm : t -> int -> unit
 (** What the transaction with this number has to wait for once it is committed: for the disk if this is [Full], and else for
     nothing. All who wait at a time wait for the same. *)
 
+val durability : t -> durability
+
 val saving : t -> bool
 (** Whether somebody waits for the disk. *)
 

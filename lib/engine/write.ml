@@ -10,8 +10,6 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
   | Some v when not (w.unchecked || Validation.takes v ?before doc) -> w.invalid <- Some doc; Refused.invalid doc
   | _ -> ()
 
-let changed (w : work) c ?before ?after () = w.changes <- (c, { Catalog.before; after }) :: w.changes
-
 let command t (w : work) name what v = Oplog.append t.log w.txn Command ~ns:name ~id:Bson.Null (Document (Codec.encode (Bson.doc [ (what, v) ])))
 
 let records t w (c : Catalog.collection) =
@@ -84,14 +82,14 @@ let replace t (w : work) c ~before:({ key; doc = before; size } : found) ?delta 
   move t w c ~id:key moves;
   Capped.grown t.catalog w c (String.length encoded - size);
   Oplog.append t.log w.txn Update ~ns:c.name ~id:(id_of before) (match delta with Some delta -> Changed delta | None -> Document encoded);
-  changed w c ~before ~after:doc ()
+  Catalog.changed w c ~before ~after:doc ()
 
 let delete t (w : work) c { key; doc; size } =
   Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
   move t w c ~id:key (moves w c ~check:false ~id:key ~before:doc ());
   Capped.grown t.catalog w c (-size);
   Oplog.append t.log w.txn Delete ~ns:c.name ~id:(id_of doc) Nothing;
-  changed w c ~before:doc ()
+  Catalog.changed w c ~before:doc ()
 
 let rec make_room t w c = match Capped.too_much t.catalog w c with Some oldest -> delete t w c (found oldest); make_room t w c | None -> ()
 
@@ -108,11 +106,11 @@ let add t (w : work) c ?(make_id = new_id) doc =
   move t w c ~id:key moves;
   Capped.entered t.catalog w c (String.length encoded);
   Oplog.append t.log w.txn Insert ~ns:c.name ~id (Document encoded);
-  changed w c ~after:doc ();
+  Catalog.changed w c ~after:doc ();
   make_room t w c;
   id
 
-let insert t w c ?make_id doc = add t w c ?make_id (Calendar.stamp doc)
+let insert t w c ?make_id doc = add t w c ?make_id (if w.Catalog.verbatim then doc else Calendar.stamp doc)
 
 (* ---- by selector ------------------------------------------------------------------------------------------ *)
 
@@ -137,7 +135,7 @@ let upsert t w c ?make_id selector change =
   (Bson.Document (("_id", id) :: List.remove_assoc "_id" (Bson.fields doc)), { matched = 0; modified = 0; upserted = Some id })
 
 let update t w c ~multi ~upsert:wanted ?sort ?filters ?vars ?make_id selector change =
-  let change = Modifier.compile ?vars ?filters change in
+  let change = Modifier.compile ?vars ?filters ~verbatim:w.Catalog.verbatim change in
   let selector = Matcher.compile ?vars selector in
   if wanted then Modifier.check_upsert selector;
   match targets w c (query ?sort ~multi selector) with
@@ -158,7 +156,7 @@ let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?ma
   | `Remove, None -> (None, None, { matched = 0; modified = 0; upserted = None })
   | `Remove, Some it -> delete t w c it; (Some it.doc, None, { matched = 1; modified = 1; upserted = None })
   | `Update change, _ -> (
-    let change = Modifier.compile ?vars ?filters change in
+    let change = Modifier.compile ?vars ?filters ~verbatim:w.Catalog.verbatim change in
     if wanted then Modifier.check_upsert q.selector;
     match found with
     | Some before ->
@@ -215,7 +213,7 @@ let replay t (w : work) (e : Oplog.entry) =
      Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
      Capped.grown t.catalog w c (-size));
   move t w c ~id:key moves;
-  if before <> None || after <> None then changed w c ?before:old ?after ();
+  if before <> None || after <> None then Catalog.changed w c ?before:old ?after ();
   Oplog.record t.log w.txn e
 
 let fill t (w : work) c (index : Catalog.index) ~from ~most =

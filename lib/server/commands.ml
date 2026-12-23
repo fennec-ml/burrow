@@ -99,6 +99,8 @@ let status =
     command "connectionStatus" Reads ~transaction:without_meaning_there [ ("showPrivileges", Flag) ] Status.connection_status;
     command "serverStatus" Reads ~others:true [] Status.server_status;
     command "hostInfo" Reads ~admin:true [] Status.host_info;
+    command "top" Reads ~admin:true [] Status.top;
+    command "setFeatureCompatibilityVersion" Reads ~admin:true [ ("setFeatureCompatibilityVersion", Text); ("confirm", Flag) ] Status.set_compatibility;
     command "getParameter" Reads ~admin:true ~others:true [] Parameters.get;
     command "setParameter" Reads ~admin:true ~others:true [] Parameters.set;
     command "configureFailPoint" Reads ~admin:true ~others:true [] Status.fail_point;
@@ -107,7 +109,8 @@ let status =
     command "logRotate" Reads ~admin:true [] Administration.rotate;
     command "shutdown" Reads ~admin:true Administration.shutdown_fields Administration.shutdown;
     command "profile" Reads Status.profile_fields Status.profile;
-    command "getDefaultRWConcern" Reads ~admin:true [ ("inMemory", Flag) ] Status.default_concerns;
+    command "getDefaultRWConcern" Reads ~admin:true [ ("inMemory", Flag) ] Member.show_defaults;
+    command "setDefaultRWConcern" Writes ~admin:true Member.default_fields Member.set_defaults;
     command "currentOp" Reads ~admin:true ~others:true [] Operations.current;
     command "killOp" Reads ~admin:true Operations.kill_fields Operations.kill;
     command "burrowOplog" Reads log_fields log ]
@@ -116,9 +119,9 @@ let replica_set =
   let still_primary = Member.as_primary "primaries can't modify maintenance mode" and no_source = Member.as_primary "primaries don't sync" in
   let frozen = Member.as_primary "Cannot freeze node when primary or running for election, state: Primary" in
   [ command "replSetGetStatus" Reads ~admin:true [ ("initialSync", Any) ] Member.status;
-    command "replSetGetConfig" Reads ~admin:true [ ("commitmentStatus", Flag); ("includeNewlyAdded", Flag) ] Member.config;
+    command "replSetGetConfig" Reads ~admin:true ~others:true [ ("commitmentStatus", Flag) ] Member.config;
     command "replSetInitiate" Reads ~admin:true [] Member.initiate;
-    command "replSetReconfig" Reads ~admin:true [ ("replSetReconfig", Object); ("force", Flag); ("maxTimeMS", Any) ] Member.configure;
+    command "replSetReconfig" Reads ~admin:true [ ("force", Flag) ] Member.configure;
     command "replSetStepDown" Reads ~admin:true Member.step_down_fields Member.step_down;
     command "replSetFreeze" Reads ~admin:true [] frozen;
     command "replSetMaintenance" Reads ~admin:true [] still_primary;
@@ -143,14 +146,34 @@ let users =
     command "grantPrivilegesToRole" Writes ~needed:[ "privileges" ] (some_privileges "grantPrivilegesToRole") Roles.grant_privileges;
     command "revokePrivilegesFromRole" Writes ~needed:[ "privileges" ] (some_privileges "revokePrivilegesFromRole") Roles.revoke_privileges;
     command "rolesInfo" Reads Roles.info_fields Roles.info;
+    command "_mergeAuthzCollections" Writes ~admin:true Merging.fields Merging.run;
     command "invalidateUserCache" Reads ~admin:true [] (fun ask -> Accounts.all_changed ask.server.accounts; []) ]
+
+let by_name a b = String.compare a.name b.name
+
+(* the commands of MongoDB's stable interface, as far as Burrow has them *)
+let stable =
+  [ "abortTransaction"; "aggregate"; "bulkWrite"; "collMod"; "commitTransaction"; "count"; "create"; "createIndexes"; "delete"; "drop"; "dropDatabase"; "dropIndexes";
+    "endSessions"; "explain"; "find"; "findAndModify"; "getMore"; "hello"; "insert"; "killCursors"; "listCollections"; "listDatabases"; "listIndexes"; "ping";
+    "refreshSessions"; "update" ]
+
+let described c =
+  let needs_login = match List.assoc_opt c.name Access.rules with Some Free -> false | _ -> true in
+  let reads = match c.kind with Writes -> false | Reads | Perhaps_writes _ -> true in
+  let versions = Bson.Array (if List.mem c.name stable then [ String "1" ] else []) in
+  ( c.name,
+    Bson.doc
+      [ ("help", String ""); ("requiresAuth", Bool needs_login); ("requiresAuthzChecks", Bool needs_login); ("secondaryOk", Bool reads);
+        ("adminOnly", Bool c.admin); ("apiVersions", versions); ("deprecatedApiVersions", Array []) ] )
 
 let known =
   let all = Hashtbl.create 128 in
   let enter c = List.iter (fun name -> Hashtbl.replace all name c) (c.name :: c.also) in
   List.iter (List.iter enter) [ reading; writing; collections; sessions; status; replica_set; users ];
+  let listed _ = Answer.values [ ("commands", Document (List.map described (List.sort_uniq by_name (List.of_seq (Hashtbl.to_seq_values all))))) ] in
+  enter (command "listCommands" Reads [] listed);
   enter (command "explain" Reads Explaining.fields (Explaining.run ~fields_of:(fun name -> Option.map (fun c -> c.fields) (Hashtbl.find_opt all name))));
   all
 
 let find name = Hashtbl.find_opt known name
-let all () = List.sort_uniq (fun a b -> String.compare a.name b.name) (List.of_seq (Hashtbl.to_seq_values known))
+let all () = List.sort_uniq by_name (List.of_seq (Hashtbl.to_seq_values known))

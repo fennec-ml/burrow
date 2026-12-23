@@ -86,6 +86,9 @@ val invalid : session -> Bson.t option
 val unchecked : session -> (session -> 'a) -> 'a
 (** What the function writes is not validated. *)
 
+val verbatim : session -> (session -> 'a) -> 'a
+(** An empty timestamp in a new document stays one. Otherwise it stands for the time of this moment, as in MongoDB. *)
+
 (** {2 Collections} *)
 
 val collection : t -> string -> collection
@@ -216,17 +219,9 @@ val on_scan : (string -> selector:Bson.t -> unit) ref
 
 (** {2 Observing} *)
 
-val observe_changes :
-  t ->
-  collection ->
-  Backend.query ->
-  added:(string -> Bson.t -> unit) ->
-  changed:(string -> Bson.t -> string list -> unit) ->
-  removed:(string -> unit) ->
-  unit ->
-  unit
-(** The documents of the query as [added], then what happens to them, until the result is called. A write returns after its
-    observers were called, unless one of them waits for something. They may write. *)
+val observe : t -> collection -> Backend.query -> (Observer.move -> unit) -> unit -> unit
+(** The documents of the query as [Added], then what happens to them, until the result is called. {!Observer.by_fields} and
+    {!Observer.by_document} make the function out of three. It may write. *)
 
 val watch : collection -> (Backend.change -> unit) -> unit -> unit
 (** Tells of each change from now on, until the result is called. *)
@@ -237,11 +232,13 @@ val fence : collection -> (unit -> unit) -> unit
 (** {2 Indexes and validation} *)
 
 val ensure_index :
-  ?partial:Bson.t -> ?expire_after:float -> t -> ?tx:session -> collection -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
+  ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> t -> ?tx:session -> collection -> name:string -> keys:Bson.t ->
+  unique:bool -> sparse:bool -> unit
 (** Does nothing if there is this index already. Others write while it is built, except for a [unique] one. If the process ends
     meanwhile, it is built when the database is opened again. One that is made in a transaction is built in it.
     @param partial only documents that match are in it
-    @param expire_after documents are removed so many seconds after the date in the field *)
+    @param expire_after documents are removed so many seconds after the date in the field
+    @param options see {!Query.Key.spec} *)
 
 val create_index : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec -> unit
 val drop_index : t -> ?tx:session -> collection -> name:string -> unit
@@ -297,6 +294,8 @@ val sync : t -> unit
     ]}
 
     @raise Store.Disk_failed *)
+
+val durability : t -> Store.durability
 
 val has_log : t -> bool
 (** Unless it was opened with [oplog_keep] zero. *)

@@ -11,6 +11,7 @@ type t = {
   changed : Eio.Condition.t;
 }
 
+let is_slow t seconds = t.log_level > 0 || match t.slow_ms with Some ms -> seconds *. 1000. >= float_of_int ms | None -> false
 let usual_expire_seconds = 60
 
 let usual ?slow_ms () =

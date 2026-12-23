@@ -16,16 +16,15 @@ let find rings pieces =
   let shared = ref [] in
   let touch p a b =
     let i, ring, m = names.(p.Area.names.(a)) and j, other, n = names.(p.names.(b)) in
+    if not (i = j && (abs (m - n) <= 1 || abs (m - n) = Array.length ring - 1)) then
     let from = ring.(m) and until = Shape.next ring m and from' = other.(n) and until' = Shape.next other n in
-    let corner = if from = from' || from = until' then Some from else if until = from' || until = until' then Some until else None in
-    let is_neighbour = i = j && (abs (m - n) <= 1 || abs (m - n) = Array.length ring - 1) in
+    let corner = if Globe.(same from from' || same from until') then Some from else if Globe.(same until from' || same until until') then Some until else None in
     match corner with
-    | _ when is_neighbour -> ()
-    | None -> if is_crossing (Area.edge p a) (Area.edge p b) then if i = j then found "Edges %d and %d cross" (min m n) (max m n) else found "Loop %d crosses loop %d" i j
+    | None -> if is_crossing (Area.edge p a) (Area.edge p b) then if i = j then found "Edges %d and %d cross" (Int.min m n) (Int.max m n) else found "Loop %d crosses loop %d" i j
     | Some _ when i = j -> found "Loop %d has a vertex twice" i
     | Some c ->
-      let i, j = (min i j, max i j) in
-      if List.exists (fun (k, l, d) -> k = i && l = j && c <> d) !shared then found "Loop %d shares more than one vertex with loop %d" j i;
+      let i, j = (Int.min i j, Int.max i j) in
+      if List.exists (fun (k, l, d) -> k = i && l = j && not (Globe.same c d)) !shared then found "Loop %d shares more than one vertex with loop %d" j i;
       shared := (i, j, c) :: !shared
   in
   let is_seen = Array.make (List.length rings) false in

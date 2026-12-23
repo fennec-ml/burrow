@@ -51,7 +51,7 @@ let give_up (w : Write.work) =
 
 (* What is left to be done when the lock is free: to wait for the disk, and to tell the observers. Their events go into their
    queues while it is held, so that they come in the order of the commits. *)
-type committed = { id : int; fans : (int * Catalog.change) Fanout.t list }
+type committed = { id : int; fans : Live.news Fanout.t list }
 
 let commit t (w : Write.work) =
   let id =
@@ -64,15 +64,23 @@ let commit t (w : Write.work) =
     List.iter (fun after -> after ()) (List.rev w.after);
     Atomic.incr t.turn
   end;
-  if id > 0 then begin t.seen <- id; Eio.Condition.broadcast t.logged end;
-  let observed = List.filter (fun ((c : collection), _) -> Fanout.count c.fan > 0) (List.rev w.changes) in
-  List.iter (fun ((c : collection), change) -> Fanout.enqueue c.fan (id, change)) observed;
-  { id; fans = List.fold_left (fun fans ((c : collection), _) -> if List.memq c.fan fans then fans else c.fan :: fans) [] observed }
+  (* one that wrote nothing leaves its number to the next one, whose catalog may be another *)
+  if Store.writes w.txn > 0 then begin t.seen <- id; Eio.Condition.broadcast t.logged end;
+  let tell fans ((c : collection), written) =
+    let fan = Live.fan c.live in
+    if not (Live.is_observed c.live) then fans
+    else begin
+      Fanout.enqueue fan (Written { written with at = id });
+      if List.memq fan fans then fans else fan :: fans
+    end
+  in
+  { id; fans = List.fold_left tell [] (List.rev w.changes) }
 
 (* What [body] writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 let inside (w : Write.work) body =
   let child =
-    { (Catalog.work (Store.child w.txn)) with created = w.created; kinds = w.kinds; built = w.built; pace = w.pace; unchecked = w.unchecked }
+    { (Catalog.work (Store.child w.txn)) with created = w.created; kinds = w.kinds; built = w.built; pace = w.pace; unchecked = w.unchecked;
+      verbatim = w.verbatim }
   in
   match body child with
   | exception e -> w.clash <- child.clash; give_up child; raise e
@@ -215,6 +223,12 @@ let unchecked tx f =
   let before = w.unchecked in
   w.unchecked <- true;
   Fun.protect (fun () -> f tx) ~finally:(fun () -> w.unchecked <- before)
+
+let verbatim tx f =
+  let w = to_write tx in
+  let before = w.verbatim in
+  w.verbatim <- true;
+  Fun.protect (fun () -> f tx) ~finally:(fun () -> w.verbatim <- before)
 
 let begin_writing t =
   lock t;
@@ -431,36 +445,19 @@ let on_scan = Reader.on_scan
 
 (* ---- observing ---------------------------------------------------------------------------------------------- *)
 
-(* The observer is registered first and reads then: what it reads has a number, and of what was committed up to that it need
-   not hear. *)
-let observe_changes t (c : collection) q ~added ~changed ~removed =
-  let q = Observer.query q in
-  let since = ref max_int in
-  let window () =
-    reading t (fun w ->
-        Views.refuse w c;
-        since := Store.id w.txn;
-        Reader.find ?most:t.most w c q ~give:Raw.decode)
+let observe t (c : collection) q tell =
+  let read asked =
+    let q = Observer.query asked in
+    fun () ->
+      reading t (fun w ->
+          Views.refuse w c;
+          (Store.id w.txn, List.map (fun doc -> (Observer.nowhere, doc)) (Reader.find ?most:t.most w c q ~give:Raw.decode)))
   in
-  let observer = Observer.create q ~window ~added ~changed ~removed in
-  let hear (id, (change : Catalog.change)) = if id > !since then Observer.change observer ~before:change.before ~after:change.after in
-  let sub = Fanout.subscribe c.fan ~ready:false hear in
-  match Observer.start observer (window ()) with
-  | () -> Fanout.ready c.fan sub; fun () -> Fanout.unsubscribe c.fan sub
-  | exception e -> Fanout.unsubscribe c.fan sub; raise e
+  Live.observe c.live ~read q tell
 
-let watch (c : collection) f =
-  let tell (_, (change : Catalog.change)) =
-    match (change.before, change.after) with
-    | None, Some d -> f (Backend.Inserted d)
-    | Some _, Some d -> f (Updated d)
-    | Some d, None -> Option.iter (fun id -> f (Backend.Removed id)) (Bson.get d "_id")
-    | None, None -> ()
-  in
-  let sub = Fanout.subscribe c.fan ~ready:true tell in
-  fun () -> Fanout.unsubscribe c.fan sub
-
-let fence (c : collection) k = Fanout.on_drained c.fan k
+let watch (c : collection) f = Live.watch c.live f
+let fence (c : collection) k = Fanout.on_drained (Live.fan c.live) k
+let observed (c : collection) = Live.is_observed c.live
 
 (* Another process says nothing when it writes, and one of those who wait here looks for all of them. *)
 let look_for_others t =
@@ -476,10 +473,11 @@ let look_for_others t =
 let wait_for_more t (c : collection) ~seconds look =
   let bell = Eio.Condition.create () in
   let ring _ = Eio.Condition.broadcast bell in
-  let sub = Fanout.subscribe c.fan ~ready:true ring in
+  let fan = Live.fan c.live in
+  let sub = Fanout.subscribe fan ring in
   let found () = Some (Eio.Condition.loop_no_mutex bell look) and nothing () = Eio_unix.sleep seconds; None in
   let elsewhere () = Eio.Condition.loop_no_mutex t.elsewhere (fun () -> ring (); None) in
-  Fun.protect ~finally:(fun () -> Fanout.unsubscribe c.fan sub) (fun () -> Eio.Fiber.any [ found; nothing; elsewhere; (fun () -> look_for_others t) ])
+  Fun.protect ~finally:(fun () -> Fanout.unsubscribe fan sub) (fun () -> Eio.Fiber.any [ found; nothing; elsewhere; (fun () -> look_for_others t) ])
 
 let await t c ~seconds look = match look () with None when seconds > 0. -> wait_for_more t c ~seconds look | found -> found
 
@@ -581,8 +579,8 @@ let build t ?tx ?pace c spec ~logged =
 
 let create_index t ?tx ?pace c spec = build t ?tx ?pace c spec ~logged:true
 
-let ensure_index ?partial ?expire_after t ?tx c ~name ~keys ~unique ~sparse =
-  create_index t ?tx c (Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after keys)
+let ensure_index ?partial ?expire_after ?options t ?tx c ~name ~keys ~unique ~sparse =
+  create_index t ?tx c (Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options keys)
 
 let drop_index t ?tx c ~name =
   Option.iter
@@ -593,8 +591,7 @@ let drop_in t (w : Write.work) name =
   match Catalog.existing ~within:w t.catalog name with
   | None -> false
   | Some c ->
-    if Fanout.count c.fan > 0 then
-      List.iter (fun d -> w.changes <- (c, { before = Some d; after = None }) :: w.changes) (Reader.find w c (query (Bson.doc [])) ~give:Raw.decode);
+    if observed c then List.iter (fun doc -> Catalog.changed w c ~before:doc ()) (Reader.find w c (query (Bson.doc [])) ~give:Raw.decode);
     Catalog.drop t.catalog w c;
     true
 
@@ -615,12 +612,10 @@ let rename_in t (w : Write.work) name into =
   | Some c ->
     Views.refuse w c;
     let target = Catalog.collection t.catalog into in
-    let told (c : collection) = Fanout.count c.fan > 0 in
-    let docs = if told c || told target then Reader.find w c (query (Bson.doc [])) ~give:Raw.decode else [] in
+    let docs = if observed c || observed target then Reader.find w c (query (Bson.doc [])) ~give:Raw.decode else [] in
     Catalog.rename t.catalog w c target;
-    let tell c change = if told c then List.iter (fun d -> w.changes <- (c, change d) :: w.changes) docs in
-    tell c (fun d -> { Catalog.before = Some d; after = None });
-    tell target (fun d -> { Catalog.before = None; after = Some d })
+    if observed c then List.iter (fun doc -> Catalog.changed w c ~before:doc ()) docs;
+    if observed target then List.iter (fun doc -> Catalog.changed w target ~after:doc ()) docs
 
 let rename_collection t ?(replace = false) name ~into =
   let c = collection t into in
@@ -799,3 +794,4 @@ let close t =
 let backup t ?(compact = true) dir = Store.backup t.store ~dir ~compact
 let usage t = Store.usage t.store
 let sync t = Store.sync t.store
+let durability t = Store.durability t.store

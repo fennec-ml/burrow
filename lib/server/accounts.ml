@@ -11,6 +11,7 @@ type t = {
 let home = "admin"
 let users = "system.users"
 let roles = "system.roles"
+let version = (home, "system.version")
 let id ~db name = db ^ "." ^ name
 
 (* ---- what is written down --------------------------------------------------------------------------------- *)
@@ -60,10 +61,12 @@ let make databases ~given ~required =
 
 let required t = t.required
 
+(* Whoever may come from some places only, as a restored dump can say, may not come at all: Burrow does not look at places. *)
 let refresh t account =
   match user t ~db:account.Account.db account.name with
   | Some doc ->
-    Account.can_log_in account (Account.credentials_of_bson (Fields.object_ doc "credentials"));
+    let is_restricted = Fields.list doc "authenticationRestrictions" <> [] in
+    Account.can_log_in account (if is_restricted then [] else Account.credentials_of_bson (Fields.object_ doc "credentials"));
     may t account (roles_of doc)
   | None -> Account.is_gone account; Hashtbl.remove t.known (id ~db:account.db account.name)
 

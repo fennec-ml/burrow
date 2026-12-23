@@ -46,9 +46,9 @@ let credentials_of_bson v =
   in
   List.filter_map one Scram.mechanisms
 
-let with_password ?(mechanisms = Scram.mechanisms) ?(digested = false) ~rounds ~user password =
+let with_password ?(mechanisms = Scram.mechanisms) ?(digested = false) ?pace ~rounds ~user password =
   let one mechanism =
     let password = if mechanism = Scram.Sha1 && not digested then Scram.old_password ~user password else password in
-    Scram.credential ~mechanism ~iterations:(rounds mechanism) ~salt:(Mirage_crypto_rng.generate (Scram.salt_length mechanism)) password
+    Scram.credential ~mechanism ?pace ~iterations:(rounds mechanism) ~salt:(Mirage_crypto_rng.generate (Scram.salt_length mechanism)) password
   in
   List.map one mechanisms

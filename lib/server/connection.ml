@@ -27,6 +27,7 @@ let receive t =
   let length = Frame.length (Cstruct.to_string (Eio.Buf_read.peek t.from) ~len:4) in
   if length < 16 || length > largest t then raise (Frame.Malformed (Printf.sprintf "a message of %d bytes" length));
   let message = Eio.Buf_read.take length t.from in
+  Counts.received t.endpoint.server.counts length;
   if length > much && Eio.Buf_read.buffered_bytes t.from = 0 then t.from <- reader t.endpoint.server t.flow;
   Frame.parse message
 
@@ -64,6 +65,7 @@ let send t (bytes, length) =
       go (from + n)
     end
   in
+  Counts.sent t.endpoint.server.counts length;
   Peer.is_sent t.peer (Some length);
   go 0;
   Peer.is_sent t.peer None;
@@ -90,10 +92,11 @@ let do_ t running ~size ~name ~db cmd =
     let names = match Commands.find name with Some c -> c.name :: c.also | None -> [ name ] in
     Failing.command failing t.peer running ~names ~db cmd (fun () -> do_ t running ~size ~name cmd)
 
-(* A command as it is told to who may not give it: without a password, and not all of a large one. *)
+let without_password cmd = Bson.Document (List.map (fun (name, v) -> (name, if name = "pwd" then Bson.String "xxx" else v)) (Bson.fields cmd))
+
+(* A command as it is told to who may not give it: not all of a large one. *)
 let shown (cmd : Bson.t) =
-  let hidden (name, v) = (name, if name = "pwd" then Bson.String "xxx" else v) in
-  let text = Shown.value (Bson.Document (List.map hidden (Bson.fields cmd))) and most = 10_000 in
+  let text = Shown.value (without_password cmd) and most = 10_000 in
   if String.length text <= most then text else String.sub text 0 most ^ "..."
 
 let answer t ~size cmd =
@@ -101,26 +104,27 @@ let answer t ~size cmd =
   let db = Option.value ~default:"" (Fields.text cmd "$db") in
   let running = Running.start ~takes_long:(listen t) () and before = Burrow.Clock.now () in
   Peer.does t.peer (Some { running; db; command = cmd; session = None });
-  let refused code why = Answer.refused { code; why; more = [] } in
+  let server = t.endpoint.server in
+  let refused e = Counts.refused server.counts; Answer.refused e in
+  let refuse code why = refused { code; why; more = [] } in
   let answer =
     match do_ t running ~size ~name ~db cmd with
     | answer -> answer
-    | exception Scram.Failed -> refused 18 "Authentication failed."
+    | exception Scram.Failed -> refuse 18 "Authentication failed."
     | exception Access.Denied ->
       Peer.tell t.peer (Denied { command = name; db });
-      refused 13 (Printf.sprintf "not authorized on %s to execute command %s" db (shown cmd))
+      refuse 13 (Printf.sprintf "not authorized on %s to execute command %s" db (shown cmd))
     | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Failing.Closed) as e) -> raise e
     | exception e -> (
       match Answer.error e with
-      | Some e -> Answer.refused e
-      | None -> Peer.tell t.peer (Failed { command = name; db; error = e }); refused 1 (Printexc.to_string e))
+      | Some e -> refused e
+      | None -> Peer.tell t.peer (Failed { command = name; db; error = e }); refuse 1 (Printexc.to_string e))
   in
   let seconds = Unix.gettimeofday () -. Running.since running in
-  (match t.endpoint.server.tuning.slow_ms with
-   (* one that waits for changes is meant to *)
-   | Some ms when name <> "getMore" && seconds *. 1000. >= float_of_int ms -> Peer.tell t.peer (Slow { command = name; db; seconds })
-   | _ -> ());
-  answer @ Hello.times t.endpoint.server (time name ~before)
+  Option.iter (fun top -> Top.note top ~db cmd ~writes:(match Commands.find name with Some { kind = Writes; _ } -> true | _ -> false) ~seconds) server.top;
+  (* one that waits for changes is meant to *)
+  if name <> "getMore" && Tuning.is_slow server.tuning seconds then Peer.tell t.peer (Slow { command = name; db; seconds; asked = without_password cmd });
+  answer @ Hello.times server (time name ~before)
 
 let serve endpoint flow ~local ~reached ~hear address =
   let server = endpoint.server in
