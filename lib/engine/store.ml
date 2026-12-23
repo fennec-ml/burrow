@@ -1,6 +1,6 @@
 module L = Burrow_lmdb
 
-type durability = Full | No_meta_sync | No_sync
+type durability = Url.durability = Full | Relaxed | No_sync
 
 type t = {
   env : L.env;
@@ -8,6 +8,8 @@ type t = {
   durability : durability;
   idle : L.txn list Atomic.t; (* read transactions that wait to be used again *)
   kept : L.txn list Atomic.t; (* and those that go on until they are ended *)
+  saved : int Atomic.t; (* the last transaction that somebody waited for, and that is on the disk *)
+  saving : unit Eio.Promise.t option Atomic.t; (* while somebody does *)
 }
 
 type +'m txn = { raw : L.txn; mutable held : held list; mutable writes : int } constraint 'm = [< `R | `W ]
@@ -15,16 +17,21 @@ and held = { release : unit -> unit }
 type db = L.dbi
 
 exception Full_disk
+exception Disk_failed of string
 
 let guarded f x =
   try f x with
   | L.Error (n, _) when n = L.map_full -> raise Full_disk
   | L.Error (28, _) (* ENOSPC, on Linux and macOS *) -> raise Full_disk
 
-let rec directory dir =
+(* what the system said once is said again to everybody who wants to write *)
+let not_failed f x = try f x with L.Error (n, why) when n > 0 -> raise (Disk_failed why)
+
+let rec directory ?(sync = false) dir =
   if not (Sys.file_exists dir) then begin
-    ignore (directory (Filename.dirname dir));
-    try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ()
+    let parent = directory ~sync (Filename.dirname dir) in
+    (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());
+    if sync then L.sync_names parent
   end;
   Unix.realpath dir
 
@@ -33,26 +40,42 @@ let opened : (string, unit) Hashtbl.t = Hashtbl.create 8
 let opening = Mutex.create ()
 
 let open_ ?(map_size = 1 lsl 40) ?(max_dbs = 4096) ?(durability = Full) dir =
-  let dir = directory dir in
-  let sync = match durability with Full -> 0 | No_meta_sync -> L.no_meta_sync | No_sync -> L.no_sync in
+  let syncs = durability <> No_sync in
+  let dir = directory ~sync:syncs dir in
   Mutex.protect opening (fun () ->
       if Hashtbl.mem opened dir then invalid_arg (dir ^ " is open in this process already");
-      let env = L.env_open dir ~flags:(sync lor L.no_tls) ~map_size:(Int64.of_int map_size) ~max_dbs ~max_readers:1024 in
+      let env = L.env_open dir ~map_size ~max_dbs ~max_readers:1024 ~syncs in
       Hashtbl.replace opened dir ();
-      { env; dir; durability; idle = Atomic.make []; kept = Atomic.make [] })
+      { env; dir; durability; idle = Atomic.make []; kept = Atomic.make []; saved = Atomic.make 0; saving = Atomic.make None })
 
 let rec take_all idle = let l = Atomic.get idle in if Atomic.compare_and_set idle l [] then l else take_all idle
 
 let close t =
-  List.iter L.txn_abort (take_all t.kept @ take_all t.idle);
-  Mutex.protect opening (fun () -> L.env_close t.env; Hashtbl.remove opened t.dir)
+  List.iter L.abort (take_all t.kept @ take_all t.idle);
+  Fun.protect (fun () -> Waiting.aside (fun () -> not_failed L.env_close t.env))
+    ~finally:(fun () -> Mutex.protect opening (fun () -> Hashtbl.remove opened t.dir))
 
-(* what every commit has waited for needs nothing more *)
-let sync t = if t.durability <> Full then Eio_unix.run_in_systhread (fun () -> guarded L.env_sync t.env)
+(* One waits for the disk, for all that is written by then, and who comes meanwhile waits for the next time. *)
+let rec save t id =
+  if Atomic.get t.saved < id then
+    match Atomic.get t.saving with
+    | Some over -> Waiting.await over; save t id
+    | None ->
+      let over, set_over = Eio.Promise.create () in
+      if Atomic.compare_and_set t.saving None (Some over) then
+        Fun.protect ~finally:(fun () -> Atomic.set t.saving None; Eio.Promise.resolve set_over ()) (fun () ->
+            let newest = L.newest t.env in
+            Waiting.aside (fun () -> not_failed (L.wait t.env) newest);
+            Atomic.set t.saved newest);
+      save t id
+
+let sync t = save t (L.newest t.env)
+let confirm t id = if t.durability = Full then save t id
+let saving t = Atomic.get t.saving <> None
 
 let backup t ~dir ~compact =
   (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());
-  Eio_unix.run_in_systhread (fun () -> guarded (fun () -> L.env_copy t.env dir ~compact) ())
+  Waiting.aside (fun () -> guarded (fun () -> L.env_copy t.env dir ~compact; L.sync_names (Filename.dirname dir)) ())
 
 type usage = { used_bytes : int64; map_bytes : int64 }
 
@@ -69,14 +92,14 @@ let rec push idle txn = let l = Atomic.get idle in if not (Atomic.compare_and_se
 
 let reading t =
   match pop t.idle with
-  | None -> L.txn_begin t.env ~read_only:true
-  | Some txn -> ( match L.txn_renew txn with () -> txn | exception e -> L.txn_abort txn; raise e)
+  | None -> L.read t.env
+  | Some txn -> ( match L.renew t.env txn with () -> txn | exception e -> L.abort txn; raise e)
 
 let fresh raw = { raw; held = []; writes = 0 }
 
 (* a child may write, and what was held lies elsewhere then *)
 let let_go txn = List.iter (fun h -> h.release ()) txn.held; txn.held <- []
-let recycle t txn = let_go txn; L.txn_reset txn.raw; push t.idle txn.raw
+let recycle t txn = let_go txn; L.reset txn.raw; push t.idle txn.raw
 
 let read t f =
   let txn = fresh (reading t) in
@@ -91,22 +114,26 @@ let rec remove kept txn =
 (* one that [close] has ended is not there any more *)
 let end_read t txn = if remove t.kept txn.raw then recycle t txn
 
-let id txn = L.txn_id txn.raw
+let id txn = L.id txn.raw
 let writes txn = txn.writes
-let begin_write t = fresh (L.txn_begin t.env ~read_only:false)
-let child txn = let_go txn; fresh (L.txn_begin_child txn.raw)
+
+let begin_write t =
+  fresh (match not_failed L.write t.env with Some raw -> raw | None -> Waiting.aside (fun () -> not_failed L.write_waiting t.env))
+
+let child txn = let_go txn; fresh (L.child txn.raw)
 
 let commit_child txn ~into =
   let_go txn;
-  guarded L.txn_commit txn.raw;
+  guarded L.commit_child txn.raw;
   into.writes <- into.writes + txn.writes
 
-let abort txn = let_go txn; L.txn_abort txn.raw
+let abort txn = let_go txn; L.abort txn.raw
 
-let commit t txn =
+(* a large one is some time in copying its pages *)
+let commit txn =
   let_go txn;
-  if t.durability = No_sync then guarded L.txn_commit txn.raw
-  else Eio_unix.run_in_systhread (fun () -> guarded L.txn_commit_blocking txn.raw)
+  let commit () = guarded L.commit txn.raw in
+  if txn.writes > 1000 then Waiting.aside commit else commit ()
 
 (* ---- tables ------------------------------------------------------------------------- *)
 
@@ -142,6 +169,15 @@ let scan txn ~records ?(once = false) ?(at_once = 256) parts =
   let scan = Scan.open_ txn.raw ~records ~once ~at_once parts in
   (scan, hold txn (fun () -> Scan.close scan))
 
+let whole db ~backwards range : Scan.part = { table = db; entries = false; backwards; runs = [ { prefix = 0; ranges = [ range ] } ] }
+
+let first ?(rev = false) txn db =
+  let scan, close = scan txn ~records:db ~at_once:1 [ whole db ~backwards:rev everything ] in
+  let rec go () = if Scan.at_end scan then None else match Scan.next scan None ~most:1 with raw :: _ -> Some raw | [] -> go () in
+  let found = go () in
+  close ();
+  found
+
 (* copied before the caller can write, which would move them; first a few, for often one is enough *)
 let entries_of txn db ?(rev = false) ?(most = max_int) range =
   let at_once = 64 in
@@ -151,4 +187,4 @@ let entries_of txn db ?(rev = false) ?(most = max_int) range =
       let found = List.map (fun raw -> (Raw.key raw, Raw.document raw)) (Scan.next scan None ~most:(min left next)) in
       Seq.append (List.to_seq found) (go (scan, close) (left - List.length found) (min at_once (2 * next))) ()
   in
-  fun () -> go (scan txn ~records:db ~at_once [ { table = db; entries = false; backwards = rev; runs = [ { prefix = 0; ranges = [ range ] } ] } ]) most 1 ()
+  fun () -> go (scan txn ~records:db ~at_once [ whole db ~backwards:rev range ]) most 1 ()

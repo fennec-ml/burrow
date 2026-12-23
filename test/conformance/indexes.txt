@@ -35,8 +35,8 @@
 => {"indexes":[true,{"$numberInt":"86"},true,{"$numberInt":"85"}],"docs":[]}
 
 # Unique: a missing field counts as null, an array with each element, and an empty one is unlike null.
-{"indexes":[{"key":{"a":1},"unique":true}],"docs":[{"a":1},{"a":1.0},{"a":{"$numberDecimal":"1.0"}},{"a":"1"},{},{"a":null},{"a":[]},{"a":[]},{"a":[2,2]},{"a":[3,2]},{"a":[[2,3]]},{"a":{"b":1,"c":2}},{"a":{"c":2,"b":1}},{"a":{"b":1,"c":2.0}}]}
-=> {"indexes":[true],"docs":[true,{"$numberInt":"11000"},{"$numberInt":"11000"},true,true,{"$numberInt":"11000"},true,{"$numberInt":"11000"},true,{"$numberInt":"11000"},true,true,true,{"$numberInt":"11000"}]}
+{"indexes":[{"key":{"a":1},"unique":true}],"docs":[{"a":1},{"a":1.0},{"a":{"$numberDecimal":"1.0"}},{"a":"1"},{},{"a":null},{"a":[]},{"a":[]},{"a":[[]]},{"a":[2,2]},{"a":[3,2]},{"a":[[2,3]]},{"a":{"b":1,"c":2}},{"a":{"c":2,"b":1}},{"a":{"b":1,"c":2.0}}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"11000"},{"$numberInt":"11000"},true,true,{"$numberInt":"11000"},true,{"$numberInt":"11000"},true,true,{"$numberInt":"11000"},true,true,true,{"$numberInt":"11000"}]}
 {"indexes":[{"key":{"a":1},"unique":true,"sparse":true}],"docs":[{},{},{"a":null},{"a":null}]}
 => {"indexes":[true],"docs":[true,true,true,{"$numberInt":"11000"}]}
 {"indexes":[{"key":{"a.b":1},"unique":true}],"docs":[{"a":[{"b":1},{"c":2}]},{"a":[{"b":3},{"c":4}]},{"a":5},{"a":[{"b":[4,5]}]},{"a":{"b":5}}]}

@@ -119,7 +119,11 @@ let of_description d =
     ?partial:(Bson.get d "partialFilterExpression")
     ?expire_after:(Option.bind (Bson.get d "expireAfterSeconds") Bson.as_float)
 
-let of_id = Bson.doc [ ("_id", Int 1) ]
+let id =
+  { name = "_id_"; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false } ];
+    unique = false; sparse = false; partial = None; expire_after = None }
+
+let is_unique t = t.unique || t.name = id.name
 
 let known t all =
   let same a b = Bson.equal (Document (description a)) (Document (description b)) in
@@ -129,7 +133,7 @@ let known t all =
     && Option.equal Bson.equal (Option.map fst a.partial) (Option.map fst b.partial)
   in
   match List.find_opt (fun (o : spec) -> o.name = t.name) all with
-  | _ when Bson.equal t.keys of_id -> true
+  | _ when Bson.equal t.keys id.keys -> true
   | Some o when same o t -> true
   | Some o when alike o t -> Refused.refuse 85 "An equivalent index already exists with the same name but different options: %s" t.name
   | Some _ -> Refused.refuse 86 "An existing index has the same name as the requested index: %s" t.name
@@ -139,12 +143,35 @@ let known t all =
 
 let opens (spec : spec) doc = List.exists (fun (f : field) -> Path.opens f.path doc) spec.fields
 
-let of_document (spec : spec) doc =
+let tuples (spec : spec) doc =
   match spec with
   | { kind = Sphere | Plane | Wildcard; _ } -> []
   | { partial = Some (_, m); _ } when not (Matcher.matches m doc) -> []
   | { kind = Hashed; _ } when opens spec doc -> Refused.refuse 16766 "hashed indexes do not currently support array values"
-  | { sparse; fields; _ } -> (
-    match Path.tuples ~sparse ~parallel:171 (List.map (fun (f : field) -> f.path) fields) doc with
-    | ([] | [ _ ]) as keys -> keys
-    | keys -> List.sort_uniq (List.compare Bson.compare) keys)
+  | { sparse; fields; _ } -> Path.tuples ~sparse ~parallel:171 (List.map (fun (f : field) -> f.path) fields) doc
+
+let encode (spec : spec) values =
+  let one (f : field) v = let e = Key_codec.encode v in if f.down then Key_codec.complement e else e in
+  match (spec.fields, values) with [ f ], [ v ] -> one f v | fields, _ -> String.concat "" (List.map2 one fields values)
+
+type entries = { keys : string list; opened : bool }
+
+let none = { keys = []; opened = false }
+
+let entries spec doc =
+  match tuples spec doc with
+  | [] -> none
+  | [ values ] -> { keys = [ encode spec values ]; opened = opens spec doc }
+  | several -> { keys = List.sort_uniq String.compare (List.map (encode spec) several); opened = true }
+
+let rec minus a b =
+  match (a, b) with
+  | [], _ -> []
+  | l, [] -> l
+  | x :: a', y :: b' -> ( match String.compare x y with 0 -> minus a' b' | c when c < 0 -> x :: minus a' b | _ -> minus a b')
+
+let values spec doc ~of_key = List.find (fun values -> of_key (encode spec values)) (tuples spec doc)
+
+let untouched (spec : spec) before after =
+  let same name = match (Bson.get before name, Bson.get after name) with Some a, Some b -> a == b | None, None -> true | _ -> false in
+  spec.partial = None && List.for_all (fun (f : field) -> same f.path.name) spec.fields

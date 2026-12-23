@@ -1,0 +1,31 @@
+open Burrow
+open Query
+
+type t = { base : Engine.collection; stages : Bson.t list; sort : Bson.t option }
+
+(* What an index asks for that was named, and its order, is about the collection: so it comes before the stages of a view. *)
+let make (ask : Ask.t) (e, c) ?hint ?(sort = Bson.Document []) stages =
+  let tx = Ask.tx ask in
+  let base, below = Engine.below e ?tx c in
+  let order = Hint.order ?tx (Some base) hint sort in
+  let first = Aggregate.of_find ~sort:order (Hint.within ?tx base hint (Document [])) in
+  { base; stages = first @ below @ stages; sort = (if Hint.is_natural order then Some order else None) }
+
+let compile (ask : Ask.t) ?vars t = Aggregate.compile ?vars ~indexes:(Engine.indexes ?tx:(Ask.tx ask) t.base) t.stages
+
+let all (ask : Ask.t) e ?vars t = Engine.aggregate e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ?vars ?sort:t.sort t.base t.stages
+
+let only_needed rest : Bson.t =
+  let shown name shown = (name, Bson.Int (if shown then 1 else 0)) in
+  match Aggregate.fields rest with
+  | None -> Document []
+  | Some names -> Document (shown "_id" (List.mem "_id" names) :: List.map (fun name -> shown name true) (List.filter (( <> ) "_id") names))
+
+let cursor (ask : Ask.t) e ?vars t : Cursors.source =
+  let first, rest = Aggregate.split (compile ask ?vars t) in
+  if Aggregate.goes_one_by_one rest then begin
+    let sort = match t.sort with Some natural when first.sort = Document [] -> natural | _ -> first.sort in
+    let from = Engine.cursor e ?vars ~sort ~skip:first.skip ?limit:first.limit ~fields:(only_needed rest) t.base first.selector in
+    if Aggregate.is_empty rest then Found from else Piped { from; through = rest; over = [] }
+  end
+  else Ready { rest = List.map Codec.encode (all ask e ?vars t) }

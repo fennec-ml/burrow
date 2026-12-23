@@ -52,6 +52,9 @@ val existing : t -> string -> (Engine.t * Engine.collection) option
 val there : t -> string -> Engine.t * Engine.collection
 (** @raise Query.Refused.Refused (26) if there is no such collection *)
 
+val no_view : t -> Engine.collection -> unit
+(** @raise Query.Refused.Refused (166) if it is one *)
+
 (** {1 Options that several commands have} *)
 
 val refuse_option : string -> 'a

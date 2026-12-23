@@ -14,11 +14,14 @@ let into ask name =
 
 (* ---- what goes wrong ---------------------------------------------------------------------------------- *)
 
-let duplicate ns ((spec : Key.spec), key) : Answer.error =
+(* A clustered collection has no index on [_id], and MongoDB does not name one. *)
+let duplicate into ((spec : Key.spec), key) : Answer.error =
   let value = Bson.Document (List.map2 (fun (f : Key.field) v -> (f.name, v)) spec.fields key) in
+  let clustered = match Engine.kind into.collection with Clustered _ -> spec.name = "_id_" | _ -> false in
+  let index = if clustered then "" else " index: " ^ spec.name in
   { code = Refused.duplicate_key;
-    why = Printf.sprintf "E11000 duplicate key error collection: %s index: %s dup key: %s" ns spec.name (Shown.value value);
-    more = [ ("keyPattern", spec.keys); ("keyValue", value) ] }
+    why = Printf.sprintf "E11000 duplicate key error collection: %s%s dup key: %s%s" into.ns index (Shown.value value) (if clustered then " found value: {}" else "");
+    more = [ ("keyPattern", spec.keys); ("keyValue", value) ] @ if clustered then [ ("foundValue", Bson.Document []) ] else [] }
 
 (* These are not about one statement: the time is over, somebody has ended the command, or the database takes nothing. *)
 let of_the_command = [ 50; 91; 112; 246; 251; 290; 11601; 14031 ]
@@ -29,8 +32,9 @@ let invalid into doc : Answer.error =
 
 let refusal into tx e =
   match (e, Engine.clash tx, Engine.invalid tx) with
-  | Refused.Refused (11000, _), Some clash, _ -> Some (duplicate into.ns clash)
+  | Refused.Refused (11000, _), Some clash, _ -> Some (duplicate into clash)
   | Refused.Refused (121, _), _, Some doc -> Some (invalid into doc)
+  | Refused.Refused (166, _), _, _ -> Some { code = 166; why = Printf.sprintf "Namespace %s is a view, not a collection" into.ns; more = [] }
   | e, _, _ -> ( match Answer.error e with Some e when not (List.mem e.code of_the_command) -> Some e | _ -> None)
 
 (* For a statement that is alone in its command: what it wrote before it was refused goes with the transaction. *)
@@ -131,6 +135,12 @@ let run (ask : Ask.t) ~ordered statements =
 
 (* ---- each of them -------------------------------------------------------------------------------------------- *)
 
+(* What leaves a capped collection depends on all that came before, which another transaction may add to. *)
+let only_outside (ask : Ask.t) into refuse = match Engine.kind into.collection with Capped _ when ask.place <> None -> refuse into.ns | _ -> ()
+
+let not_in_a_transaction ns =
+  Refused.refuse 263 "Collection '%s' is a capped collection. Writes in transactions are not allowed on capped collections." ns
+
 let inserted = { n = 1; modified = 0; upserted = None }
 let made_id (ask : Ask.t) () = Ask.made ask (fun () -> Bson.Object_id (Id.object_id ()))
 
@@ -139,6 +149,7 @@ let insert (ask : Ask.t) into index doc =
   let make_id = made_id ask in
   let run tx =
     Running.step ask.running;
+    only_outside ask into not_in_a_transaction;
     ignore (Engine.insert into.engine ~tx ~make_id into.collection doc);
     inserted
   in
@@ -177,6 +188,7 @@ let update (ask : Ask.t) into ~vars index u =
   Counts.add ask.server.counts Update 1;
   let make_id = made_id ask in
   let run tx =
+    only_outside ask into not_in_a_transaction;
     if u.multi then not_again ask "multi=true";
     if u.multi && not (is_pipeline u.change || match u.change with Document ((name, _) :: _) -> Bson.is_operator_key name | _ -> false) then
       Refused.refuse 9 "multi update is not supported for replacement-style update";
@@ -194,6 +206,7 @@ let update (ask : Ask.t) into ~vars index u =
 let delete (ask : Ask.t) into ~vars index ~selector ~multi ~hint =
   Counts.add ask.server.counts Delete 1;
   let run tx =
+    only_outside ask into (Refused.refuse 20 "Cannot remove from a capped collection in a multi-document transaction: %s");
     if multi then not_again ask "limit=0";
     let selector, _ = hinted into tx hint selector (Document []) in
     let n = Engine.remove into.engine ~tx ~pace:(Ask.pace ask) ~multi ?vars into.collection selector in
@@ -342,6 +355,7 @@ let find_and_modify (ask : Ask.t) =
   Hint.check (Bson.get cmd "hint");
   let into = into ask (Ask.collection ask) and vars = Ask.vars ask cmd in
   let work tx =
+    only_outside ask into not_in_a_transaction;
     let done_, answer = changed ask into vars tx in
     Option.iter
       (fun (r : Ask.retry) -> if done_ then Retries.remember into.engine tx ~session:(Option.get ask.session) r.number (Answer (Document answer)))

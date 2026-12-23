@@ -12,22 +12,39 @@ type rest
 (** What of a query has not been read yet. It holds no transaction, and little memory. *)
 
 val next :
-  ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> from:rest option -> docs:int -> bytes:int ->
+  ?most:int -> ?tail:bool -> _ Catalog.work -> Catalog.collection -> Observer.query -> from:rest option -> docs:int -> bytes:int ->
   give:(Raw.t -> 'a) -> size:('a -> int) -> 'a list * rest option
 (** The next [docs], at least one, or fewer if they have more than [bytes]. A document comes as it is now, and one that does
-    not match any more is left out. *)
+    not match any more is left out.
+    @param tail there is always a rest, but for a collection that is empty to begin with: what is written later. The query asks for the
+    natural order then
+    @raise Query.Refused.Refused (136) if the last document that was read is gone from a capped collection *)
+
+val take : docs:int -> bytes:int -> give:('a -> 'b) -> size:('b -> int) -> 'a list Seq.t -> ('a * 'b) list * 'a list Seq.t option
+(** The first of what comes in batches: so many, or fewer if they have more than [bytes], but one at least; and the rest, if there may be
+    one. *)
 
 val project : Observer.query -> Raw.t -> Bson.t
 val count : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> int
 val distinct : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> string -> Bson.t list
-val get : _ Catalog.work -> Catalog.collection -> Bson.t -> Bson.t option
 
 val weight : _ Catalog.work -> Catalog.collection -> int * bool
 (** The bytes of all documents by themselves, and whether that is exact: of more than a hundred thousand the first are weighed,
     and the others taken to be like them. *)
 
-val aggregate : ?most:int -> ?vars:Query.Expr.vars -> _ Catalog.work -> Catalog.t -> Catalog.collection -> Query.Aggregate.t -> Bson.t list
-(** Without [$out] and [$merge], which {!Write.output} is for. [$lookup] and its like read the other collections in the same
-    transaction, and with their indexes. *)
+val get : _ Catalog.work -> Catalog.collection -> Bson.t -> give:(Raw.t -> 'a) -> 'a option
+(** The document with this [_id]. *)
+
+val indexes : _ Catalog.work -> Catalog.collection -> Query.Key.spec list
+(** Those that can be asked, without the one of [_id]. *)
+
+val aggregate :
+  ?most:int -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> _ Catalog.work -> Catalog.t -> Catalog.collection -> Query.Aggregate.t -> Bson.t list
+(** Without [$out] and [$merge], which {!Write.output} is for. [$lookup] and its like read the other collections, and views, in the same
+    transaction, and with their indexes.
+    @param sort the order in which the documents come if the pipeline begins with none, [{$natural: -1}] *)
+
+val first : ?vars:Query.Expr.vars -> ?sort:Bson.t -> Query.Aggregate.find -> Observer.query
+(** What {!aggregate} begins with. *)
 
 val explain : _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t

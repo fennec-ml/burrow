@@ -7,22 +7,35 @@ type +'m txn constraint 'm = [< `R | `W ]
 type db = Burrow_lmdb.dbi
 (** One of the named tables in the file. *)
 
-type durability =
-  | Full  (** written through to the disk before a write returns *)
-  | No_meta_sync  (** a power failure can undo the last write, and harms nothing else *)
-  | No_sync  (** the system writes when it likes: for tests, and data that can be made again *)
+type durability = Url.durability = Full | Relaxed | No_sync
 
 exception Full_disk
 (** Neither the disk nor the map has room. Nothing of the write remains, and reading and deleting go on. *)
 
-val directory : string -> string
-(** Makes it if it is not there, and gives its real path. *)
+exception Disk_failed of string
+(** The disk did not take what was written, and nobody knows what it has of it. Reading goes on, but no more is written until the
+    database is opened anew, by all who have it open. It goes back to the last state then that is on the disk. *)
+
+val directory : ?sync:bool -> string -> string
+(** Makes it if it is not there, and gives its real path.
+    @param sync waits until it is on the disk *)
 
 val open_ : ?map_size:int -> ?max_dbs:int -> ?durability:durability -> string -> t
 (** [map_size], in bytes, is the most the file can grow to: address space, not memory or disk. A terabyte unless given. *)
 
 val close : t -> unit
+(** Unless it is [No_sync], after all that was written has come to the disk.
+    @raise Disk_failed if it did not; it is closed all the same *)
+
 val sync : t -> unit
+(** Waits until all that was written, by whomever, is on the disk. *)
+
+val confirm : t -> int -> unit
+(** What the transaction with this number has to wait for once it is committed: for the disk if this is [Full], and else for
+    nothing. All who wait at a time wait for the same. *)
+
+val saving : t -> bool
+(** Whether somebody waits for the disk. *)
 
 val backup : t -> dir:string -> compact:bool -> unit
 (** A copy of the state of this moment into [dir], while others read and write. *)
@@ -36,8 +49,7 @@ val usage : t -> usage
 val read : t -> ([ `R ] txn -> 'a) -> 'a
 
 val begin_read : t -> [ `R ] txn
-(** One that goes on until {!end_read}. The pages that it sees are not used again before, so the file grows by what is written
-    meanwhile. *)
+(** One that goes on until {!end_read}. The pages that it sees are not used again before. *)
 
 val end_read : t -> [ `R ] txn -> unit
 
@@ -54,8 +66,8 @@ val commit_child : [ `W ] txn -> into:[ `W ] txn -> unit
 val writes : _ txn -> int
 (** How many there have been, tried ones included. *)
 
-val commit : t -> [ `W ] txn -> unit
-(** Waits in another thread for the disk, so that other fibers run on. *)
+val commit : [ `W ] txn -> int
+(** From now on everybody sees it, but see {!confirm}. Gives its number, or 0 if it wrote nothing and leaves it to the next. *)
 
 val abort : [ `W ] txn -> unit
 
@@ -95,6 +107,9 @@ val entries_of : _ txn -> db -> ?rev:bool -> ?most:int -> range -> (string * str
     Until the transaction ends or writes, whichever is first. *)
 
 val find : _ txn -> db -> string -> Raw.t option
+
+val first : ?rev:bool -> _ txn -> db -> Raw.t option
+(** By its key, or with [rev] the last. *)
 
 val scan : _ txn -> records:db -> ?once:bool -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
 (** See {!Scan.open_}. It is closed with the transaction, or before that with the function. *)
