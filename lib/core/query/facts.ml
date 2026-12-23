@@ -38,9 +38,11 @@ let implies ({ condition = given; _ } as fact) (wanted : Matcher.condition) =
   match (given, wanted) with
   | Not _, Exists when ends_early fact -> false
   | _, Exists -> not (Matcher.missing given)
+  | Type given, Type wanted -> List.for_all (fun code -> List.mem code wanted) given
+  (* 0 is equal to numbers of other types *)
+  | _, Type _ -> false
   | Eq v, _ -> is_met v
   | In (values, []), _ when Array.for_all is_met values -> true
-  | Type given, Type wanted -> List.for_all (fun code -> List.mem code wanted) given
   | _ -> (
     match (Bounds.of_condition ~arrays:true given, Bounds.of_condition ~arrays:true wanted) with
     | Some (inner, _), Some (outer, true) -> Bounds.is_within inner outer

@@ -33,14 +33,17 @@ let once docs () =
   Seq.filter (fun (at, _) -> (not (Hashtbl.mem seen at)) && (Hashtbl.add seen at (); true)) docs ()
 
 (* an index with more fields than the order has gives those that are equal in it by the others *)
-let rec equal_as_inserted order docs () =
-  match docs () with
-  | Seq.Nil -> Seq.Nil
-  | Cons ((_, first), _) ->
-    let key = Sorter.key order first in
-    let equal (_, doc) = Sorter.compare_keys order key (Sorter.key order doc) = 0 in
-    let group = List.sort (fun (a, _) (b, _) -> Int.compare a b) (List.of_seq (Seq.take_while equal docs)) in
-    Seq.append (List.to_seq group) (equal_as_inserted order (Seq.drop_while equal docs)) ()
+let equal_as_inserted order docs () =
+  let as_inserted equal = List.to_seq (List.sort (fun (a, _) (b, _) -> Int.compare a b) equal) in
+  let rec go key equal docs =
+    match docs () with
+    | Seq.Nil -> as_inserted equal ()
+    | Cons (((_, doc) as placed), docs) ->
+      let next = Sorter.key order doc in
+      if equal = [] || Sorter.compare_keys order key next = 0 then go next (placed :: equal) docs
+      else Seq.append (as_inserted equal) (fun () -> go next [ placed ] docs) ()
+  in
+  go [] [] docs
 
 (* [doc] of each place, once, though a document can have several entries. If many of all are among them, a bit for each place is
    quicker than sorting. *)
@@ -63,17 +66,10 @@ let as_inserted doc each ~many ~next =
     down next []
   end
 
-(* the first that match, if they are among so many *)
-let soon matches ~wanted ~most docs =
-  let rec go found left most docs =
-    if left = 0 then Some (List.rev found)
-    else
-      match docs () with
-      | Seq.Nil -> Some (List.rev found)
-      | Cons _ when most = 0 -> None
-      | Cons (((_, doc) as placed), rest) -> if matches doc then go (placed :: found) (left - 1) (most - 1) rest else go found left (most - 1) rest
-  in
-  go [] wanted most docs
+exception Too_many
+
+let rec no_more_than most docs () =
+  match docs () with Seq.Cons _ when most = 0 -> raise Too_many | Cons (one, rest) -> Seq.Cons (one, no_more_than (most - 1) rest) | Nil -> Nil
 
 let find all ~ids ~docs selector order ~reading ~wanted =
   let table (scan : _ Plan.scan) = match scan.source with Records -> ids | Entries i -> i.entries in
@@ -99,25 +95,30 @@ let find all ~ids ~docs selector order ~reading ~wanted =
     let many = List.fold_left (fun n scan -> n + count scan) 0 scans > next / 64 in
     if is_all scans then Docs.to_seq (Fun.const true) docs () else List.to_seq (as_inserted doc each ~many ~next) ()
   in
-  (* Nobody looks at the values in a key here, since the document is at hand. With arrays it comes up with other values, too. *)
-  let strays (scan : _ Plan.scan) = scan.values <> [] && match scan.source with Entries i -> List.exists (( <> ) 0) i.arrays | Records -> false in
-  let in_order () =
-    let docs = Entries.read (List.map (fun s -> (table s, s)) scans) doc and strays = List.exists strays scans in
+  let matching docs = Seq.filter (fun (_, doc) -> Matcher.matches selector doc) docs in
+  (* Nobody looks at the later values in a key here, for the document is at hand. So others are among those that are meant, and with
+     arrays these come up at other values, too. *)
+  let unasked = List.exists (fun (s : _ Plan.scan) -> s.values <> []) scans in
+  let strays = unasked && List.exists (fun (s : _ Plan.scan) -> match s.source with Entries i -> List.exists (( <> ) 0) i.arrays | Records -> false) scans in
+  let exact = plan.exact && not unasked in
+  let in_order ~most =
+    let docs = Entries.read (List.map (fun s -> (table s, s)) scans) doc in
+    let docs = if most = max_int then docs else no_more_than most docs in
     let docs = if strays || List.exists (fun (s : _ Plan.scan) -> s.once) scans then once docs else docs in
+    let docs = if exact then docs else matching docs in
     if strays || loose then equal_as_inserted order docs else docs
   in
-  let found ~sorted ~exact docs =
-    let count () = match scans with [ s ] when not s.once -> count s | _ -> Seq.length (as_inserted scans) in
-    Some { docs; sorted; exact; count; stages = (fun () -> Plan.explain choice plan) }
+  let found ~sorted ~asked docs =
+    let count () = match scans with [ s ] when exact && not s.once -> count s | _ -> Seq.length docs in
+    Some { docs; sorted; exact = asked; count; stages = (fun () -> Plan.explain choice plan) }
   in
-  let exact = plan.exact && List.for_all (fun (s : _ Plan.scan) -> s.values = []) scans in
   match instead with
   | _ when is_all scans && not (sorted && Sorter.fields order <> []) -> None
   | Some (most, other) ->
-    let others () = Sorter.sort_by ~limit:wanted order snd (Seq.filter (fun (_, doc) -> Matcher.matches selector doc) (as_inserted other.scans)) in
-    let docs () = List.to_seq (match soon (Matcher.matches selector) ~wanted ~most (in_order ()) with Some first -> first | None -> others ()) () in
-    found ~sorted:true ~exact:true docs
-  | None -> found ~sorted ~exact (if sorted then in_order () else as_inserted scans)
+    let first () = List.of_seq (Seq.take wanted (in_order ~most)) in
+    let others () = Sorter.sort_by ~limit:wanted order snd (matching (as_inserted other.scans)) in
+    found ~sorted:true ~asked:true (fun () -> List.to_seq (try first () with Too_many -> others ()) ())
+  | None -> if sorted then found ~sorted ~asked:true (in_order ~most:max_int) else found ~sorted ~asked:exact (as_inserted scans)
 
 (* ---- the whole ---------------------------------------------------------------------------------- *)
 
