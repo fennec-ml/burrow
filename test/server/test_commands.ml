@@ -74,6 +74,22 @@ let%test_unit "reading, in batches" =
       refused 73 (fun () -> Client.run (server.connect ()) ~db:"../up" (find []));
       refused 59 (fun () -> run [ ("nonsense", i 1) ]))
 
+let%test_unit "a cursor that stays open at the end of a capped collection" =
+  with_client (fun _ run ->
+      ignore (run [ ("create", s "c"); ("capped", yes); ("size", i 100_000) ]);
+      ignore (run (insert (numbered 3)));
+      let open_ more = run ([ ("find", s "c"); ("tailable", yes) ] @ more) in
+      let first = open_ [ ("filter", d [ ("_id", d [ ("$gt", i 0) ]) ]); ("awaitData", yes) ] in
+      let more ms = run [ ("getMore", cursor first); ("collection", s "c"); ("maxTimeMS", i ms) ] in
+      is "what is there" "cursor.firstBatch.1._id" (i 2) first;
+      is "nothing new" "cursor.nextBatch" (l []) (more 1);
+      ignore (run (insert [ d [ ("_id", i 9) ] ]));
+      let news = more 10_000 in
+      is "what came" "cursor.nextBatch.0._id" (i 9) news;
+      is "and it goes on" "cursor.id" (cursor first) news;
+      is "as they lie, whatever index it is given" "cursor.firstBatch.0._id" (i 0) (open_ [ ("hint", s "_id_"); ("min", d [ ("_id", i 2) ]) ]);
+      refused 2 (fun () -> open_ [ ("sort", d [ ("_id", i 1) ]) ]))
+
 let%test_unit "large documents come in several replies" =
   with_client (fun _ run ->
       let large n = d [ ("_id", i n); ("x", s (String.make 7_000_000 'x')) ] in
@@ -170,22 +186,6 @@ let%test_unit "collections and indexes" =
       ignore (run [ ("dropDatabase", i 1) ]);
       is "gone" "databases" (l []) (admin [ ("listDatabases", i 1) ]))
 
-let%test_unit "a client that wants only what is stable" =
-  with_client (fun server run ->
-      let strict = [ ("apiVersion", s "1"); ("apiStrict", yes) ] in
-      ignore (run (insert (numbered 3) @ strict));
-      let aggregate stages = run ([ ("aggregate", s "c"); ("pipeline", l (List.map d stages)); ("cursor", d []) ] @ strict) in
-      is "what is" "cursor.firstBatch.0.n" (i 3) (aggregate [ [ ("$collStats", d [ ("count", d []) ]) ]; [ ("$project", d [ ("n", s "$count") ]) ] ]);
-      List.iter (fun command -> refused 323 (fun () -> run (command @ strict)))
-        [ [ ("distinct", s "c"); ("key", s "n") ]; [ ("isMaster", i 1) ]; [ ("findandmodify", s "c"); ("remove", yes) ]; find [ ("tailable", Bool false) ];
-          [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", d [ ("$set", d [ ("a", i 1) ]) ]); ("sort", d [ ("n", i 1) ]) ] ]) ] ];
-      List.iter (fun stage -> refused 323 (fun () -> aggregate [ stage ]))
-        [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ] ];
-      let admin = Client.run (server.connect ()) ~db:"admin" in
-      ignore (admin [ ("setParameter", i 1); ("requireApiVersion", yes) ]);
-      refused 498870 (fun () -> run [ ("ping", i 1) ]);
-      ignore (run (("ping", i 1) :: strict)))
-
 (* bypassEmptyTsReplacement is what mongorestore says *)
 let%test_unit "an empty timestamp is the time of now" =
   with_client (fun _ run ->
@@ -228,6 +228,24 @@ let%test_unit "what tools ask of a server" =
       is "without a login" "commands.ping.requiresAuth" (Bool false) commands;
       refused 7369100 (fun () -> admin [ ("setFeatureCompatibilityVersion", s Status.compatibility) ]);
       refused 4926900 (fun () -> admin [ ("setFeatureCompatibilityVersion", s "9.0"); ("confirm", yes) ]))
+let%test_unit "a client that wants only what is stable" =
+  with_client (fun server run ->
+      let strict = [ ("apiVersion", s "1"); ("apiStrict", yes) ] in
+      ignore (run (insert (numbered 3) @ strict));
+      let aggregate stages = run ([ ("aggregate", s "c"); ("pipeline", l (List.map d stages)); ("cursor", d []) ] @ strict) in
+      is "what is" "cursor.firstBatch.0.n" (i 3) (aggregate [ [ ("$collStats", d [ ("count", d []) ]) ]; [ ("$project", d [ ("n", s "$count") ]) ] ]);
+      List.iter (fun command -> refused 323 (fun () -> run (command @ strict)))
+        [ [ ("distinct", s "c"); ("key", s "n") ]; [ ("isMaster", i 1) ]; [ ("findandmodify", s "c"); ("remove", yes) ]; find [ ("tailable", Bool false) ];
+          [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", d [ ("$set", d [ ("a", i 1) ]) ]); ("sort", d [ ("n", i 1) ]) ] ]) ] ];
+      List.iter (fun stage -> refused 323 (fun () -> aggregate [ stage ]))
+        [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ] ];
+      let more = [ ("getMore", cursor (run (find (("batchSize", i 1) :: strict)))); ("collection", s "c") ] in
+      refused 347 (fun () -> run more);
+      check "a cursor goes on for who says the same" (List.length (batch (run (more @ strict))) = 2);
+      let admin = Client.run (server.connect ()) ~db:"admin" in
+      ignore (admin [ ("setParameter", i 1); ("requireApiVersion", yes) ]);
+      refused 498870 (fun () -> run [ ("ping", i 1) ]);
+      ignore (run (("ping", i 1) :: strict)))
 
 let%test_unit "read only" =
   with_server ~read_only:true (fun server ->

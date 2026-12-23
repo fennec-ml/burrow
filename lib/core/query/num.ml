@@ -40,18 +40,25 @@ let plus a b =
   match (a, b) with
   | Int x, Int y when small x y (x + y) && (x lxor (x + y)) land (y lxor (x + y)) >= 0 -> Int (x + y)
   | Float x, Float y -> Float (x +. y)
+  | Int x, Float y -> Float (float_of_int x +. y)
+  | Float x, Int y -> Float (x +. float_of_int y)
   | _ -> widened add_longs ( +. ) Decimal.add a b
 
 let minus a b =
   match (a, b) with
   | Int x, Int y when small x y (x - y) && (x lxor y) land (x lxor (x - y)) >= 0 -> Int (x - y)
   | Float x, Float y -> Float (x -. y)
+  | Int x, Float y -> Float (float_of_int x -. y)
+  | Float x, Int y -> Float (x -. float_of_int y)
   | _ -> widened sub_longs ( -. ) (fun a b -> Decimal.add a (Decimal.neg b)) a b
 
 let times a b =
   match (a, b) with
+  | Int 1, b -> b
   | Int x, Int y when abs x < 0x8000 && abs y < 0x8000 -> Int (x * y)
   | Float x, Float y -> Float (x *. y)
+  | Int x, Float y -> Float (float_of_int x *. y)
+  | Float x, Int y -> Float (x *. float_of_int y)
   | _ -> widened mul_longs ( *. ) Decimal.mul a b
 
 let over a b =
@@ -78,8 +85,12 @@ let to_long = function
   | Decimal128 _ as v -> Decimal.(to_int64 (rescale `Even ~places:0 (decimal v)))
   | v -> if is_whole v then Some (long v) else None
 
+let to_int32 v =
+  match v with
+  | Int n when is_int32 n -> Some n
+  | v -> ( match to_int64 v with Some n when n >= -2147483648L && n <= 2147483647L -> Some (Int64.to_int n) | _ -> None)
+
 let clamp n = Int64.to_int (Int64.max (Int64.of_int min_int) (Int64.min (Int64.of_int max_int) n))
-let to_int32 v = match to_int64 v with Some n when n >= -2147483648L && n <= 2147483647L -> Some (Int64.to_int n) | _ -> None
 
 (* the number of 17 digits that is above the nearest of 16, unless it has fewer: [None] if it is not read as [f] *)
 let above f =
@@ -88,6 +99,17 @@ let above f =
   Bytes.set s last (Char.chr (Char.code (Bytes.get s last) + 1));
   let s = Bytes.to_string s in
   if s.[last] <= '9' && float_of_string s = f then Some s else None
+
+(* Up to 15 digits tell doubles apart, so the first number of places that says the same is the shortest way to write it. *)
+let rec with_places places unit size =
+  let digits = Float.round (size *. unit) in
+  if digits >= 1e15 then None
+  else if digits /. unit <> size then with_places (places + 1) (unit *. 10.) size
+  else
+    let digits = if digits < 1e9 then string_of_int (int_of_float digits) else Printf.sprintf "%.0f" digits in
+    let digits = String.make (Int.max 0 (places + 1 - String.length digits)) '0' ^ digits in
+    let point = String.length digits - places in
+    Some (if places = 0 then digits else String.sub digits 0 point ^ "." ^ String.sub digits point places)
 
 let float_to_string f =
   let size = Float.abs f in
@@ -103,4 +125,6 @@ let float_to_string f =
         | Some s -> s
         | None -> if size < 1e16 then Printf.sprintf "%.17g" f else Printf.sprintf "%.16e" f
     in
-    go (if size < Float.min_float then 1 else if size >= 1e15 && size < 1e16 then 16 else 15)
+    match if size < 1e-4 then None else with_places 0 1. size with
+    | Some s -> if f < 0. then "-" ^ s else s
+    | None -> go (if size < Float.min_float then 1 else if size >= 1e15 && size < 1e16 then 16 else 15)

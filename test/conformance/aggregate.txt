@@ -188,3 +188,113 @@
 => {"error":{"$numberInt":"31120"}}
 [{"$unset":5}]
 => {"error":{"$numberInt":"31002"}}
+# What is wrong with a stage, and where one may stand
+[5]
+=> {"error":{"$numberInt":"14"}}
+[{"$match":{}},{}]
+=> {"error":{"$numberInt":"40323"}}
+[{"$group":5}]
+=> {"error":{"$numberInt":"15947"}}
+[{"$group":{"_id":1,"x":5}}]
+=> {"error":{"$numberInt":"40234"}}
+[{"$group":{"_id":1,"a.b":{"$sum":1}}}]
+=> {"error":{"$numberInt":"40235"}}
+[{"$group":{"_id":1,"x":{"$sum":1,"$avg":1}}}]
+=> {"error":{"$numberInt":"40238"}}
+[{"$group":{"_id":1,"x":{"$sum":[1,2]}}}]
+=> {"error":{"$numberInt":"40237"}}
+[{"$bucketAuto":{"groupBy":"$_id","buckets":1,"output":{"x":{"$firstN":{"input":"$age","n":0}}}}}]
+=> {"error":{"$numberInt":"5787908"}}
+[{"$group":{"_id":1,"x":{"$maxN":{"input":"$age"}}}}]
+=> {"error":{"$numberInt":"5787906"}}
+[{"$sortByCount":"age"}]
+=> {"error":{"$numberInt":"40148"}}
+[{"$count":"$age"}]
+=> {"error":{"$numberInt":"40158"}}
+[{"$count":"a.b"}]
+=> {"error":{"$numberInt":"40160"}}
+[{"$unwind":{"path":"$n","includeArrayIndex":"$i"}}]
+=> {"error":{"$numberInt":"28822"}}
+[{"$unwind":{}}]
+=> {"error":{"$numberInt":"28812"}}
+[{"$sort":{"age":2}}]
+=> {"error":{"$numberInt":"15975"}}
+[{"$limit":"x"}]
+=> {"error":{"$numberInt":"5107201"}}
+[{"$limit":null}]
+=> {"error":{"$numberInt":"5107201"}}
+[{"$sample":{}}]
+=> {"error":{"$numberInt":"28749"}}
+[{"$sample":{"size":-1}}]
+=> {"error":{"$numberInt":"28747"}}
+[{"$replaceRoot":{"newRoot":5}}]
+=> {"error":{"$numberInt":"40228"}}
+[{"$redact":"$name"}]
+=> {"error":{"$numberInt":"17053"}}
+[{"$facet":{}}]
+=> {"error":{"$numberInt":"40169"}}
+[{"$facet":{"a":[{"$facet":{"b":[]}}]}}]
+=> {"error":{"$numberInt":"40600"}}
+[{"$facet":{"a":[{"$out":5}]}}]
+=> {"error":{"$numberInt":"16990"}}
+[{"$lookup":{"from":"others","localField":"tags","as":"o"}}]
+=> {"error":{"$numberInt":"9"}}
+[{"$lookup":{"form":"others","localField":"tags","foreignField":"tag","as":"o"}}]
+=> {"error":{"$numberInt":"9"}}
+[{"$lookup":{"from":"others","as":"o","pipeline":[{"$out":"x"}]}}]
+=> {"error":{"$numberInt":"51047"}}
+[{"$graphLookup":{"from":"others","startWith":1,"connectFromField":"next","connectToField":"owner"}}]
+=> {"error":{"$numberInt":"40105"}}
+[{"$graphLookup":{"from":"others","startWith":1,"connectFromField":"next","connectToField":"owner","as":"o","maxDepth":1.5}}]
+=> {"error":{"$numberInt":"40102"}}
+[{"$unionWith":{"coll":"others","pipeline":[{"$out":"x"}]}}]
+=> {"error":{"$numberInt":"31441"}}
+[{"$unionWith":".others"}]
+=> {"error":{"$numberInt":"73"}}
+[{"$bucket":{"groupBy":"$_id","boundaries":[1]}}]
+=> {"error":{"$numberInt":"40192"}}
+[{"$bucket":{"groupBy":"$_id","boundaries":[3,1]}}]
+=> {"error":{"$numberInt":"40194"}}
+[{"$bucket":{"groupBy":"$_id","boundaries":[1,"a"]}}]
+=> {"error":{"$numberInt":"40193"}}
+[{"$bucket":{"groupBy":"$_id","boundaries":[1,5],"default":3}}]
+=> {"error":{"$numberInt":"40199"}}
+[{"$bucketAuto":{"groupBy":"$_id","buckets":0}}]
+=> {"error":{"$numberInt":"40243"}}
+[{"$bucketAuto":{"groupBy":"$_id","buckets":2,"granularity":"R7"}}]
+=> {"error":{"$numberInt":"40257"}}
+[{"$bucketAuto":{"groupBy":"$name","buckets":2,"granularity":"R5"}}]
+=> {"error":{"$numberInt":"40258"}}
+[{"$setWindowFields":{"output":{"n":{"$sum":1,"window":{"documents":[0,1]}}}}}]
+=> {"error":{"$numberInt":"5339901"}}
+[{"$setWindowFields":{"sortBy":{"_id":1},"output":{"n":{"$sum":1,"window":{"documents":[1,0]}}}}}]
+=> {"error":{"$numberInt":"5339900"}}
+[{"$setWindowFields":{"sortBy":{"_id":1},"output":{"n":{"$sum":1,"window":{"documents":[0,1.5]}}}}}]
+=> {"error":{"$numberInt":"9"}}
+[{"$setWindowFields":{"sortBy":{"name":1},"output":{"n":{"$sum":1,"window":{"range":[0,1]}}}}}]
+=> {"error":{"$numberInt":"5429414"}}
+[{"$setWindowFields":{"sortBy":{"_id":1,"age":1},"output":{"n":{"$sum":1,"window":{"range":[0,1]}}}}}]
+=> {"error":{"$numberInt":"5339902"}}
+[{"$setWindowFields":{"output":{"n":{"$rank":{}}}}}]
+=> {"error":{"$numberInt":"5371602"}}
+[{"$setWindowFields":{"partitionBy":"$tags","output":{"n":{"$sum":1}}}}]
+=> {"error":{"$numberInt":"14"}}
+[{"$densify":{"field":"_id","range":{"step":0,"bounds":"full"}}}]
+=> {"error":{"$numberInt":"5733401"}}
+[{"$densify":{"field":"name","range":{"step":1,"bounds":"full"}}}]
+=> {"error":{"$numberInt":"5733201"}}
+[{"$densify":{"field":"_id","range":{"step":1,"bounds":"partition"}}}]
+=> {"error":{"$numberInt":"5733408"}}
+[{"$fill":{"output":{"age":{"method":"linear"}}}}]
+=> {"error":{"$numberInt":"605001"}}
+[{"$fill":{"output":{}}}]
+=> {"error":{"$numberInt":"6050203"}}
+[{"$fill":{"sortBy":{"_id":1},"partitionBy":null,"output":{"age":{"method":"locf"}}}}]
+=> {"error":{"$numberInt":"14"}}
+[{"$documents":[{}]}]
+=> {"error":{"$numberInt":"73"}}
+[{"$limit":1},{"$documents":[{}]}]
+=> {"error":{"$numberInt":"40602"}}
+# In the newer stages null stands for an option that is not given.
+[{"$sort":{"_id":1}},{"$limit":2},{"$setWindowFields":{"partitionBy":null,"sortBy":null,"output":{"n":{"$sum":1}}}},{"$fill":{"partitionByFields":null,"output":{"x":{"value":1}}}},{"$project":{"n":1,"x":1}}]
+=> [{"_id":{"$numberInt":"1"},"n":{"$numberInt":"2"},"x":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"2"},"x":{"$numberInt":"1"}}]

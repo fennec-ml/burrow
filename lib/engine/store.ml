@@ -43,7 +43,7 @@ let rec directory ?(sync = false) dir =
 let opened : (string, unit) Hashtbl.t = Hashtbl.create 8
 let opening = Mutex.create ()
 
-let open_ ?(map_size = 1 lsl 40) ?(max_dbs = 4096) ?(durability = Full) dir =
+let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
   let syncs = durability <> No_sync in
   let dir = directory ~sync:syncs dir in
   Mutex.protect opening (fun () ->
@@ -196,8 +196,12 @@ let scan txn ~records ?(how = { Scan.once = false; each = 0; whole = max_int }) 
   let scan = Scan.open_ txn.raw ~records how ~at_once parts in
   (scan, hold txn (fun () -> ending scan; Scan.close scan))
 
+let nearest txn ~records ~at_once ?(ending = ignore) way centre =
+  let near = Near.open_ txn.raw ~records way centre ~at_once in
+  (near, hold txn (fun () -> ending near; Near.close near))
+
 let walk txn db ?at_once ?(rev = false) range =
-  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ] } ]
+  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ]; certain = true } ]
 
 let first ?(rev = false) txn db =
   let scan, close = walk txn db ~at_once:1 ~rev everything in

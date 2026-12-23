@@ -60,14 +60,24 @@ let best sign () =
 let min = best 1
 let max = best (-1)
 
-let extremes compare result n () =
-  let best = Best.make n compare in
-  { add = (fun v -> if not (nothing v) then Best.add best v); result = (fun () -> Array (result (Best.list best))) }
+let min_n n () =
+  let best = Best.make n Bson.compare in
+  { add = (fun v -> if not (nothing v) then Best.add best v); result = (fun () -> Array (Best.list best)) }
 
-let min_n = extremes Bson.compare Fun.id
-
-(* Of numbers that are equal, the first are taken here as well, but the last of them comes first. *)
-let max_n = extremes (fun a b -> Bson.compare b a) (fun l -> List.rev (List.stable_sort Bson.compare l))
+(* Of numbers that are equal the last comes first here, and the first makes room for a larger one. *)
+let max_n n () =
+  let best = Sorted.make Bson.compare in
+  let add v =
+    if Sorted.size best < n then Sorted.add best v
+    else
+      let least = Sorted.get best 0 in
+      if Bson.compare least v < 0 then begin
+        Sorted.remove best least;
+        Sorted.add best v
+      end
+  in
+  let result () = let size = Sorted.size best in Bson.Array (List.init size (fun i -> Sorted.get best (size - 1 - i))) in
+  { add = (fun v -> if not (nothing v) then add v); result }
 
 (* ---- by place ------------------------------------------------------------------------------- *)
 

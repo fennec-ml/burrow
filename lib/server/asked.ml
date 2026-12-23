@@ -16,9 +16,9 @@ type t = {
 let nothing = Bson.Document []
 let writes = function Bson.Document [ (("$out" | "$merge"), _) ] -> true | _ -> false
 
-let in_collection (ask : Ask.t) name found ?(purpose = Find) ?hint ?(sort = nothing) ?(skip = 0) ?limit ?(fields = nothing) selector =
+let in_collection (ask : Ask.t) name found ?(purpose = Find) ?hint ?min ?max ?(sort = nothing) ?(skip = 0) ?limit ?(fields = nothing) selector =
   let sort = Hint.order hint sort and tx = Ask.tx ask in
-  let looks_for kind hint : Stages.asked = { ns = Ask.namespace ask name; kind; selector; sort; skip; limit; fields; hint } in
+  let looks_for kind hint : Stages.asked = { ns = Ask.namespace ask name; kind; selector; sort; skip; limit; fields; hint; min; max } in
   match found with
   | None -> { purpose; base = None; looks_for = looks_for Kind.ordinary None; selector; staged = None; rest = []; output = None }
   | Some (_, c) ->
@@ -44,7 +44,7 @@ let in_pipeline (ask : Ask.t) (e, c) ?hint ?sort stages =
   let sort = match staged.sort with Some natural when first.sort = nothing -> natural | _ -> first.sort in
   let looks_for : Stages.asked =
     { ns = Ask.namespace ask (Engine.name staged.base); kind = Engine.kind staged.base; selector = first.selector; sort; skip = first.skip; limit = first.limit; fields;
-      hint = staged.hint }
+      hint = staged.hint; min = None; max = None }
   in
   { purpose = Find; base = Some (e, staged.base); looks_for; selector = first.selector; staged = Some staged; rest; output }
 
@@ -56,12 +56,12 @@ let of_command (ask : Ask.t) =
   let found = Ask.existing ask name in
   let skip = Fields.number cmd "skip" and sort = doc "sort" in
   Hint.check hint;
-  let look ?purpose ?sort ?skip ?limit ?fields ?(stages = fun stages -> stages) selector =
+  let look ?purpose ?min ?max ?sort ?skip ?limit ?fields ?(stages = fun stages -> stages) selector =
     match found with
     | Some (e, c) when Engine.is_view c ->
       let natural = match sort with Some sort when Hint.is_natural sort -> Some sort | _ -> None in
       in_pipeline ask (e, c) ?hint ?sort:natural (stages (Aggregate.of_find ?sort ?skip ?limit ?fields selector))
-    | _ -> in_collection ask name found ?purpose ?hint ?sort ?skip ?limit ?fields selector
+    | _ -> in_collection ask name found ?purpose ?hint ?min ?max ?sort ?skip ?limit ?fields selector
   in
   match ask.name with
   | "aggregate" -> (
@@ -71,7 +71,10 @@ let of_command (ask : Ask.t) =
     | None ->
       let first = fst (Aggregate.split (Aggregate.compile ?vars:(Ask.vars ask cmd) stages)) in
       in_collection ask name None ~sort:first.sort ~skip:first.skip ?limit:first.limit first.selector)
-  | "find" -> look ~sort ?skip ?limit:(some_limit (Fields.number cmd "limit")) ~fields:(doc "projection") (doc "filter")
+  | "find" ->
+    Reading.check_find ask found;
+    let min, max = Hint.keys cmd in
+    look ?min ?max ~sort ?skip ?limit:(some_limit (Fields.number cmd "limit")) ~fields:(doc "projection") (doc "filter")
   | "count" ->
     let limit = some_limit (Option.map abs (Option.bind (Bson.get cmd "limit") Fields.whole)) in
     look ~purpose:Count ?skip ?limit ~stages:(fun stages -> stages @ [ Bson.doc [ ("$count", Bson.str "n") ] ]) (doc "query")
@@ -90,11 +93,8 @@ let of_statement (ask : Ask.t) s =
   in_collection ask name (Ask.existing ask name) ~purpose ?hint:(Bson.get s "hint") ~sort:(Fields.object_ s "sort") ?limit (Fields.object_ s "q")
 
 let plan (ask : Ask.t) t =
-  match t.base with
-  | None -> None
-  | Some (e, c) -> (
-    let { Stages.sort; skip; limit; hint; _ } = t.looks_for in
-    match Engine.plan e ?tx:(Ask.tx ask) ?hint ?vars:(Ask.vars ask ask.cmd) ~sort ~skip ?limit c t.selector with { scans = []; _ } -> None | plan -> Some plan)
+  let { Stages.sort; skip; limit; hint; min; max; _ } = t.looks_for in
+  Option.bind t.base (fun (e, c) -> Engine.plan e ?tx:(Ask.tx ask) ?hint ?min ?max ?vars:(Ask.vars ask ask.cmd) ~sort ~skip ?limit c t.selector)
 
 let stages t ?work plan =
   match t.purpose with

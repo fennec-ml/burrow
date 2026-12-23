@@ -22,18 +22,6 @@ and[@tail_mod_cons] within names = function
   | (Bson.Document _ as d) :: rest -> ( match at names d with v when v == missing -> within names rest | v -> v :: within names rest)
   | _ :: rest -> within names rest
 
-let check_field name =
-  let wrong code = refuse code "%S is no name for a field" name in
-  if name = "" then wrong 15998;
-  if name.[0] = '$' then wrong 16410;
-  if String.contains name '\000' then wrong 16411
-
-let names_of path =
-  if String.ends_with ~suffix:"." path then refuse 40353 "'%s' ends with a dot" path;
-  let names = String.split_on_char '.' path in
-  List.iter check_field names;
-  names
-
 let along names = function
   | Constant v -> Constant (at names v)
   | Computed f -> ( match names with [] -> Computed f | _ -> Computed (fun env -> at names (f env)))
@@ -55,14 +43,15 @@ let variable scope name =
 
 let path scope s =
   if String.starts_with ~prefix:"$$" s then begin
-    let dot = Option.value ~default:(String.length s) (String.index_opt s '.') in
-    let name = String.sub s 2 (dot - 2) in
+    let path = String.sub s 2 (String.length s - 2) in
+    let name = Path.top path in
     check_name ~own:true name;
-    along (if dot = String.length s then [] else names_of (String.sub s (dot + 1) (String.length s - dot - 1))) (variable scope name)
+    let start = variable scope name in
+    along (List.tl (Path.names path)) start
   end
   else if s = "$" then refuse 16872 "'$' is no path"
   else
-    match (names_of (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals) with
+    match (Path.names (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals || List.mem_assoc "CURRENT" scope.vars) with
     | [ name ], false -> Computed (fun env -> match env.root with Document d -> field name d | _ -> missing)
     | names, _ -> along names (variable scope "CURRENT")
 
@@ -84,7 +73,9 @@ let array terms =
 
 let operator op =
   let rec first = function [] -> None | find :: rest -> ( match find op with None -> first rest | found -> found) in
-  first [ Arithmetic.find; Logic.find; Strings.find; Regexes.find; Types.find; Convert.find; Objects.find; Arrays.find; Loops.find; Sets.find; Gather.find; Dates.find; Hashes.find; Vectors.find; Fresh.find ]
+  first
+    [ Arithmetic.find; Logic.find; Strings.find; Regexes.find; Types.find; Convert.find; Extended.find; Objects.find; Arrays.find; Loops.find;
+      Sets.find; Gather.find; Dates.find; Hashes.find; Vectors.find; Fresh.find ]
 
 let rec build scope e = match term scope e with Constant v when scope.late -> Computed (fun _ -> v) | t -> t
 
@@ -96,7 +87,7 @@ and term scope (e : Bson.t) =
   | Document ((op, _) :: _) when Bson.is_operator_key op -> refuse 15983 "nothing can stand beside an operator: %s" (Bson.to_string e)
   | Document fields ->
     let add read (name, e) =
-      check_field name;
+      Path.check_name name;
       if String.contains name '.' then refuse 16412 "'%s' is a path, and no name for a field" name;
       if List.mem_assoc name read then refuse 16406 "there are two fields '%s'" name;
       (name, build scope e) :: read
@@ -107,9 +98,9 @@ and term scope (e : Bson.t) =
 
 type t = { term : Term.t; size : int }
 
-let compile ?(vars = []) e =
+let compile ?(vars = []) ?(late = false) e =
   let frame = { size = 0; failed = None; used = [] } in
-  let term = build { vars; locals = []; depth = 0; late = false; frame; build } e in
+  let term = build { vars; locals = []; depth = 0; late; frame; build } e in
   Option.iter raise frame.failed;
   { term; size = frame.size }
 

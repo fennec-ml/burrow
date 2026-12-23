@@ -23,6 +23,7 @@ let not_stages =
   [ "$currentOp"; "$indexStats"; "$listLocalSessions"; "$listSessions"; "$planCacheStats"; "$listSearchIndexes"; "$fill"; "$search"; "$searchMeta"; "$vectorSearch" ]
 
 let refuse format = Refused.refuse 323 format
+let said = function Bson.Document ((name, _) :: _) -> name | _ -> ""
 
 let rec pipeline stages = List.iter stage stages
 
@@ -40,7 +41,7 @@ let check_fields ~name cmd (command, inside, fields) =
     match if inside = "" then Some cmd else Bson.get cmd inside with Some (Array parts) -> List.iter one parts | Some part -> one part | None -> ()
 
 let check ~name cmd =
-  let said = match cmd with Bson.Document ((said, _) :: _) -> said | _ -> name in
+  let said = said cmd in
   if not (List.mem name commands) then
     refuse
       "Provided apiStrict:true, but the command %s is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api."
@@ -48,3 +49,11 @@ let check ~name cmd =
   if said <> name then refuse "Command invocation with name '%s' is not allowed in 'apiStrict' mode, use '%s' instead" said name;
   List.iter (check_fields ~name cmd) not_fields;
   pipeline (Fields.list cmd "pipeline")
+
+(* ---- from one command to the next ---------------------------------------------------------------------- *)
+
+let asked cmd = Bson.Document (List.filter (fun (name, _) -> List.mem name [ "apiVersion"; "apiStrict"; "apiDeprecationErrors" ]) (Bson.fields cmd))
+
+let check_same cmd ~by before =
+  let now = asked cmd in
+  if now <> before then Refused.refuse 347 "API parameter mismatch: %s used params %s, %s used %s" (said cmd) (Shown.value now) by (Shown.value before)

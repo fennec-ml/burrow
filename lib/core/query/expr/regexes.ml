@@ -41,11 +41,11 @@ let search answer c =
   let parts = named c ~not_object:51103 ~unknown:31024 [ "input"; "regex"; "options" ] in
   let input = need c 31022 "input" parts in
   let regex = need c 31023 "regex" parts and options = part_or missing "options" parts in
-  let pattern = once c [ regex; options ] (fun env -> compile c.op (value env regex) (value env options)) in
+  let pattern = once c [ regex; options ] (fun env -> let regex = value env regex in compile c.op regex (value env options)) in
   Computed
     (fun env ->
-      let pattern = pattern env in
-      match (value env input, pattern) with
+      let input = value env input in
+      match (input, pattern env) with
       | String s, Some pattern -> answer (Some (pattern, s))
       | String _, None -> answer None
       | v, _ when nothing v -> answer None

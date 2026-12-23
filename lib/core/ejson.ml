@@ -118,7 +118,9 @@ let float_exact n = Int64.of_float (Int64.to_float n) = n
 (* the years that ISO 8601 writes with four digits, and fractions of a second only where there are some *)
 let readable_date ms =
   if ms < 0L || ms >= 253_402_300_800_000L then None
-  else Some (if Int64.rem ms 1000L = 0L then Date_text.format "%Y-%m-%dT%H:%M:%SZ" Calendar.utc ms else Date_text.iso ms)
+  else
+    let s = Date_text.iso ms in
+    Some (if Int64.rem ms 1000L = 0L then String.sub s 0 19 ^ "Z" else s)
 
 let rec to_relaxed_json : t -> J.t = function
   | Int n -> if float_exact (Int64.of_int n) then J.Number (float_of_int n) else to_json (Int n)

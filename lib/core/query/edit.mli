@@ -21,6 +21,9 @@ val add : filter:(string -> filter) -> conflict:(string -> exn) -> Operator.t ->
 (** One operator more, at a path that begins with the name of a field. [filter] finds the filter with an identifier, and
     [conflict] is what is raised, given the place. *)
 
+val apart : tree -> tree list
+(** The same, but each path by itself, as far as they are made of names. *)
+
 val positional : t -> bool
 (** Whether there is a [$] in it. *)
 

@@ -47,7 +47,7 @@ let product op env terms =
       if nothing v then Null
       else
         let () = numeric 14 op v in
-        let approximate = approximate *. Num.to_float v in
+        let approximate = if is_decimal exact then approximate else approximate *. Num.to_float v in
         let exact = match Num.times exact v with Float _ -> float approximate | n -> n in
         go exact (ints && match v with Int n -> Bson.is_int32 n | _ -> false) approximate rest
   in
@@ -64,7 +64,7 @@ let divide op a b =
   numeric 14 op a;
   numeric 14 op b;
   if not (truthy b) then refuse 2 "%s by zero" op;
-  if is_decimal a || is_decimal b then Num.(of_decimal (Decimal.div (to_decimal a) (to_decimal b))) else float (Num.to_float a /. Num.to_float b)
+  Num.over a b
 
 let modulo op a b =
   numeric 16611 op a;
@@ -96,11 +96,20 @@ let half_even f =
   let r = Float.round f in
   if Float.abs (f -. Float.trunc f) = 0.5 then 2. *. Float.round (f /. 2.) else r
 
+let rec power_of_ten n = if n = 0 then 1. else 10. *. power_of_ten (n - 1)
+
+(* All digits of a double count: 2.675 is a little less than that. Times a power of ten it is wrong by less than a thousandth, which
+   seldom matters: then the double nearest to the decimal is their quotient, both being exact. *)
+let round_float mode floats f places =
+  let unit = if places > 0 && places <= 20 then power_of_ten places else nan in
+  let scaled = f *. unit in
+  if Float.abs scaled < 1e12 && floats (scaled -. 0.001) = floats (scaled +. 0.001) then floats scaled /. unit
+  else Decimal.(to_float (rescale mode ~places (of_float ~digits:34 f)))
+
 let round_to mode floats op (v : Bson.t) places =
   let rounded d = Decimal.rescale mode ~places d in
   match v with
-  | Float f when places = 0 || not (Float.is_finite f) -> float (floats f)
-  | Float f -> float (Decimal.to_float (rounded (Decimal.of_float ~digits:34 f)))
+  | Float f -> float (if places = 0 || not (Float.is_finite f) then floats f else round_float mode floats f places)
   | Decimal128 _ -> Num.of_decimal (rounded (Bson.decimal v))
   | v when places >= 0 -> v
   | v -> (
@@ -117,14 +126,14 @@ let rounding mode floats c =
     | None, _ -> wrong (if Num.is_number v then 51082 else 16004)
   in
   let terms = between 1 2 c in
-  let places_term = match terms with [ _; p ] -> p | _ -> Constant (Int 0) in
-  map2 c
-    (fun v p ->
-      if nothing v then Bson.Null
+  let number = List.hd terms and to_places = Option.value ~default:(Constant (Int 0)) (List.nth_opt terms 1) in
+  combine c terms (fun env ->
+      let v = value env number in
+      if nothing v then Null
       else (
         numeric 51081 c.op v;
+        let p = value env to_places in
         if nothing p then Null else round_to mode floats c.op v (places p)))
-    (List.hd terms) places_term
 
 (* ---- powers and logarithms ----------------------------------------------------------------- *)
 
@@ -163,11 +172,16 @@ let log op a b =
 
 (* [None] when it does not fit *)
 let rec whole_power base n =
+  let is_even = Int64.logand n 1L = 0L in
+  let times a b = Option.bind a (fun a -> match Num.times (Int64 a) (Int64 b) with Int64 n -> Some n | _ -> None) in
   if n = 0L then Some 1L
-  else if base = 0L || base = 1L then Some base
-  else if base = -1L then Some (if Int64.logand n 1L = 0L then 1L else -1L)
+  else if n = 1L || base = 0L || base = 1L then Some base
+  else if base = -1L then Some (if is_even then 1L else -1L)
   else if n < 0L || n > 62L then None
-  else Option.bind (whole_power base (Int64.pred n)) (fun p -> match Num.times (Int64 p) (Int64 base) with Int64 n -> Some n | _ -> None)
+  else
+    let half = whole_power base (Int64.div n 2L) in
+    let square = Option.bind half (times half) in
+    if is_even then square else times square base
 
 let pow op (a : Bson.t) (b : Bson.t) =
   numeric 28762 op a;
@@ -197,23 +211,29 @@ let limited allowed range floats decimals op v =
 let angle floats = limited is_finite "a finite number" floats
 let up_to_one floats = limited (within (-1.) 1.) "a number from -1 to 1" floats
 
-let atan2 op a b =
-  let number code v = if nothing v then None else (numeric code op v; Some v) in
-  match number 51044 a with
-  | None -> Bson.Null
-  | Some a -> (
-    match number 51045 b with
-    | None -> Null
-    | Some b when is_decimal a || is_decimal b -> Num.(of_decimal (Decimal_math.atan2 (to_decimal a) (to_decimal b)))
-    | Some b -> float (Float.atan2 (Num.to_float a) (Num.to_float b)))
+(* the second is not computed if the first is null *)
+let atan2 c =
+  let a, b = two c in
+  let number code t env =
+    let v = value env t in
+    if nothing v then raise_notrace Exit;
+    numeric code c.op v;
+    v
+  in
+  combine c [ a; b ] (fun env ->
+      match let a = number 51044 a env in (a, number 51045 b env) with
+      | a, b when is_decimal a || is_decimal b -> Num.(of_decimal (Decimal_math.atan2 (to_decimal a) (to_decimal b)))
+      | a, b -> float (Float.atan2 (Num.to_float a) (Num.to_float b))
+      | exception Exit -> Null)
 
 let ratio text = Decimal.mul (Option.get (Decimal.of_string text))
 let to_radians = ratio "0.01745329251994329576923690768488613"
 let to_degrees = ratio "57.29577951308232087679815481410517"
 
-(* its argument is no list *)
+(* alone among the operators of one argument it takes no list *)
 let sigmoid c =
   let of_number = real ~code:14 (fun x -> 1. /. (1. +. Stdlib.exp (-.x))) Decimal_math.sigmoid c.op in
+  (match c.arg with Array _ -> needs 14 c.op "a number" c.arg | _ -> ());
   map c (fun v -> if nothing v then Bson.Null else of_number v) (build c c.arg)
 
 (* ---- bits ---------------------------------------------------------------------------------------- *)
@@ -257,7 +277,7 @@ let find : string -> (call -> t) option = function
   | "$asin" -> Some (unary_or_null (up_to_one asin Decimal_math.asin))
   | "$acos" -> Some (unary_or_null (up_to_one acos Decimal_math.acos))
   | "$atan" -> Some (unary_or_null (real atan Decimal_math.atan))
-  | "$atan2" -> Some (binary atan2)
+  | "$atan2" -> Some atan2
   | "$sinh" -> Some (unary_or_null (real sinh Decimal_math.sinh))
   | "$cosh" -> Some (unary_or_null (real cosh Decimal_math.cosh))
   | "$tanh" -> Some (unary_or_null (real tanh Decimal_math.tanh))

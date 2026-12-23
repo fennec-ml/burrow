@@ -454,6 +454,12 @@
 => {"v":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"}],"t":"array"}
 {"$setIntersection":["$list",[3,2,9]]}
 => {"v":[{"$numberInt":"2"},{"$numberInt":"3"}],"t":"array"}
+{"$setUnion":[[{"$numberLong":"1"},1,{"$numberDouble":"1.0"},{"$numberDecimal":"1"}]]}
+=> {"v":[{"$numberLong":"1"}],"t":"array"}
+{"$setUnion":[[{"$numberDouble":"2.0"},{"$numberLong":"2"}],[2,{"$numberDecimal":"2.0"}]]}
+=> {"v":[{"$numberInt":"2"}],"t":"array"}
+{"$setIntersection":[[{"$numberLong":"2"},2,{"$numberDouble":"2.0"}],[{"$numberDouble":"2.0"},2]]}
+=> {"v":[{"$numberLong":"2"}],"t":"array"}
 {"$setDifference":["$list",[1]]}
 => {"v":[{"$numberInt":"3"},{"$numberInt":"2"}],"t":"array"}
 {"$setEquals":["$list",[3,2,1,1]]}

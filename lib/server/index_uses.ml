@@ -18,8 +18,12 @@ let index_of (scan : Plan.about Plan.scan) =
   | Entries index -> Some index.spec.name
   | Records -> if Plan.is_everything scan then None else Some Key.id.name
 
+let indexes_of (plan : _ Plan.t) =
+  let by_distance = Option.map (fun (nearest : Plan.about Plan.nearest) -> nearest.index.spec.name) plan.nearest in
+  List.sort_uniq String.compare (Option.to_list by_distance @ List.filter_map index_of plan.scans)
+
 let note t (look : Effort.look) =
-  match List.sort_uniq String.compare (List.filter_map index_of look.plan.scans) with
+  match indexes_of look.plan with
   | [] -> ()
   | names ->
     let uses = of_collection t look.uuid in
