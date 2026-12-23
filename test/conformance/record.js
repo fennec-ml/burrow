@@ -11,8 +11,8 @@ const add = (name, docs) => { if (docs.length) t.runCommand({ insert: name, docu
 const fill = (name, docs) => { t[name].drop(); t.createCollection(name); add(name, docs); };
 // its indexes stay, and mongod is much quicker than with a new one
 const refill = (name, docs) => { t.runCommand({ delete: name, deletes: [{ q: {}, limit: 0 }] }); add(name, docs); };
-const run = (cmd, options) => {
-  const r = t.runCommand(cmd, options);
+const run = (cmd, options, on = t) => {
+  const r = on.runCommand(cmd, options);
   if (r.writeErrors) throw Object.assign(new Error(r.writeErrors[0].errmsg), { code: r.writeErrors[0].code });
   return r;
 };
@@ -24,6 +24,65 @@ const some = (q, names) => Object.fromEntries(names.filter((k) => q[k] !== undef
 
 const update = (c) => run({ update: "u", updates: [{ q: c.q || {}, u: c.u, upsert: !!c.upsert, ...(c.filters ? { arrayFilters: c.filters } : {}) }] });
 const said = (f) => { try { f(); return true; } catch (e) { if (e.code === undefined) throw e; return e.code; } };
+
+// ---- what change streams tell
+
+const at = (cmd, client = db.getMongo()) => { const { $db = "events", ...rest } = cmd; return [rest, client.getDB($db)]; };
+const together = (cmds) => {
+  const session = db.getMongo().startSession();
+  session.startTransaction();
+  for (const cmd of cmds) { const [rest, on] = at(cmd, { getDB: (name) => session.getDatabase(name) }); run(rest, undefined, on); }
+  session.commitTransaction();
+  session.endSession();
+};
+const send = (cmd) => { if (cmd.transaction) return together(cmd.transaction); const [rest, on] = at(cmd); run(rest, undefined, on); };
+
+// a time after all that was done, as it is in a token
+const until = () => {
+  const { t, i } = db.adminCommand({ appendOplogNote: 1, data: {} }).operationTime;
+  return [t, i].map((n) => n.toString(16).toUpperCase().padStart(8, "0")).join("");
+};
+// all that a new stream tells of what is done now, and has been done after what it begins with
+const stream = ({ on, $db, stages = [] }, spec, work = () => {}) => {
+  const open = { aggregate: on, pipeline: [{ $changeStream: spec }, ...stages], cursor: {}, $db };
+  const [rest, where] = at(open);
+  let { cursor } = run(rest, typed, where);
+  work();
+  const answer = { events: [...cursor.firstBatch] }, end = until(), collection = on == 1 ? "$cmd.aggregate" : on;
+  try {
+    while (cursor.id != 0 && cursor.postBatchResumeToken._data.slice(2, 18) < end) {
+      cursor = run({ getMore: cursor.id, collection, maxTimeMS: 100 }, typed, where).cursor;
+      answer.events.push(...cursor.nextBatch);
+    }
+  } catch (e) { answer.error = e.code; }
+  if (cursor.id == 0) answer.end = true; else where.runCommand({ killCursors: collection, cursors: [cursor.id] });
+  return answer;
+};
+// without what is another one each time
+const plainly = () => {
+  const seen = [];
+  const number = (uuid) => { if (!seen.includes(uuid)) seen.push(uuid); return "uuid " + (seen.indexOf(uuid) + 1); };
+  const plain = (key, v) => {
+    if (key === "_id" && v?._data) return "token";
+    if (["clusterTime", "wallTime", "lsid", "txnNumber"].includes(key)) return key;
+    if (key === "coll") return v.replace(/^tmp\.agg_out\..*/, "tmp.agg_out").replace(/^tmp.{5}\./, "tmp.");
+    if (v?._bsontype === "Binary" && v.sub_type === 4) return number(v.toString("hex"));
+    if (Array.isArray(v)) return v.map((e) => plain("", e));
+    return Object.prototype.toString.call(v) === "[object Object]" && !v._bsontype ? Object.fromEntries(Object.entries(v).map(([k, e]) => [k, plain(k, e)])) : v;
+  };
+  return (answer) => ({ ...answer, events: answer.events.filter((e) => e.ns?.db !== "config").map((e) => plain("", e)) });
+};
+const events = (c) => {
+  for (const name of ["events", "events2"]) db.getSiblingDB(name).dropDatabase();
+  (c.before || []).forEach(send);
+  const refused = [], plain = plainly();
+  const work = () => (c.do || []).forEach((cmd) => { const code = said(() => send(cmd)); if (code !== true) refused.push(code); });
+  const { events, ...rest } = stream(c, c.stream || {}, work);
+  const from = { resumeAfter: "_id", startAfter: "_id", startAtOperationTime: "clusterTime" };
+  const known = (spec) => Object.fromEntries(Object.entries(spec).map(([k, v]) => [k, from[k] ? events[v][from[k]] : v]));
+  const again = ({ on = c.on, ...spec }) => { try { return plain(stream({ ...c, on }, known(spec))); } catch (e) { if (e.code === undefined) throw e; return { error: e.code }; } };
+  return { ...plain({ events, ...rest }), ...(refused.length ? { refused } : {}), ...(c.again ? { again: c.again.map(again) } : {}) };
+};
 
 const find = (name) => (c) => {
   const near = /"\$near/.test(JSON.stringify(c.q));
@@ -62,6 +121,7 @@ const topics = {
       if (e) { stream.close(); return e.operationType === "update" ? e.updateDescription : e.operationType; }
     }
   },
+  events,
   aggregate: (p) => batch({ aggregate: "docs", pipeline: p, cursor: {} }),
   stages: (c) => batch({ aggregate: c.from, pipeline: c.ask, cursor: {} }, typed),
   nearby: (p) => batch({ aggregate: "places", pipeline: p, cursor: {} }),

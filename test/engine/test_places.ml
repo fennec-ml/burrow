@@ -187,4 +187,16 @@ let%test_unit "what is nearest is changed, and a place has to be one" =
       refused 16755 (fun () -> Engine.insert db c (d [ ("p", s "here") ]));
       check_eq "nothing has changed" ~show:string_of_int ~expected:45 ~got:(List.length (Engine.find db c near)))
 
+let%test_unit "from where one can look for what is near" =
+  with_docs [ d [ ("_id", i 1); ("p", pair (3., 0.)) ] ] (fun db c ->
+      let near name x = Engine.find db c (d [ ("p", d [ (name, pair (x, 0.)) ]) ]) in
+      let options = [ ("min", i (-10)); ("max", i 10) ] in
+      Engine.ensure_index db c ~name:"p" ~keys:(d [ ("p", plane) ]) ~options ~unique:false ~sparse:false;
+      List.iter
+        (fun name ->
+          check_ids "from the border of the map" [ "1" ] (near name 10.);
+          refused 16433 (fun () -> near name (-10.1)))
+        [ "$near"; "$nearSphere" ];
+      refused 2 (fun () -> Engine.find db c (d [ ("p", d [ ("$near", pair (1., 0.)) ]) ]) ~sort:(d [ ("$natural", i 1) ])))
+
 let () = exit (run ())
