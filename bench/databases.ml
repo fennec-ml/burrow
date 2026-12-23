@@ -19,22 +19,28 @@ let indexes =
 let cases : (string * int * (Burrow_db.collection -> int -> unit)) list =
   let find ?sort ?limit c selector = ignore (Burrow_db.find c (Backend.query ~selector ?sort ?limit ())) in
   let inc = d [ ("$inc", d [ ("score", i 1) ]) ] in
-  [ ("find by _id", 3000, fun c n -> find c (id (n * 7 mod documents)));
-    ("find 10 by an index", 2000, fun c n -> find c (d [ ("uid", i (n mod 2000)) ]));
-    ("find 1000 by a range", 100, fun c n -> let low = n * 7 mod 950 in find c (d [ ("score", d [ ("$gte", i low); ("$lt", i (low + 50)) ]) ]));
-    ("a page of a feed", 1000, fun c n -> find c (d [ ("status", i (n mod 5)) ]) ~sort:(d [ ("created", down) ]) ~limit:20);
-    ("count 4000", 200, fun c n -> ignore (Burrow_db.count c (d [ ("status", i (n mod 5)) ])));
-    ("find without an index", 10, fun c n -> find c (d [ ("payload", i n) ]));
-    ("group all", 10, fun c _ -> ignore (Burrow_db.aggregate c [ d [ ("$group", d [ ("_id", Bson.str "$status"); ("n", d [ ("$sum", Bson.str "$score") ]) ]) ] ]));
-    ("insert, 4 indexes", 300, fun c n -> ignore (Burrow_db.insert c (document (documents + n))));
-    ("update by _id", 300, fun c n -> ignore (Burrow_db.update c ~multi:false ~upsert:false (id (n * 7 mod documents)) inc));
-    ("a transaction of two", 100,
+  [ ("find by _id", 300, fun c n -> find c (id (n * 7 mod documents)));
+    ("find 10 by an index", 200, fun c n -> find c (d [ ("uid", i (n mod 2000)) ]));
+    ("find 1000 by a range", 20, fun c n -> let low = n * 7 mod 950 in find c (d [ ("score", d [ ("$gte", i low); ("$lt", i (low + 50)) ]) ]));
+    ("a page of a feed", 200, fun c n -> find c (d [ ("status", i (n mod 5)) ]) ~sort:(d [ ("created", down) ]) ~limit:20);
+    ("count 4000", 50, fun c n -> ignore (Burrow_db.count c (d [ ("status", i (n mod 5)) ])));
+    ("find without an index", 2, fun c n -> find c (d [ ("payload", i n) ]));
+    ("group all", 2, fun c _ -> ignore (Burrow_db.aggregate c [ d [ ("$group", d [ ("_id", Bson.str "$status"); ("n", d [ ("$sum", Bson.str "$score") ]) ]) ] ]));
+    ("insert, 4 indexes", 40, fun c n -> ignore (Burrow_db.insert c (document (documents + n))));
+    ("update by _id", 40, fun c n -> ignore (Burrow_db.update c ~multi:false ~upsert:false (id (n * 7 mod documents)) inc));
+    ("a transaction of two", 20,
      fun c n -> Burrow_db.transaction (fun () -> List.iter (fun n -> ignore (Burrow_db.update c ~multi:false ~upsert:false (id n) inc)) [ n; n + 1 ])) ]
 
+(* the best of some rounds, for a computer has other things to do as well *)
+let rounds = 10
+
 let time times f =
-  let start = Unix.gettimeofday () in
-  for n = 0 to times - 1 do f n done;
-  (Unix.gettimeofday () -. start) /. float times *. 1e6
+  let round k =
+    let start = Unix.gettimeofday () in
+    for n = k * times to ((k + 1) * times) - 1 do f n done;
+    (Unix.gettimeofday () -. start) /. float times *. 1e6
+  in
+  List.fold_left Float.min infinity (List.init rounds round)
 
 let measure db =
   let c = Burrow_db.collection db "bench" in
