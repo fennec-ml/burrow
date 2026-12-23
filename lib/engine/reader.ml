@@ -408,6 +408,13 @@ let get (w : _ Catalog.work) c id ~give =
 let indexes w (c : Catalog.collection) =
   List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i && i.spec.name <> Key.id.name then Some i.spec else None) c.indexes
 
+(* whether some index has each value of a field *)
+let is_led_to w c field =
+  let leads (spec : Key.spec) =
+    match spec with { kind = Ordered; partial = None; sparse = false; hidden = false; fields = first :: _; _ } -> String.equal first.name field | _ -> false
+  in
+  String.equal field "_id" || List.exists leads (indexes w c)
+
 (* the first stages as a query of the collection *)
 let first ?vars ?(sort = Bson.Document []) (find : Aggregate.find) =
   let sort = if find.sort = Bson.Document [] then sort else find.sort in
@@ -417,19 +424,20 @@ let no_collection name = Refused.refuse 26 "$geoNear needs a collection to run, 
 
 let rec aggregate_over ?most (w : _ Catalog.work) catalog docs pipeline =
   let other name = Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) in
-  let read name selector =
+  let read ?only name selector =
     let q = Observer.query (Backend.query ~selector ()) in
     let is_near = Option.is_some (Matcher.near q.selector) in
     match other name with
     | None -> if is_near then no_collection name else Seq.empty
-    | Some (c, []) -> decoded (found w c q)
+    | Some (c, []) -> decoded ?only (found w c q)
     | Some _ when is_near -> Nearby.not_first ()
     | Some (c, stages) ->
       let pipeline = Aggregate.compile ~indexes:(indexes w c) (stages @ [ Bson.doc [ ("$match", selector) ] ]) in
       List.to_seq (aggregate ?most w catalog c pipeline)
   in
   let indexes name = match other name with None -> no_collection name | Some (c, []) -> indexes w c | Some _ -> Nearby.not_first () in
-  Aggregate.run ?most ?pace:w.pace ~read ~indexes pipeline docs
+  let at_once name ~field = match other name with Some (c, []) when is_led_to w c field -> 256 | _ -> 4096 in
+  Aggregate.run ?most ?pace:w.pace ~read ~indexes ~at_once pipeline docs
 
 and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
   if Aggregate.is_near pipeline && Catalog.table w c = None then no_collection c.name;

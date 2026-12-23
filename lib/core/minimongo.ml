@@ -359,7 +359,7 @@ let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fu
 let aggregate ?others t stages =
   let pipeline = Aggregate.compile ~indexes:(indexes t) stages in
   let first, rest = Aggregate.split pipeline in
-  let read = Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others in
+  let read = Option.map (fun other ?only:_ name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others in
   let of_other = Option.map (fun other name -> indexes (other name)) others in
   let cur = find t ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit () in
   let docs = Aggregate.run ?read ?indexes:of_other rest (window (state cur) cur) in

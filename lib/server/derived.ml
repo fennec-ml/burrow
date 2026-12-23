@@ -16,4 +16,4 @@ let drop ask name =
 
 let find ask ?vars name stages =
   let pipeline = Aggregate.compile ?vars stages in
-  Option.map (fun docs -> Aggregate.run ~pace:(Ask.pace ask) ~read:(fun _ _ -> Seq.empty) pipeline (List.to_seq docs)) (documents ask name)
+  Option.map (fun docs -> Aggregate.run ~pace:(Ask.pace ask) pipeline (List.to_seq docs)) (documents ask name)

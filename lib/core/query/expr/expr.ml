@@ -123,25 +123,27 @@ let missing = missing
 let truthy = truthy
 
 (* It is enough to look at the text of an expression: what is no path is a constant, or the name of something. *)
-let fields e =
+let paths e =
   let exception Whole in
   (* [$redact] descends into all of it *)
   let is_whole s = List.exists (fun variable -> String.starts_with ~prefix:variable s) [ "$$ROOT"; "$$CURRENT"; "$$DESCEND" ] in
-  let add name found = Path.top name :: found in
+  let path s =
+    if is_whole s then raise Whole;
+    if Bson.is_operator_key s && not (String.starts_with ~prefix:"$$" s) then [ String.sub s 1 (String.length s - 1) ] else []
+  in
   let rec go found (e : Bson.t) =
     match e with
-    | String s when is_whole s -> raise Whole
-    | String s when Bson.is_operator_key s && not (String.starts_with ~prefix:"$$" s) -> add (String.sub s 1 (String.length s - 1)) found
+    | String s -> path s @ found
     | Array l -> List.fold_left go found l
-    | Document d ->
-      List.fold_left
-        (fun found (name, e) ->
-          match (name, e) with
-          | ("$literal" | "$const"), _ -> found
-          | "$getField", _ -> raise Whole
-          | "sortBy", Bson.Document order -> List.fold_left (fun found (name, _) -> add name found) found order
-          | _ -> go found e)
-        found d
+    | Document d -> List.fold_left part found d
     | _ -> found
+  and part found : string * Bson.t -> _ = function
+    | ("$literal" | "$const"), _ -> found
+    | "$getField", _ -> raise Whole
+    | "$size", (String s | Array [ String s ]) -> List.map Path.length_of (path s) @ found
+    | "sortBy", Document order -> List.map fst order @ found
+    | _, e -> go found e
   in
   match go [] e with found -> Some (List.sort_uniq String.compare found) | exception Whole -> None
+
+let fields e = Option.map Path.tops (paths e)

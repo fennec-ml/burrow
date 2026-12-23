@@ -337,7 +337,7 @@ and clause ~nested ?vars (name, (v : Bson.t)) =
   | "$expr" ->
     (* it may ask for a score, but gets none *)
     let e = Expr.compile ~vars:(Scored.known (Option.value ~default:[] vars)) v in
-    Doc { reads = Expr.fields v; holds = (fun doc -> Expr.truthy (Expr.run e doc)) }
+    Doc { reads = Expr.paths v; holds = (fun doc -> Expr.truthy (Expr.run e doc)) }
   | "$jsonSchema" -> Doc { reads = None; holds = Json_schema.compile v }
   | "$comment" -> And []
   | "$alwaysTrue" | "$alwaysFalse" ->
@@ -448,16 +448,19 @@ let is_all t = match t.node with And [] -> true | _ -> false
 let both t other = let node = And [ t.node; other.node ] in { t with node; test = prepare node }
 let schema = Json_schema.compile
 
-let fields t =
+let paths t =
   let exception Whole in
   let rec go found = function
     | Field (_, (Never | Not [ Never ])) -> found
-    | Field (name, _) -> Path.top name :: found
+    | Field (name, Size _) -> Path.length_of name :: found
+    | Field (name, _) -> name :: found
     | And l | Or l | Nor l -> List.fold_left go found l
     | Doc { reads = Some names; _ } -> List.rev_append names found
     | Text _ | Doc { reads = None; _ } -> raise Whole
   in
   match go [] t.node with names -> Some (List.sort_uniq String.compare names) | exception Whole -> None
+
+let fields t = Option.map Path.tops (paths t)
 
 let check_positional t =
   let rec check = function

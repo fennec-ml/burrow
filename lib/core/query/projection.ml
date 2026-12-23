@@ -165,15 +165,22 @@ let computing ?(vars = []) ?(late = false) read =
   in
   if late then read ~late else try read ~late with Refused _ as mistake -> ignore (read ~late:true); raise mistake
 
+(* the paths of all that is kept or made *)
+let rec chosen tree =
+  let paths = function
+    | _, Drop -> []
+    | name, Tree sub -> ( match chosen sub with [] -> [ name ] | paths -> List.map (fun path -> name ^ "." ^ path) paths)
+    | name, (Keep | Compute _) -> [ name ]
+  in
+  List.concat_map paths (Names.bindings tree.nodes)
+
 let read ~stage ?vars ?late fields =
   computing ?vars ?late @@ fun compute ->
   let r = { stage; compute; chosen = empty; stay = None; cut = []; id = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
   let tree = if others || find "_id" r.chosen <> None then r.chosen else add "_id" Keep r.chosen in
-  let stays name = match find name tree with Some Drop -> false | _ -> true in
-  let also names = List.sort_uniq String.compare (names @ List.filter stays tree.turns) in
-  let reads = if others then None else Option.map also (Expr.fields (Document fields)) in
+  let reads = if others then None else Option.map (List.append (chosen tree)) (Expr.paths (Document fields)) in
   { others; tree; cuts = List.rev r.cut; reads }
 
 let compile ?vars (spec : Bson.t) =
@@ -336,7 +343,8 @@ let in_turn ts =
 
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
 
-let fields t = t.reads
+let paths t = t.reads
+let fields t = Option.map Path.tops t.reads
 let picks t = (not t.others) && t.cuts = [] && Names.for_all (fun _ -> function Keep | Drop -> true | Compute _ | Tree _ -> false) t.tree.nodes
 let shows t name = match find name t.tree with None -> t.others | Some Drop -> false | Some _ -> true
 let keeps t name = match find name t.tree with None -> t.others | Some Keep -> true | Some _ -> false
