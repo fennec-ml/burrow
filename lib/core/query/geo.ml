@@ -110,6 +110,8 @@ let centre ~all (name, (operand : Bson.t)) =
     else if Globe.is_on x y then on_earth (x, y) ~radian:1. ~is_geojson:false limits
     else refuse "Legacy point is out of bounds for spherical query"
 
+let is_measured_on ~plane c = match c.around with Cap _ -> not (plane && c.is_geojson) | _ -> plane
+
 let measure c (place : Geojson.t) =
   match (c.around, place) with
   | Cap a, At (x, y) when Globe.is_on x y -> c.radian *. Globe.angle { x = a.(0); y = a.(1); z = a.(2) } (Globe.point x y)
@@ -125,4 +127,6 @@ let nearest c path doc =
   ignore (Path.exists path ~open_last:false ~missing:false (fun v -> List.iter see (places v); false) doc);
   !best
 
-let is_in_range c d = d >= c.min && d <= c.max && d < Float.infinity
+let is_in_range c d =
+  let little = 1e-14 *. Float.max c.radian d in
+  d +. little >= c.min && d -. little <= c.max && d < Float.infinity
