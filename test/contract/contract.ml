@@ -143,8 +143,11 @@ let one_found c =
     (Option.bind
        (find_and_update c (id "m") ~after:true ~filters:[ doc [ ("m", doc [ ("$gt", int 4) ]) ] ] (set [ ("marks.$[m]", int 0) ]))
        (fun d -> Bson.get_list d "marks"));
-  equal "the one that matched" (Some [ int 1 ])
-    (Option.bind (find_one c (query ~selector:(doc [ ("marks", int 1) ]) ~fields:(doc [ ("marks.$", int 1) ]) ())) (fun d -> Bson.get_list d "marks"))
+  let that_matched = doc [ ("marks.$", int 1) ] and seen = Option.map (fun d -> Bson.get_list d "marks") in
+  equal "the one that matched" (Some (Some [ int 1 ])) (seen (find_one c (query ~selector:(doc [ ("marks", int 1) ]) ~fields:that_matched ())));
+  let change ~after n = find_and_update c (doc [ ("marks", int n) ]) (set [ ("marks", Bson.array [ int 2 ]) ]) ~fields:that_matched ~after in
+  refused "it is not known of what comes after" 2 (fun () -> change 1 ~after:true);
+  equal "as it was before" (Some (Some [ int 1 ])) (seen (change 1 ~after:false))
 
 let counting c =
   equal "nothing" 0 (estimated_count c);

@@ -5,6 +5,14 @@ open Burrow
 val fields : (string * Fields.kind) list
 val create : Ask.t -> Answer.t
 
+(** {1 Time series, which [$out] makes as well} *)
+
+val series_fields : Fields.t
+
+val series : Ask.t -> string -> Bson.t -> Bson.t -> Kind.t
+(** From all the options, and what [timeseries] is among them.
+    @raise Query.Refused.Refused *)
+
 (** {1 What changing one needs as well} *)
 
 val validation_fields : (string * Fields.kind) list

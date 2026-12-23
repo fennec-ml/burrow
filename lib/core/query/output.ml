@@ -15,11 +15,10 @@ let out (spec : Bson.t) =
   match spec with
   | String into -> { db = None; into; how = Out }
   | Document _ ->
-    let o = read name [ "coll"; "db"; "timeseries" ] spec in
+    let o = read name [ "coll"; "db" ] spec in
     let into = need string o "coll" in
     let db = need string o "db" in
     if db = "" then refuse 73 "%s: the name of a database must not be empty" name;
-    if document o "timeseries" <> None then refuse 72 "%s: there are no time series here" name;
     { db = Some db; into; how = Out }
   | _ -> refuse 16990 "%s only supports a string or object argument, but found %s" name (Schema.type_name spec)
 
@@ -66,7 +65,7 @@ let merge ?vars (spec : Bson.t) =
       if List.exists (fun (variable, e) -> variable = "new" && e <> own) given then refuse 51273 "'let' may not define a value for the reserved 'new' variable other than '$$ROOT'";
       let lets = lets ?vars (Document (("new", own) :: List.remove_assoc "new" given)) in
       List.iter (fun stage -> ignore (Stage.of_spec stage)) l;
-      let change vars = Modifier.compile ~vars stages in
+      let change own = Modifier.compile ~vars:(own @ Option.value ~default:[] vars) stages in
       (* what else is wrong with it is not found before there is something to write *)
       Pipeline { lets; change; usual = lazy (change lets.vars) }
     | Some v -> refuse 51191 "$merge 'whenMatched' must be either a string or an array, but found %s" (Schema.type_name v)
@@ -123,21 +122,20 @@ let merge_into target ~on ~matched ~unmatched docs =
     on <> [ "_id" ]
     && match List.find_opt supports target.indexes with Some i -> i.sparse | None -> refuse 51183 "Cannot find index to verify that join fields will be unique"
   in
-  let nothing = Modifier.compile (Array []) in
+  (* names that cannot be paths do no harm to a document that is inserted *)
+  let once_there_is_one change = if unmatched = `Insert then fun before -> Modifier.apply (change ()) before else Modifier.apply (change ()) in
   let change doc =
     match matched with
-    | Fail | Keep -> nothing
-    | Replace -> Modifier.replace doc
-    | Merge -> Modifier.compile (Document [ ("$set", doc) ])
+    | Fail | Keep -> Fun.id
+    | Replace -> once_there_is_one (fun () -> Modifier.replace doc)
+    | Merge -> once_there_is_one (fun () -> Modifier.compile (Document [ ("$set", doc) ]))
     | Pipeline { lets; change; usual } -> (
       lets.bind doc;
       (* a variable without a value is none *)
       match List.partition (fun (_, value) -> !value == Expr.missing) lets.vars with
-      | [], _ -> Lazy.force usual
-      | _, defined -> change defined)
+      | [], _ -> Modifier.apply (Lazy.force usual)
+      | _, defined -> Modifier.apply (change defined))
   in
-  (* names that cannot be paths do no harm to a document that is inserted *)
-  let change doc = if unmatched = `Insert then fun before -> Modifier.apply (change doc) before else Modifier.apply (change doc) in
   (* whether there can be one like it: with 'fail' it has to be new, and nothing is like a document without an _id *)
   let is_sought doc = match matched with Fail -> false | _ -> not (List.mem "_id" on && Bson.get doc "_id" = None) in
   let one (key, doc) =

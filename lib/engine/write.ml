@@ -145,7 +145,7 @@ let nothing = Bson.Document []
 
 let query ?(sort = nothing) ~multi selector : Observer.query =
   let scored = Option.is_some (Matcher.text selector) in
-  { selector; order = Sorter.compile ~scored sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none; position = Fun.const None;
+  { selector; order = Sorter.compile ~scored sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none;
     scored = scored && Scored.is_asked sort; score = None; far = None }
 
 (* read to the end before the first of them is written *)
@@ -208,6 +208,7 @@ let output t w (o : Output.t) docs =
     (match Catalog.kind w c with
      | Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" c.name
      | Ordinary | View _ | Clustered _ | Series _ -> ());
+    ignore (records t w c);
     ignore (remove t w c ~multi:true nothing)
   in
   let into : Output.target =

@@ -41,6 +41,7 @@
 #define behind burrow_behind
 #define encode burrow_encode
 #define encode_for_sort burrow_encode_for_sort
+#define has_number burrow_has_number
 #define values_at burrow_values_at
 /* scan.h */
 #define batch_of burrow_batch_of

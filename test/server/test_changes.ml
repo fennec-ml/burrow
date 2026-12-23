@@ -61,6 +61,27 @@ let%test_unit "what happens to a collection" =
       refused 40647 (fun () -> watch run ~more:[ ("resumeAfter", d [ ("x", i 1) ]) ]);
       refused 9 (fun () -> watch run ~more:[ ("resumeAfter", d [ ("_data", s "xy") ]) ]))
 
+let%test_unit "where there cannot be one" =
+  with_client ~log:Burrow.Oplog.usual (fun _ run ->
+      ignore (run (insert (i 0)));
+      let stage name spec = d [ (name, spec) ] in
+      let stream = stage "$changeStream" (d []) and split = stage "$changeStreamSplitLargeEvent" (d []) and all = stage "$match" (d []) in
+      let aggregate ?(from = s "c") stages = run [ ("aggregate", from); ("pipeline", l stages); ("cursor", d []) ] in
+      refused 40602 (fun () -> aggregate [ all; stream ]);
+      refused 40602 (fun () -> aggregate [ stream; stream ]);
+      refused 40600 (fun () -> aggregate [ stage "$facet" (d [ ("a", l [ stream ]) ]) ]);
+      refused 51047 (fun () -> aggregate [ stage "$lookup" (d [ ("from", s "c"); ("as", s "x"); ("pipeline", l [ stream ]) ]) ]);
+      refused 31441 (fun () -> aggregate [ stage "$unionWith" (d [ ("coll", s "c"); ("pipeline", l [ stream ]) ]) ]);
+      refused 20 (fun () -> aggregate [ split ]);
+      refused 7182802 (fun () -> aggregate [ stream; split; all ]);
+      refused 167 (fun () -> run [ ("create", s "v"); ("viewOn", s "c"); ("pipeline", l [ stream ]) ]);
+      ignore (run [ ("create", s "v"); ("viewOn", s "c"); ("pipeline", l []) ]);
+      refused 166 (fun () -> aggregate ~from:(s "v") [ stream ]);
+      refused 73 (fun () -> aggregate ~from:(s "") [ stream ]);
+      refused 17313 (fun () -> aggregate [ stream; stage "$match" (d [ ("$text", d [ ("$search", s "x") ]) ]) ]);
+      let only = stage "$match" (d [ ("operationType", d [ ("$eq", s "insert") ]) ]) in
+      is "a plan" "stages" (l [ stream; only ]) (run [ ("aggregate", s "c"); ("pipeline", l [ stream; only ]); ("explain", yes) ]))
+
 let%test_unit "without a log the first stream begins one" =
   with_client (fun server run ->
       ignore (run (insert (i 0)));

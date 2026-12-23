@@ -124,7 +124,7 @@ let%test_unit "gathered and sorted, or one after the other" =
         let w = Catalog.work (Store.begin_write store) in
         let c = Catalog.collection catalog (string_of_int round) in
         let alone n = if n = 700 && round mod 2 = 0 then 1 else n in
-        for n = 1 to 700 do ignore (Write.insert write w c (doc n ((("u", i (alone n)) :: Bson.fields (fields 3)) @ places n))) done;
+        for n = 1 to 700 do ignore (Write.insert write w c (doc n ((("u", i (alone n)) :: Bson.fields (fields 4)) @ places n))) done;
         let build name (keys, sparse, partial) fill =
           let unique = List.mem_assoc "u" keys in
           let index = Catalog.add_index catalog w c (Query.Key.spec ~name ~unique ~sparse ?partial (d keys)) ~ready:false in
@@ -142,6 +142,7 @@ let%test_unit "gathered and sorted, or one after the other" =
             ("two, sparse", ([ ("a.a", down); ("b.b", up) ], true, None));
             ("three", ([ ("a", up); ("b.a", down); ("b.b.a", up) ], false, None));
             ("a number in the path", ([ ("a.1", up) ], false, None));
+            ("a number behind an array", ([ ("a.b.0", up) ], false, None));
             ("unique", ([ ("u", down) ], false, None));
             ("some documents", ([ ("a", up) ], false, Some (d [ ("b", d [ ("$gt", i 1) ]) ])));
             ("places", ([ ("p", s "2dsphere") ], false, None));
@@ -300,12 +301,11 @@ let%test_unit "what a damaged file has wrong is found" =
       index ~sparse:true db c [ ("b", up) ];
       List.iter (fun n -> ignore (Engine.insert db c (doc n [ ("a", l [ i n; i 7 ]) ]))) [ 1; 2; 3 ]);
   check "nothing" [];
-  let entries table = table "idx:1:t:a_1" in
-  damage dir (without_first_entry "idx:1:t:a_1");
+  damage dir (without_first_entry "entries:1");
   check "an entry less" [ "missing entries: 1" ];
-  damage dir (fun table txn -> Store.put txn (entries table) "x" "y");
+  damage dir (fun table txn -> Store.put txn (table "entries:1") "x" "y");
   check "one that nobody wrote" [ "missing entries: 1"; "entries of no document: 1" ];
-  damage dir (fun table txn -> Store.put txn (table "rec:t") "z" (Codec.encode (doc 9 [])); Store.put txn (table "rec:t") "zz" "nonsense");
+  damage dir (fun table txn -> Store.put txn (table "documents:1") "z" (Codec.encode (doc 9 [])); Store.put txn (table "documents:1") "zz" "nonsense");
   check "documents"
     [ "documents that cannot be read: 1"; "documents that do not lie where their _id says: 1"; "missing entries: 2"; "entries of no document: 1" ]
 
@@ -318,8 +318,8 @@ let%test_unit "indexes are made anew from the documents" =
       List.iter (fun name -> index db c [ (name, up) ]) [ "a"; "b" ];
       index ~unique:true db c [ ("u", up) ];
       List.iter (fun n -> ignore (Engine.insert db c (doc n [ ("a", i n); ("b", l [ i n; i 7 ]); ("u", i n) ]))) [ 1; 2; 3 ]);
-  damage dir (without_first_entry "idx:1:t:a_1");
-  damage dir (without_first_entry "idx:1:t:b_1");
+  damage dir (without_first_entry "entries:1");
+  damage dir (without_first_entry "entries:2");
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in
       are_wrong "damaged" [ "a_1"; "b_1" ] db;
@@ -332,7 +332,7 @@ let%test_unit "indexes are made anew from the documents" =
       check_docs "found by it again" [ doc 1 [ ("a", i 1); ("b", l [ i 1; i 7 ]); ("u", i 1) ] ] (Engine.find db c (d [ ("a", i 1) ]));
       check "a copy has nothing to do for it" (Engine.oplog_last db = last));
   let twin = doc 4 [ ("a", i 4); ("b", i 4); ("u", i 1) ] in
-  damage dir (fun table txn -> Store.put txn (table "rec:t") (Query.Key_codec.encode (i 4)) (Codec.encode twin));
+  damage dir (fun table txn -> Store.put txn (table "documents:1") (Query.Key_codec.encode (i 4)) (Codec.encode twin));
   with_db ~dir (fun db ->
       refused 11000 (fun () -> Engine.rebuild_indexes db (Engine.collection db "t") (fun _ -> true));
       are_wrong "all as they were" [ "a_1"; "b_1"; "u_1" ] db)

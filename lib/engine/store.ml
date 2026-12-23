@@ -228,7 +228,9 @@ let nearest txn ~records ~at_once ?(ending = ignore) way centre =
 let walk txn db ?at_once ?(rev = false) ?(certain = true) range =
   scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ]; certain } ]
 
-let between txn ~now db = Option.map (fun changes -> (changes, hold txn (fun () -> Between.close changes))) (guarded (Between.open_ ~was:txn.raw ~now:now.raw) db)
+let between ~was ~now =
+  let open_ () = Between.open_ ~was:((fst was).raw, snd was) ~now:((fst now).raw, snd now) in
+  Option.map (fun changes -> (changes, hold (fst was) (fun () -> Between.close changes))) (guarded open_ ())
 
 let first ?(rev = false) txn db =
   let scan, close = walk txn db ~at_once:1 ~rev everything in

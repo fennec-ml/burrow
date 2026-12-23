@@ -85,15 +85,18 @@ type 'i collection = {
   long_ids : bool;  (** as [cut], for the records *)
   ties_by_id : bool;  (** and so are those that have the same key in an index; otherwise they come as they were inserted *)
   as_inserted : bool;  (** a query without a sort wants that order; otherwise it takes any *)
-  by_distance : bool;  (** it can find the {!nearest}, and then refuses a [$near] for which there is no index, as MongoDB does *)
   documents : int;
   estimate : 'i scan -> int;  (** about how many entries its ranges have; this is asked where several ways would do *)
   costs : costs;
 }
 
 val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
-(** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all.
-    @raise Refused.Refused with 291, see [by_distance] *)
+(** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all. A [$near]
+    is one more condition here. *)
+
+val choose_near : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
+(** The same for a collection that can go through an index from near to far, see {!nearest}.
+    @raise Refused.Refused with 291 for a [$near] that no index is for, as MongoDB does *)
 
 val nothing_near : unit -> 'a
 (** @raise Refused.Refused (291) for there is no index to look for what is near *)

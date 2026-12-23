@@ -298,3 +298,11 @@
 # In the newer stages null stands for an option that is not given.
 [{"$sort":{"_id":1}},{"$limit":2},{"$setWindowFields":{"partitionBy":null,"sortBy":null,"output":{"n":{"$sum":1}}}},{"$fill":{"partitionByFields":null,"output":{"x":{"value":1}}}},{"$project":{"n":1,"x":1}}]
 => [{"_id":{"$numberInt":"1"},"n":{"$numberInt":"2"},"x":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"2"},"x":{"$numberInt":"1"}}]
+[{"$densify":{"field":"_id","range":{"step":1,"bounds":["a","b"]}}}]
+=> {"error":{"$numberInt":"5946800"}}
+[{"$setWindowFields":{"sortBy":{"_id":1},"output":{"n":{"$rank":{},"of":1}}}}]
+=> {"error":{"$numberInt":"5371601"}}
+[{"$addFields":{"n":{"$slice":[1,1]},"m":{"$foo":1}}}]
+=> {"error":{"$numberInt":"168"}}
+[{"$sort":{"tags":1,"n":1}},{"$count":"n"}]
+=> {"error":{"$numberInt":"2"}}
