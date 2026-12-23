@@ -854,13 +854,22 @@ let open_ ~sw ?durability ?map_size ?max_dbs ?query_limit ?(oplog_keep = 1_000_0
 
 let is_closed t = Atomic.get t.closed
 
-let close t =
-  if not (Atomic.exchange t.closed true) then begin
+let ended t ~already close_store =
+  if Atomic.exchange t.closed true then already
+  else begin
     Eio.Stream.add t.queue None;
     Eio.Promise.await t.ended;
     refuse_rest t;
-    Eio.Mutex.use_rw ~protect:true t.lock (fun () -> Store.close t.store)
+    Eio.Mutex.use_rw ~protect:true t.lock (fun () -> close_store t.store)
   end
+
+let close t = ended t ~already:() Store.close
+
+(* What is written after that has a number from [next] on, and then the files stay. *)
+let destroy t =
+  match submit t ~alone:true (fun w -> if Catalog.all t.catalog = [] then Some (Store.id w.txn) else None) with
+  | Some next -> ended t ~already:false (Store.destroy ~next)
+  | None -> false
 
 let backup t ?(compact = true) dir = Store.backup t.store ~dir ~compact
 let usage t = Store.usage t.store

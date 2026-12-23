@@ -47,6 +47,10 @@ exception Closed
 
 val is_closed : t -> bool
 
+val destroy : t -> bool
+(** Closes a database without collections, and deletes its files. [false], and they stay, if there is a collection, or another
+    process has the database open. *)
+
 (** {2 Transactions} *)
 
 type session

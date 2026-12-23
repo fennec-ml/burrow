@@ -17,45 +17,64 @@ let open_already t name =
 
 let exists t name = Option.is_some (open_already t name) || (valid_name name && Sys.file_exists (Filename.concat (path t name) "data.mdb"))
 
-(* What this process has open, by the directory. Opening one takes a while in which other fibers run, so no lock can be held
-   meanwhile. Who comes then waits for a promise. *)
+(* What this process has open, by the directory. Opening and closing one takes a while in which other fibers run, so no lock can
+   be held meanwhile. Who comes then waits for a promise. *)
 type state = Open of Engine.t | Changing of unit Eio.Promise.t
 
 let lock = Mutex.create ()
 let states : (string, state) Hashtbl.t = Hashtbl.create 8
 
-let settle dir state over =
-  Mutex.protect lock (fun () -> match state with Some state -> Hashtbl.replace states dir state | None -> Hashtbl.remove states dir);
-  Eio.Promise.resolve over ()
-
-let rec open_in t dir =
+(* [change] gets what is open there, and says what is open afterwards. *)
+let rec alone dir change =
   let changing, over = Eio.Promise.create () in
   let before =
     Mutex.protect lock (fun () ->
-        match Hashtbl.find_opt states dir with
-        | Some (Open engine) when Engine.is_closed engine -> Hashtbl.replace states dir (Changing changing); None
-        | None -> Hashtbl.replace states dir (Changing changing); None
-        | there -> there)
+        let before = Hashtbl.find_opt states dir in
+        (match before with Some (Changing _) -> () | _ -> Hashtbl.replace states dir (Changing changing));
+        before)
+  in
+  let settle engine =
+    Mutex.protect lock (fun () ->
+        match engine with Some engine when not (Engine.is_closed engine) -> Hashtbl.replace states dir (Open engine) | _ -> Hashtbl.remove states dir);
+    Eio.Promise.resolve over ()
   in
   match before with
-  | Some (Open engine) -> engine
-  | Some (Changing other) -> Waiting.await other; open_in t dir
-  | None -> (
-    match Engine.open_ ~sw:t.sw ~durability:t.durability dir with
-    | engine -> settle dir (Some (Open engine)) over; engine
-    | exception e -> settle dir None over; raise e)
+  | Some (Changing other) -> Waiting.await other; alone dir change
+  | None | Some (Open _) -> (
+    let engine = match before with Some (Open engine) when not (Engine.is_closed engine) -> Some engine | _ -> None in
+    match change engine with after -> settle after; after | exception e -> settle engine; raise e)
 
 let rec remember t name engine =
   let asked = Atomic.get t.asked in
-  if not (Atomic.compare_and_set t.asked asked (Names.add name engine asked)) then remember t name engine
+  if not (Atomic.compare_and_set t.asked asked (Names.update name (fun _ -> engine) asked)) then remember t name engine
 
-let open_ t name =
-  let engine = open_in t (Store.directory (path t name)) in
+let change t name dir f =
+  let engine = alone dir f in
   remember t name engine;
   engine
 
-let get t name = match open_already t name with Some engine -> engine | None -> open_ t name
-let find t name = match open_already t name with None when exists t name -> Some (open_ t name) | found -> found
+let open_in t dir = Engine.open_ ~sw:t.sw ~durability:t.durability dir
+
+let get t name =
+  match open_already t name with
+  | Some engine -> engine
+  | None ->
+    let dir = Store.directory (path t name) in
+    Option.get (change t name dir (function None -> Some (open_in t dir) | found -> found))
+
+(* with the directory of a database that is there *)
+let at_its_place t name f = match Unix.realpath (path t name) with dir -> change t name dir f | exception Unix.Unix_error (ENOENT, _, _) -> None
+
+let find t name =
+  match open_already t name with
+  | None when exists t name ->
+    at_its_place t name (function None when exists t name -> Some (open_in t (Store.directory (path t name))) | found -> found)
+  | found -> found
+
+let remove t name =
+  match find t name with
+  | None -> true
+  | Some _ -> Option.is_none (at_its_place t name (function Some engine when Engine.destroy engine -> None | found -> found))
 
 let names t =
   match Sys.readdir t.dir with

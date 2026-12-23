@@ -51,6 +51,13 @@ let way t db =
     Hashtbl.replace t.ways db way;
     way
 
+(* Its files go, and with them the room that they took, unless there is a log that somebody may want to read. *)
+let dropped t db engine =
+  if not (Engine.has_log engine) then begin
+    Hashtbl.remove t.ways db;
+    ignore (Databases.remove t.databases db : bool)
+  end
+
 let each_database t f = List.iter (fun db -> Option.iter f (Databases.find t.databases db)) (Databases.names t.databases)
 
 (* ---- what ends by itself ------------------------------------------------------------------------------ *)
