@@ -302,3 +302,7 @@
 => {"error":{"$numberInt":"5946800"}}
 [{"$setWindowFields":{"sortBy":{"_id":1},"output":{"n":{"$rank":{},"of":1}}}}]
 => {"error":{"$numberInt":"5371601"}}
+[{"$addFields":{"n":{"$slice":[1,1]},"m":{"$foo":1}}}]
+=> {"error":{"$numberInt":"168"}}
+[{"$sort":{"tags":1,"n":1}},{"$count":"n"}]
+=> {"error":{"$numberInt":"2"}}

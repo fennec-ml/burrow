@@ -1,0 +1,11 @@
+let some = 16
+let few l = List.compare_length_with l some <= 0
+let rec search l name = match l with [] -> None | ((k, _) as field) :: rest -> if String.equal k name then Some field else search rest name
+
+let finder ~asked fields =
+  if asked <= some || few fields then search fields
+  else begin
+    let table = Hashtbl.create 256 in
+    List.iteri (fun i ((name, _) as field) -> Pace.at i; if not (Hashtbl.mem table name) then Hashtbl.add table name field) fields;
+    Hashtbl.find_opt table
+  end

@@ -12,7 +12,7 @@
 
 /* ---- the first look ------------------------------------------------------------------------ */
 
-enum { FEW = 64, DEEPEST = 200, SPARE = 8 };
+enum { FEW = 64, SPARE = 8 };
 
 /* the most words of a text, and of a name, that is made with the rest of its field; that has to be one piece */
 enum { LONGEST = 196, LONGEST_NAME = LONGEST / 4 };
@@ -88,7 +88,7 @@ static int look(notes *n, raw doc, int depth, value wanted) {
   bytes end = doc.at + doc.size;
   int found = FOUND, named = doc.type == DOCUMENT, left = -1;
   field f;
-  if (depth > DEEPEST) return 0;
+  if (depth > LEVELS) return 0;
   if (depth > n->deepest) n->deepest = depth;
   if (Is_some(wanted)) {
     left = 0;

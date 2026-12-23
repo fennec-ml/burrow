@@ -15,11 +15,12 @@ let letter = function Info -> "I" | Warning -> "W" | Error -> "E" | Fatal -> "F"
 
 let open_ file ~append = Unix.openfile file ([ Unix.O_WRONLY; O_CREAT; O_CLOEXEC ] @ if append then [ O_APPEND ] else [ O_TRUNC ]) 0o600
 
-(* [x.log.2026-12-23T01-50-00] *)
+(* [x.log.2026-12-23T01-50-00], and [x.log.2026-12-23T01-50-00-2] if that is a second one within a second *)
 let put_aside file =
   let t = Unix.gmtime (Unix.time ()) in
-  let suffix = Printf.sprintf "%04d-%02d-%02dT%02d-%02d-%02d" (t.tm_year + 1900) (t.tm_mon + 1) t.tm_mday t.tm_hour t.tm_min t.tm_sec in
-  Unix.rename file (file ^ "." ^ suffix)
+  let name = Printf.sprintf "%s.%04d-%02d-%02dT%02d-%02d-%02d" file (t.tm_year + 1900) (t.tm_mon + 1) t.tm_mday t.tm_hour t.tm_min t.tm_sec in
+  let rec free n = let other = Printf.sprintf "%s-%d" name n in if Sys.file_exists other then free (n + 1) else other in
+  Unix.rename file (if Sys.file_exists name then free 2 else name)
 
 let make (settings : Settings.log) =
   let out =

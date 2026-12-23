@@ -38,25 +38,28 @@ let rec of_stage db (stage : Bson.t) =
 
 and of_stages db stages = List.concat_map (of_stage db) stages
 
-let of_all_users spec action = if Fields.flag spec "allUsers" then [ On_cluster action ] else []
+(* what belongs to others than who asks *)
+let of_others (ask : Ask.t) spec action =
+  let others = List.exists (fun user -> Sessions.owner user <> ask.peer.owner) (Fields.list spec "users") in
+  if Fields.flag spec "allUsers" || others then [ On_cluster action ] else []
 
 (* a pipeline can begin with something else than the documents of its collection *)
-let begins db name : Bson.t list -> Need.t list = function
+let begins (ask : Ask.t) db name : Bson.t list -> Need.t list = function
   | Document [ ("$changeStream", spec) ] :: _ ->
     let db = if Fields.flag spec "allChangesForCluster" then "" else db in
     [ at db name "changeStream"; at db name "find" ]
   | Document [ ("$collStats", _) ] :: _ -> [ at db name "collStats" ]
   | Document [ ("$indexStats", _) ] :: _ -> [ at db name "indexStats" ]
   | Document [ ("$planCacheStats", _) ] :: _ -> [ at db name "planCacheRead" ]
-  | Document [ ("$currentOp", spec) ] :: _ -> of_all_users spec "inprog"
-  | Document [ (("$listLocalSessions" | "$listSessions"), spec) ] :: _ -> of_all_users spec "listSessions"
+  | Document [ ("$currentOp", spec) ] :: _ -> of_others ask spec "inprog"
+  | Document [ (("$listLocalSessions" | "$listSessions"), spec) ] :: _ -> of_others ask spec "listSessions"
   | Document [ ("$documents", _) ] :: _ -> []
   | _ -> [ at db name "find" ]
 
 let pipeline (ask : Ask.t) =
   let stages = Fields.list ask.cmd "pipeline" in
   let name = match Bson.get ask.cmd ask.name with Some (String name) -> name | _ -> "" in
-  begins ask.db name stages @ of_stages ask.db stages @ if Pipelines.writes ask then without_checking ask else []
+  begins ask ask.db name stages @ of_stages ask.db stages @ if Pipelines.writes ask then without_checking ask else []
 
 (* ---- writing -------------------------------------------------------------------------------------------- *)
 
@@ -124,7 +127,9 @@ let database action db = On_database { db; action }
 let of_roles action ask = List.map (fun (r : Role.t) -> database action r.db) (Users.roles_named ask)
 
 let of_privileges action (ask : Ask.t) =
-  let one (p : Privilege.t) = match p.resource with Collections { db; _ } | Buckets { db; _ } -> database action db | Cluster | Everything -> database action Accounts.home in
+  let one (p : Privilege.t) =
+    match p.resource with Collections { db; _ } | Buckets { db; _ } -> database action db | Cluster | Everything -> database action Accounts.home
+  in
   List.map one (List.map Privilege.given (Fields.list ask.cmd "privileges"))
 
 let there (ask : Ask.t) name action = if Fields.there ask.cmd name then [ action ] else []
@@ -170,28 +175,38 @@ let rules : (string * rule) list =
   @ several
       (fun name -> (name, Logged_in))
       (* the cursors, sessions and operations of others are not found *)
-      [ "getMore"; "killCursors"; "startSession"; "refreshSessions"; "killSessions"; "commitTransaction"; "abortTransaction"; "whatsmyuri"; "listDatabases"; "features";
+      [ "getMore"; "killCursors"; "startSession"; "refreshSessions"; "killSessions"; "commitTransaction"; "abortTransaction"; "whatsmyuri"; "listDatabases";
+        "features";
         "configureFailPoint" ]
   @ several
       (fun name -> (name, on_cluster name))
       [ "serverStatus"; "hostInfo"; "getParameter"; "setParameter"; "getCmdLineOpts"; "getLog"; "logRotate"; "shutdown"; "top"; "connPoolStats"; "fsync";
         "getDefaultRWConcern"; "setDefaultRWConcern"; "replSetGetStatus"; "replSetGetConfig"; "invalidateUserCache"; "setFeatureCompatibilityVersion";
-        "replSetResizeOplog" ]
-  @ several (fun name -> (name, on_collection name)) [ "collMod"; "collStats"; "validate"; "compact"; "listIndexes"; "convertToCapped"; "reIndex" ]
+        "replSetResizeOplog"; "shardingState"; "getShardMap"; "flushRouterConfig" ]
+  @ several
+      (fun name -> (name, on_collection name))
+      [ "collMod"; "collStats"; "validate"; "compact"; "listIndexes"; "convertToCapped"; "reIndex"; "createSearchIndexes"; "updateSearchIndex"; "dropSearchIndex";
+        "listSearchIndexes" ]
   @ several (fun name -> (name, on_database name)) [ "dropDatabase"; "dbStats"; "dbHash" ]
-  @ [ ("find", on_collection "find"); ("count", on_collection "find"); ("distinct", on_collection "find"); ("aggregate", Needs pipeline); ("dataSize", Needs (of_named "find"));
+  @ [ ("find", on_collection "find"); ("count", on_collection "find"); ("distinct", on_collection "find"); ("aggregate", Needs pipeline);
+      ("dataSize", Needs (of_named "find"));
       ("insert", Needs (fun ask -> own ask "insert" :: without_checking ask)); ("update", Needs updates); ("delete", on_collection "remove");
       ("findAndModify", Needs changes_one); ("bulkWrite", Needs bulk);
-      ("create", Needs creates); ("cloneCollectionAsCapped", Needs copies); ("drop", on_collection "dropCollection"); ("renameCollection", Needs renames); ("listCollections", Needs lists);
+      ("create", Needs creates); ("cloneCollectionAsCapped", Needs copies); ("drop", on_collection "dropCollection"); ("renameCollection", Needs renames);
+      ("listCollections", Needs lists);
       ("createIndexes", on_collection "createIndex"); ("dropIndexes", on_collection "dropIndex"); ("planCacheClear", on_collection "planCacheWrite");
       ("profile", Needs profiles); ("burrowOplog", Needs written);
+      ("fsyncUnlock", on_cluster "unlock"); ("lockInfo", on_cluster "serverStatus"); ("planCacheListFilters", on_collection "planCacheIndexFilter");
+      ("getDiagnosticData", Needs (fun _ -> [ On_cluster "serverStatus"; On_cluster "replSetGetStatus" ]));
       ("killAllSessions", on_cluster "killAnySession"); ("killAllSessionsByPattern", on_cluster "killAnySession");
       ("currentOp", Needs (fun ask -> if Fields.flag ask.cmd "$ownOps" && ask.peer.account <> None then [] else [ On_cluster "inprog" ]));
       ("killOp", Needs (fun ask -> if Operations.is_own ask then [] else [ On_cluster "killop" ]));
-      ("replSetInitiate", on_cluster "replSetConfigure"); ("replSetReconfig", on_cluster "replSetConfigure"); ("replSetStepDown", on_cluster "replSetStateChange");
+      ("replSetInitiate", on_cluster "replSetConfigure"); ("replSetReconfig", on_cluster "replSetConfigure");
+      ("replSetStepDown", on_cluster "replSetStateChange");
       ("replSetFreeze", on_cluster "replSetStateChange"); ("replSetMaintenance", on_cluster "replSetStateChange");
       ("replSetSyncFrom", on_cluster "replSetStateChange"); ("replSetGetRBID", on_cluster "internal");
-      ("createUser", Needs creates_user); ("updateUser", Needs changes_user); ("dropUser", on_database "dropUser"); ("dropAllUsersFromDatabase", on_database "dropUser");
+      ("createUser", Needs creates_user); ("updateUser", Needs changes_user); ("dropUser", on_database "dropUser");
+      ("dropAllUsersFromDatabase", on_database "dropUser");
       ("grantRolesToUser", Needs (of_roles "grantRole")); ("revokeRolesFromUser", Needs (of_roles "revokeRole")); ("usersInfo", Needs sees_users);
       ("createRole", Needs (fun ask -> (database "createRole" ask.db :: of_roles "grantRole" ask) @ of_privileges "grantRole" ask));
       ("updateRole", Needs (fun ask -> (database "revokeRole" "" :: of_roles "grantRole" ask) @ of_privileges "grantRole" ask));

@@ -242,8 +242,11 @@ let graph context spec =
   let read (host : Pipeline.host) asked = if is_bound then Seq.filter (Matcher.matches restricts) (host.read from asked) else host.read from asked in
   let asked () = if is_bound then everything else restriction in
   let found_at level doc = match depth_field with None -> doc | Some field -> Path.put field (Int64 (Int64.of_int level)) doc in
+  let turns = ref 0 in
   let step finder level walk =
     let take keys (_, doc) =
+      incr turns;
+      Pace.at !turns;
       if is_new walk.seen (Option.value ~default:doc (Bson.get doc "_id")) then begin
         walk.found <- found_at level doc :: walk.found;
         List.rev_append (List.filter (is_new walk.asked) (looks_for out doc)) keys

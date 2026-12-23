@@ -3,6 +3,7 @@
 #include <math.h>
 
 #include "place.h"
+#include "polygon.h"
 
 /* Area.piece */
 enum { FACE, AROUND, COUNTS, NEAR, FROM, WIDTH, LOW, HIGH, STARTS, EDGES };
@@ -11,6 +12,9 @@ typedef enum answer answer;
 
 /* what is lost when numbers around 1 are calculated with, and more */
 #define ROUNDED 1e-11
+
+/* Area.near: how wide the border of a circle on the earth is */
+#define BORDER 2.5e-9
 
 /* between which two numbers something is, against the bounds of an area */
 static inline answer between(double nearest, double farthest, double least, double most) {
@@ -39,7 +43,7 @@ static answer cap_has(value cap, point p, double radius) {
   point centre = { Double_flat_field(cap, 0), Double_flat_field(cap, 1), Double_flat_field(cap, 2) };
   double far = sqrt(chord(p, centre));
   radius += ROUNDED;
-  return between(far > radius ? far - radius : 0, fmin(far + radius, 2), sqrt(Double_flat_field(cap, 3)), sqrt(Double_flat_field(cap, 4)));
+  return between(far > radius ? far - radius : 0, fmin(far + radius + BORDER, 2), sqrt(Double_flat_field(cap, 3)), sqrt(Double_flat_field(cap, 4)));
 }
 
 static answer cap_has_square(value cap, square s) {
@@ -54,7 +58,7 @@ static answer cap_has_square(value cap, square s) {
   return cap_has(cap, from_face(s.face, s.u * z, s.v * z, z), M_SQRT2 * s.half * (z + 0.55 * s.half));
 }
 
-/* ---- polygons: Area.look, and whether an edge comes near ------------------------------------------------ */
+/* ---- polygons: Area.in_piece, and whether an edge comes near ------------------------------------------------ */
 
 static inline int64_t band(double u, double from, double width, int64_t bands) {
   double k = (u - from) / width;
@@ -117,8 +121,15 @@ answer area_at(value area, double x, double y) {
   return Tag_val(area) == Cap ? cap_has(Argument(area), p, 0) : area_has(area, on_face(p));
 }
 
-answer place_in(value area, raw v) {
+/* Geo.t */
+enum { AREA, HOLDS, POINT, VOUCHED };
+
+answer place_in(value asked, raw v) {
   double x, y;
   answer is_point = point_of(v, &x, &y);
-  return is_point == YES ? area_at(area, x, y) : is_point;
+  if (is_point == YES) return area_at(Field(asked, AREA), x, y);
+  if (is_point == NO || v.type != DOCUMENT || Is_none(Field(asked, POINT))) return is_point;
+  value point = Some_val(Field(asked, POINT));
+  answer a = polygon_has(v, Double_val(Field(point, 0)), Double_val(Field(point, 1)));
+  return a == YES && !Bool_val(Field(asked, VOUCHED)) ? MAYBE : a;
 }

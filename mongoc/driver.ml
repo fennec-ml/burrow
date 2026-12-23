@@ -69,14 +69,19 @@ let ops ~db ~name ~mixes way ~(reads : Client.kind) ~wrote : Burrow_db.Driver.op
 
 (* ---- indexes and rules --------------------------------------------------------------------------------- *)
 
-(* moderate: documents from before the schema can still be changed *)
-let ensure_validator run name schema =
-  let set verb schema = ignore (run [ (verb, String name); ("validator", schema); ("validationLevel", String "moderate") ]) in
-  match schema with
-  | None -> unless_missing () (fun () -> set "collMod" (Document []))
-  | Some schema -> (
-    try set "collMod" schema
-    with Query.Refused.Refused (26, _) -> ( try set "create" schema with Query.Refused.Refused (48, _) -> set "collMod" schema))
+(* A [collMod] waits for all who are in the collection, and takes more rights than a program usually has. So it is not sent if the
+   validator is there already. With [moderate], documents from before it can still be changed. *)
+let ensure_validator client ~db name schema =
+  let wanted = Option.value ~default:(Document []) schema in
+  let set verb = ignore (Client.ask (Client.any client) Write ~db [ (verb, String name); ("validator", wanted); ("validationLevel", String "moderate") ]) in
+  let is_there collection =
+    let option field = Option.bind (get collection "options") (fun options -> get options field) in
+    Option.value ~default:(Document []) (option "validator") = wanted && (schema = None || option "validationLevel" = Some (String "moderate"))
+  in
+  match Client.all (Client.any client) Primary ~db [ ("listCollections", Int 1); ("filter", Document [ ("name", String name) ]) ] with
+  | collection :: _ -> if not (is_there collection) then set "collMod"
+  | [] when schema = None -> ()
+  | [] -> ( try set "create" with Query.Refused.Refused (48, _) -> set "collMod")
 
 let ensure_index run coll ?partial ?expire_after ?(options = []) ~name ~keys ~unique ~sparse () =
   let on flag b = if b then [ (flag, Bool true) ] else [] in
@@ -109,7 +114,7 @@ let collection client live ~db ~mixes name : Burrow_db.Driver.collection =
     ensure_index = ensure_index run name;
     drop_index = (fun ~name:index -> unless_missing () (fun () -> ignore (run [ ("dropIndexes", String name); ("index", String index) ])));
     index_names = (fun () -> index_names client ~db name);
-    ensure_validator = ensure_validator run name }
+    ensure_validator = ensure_validator client ~db name }
 
 let connect ~sw ~uri ~db : Burrow_db.Driver.database =
   let client = Client.connect ~sw uri in

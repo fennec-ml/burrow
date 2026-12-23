@@ -6,6 +6,7 @@ let of_exn e =
   let code, why =
     match e with
     | Refused.Refused (code, why) -> (code, why)
+    | Json.Parse_error why -> (9, why)
     | Failure why | Invalid_argument why -> (1, why) (* MongoDB's InternalError *)
     | _ -> (1, "This should not happen")
   in

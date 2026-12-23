@@ -121,6 +121,28 @@ let%test_unit "a database that another process has open is not removed" =
       check "until the other one has ended" (Databases.remove dbs "t" && Databases.names dbs = []);
       List.iter Unix.close [ its_out; out; into; its_in ])
 
+let%test_unit "one that ends, or gets another name, in a transaction" =
+  with_db (fun db ->
+      let there () = List.map (fun name -> (name, Engine.count db (Engine.collection db name) all)) (Engine.collection_names db) in
+      let show l = String.concat " " (List.map (fun (name, n) -> Printf.sprintf "%s:%d" name n) l) in
+      ignore (Engine.insert db (Engine.collection db "a") (d []));
+      let transaction over =
+        let tx = Engine.begin_txn db in
+        let made = Engine.collection db "made" in
+        ignore (Engine.insert_many db ~tx made [ d []; d [] ]);
+        Engine.ensure_index db ~tx made ~name:"n_1" ~keys:(d [ ("n", up) ]) ~unique:false ~sparse:false;
+        Engine.modify db ~tx made (d [ ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 1000) ]) ]);
+        refused 48 (fun () -> Engine.rename_collection db ~tx "a" ~into:"made");
+        Engine.rename_collection db ~tx "made" ~into:"b";
+        Engine.drop_collection db ~tx "a";
+        over db tx
+      in
+      transaction Engine.abort_txn;
+      check_eq "nothing has happened" ~show ~expected:[ ("a", 1) ] ~got:(there ());
+      transaction (fun db tx -> Engine.commit_txn db tx);
+      check_eq "all at once" ~show ~expected:[ ("b", 2) ] ~got:(there ());
+      check "with the index" (Bson.get (Engine.explain db (Engine.collection db "b") (d [ ("n", i 1) ])) "stage" = Some (s "IXSCAN")))
+
 let%test_unit "a collection under another name" =
   let dir = directory () in
   let heard = ref [] in
@@ -160,5 +182,40 @@ let%test_unit "a collection under another name" =
           ignore (Replica.step r ~pull:(fun ~after -> Some (tail db ~after)));
           check_eq "a replica follows" ~show:(String.concat " ") ~expected:[ "b"; "c" ] ~got:(Engine.collection_names copy);
           check_docs "with all" (Engine.find db b all) (Engine.find copy (Engine.collection copy "b") all)))
+
+(* LMDB opens a table for good, and so many at most *)
+let%test_unit "collections come and go for ever" =
+  eio (fun sw ->
+      let dir = directory () in
+      let db = Engine.open_ ~sw ~durability:No_sync ~max_dbs:12 dir in
+      let there = ref [] in
+      let fill name n = ignore (Engine.insert db (Engine.collection db name) (d [ ("_id", i n); ("n", i n) ])); index db (Engine.collection db name) [ ("n", up) ] in
+      for n = 1 to 50 do
+        let name = Printf.sprintf "c%d" n in
+        fill name n;
+        there := (name, n) :: !there;
+        match !there with
+        | [ newest; middle; (oldest, _) ] when n mod 2 = 0 -> Engine.drop_collection db oldest; there := [ newest; middle ]
+        | [ (newest, _); middle; (oldest, _) ] -> Engine.rename_collection db newest ~replace:true ~into:oldest; there := [ (oldest, n); middle ]
+        | _ -> ()
+      done;
+      let all_there db =
+        check_eq "these" ~show:(String.concat " ") ~expected:(List.sort compare (List.map fst !there)) ~got:(Engine.collection_names db);
+        List.iter (fun (name, n) -> check_ids name [ string_of_int n ] (Engine.find db (Engine.collection db name) (d [ ("n", i n) ]))) !there
+      in
+      all_there db;
+      Engine.close db;
+      with_db ~dir all_there)
+
+let%test_unit "another name costs nothing" =
+  let dir = directory () in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "a" in
+      ignore (Engine.insert_many db c (List.init 5000 (fun n -> d [ ("_id", i n); ("text", s (String.make 200 'x')) ])));
+      index db c [ ("text", up) ];
+      let size = (Engine.usage db).used_bytes in
+      Engine.rename_collection db "a" ~into:"b";
+      check "no copy was made" (Int64.sub (Engine.usage db).used_bytes size < 100_000L);
+      check "all of it is there" (Engine.count db (Engine.collection db "b") all = 5000 && Engine.index_names (Engine.collection db "b") = [ "text_1" ]))
 
 let () = match Sys.getenv_opt "BURROW_CHILD" with Some dir -> hold dir | None -> exit (run ())

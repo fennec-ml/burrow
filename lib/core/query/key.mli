@@ -16,6 +16,7 @@ type spec = private {
   kind : kind;
   fields : field list;  (** the ordinary ones, of a [Text] *)
   unique : bool;
+  prepare_unique : bool;  (** no document comes any more that has a key of another, but there can be some that do *)
   sparse : bool;  (** says nothing of a document without any of the fields *)
   partial : (Bson.t * Matcher.t) option;  (** speaks only of documents that match *)
   expire_after : float option;  (** a document goes so many whole seconds after the date in its field *)
@@ -27,8 +28,8 @@ type spec = private {
 }
 
 val spec :
-  ?unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?hidden:bool -> ?background:bool ->
-  ?stored:bool -> name:string -> Bson.t -> spec
+  ?unique:bool -> ?prepare_unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?hidden:bool ->
+  ?background:bool -> ?stored:bool -> name:string -> Bson.t -> spec
 (** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max]; and those of texts: [weights], [default_language], [language_override].
     @param stored see {!Text_index.make}
     @raise Refused.Refused for all that MongoDB does not take *)
@@ -49,6 +50,9 @@ val id : spec
 
 val is_unique : spec -> bool
 (** Whether no two documents can have the same key, as with [unique] and for the [_id]. *)
+
+val guards : spec -> bool
+(** Whether a document is refused that would have the same key as another: one is unique, or is to become so. *)
 
 (** {2 What an index has for a document} *)
 

@@ -2,7 +2,6 @@
  --Werror
  --opt=3
  --disable=inline
- --wrap-with-fun=burrow
  --no-runtime
  -w
  no-overriding-primitive

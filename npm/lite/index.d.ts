@@ -1,4 +1,4 @@
-// The lite edition: everything but expressions, pipelines, indexes and places, in half the size.
+// The lite edition: everything but expressions, pipelines, indexes, schemas and places, in two fifths of the size.
 
 import type { Collection as Whole, CollectionOptions, Database as WholeDatabase, Document } from "../index.js";
 

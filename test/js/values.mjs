@@ -105,7 +105,9 @@ await test("EJSON", () => {
   same(EJSON.deserialize(EJSON.serialize(doc)), { ...doc, d: 5, l: 5 });
   equal(EJSON.clone(undefined), undefined);
   ok(EJSON.equals({ a: 5 }, { a: new Double(5) }) && !EJSON.equals({ a: 1, b: 2 }, { b: 2, a: 1 }));
+  same(EJSON.parse('{"$date":1700000000000}'), new Date(1700000000000));
   ok(thrown(() => EJSON.parse("{")) instanceof SyntaxError);
+  for (const text of ['{"$numberInt":"five"}', '{"$oid":"5"}', '{"$date":"soon"}', '{"$numberLong":"5","more":1}']) refused(9, () => EJSON.parse(text));
   refused(72, () => EJSON.stringify(1, { space: 2 }));
 });
 

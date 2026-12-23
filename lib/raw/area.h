@@ -17,7 +17,7 @@ enum answer area_has(value area, square s);
 /* A point by its longitude and latitude, or x and y on a plane. */
 enum answer area_at(value area, double x, double y);
 
-/* The same for a value in a document, at the place where a selector asks for it. */
-enum answer place_in(value area, raw v);
+/* The same for a value in a document, at the place where a selector asks for it. [asked] is a Geo.t. */
+enum answer place_in(value asked, raw v);
 
 #endif

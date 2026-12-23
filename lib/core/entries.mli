@@ -8,8 +8,11 @@ val empty : t
 val size : t -> int
 (** How many entries it has. This costs nothing, and {!count} hardly more than {!find}. *)
 
-val add : string -> int -> t -> t
-(** It must not be there. *)
+exception Taken
+
+val add : alone:bool -> string -> int -> t -> t
+(** It must not be there.
+    @raise Taken if this key may have one place only, and has one *)
 
 val remove : string -> int -> t -> t
 (** It has to be there. *)
