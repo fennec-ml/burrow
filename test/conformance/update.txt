@@ -478,3 +478,29 @@
 => {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
 {"q":{"a":7},"u":{"$set":{"_id.a":1,"_id.b":2}},"upsert":true}
 => {"error":{"$numberInt":"66"}}
+
+# what is constant is computed when there is a document, and only where it is needed
+{"d":{"a":1},"u":[{"$set":{"b":{"$add":["x",1]}}}]}
+=> {"error":{"$numberInt":"14"}}
+{"q":{"_id":2},"u":[{"$set":{"b":{"$add":["x",1]}}}]}
+=> {"docs":[],"n":{"$numberInt":"0"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":2},"u":[{"$project":{"b":{"$divide":[1,0]}}}]}
+=> {"docs":[],"n":{"$numberInt":"0"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":2},"u":[{"$replaceWith":{"$divide":[1,0]}}]}
+=> {"docs":[],"n":{"$numberInt":"0"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":1},"u":[{"$set":{"b":{"$cond":["$a",2,{"$add":["x",1]}]}}}]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":[{"$set":{"b":{"$cond":["$c",2,{"$add":["x",1]}]}}}]}
+=> {"error":{"$numberInt":"14"}}
+{"d":{"a":1},"u":[{"$set":{"b":{"$or":[{"$divide":[1,0]},true]}}}]}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":1},"u":[{"$set":{"b":{"$setEquals":["$a",[1]]}}}]}
+=> {"error":{"$numberInt":"17044"}}
+{"d":{"a":1},"u":[{"$set":{"b":{"$setEquals":[1,[1]]}}}]}
+=> {"error":{"$numberInt":"17044"}}
+{"d":{"a":[1,2,3]},"u":[{"$set":{"b":{"$percentile":{"input":"$a","p":[{"$add":[0.4,0.1]}],"method":"approximate"}}}}]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}],"b":[{"$numberDouble":"2.0"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"q":{"_id":2},"u":[{"$set":{"b":{"$percentile":{"input":"$a","p":[2],"method":"approximate"}}}}]}
+=> {"error":{"$numberInt":"7750303"}}
+{"q":{"_id":2},"u":[{"$set":{"b":{"$nope":1}}}]}
+=> {"error":{"$numberInt":"168"}}
