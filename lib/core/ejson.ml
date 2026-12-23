@@ -85,7 +85,7 @@ and of_assoc kvs =
   | [ ("$oid", J.String s) ] -> Object_id s
   | [ ("$date", J.Obj [ ("$numberLong", n) ]) ] -> Date (int64_of_json n)
   | [ ("$date", J.Number ms) ] -> Date (Int64.of_float ms)
-  | [ ("$date", J.String s) ] when Option.is_some (Calendar.read Calendar.utc s) -> Date (Option.get (Calendar.read Calendar.utc s))
+  | [ ("$date", J.String s) ] when Option.is_some (Date_text.read Calendar.utc s) -> Date (Option.get (Date_text.read Calendar.utc s))
   | [ ("$numberLong", n) ] -> Int64 (int64_of_json n)
   | [ ("$numberInt", n) ] -> Int (int_of_json n)
   | [ ("$numberDouble", n) ] -> Float (float_of_json n)

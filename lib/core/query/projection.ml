@@ -38,6 +38,9 @@ let slice (v : Bson.t) =
     Slice (Some (whole skip), n)
   | v -> Slice (None, whole v)
 
+(* with nothing to compute from, only what does not exist can be refused like this *)
+let exists op = match Expr.compile (Document [ (op, Null) ]) with exception Refused (168, _) -> false | _ | (exception Refused _) -> true
+
 (* every leaf of the specification with its path, {a: {b: 1}} being {"a.b": 1} *)
 let rec leaves ?vars ~add prefix (fields : (string * Bson.t) list) =
   List.concat_map
@@ -51,7 +54,9 @@ let rec leaves ?vars ~add prefix (fields : (string * Bson.t) list) =
       | (Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _) when not add -> [ (path, if Expr.truthy v then Keep else Drop) ]
       | Document [ ("$slice", ((Int _ | Int64 _ | Float _ | Array [ (Int _ | Int64 _ | Float _); _ ]) as v)) ] when not add -> [ (path, slice v) ]
       | Document [ ("$elemMatch", v) ] when not add -> [ (path, Element (Matcher.element ?vars v)) ]
-      | Document [ (op, _) ] when Bson.is_operator_key op -> [ (path, Compute (Expr.compile ?vars v)) ]
+      | Document [ (op, _) ] when Bson.is_operator_key op ->
+        if not (exists op) then refuse 31325 "Unknown expression %s" op;
+        [ (path, Compute (Expr.compile ?vars v)) ]
       | Document (_ :: _ as sub) -> leaves ?vars ~add path sub
       | Document [] when not add -> refuse 51270 "An empty sub-projection is not a valid value"
       | v -> [ (path, Compute (Expr.compile ?vars v)) ])

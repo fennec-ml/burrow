@@ -232,8 +232,8 @@ let sample n =
           a.(i) <- v;
           v))
 
-let redact ?vars spec : stage =
-  let e = Expr.compile ?vars spec in
+let redact ?(vars = []) spec : stage =
+  let e = Expr.compile ~vars:(List.map (fun name -> (name, ref (Bson.String name))) [ "KEEP"; "PRUNE"; "DESCEND" ] @ vars) spec in
   let rec document (d : Bson.t) =
     match Expr.run e d with
     | String "KEEP" -> Some d
