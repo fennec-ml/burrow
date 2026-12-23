@@ -91,15 +91,15 @@ let fail_point (ask : Ask.t) =
 
 (* ---- commands that are slow ------------------------------------------------------------------------------------- *)
 
-let profile_fields = Fields.[ ("slowms", Number); ("sampleRate", Number); ("filter", Any) ]
+let profile_fields = Fields.[ ("profile", Number); ("slowms", Number); ("sampleRate", Number); ("filter", Any) ]
 let usual_slow_ms = 100
 
 (* They go to who made the endpoint, not into a collection. *)
 let profile (ask : Ask.t) =
   let tuning = ask.server.tuning in
   (match Fields.number ask.cmd "profile" with
-   | Some (0 | -1) -> ()
-   | _ -> Refused.refuse 72 "Burrow has no profiler: what is slower than slowms goes to the log");
+   | Some (1 | 2) -> Refused.refuse 72 "Burrow has no profiler: what is slower than slowms goes to the log"
+   | _ -> ());
   let was = Option.value ~default:usual_slow_ms tuning.slow_ms in
   Option.iter (fun ms -> tuning.slow_ms <- Some ms) (Fields.number ask.cmd "slowms");
   Answer.values [ ("was", Int 0); ("slowms", Int was); ("sampleRate", Float 1.) ]

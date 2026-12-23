@@ -8,6 +8,9 @@
  (files ../../lib/core/query/*.{ml,mli}))
 
 (copy_files#
+ (files ../../lib/core/query/expr/*.{ml,mli}))
+
+(copy_files#
  (files stdlib/*.ml))
 
 ; What is left out is for a network, or has nothing to do in a browser.

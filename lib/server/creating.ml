@@ -10,7 +10,7 @@ let series_fields =
 
 let fields =
   validation_fields
-  @ Fields.[ ("capped", Truth); ("size", Number); ("max", Number); ("viewOn", Text); ("pipeline", Each anything); ("collation", Object); ("timeseries", Part series_fields);
+  @ Fields.[ ("capped", Truth); ("size", Number); ("max", Number); ("viewOn", Text); ("pipeline", Each Object); ("collation", Object); ("timeseries", Part series_fields);
              ("clusteredIndex", Any); ("expireAfterSeconds", Number); ("storageEngine", Object); ("indexOptionDefaults", Object); ("idIndex", Object);
              ("changeStreamPreAndPostImages", Object); ("encryptedFields", Object); ("flags", Number); ("temp", Truth) ]
 
@@ -131,20 +131,23 @@ let not_in_a_transaction (ask : Ask.t) (kind : Kind.t) =
 
 let create (ask : Ask.t) =
   let cmd = ask.cmd and name = Ask.collection ask in
-  if name <> "system.profile" then ignore (Ask.not_system ask name);
+  if name <> "system.profile" then ignore (Ask.to_write ask name);
   let kind = kind ask name cmd in
   Ask.collation cmd;
   if Fields.there cmd "encryptedFields" then Ask.refuse_option "encryptedFields";
   without_images cmd;
   check_levels ask;
-  let validation = match kind with View _ -> None | _ -> Validation.of_options cmd in
+  let validation () = match kind with View _ -> None | _ -> Validation.of_options cmd in
+  let is_like there =
+    match validation () with
+    | v -> Bson.same (Engine.options there) (Document (Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) v @ Kind.options kind))
+    | exception Refused.Refused _ -> false
+  in
   let e = Ask.engine ask and tx = Ask.tx ask in
   not_in_a_transaction ask kind;
   (match (Engine.collection_opt e ?tx name, kind) with
    | Some _, _ when ask.place <> None -> Refused.refuse 48 "Collection %s already exists." (Ask.namespace ask name)
-   | Some there, _ ->
-     let options = Bson.Document (Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) validation @ Kind.options kind) in
-     if not (Bson.same (Engine.options there) options) then refuse_another ask there ~wanted:kind
+   | Some there, _ -> if not (is_like there) then refuse_another ask there ~wanted:kind
    | None, View view -> check_view ask name view; Engine.create_collection e (Engine.collection e name) ~kind ()
-   | None, _ -> Engine.create_collection e ?tx (Engine.collection e name) ?validation ~kind ());
+   | None, _ -> Engine.create_collection e ?tx (Engine.collection e name) ?validation:(validation ()) ~kind ());
   []

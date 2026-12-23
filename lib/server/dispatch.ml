@@ -64,6 +64,19 @@ let numbered (ask : Ask.t) (c : Commands.t) ~key ~number =
       let perhaps = Session.begin_write s number in
       c.run { ask with retry = Some { number; perhaps } })
 
+(* ---- from a snapshot --------------------------------------------------------------------------------------------- *)
+
+(* A collection or an index may come or go while it is read, and then another one does as well. *)
+let from_snapshot (ask : Ask.t) (c : Commands.t) =
+  let at = Concerns.time_of ask.cmd in
+  let rec go tries =
+    let state = Snapshots.take ask.server.snapshots (Server.find ask.server ask.db) at in
+    match Ask.within ask (Some state) c.run with
+    | answer -> answer
+    | exception Refused.Refused (246, _) when at = None && tries > 0 -> go (tries - 1)
+  in
+  go 10
+
 (* ---- all of it ---------------------------------------------------------------------------------------------------- *)
 
 let find cmd =
@@ -74,19 +87,25 @@ let with_concern (ask : Ask.t) (c : Commands.t) ~writes ~in_transaction f =
   let ends = writes || c.transaction = Ends and might = match c.kind with Perhaps_writes _ -> true | Reads | Writes -> false in
   if Fields.there ask.cmd "writeConcern" && not (ends || might) then Refused.refuse 72 "Command does not support writeConcern";
   match Concerns.of_write ask.server ask.cmd with
-  | Some concern when ends && not in_transaction ->
-    let answer = f () in
-    answer @ Concerns.satisfy concern ask.server (c.about ask)
+  | Some concern when ends && not in_transaction -> (
+    let satisfied () = Concerns.satisfy concern ask.server (c.about ask) in
+    match f () with
+    | answer -> answer @ Answer.values (satisfied ())
+    (* a part of it may have been done *)
+    | exception e -> ( match Answer.error e with Some e -> raise (Answer.Failed { e with more = e.more @ satisfied () }) | None -> raise e))
   | _ -> f ()
 
 let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   Fields.check c.fields c.name cmd;
   Options.check cmd;
+  if Fields.flag cmd "apiStrict" then Stable.check ~name:c.name cmd;
+  if server.Server.tuning.needs_version && not (Fields.there cmd "apiVersion") then
+    Refused.refuse 498870 "The apiVersion parameter is required, please configure your MongoClient's API version";
   let db = match Fields.text cmd "$db" with Some db -> db | None -> Fields.missing c.name "$db" in
   let session = Option.map (fun lsid -> Session.key ~owner:peer.owner (Option.get (Bson.get lsid "id"))) (Fields.object_opt cmd "lsid") in
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
-  Option.iter (Session.use server.Server.sessions) session;
-  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; retry = None }
+  Option.iter (Session.use server.sessions) session;
+  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; snapshot = None; retry = None }
 
 let run server peer running ~size cmd =
   match
@@ -97,12 +116,13 @@ let run server peer running ~size cmd =
     let writes = admit ask c in
     if ask.name <> "getMore" then Option.iter (fun seconds -> Running.limit running seconds; Running.check running) (Options.time_limit cmd);
     let in_transaction = match part with Statement _ -> true | Itself | Numbered _ -> false in
-    Concerns.check_read server cmd ~name:c.name ~reads:c.reads ~in_transaction;
+    Concerns.check_read server cmd ~name:c.name ~levels:c.levels ~in_transaction;
     Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
     let answer =
       with_concern ask c ~writes ~in_transaction (fun () ->
           match part with
-          | Itself -> c.run ask
+          (* a cursor goes on in the one that it has *)
+          | Itself -> if Concerns.is_of_snapshot ask.cmd && c.name <> "getMore" then from_snapshot ask c else c.run ask
           | Numbered (key, number) -> numbered ask c ~key ~number
           | Statement { session = key; number; first } -> statement ask c ~writes ~key ~number ~first)
     in
@@ -113,5 +133,5 @@ let run server peer running ~size cmd =
   | answer -> answer @ Answer.values [ ("ok", Float 1.) ]
   | exception e -> (
     match Answer.error e with
-    | Some e -> Counts.refused server.counts; Answer.refused ~labels:(Labels.of_error cmd e.code) e
+    | Some e -> Counts.refused server.counts; Answer.refused (Answer.labelled (Labels.of_error cmd e.code) e)
     | None -> raise e)

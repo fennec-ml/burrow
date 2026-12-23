@@ -301,12 +301,20 @@ let drop_index t w c index =
   touch t w;
   set_indexes w c (List.filter (fun i -> i != index) c.indexes)
 
+(* Its entries stay: this is for what they do not depend on. *)
+let set_spec t w c index spec =
+  save_index t w c spec ~arrays:index.arrays ~cut:index.cut ~ready:(usable w index);
+  let changed = { index with spec } in
+  set_indexes w c (List.map (fun i -> if i == index then changed else i) c.indexes)
+
 let set_ready t w c index =
   save_index t w c index.spec ~arrays:index.arrays ~cut:index.cut ~ready:true;
   w.after <- (fun () -> index.ready <- true) :: w.after
 
+let knows index ~arrays ~cut = (index.cut || not cut) && (arrays = [] || List.for_all2 (fun now known -> now land lnot known = 0) arrays index.arrays)
+
 let note w t c index ~arrays ~cut =
-  if (cut && not index.cut) || (arrays <> [] && List.exists2 (fun now known -> now land lnot known <> 0) arrays index.arrays) then begin
+  if not (knows index ~arrays ~cut) then begin
     let was = (index.arrays, index.cut) in
     if arrays <> [] then index.arrays <- List.map2 ( lor ) index.arrays arrays;
     index.cut <- index.cut || cut;

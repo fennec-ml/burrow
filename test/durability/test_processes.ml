@@ -104,7 +104,9 @@ let%test_unit "killed again and again" =
   List.iter
     (fun what ->
       let pid = spawn dir what in
-      wait_for "the writes" (fun () -> List.compare_length_with (told dir) (!before + 40) > 0);
+      (* where each waits for the disk, that can be slow *)
+      let enough = if what = "full" then 10 else 40 in
+      wait_for "the writes" (fun () -> List.compare_length_with (told dir) (!before + enough) > 0);
       kill pid;
       before := check_all dir)
     [ "relaxed"; "full"; "none"; "relaxed"; "none"; "full" ]

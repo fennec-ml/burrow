@@ -5,10 +5,11 @@ type matched = Replace | Keep | Merge | Fail | Pipeline of lets * Modifier.t
 type how = Out | Into of { on : string list; matched : matched; unmatched : [ `Insert | `Discard | `Fail ] }
 type t = { db : string option; into : string; how : how }
 
-let check_name into =
+let check_name name into =
+  let code, special = if name = "$out" then (20, 17385) else (73, 31319) in
   if into = "" then refuse 73 "the name of a collection must not be empty";
-  if String.contains into '$' then refuse 20 "cannot write to the collection %s" into;
-  if String.starts_with ~prefix:"system." into then refuse 17385 "Can't $out to special collection: %s" into
+  if String.contains into '$' then refuse code "Invalid collection name: %s" into;
+  if String.starts_with ~prefix:"system." into then refuse special "Cannot %s to special collection: %s" name into
 
 let out (spec : Bson.t) =
   let name = "$out" in
@@ -48,7 +49,7 @@ let merge ?vars (spec : Bson.t) =
   let name = "$merge" in
   let o =
     match spec with
-    | String into -> check_name into; read name [ "into" ] (Document [ ("into", spec) ])
+    | String into -> check_name name into; read name [ "into" ] (Document [ ("into", spec) ])
     | _ -> read name [ "into"; "on"; "let"; "whenMatched"; "whenNotMatched" ] spec
   in
   let db, into = place name (need any o "into") in
@@ -85,7 +86,7 @@ let merge ?vars (spec : Bson.t) =
 
 let read ?vars name spec =
   let t = if name = "$out" then out spec else merge ?vars spec in
-  check_name t.into;
+  check_name name t.into;
   t
 
 type target = {

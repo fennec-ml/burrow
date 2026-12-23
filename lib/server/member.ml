@@ -1,7 +1,6 @@
 open Burrow
 open Query
 
-let timestamp (t, i) = Bson.Timestamp { t; i }
 let set (ask : Ask.t) = match ask.server.replica_set with Some set -> set | None -> Refused.refuse 76 "not running with --replSet"
 let me (ask : Ask.t) s = Bson.str (Replica_set.host s ~reached:(Lazy.force ask.peer.reached))
 
@@ -11,7 +10,7 @@ let begun ask =
 
 let status ask =
   let s, c = begun ask in
-  let time = Bson.doc [ ("ts", timestamp (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] and now = Answer.now () in
+  let time = Bson.doc [ ("ts", Answer.time (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] and now = Answer.now () in
   let up = Bson.Int (int_of_float (Unix.gettimeofday () -. s.began)) in
   let member =
     Bson.doc
@@ -84,7 +83,7 @@ let set_defaults (ask : Ask.t) =
   let write = given "defaultWriteConcern" and read = given "defaultReadConcern" in
   if write = None && read = None then
     Refused.refuse 2 "At least one of the \"defaultReadConcern\" or \"defaultWriteConcern\" fields must be present";
-  let changed = Defaults.change server.defaults ~write ~read ~at:(timestamp (Clock.now ())) in
+  let changed = Defaults.change server.defaults ~write ~read ~at:(Answer.time (Clock.now ())) in
   Option.iter (Kept.write server defaults ~instead_of:Defaults.id) (Defaults.document changed);
   server.defaults <- changed;
   show_defaults ask
