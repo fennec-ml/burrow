@@ -15,7 +15,6 @@ typedef struct { int face; double u, v, half; } square;
 
 enum { CELL = 8, DEEPEST = 28, PLANE = 6, POINTS = 0x20, AREAS = 0x28 };
 
-static inline uint64_t load_cell(bytes p) { uint64_t n; memcpy(&n, p, CELL); return big64(n); }
 static inline int is_area(uint64_t cell) { return cell >> 56 >= AREAS; }
 
 /* every other bit, from the last one on */

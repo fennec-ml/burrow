@@ -5,7 +5,7 @@ let fields =
   Reading.shared
   @ Fields.[ ("pipeline", Any); ("cursor", Any); ("explain", Any); ("allowDiskUse", Not_null Flag); ("bypassDocumentValidation", Truth); ("let", Object);
              ("needsMerge", Flag); ("fromRouter", Flag); ("fromMongos", Flag); ("isMapReduceCommand", Flag); ("exchange", Object);
-             ("requestReshardingResumeToken", Flag); ("collectionUUID", Any) ]
+             ("requestReshardingResumeToken", Flag); Meant.field ]
 
 (* ---- the stages --------------------------------------------------------------------------------------- *)
 
@@ -202,6 +202,13 @@ let run (ask : Ask.t) only stages =
         if Aggregate.is_near (Aggregate.compile ?vars stages) then Nearby.no_collection ns;
         over ask ~ns ?vars (List.to_seq (Option.value ~default:[] (Derived.documents ask name))) stages))
 
+let check_meant (ask : Ask.t) only stages =
+  let refuse_with code what = if Fields.there ask.cmd Meant.name then Refused.refuse code "collectionUUID is not supported for a %s" what in
+  match (stages, only) with
+  | Bson.Document [ ("$changeStream", _) ] :: _, _ -> refuse_with 4928900 "change stream"
+  | _, None -> refuse_with 4928901 "collectionless aggregation"
+  | _, Some name -> Meant.check ask name ask.cmd
+
 let aggregate ~explain (ask : Ask.t) =
   let only =
     match Bson.get ask.cmd ask.name with
@@ -215,4 +222,5 @@ let aggregate ~explain (ask : Ask.t) =
   check_concern ask stages;
   Ask.collation ask.cmd;
   if ask.place <> None then refuse_in_transaction stages;
+  check_meant ask only stages;
   if explains ask then explain ask else run ask only stages

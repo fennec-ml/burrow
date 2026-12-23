@@ -22,7 +22,7 @@ type spec = private {
   expire_after : float option;  (** a document goes so many whole seconds after the date in its field *)
   frame : Cell.frame;  (** what its places are on *)
   text : Text_index.t option;  (** if it is a [Text] *)
-  options : (string * Bson.t) list;  (** what was said of its places or texts *)
+  options : (string * Bson.t) list;  (** what was said of its places or texts, or of the fields that a wildcard stands for *)
   hidden : bool;  (** no query uses it, but it is kept, and what is [unique] stays so *)
   background : bool option;  (** means nothing any more, and is listed as it was given *)
 }
@@ -30,7 +30,8 @@ type spec = private {
 val spec :
   ?unique:bool -> ?prepare_unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?hidden:bool ->
   ?background:bool -> ?stored:bool -> name:string -> Bson.t -> spec
-(** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max]; and those of texts: [weights], [default_language], [language_override].
+(** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max]; those of texts: [weights], [default_language], [language_override]; and the
+    [wildcardProjection].
     @param stored see {!Text_index.make}
     @raise Refused.Refused for all that MongoDB does not take *)
 
