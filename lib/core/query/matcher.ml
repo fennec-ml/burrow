@@ -118,6 +118,7 @@ let rec simplify node =
     | Some true, _ -> And []
     | Some false, _ -> Or []
     | None, In ([| v |], []) -> Field (path, Eq v)
+    | None, In ([||], [ p ]) -> Field (path, Regex p)
     | None, _ -> node)
   | And l -> (
     let others, ands = List.partition_map (fun n -> match simplify n with And l -> Right l | n -> Left n) l in
@@ -128,9 +129,10 @@ let rec simplify node =
     let others, ors = List.partition_map (fun n -> match simplify n with Or l -> Right l | n -> Left n) l in
     match others @ List.concat ors with
     | [ one ] -> one
-    | Field (path, _) :: _ as l when List.for_all (function Field (p, (Eq _ | In _ | Regex _)) -> String.equal p path | _ -> false) l ->
-      let values = List.concat_map (function Field (_, Eq v) -> [ v ] | Field (_, In (values, _)) -> Array.to_list values | _ -> []) l in
-      let patterns = List.concat_map (function Field (_, Regex p) -> [ p ] | Field (_, In (_, patterns)) -> patterns | _ -> []) l in
+    (* only of single values: an [$in] that is there already stays a condition of its own *)
+    | Field (path, _) :: _ as l when List.for_all (function Field (p, (Eq _ | Regex _)) -> String.equal p path | _ -> false) l ->
+      let values = List.filter_map (function Field (_, Eq v) -> Some v | _ -> None) l in
+      let patterns = List.filter_map (function Field (_, Regex p) -> Some p | _ -> None) l in
       simplify (Field (path, In (Array.of_list (List.sort_uniq Bson.compare values), patterns)))
     | l -> if List.exists (function And [] -> true | _ -> false) l then And [] else Or l)
   | Nor l -> ( match simplify (Or l) with And [] -> Or [] | Or [] -> And [] | _ -> node)
