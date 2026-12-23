@@ -1,13 +1,14 @@
 open Query
 
-type found = { raw : Raw.t; score : float option; rest : rest }
-and rest = { plan : Way.plan; scored : bool; at : at }
+(* the number is that of its texts, and one that another branch has found has none *)
+type known = { key : string; number : int option; score : float option }
 
 (* It goes on where the index is or, where that does not have them in the order that is wanted, with those that are known by now. *)
-and at = Reading of { reading : Text_index.reading; left : int } | Known of known list
+type at = Reading of { reading : Text_index.reading; left : int } | Known of known list
+type rest = { plan : Way.plan; scored : bool; at : at }
+type found = { raw : Raw.t; score : float option; behind : rest }
 
-(* the number is that of its texts, and one that another branch has found has none *)
-and known = { key : string; number : int option; score : float option }
+let rest { behind; _ } = match behind.at with Reading { left = 0; _ } | Known [] -> None | _ -> Some behind
 
 (* ---- in a transaction ------------------------------------------------------------------------------------------- *)
 
@@ -69,7 +70,7 @@ let document t ((found : Text_index.found), next) =
 let read t reading ~skip ~left =
   let found = from t reading in
   let documents = if Matcher.is_all t.words.beside then Seq.filter_map (document t) (Seq.drop skip found) else Seq.drop skip (Seq.filter_map (document t) found) in
-  let give i (raw, ({ score; _ } : known), reading) = { raw; score; rest = { plan = t.plan; scored = t.scored; at = Reading { reading; left = left - i - 1 } } } in
+  let give i (raw, ({ score; _ } : known), reading) = { raw; score; behind = { plan = t.plan; scored = t.scored; at = Reading { reading; left = left - i - 1 } } } in
   Seq.mapi give (Seq.take left documents)
 
 (* ---- in another order ------------------------------------------------------------------------------------------------ *)
@@ -93,7 +94,7 @@ let rec known t ~again all () =
   | it :: others -> (
     match Option.bind (fetch t it.key) (fun raw -> Option.map (fun score -> (raw, score)) (if again then still t it raw else Some it.score)) with
     | None -> known t ~again others ()
-    | Some (raw, score) -> Seq.Cons ({ raw; score; rest = { plan = t.plan; scored = t.scored; at = Known others } }, known t ~again others))
+    | Some (raw, score) -> Seq.Cons ({ raw; score; behind = { plan = t.plan; scored = t.scored; at = Known others } }, known t ~again others))
 
 (* Of each only its key is kept, and what it is sorted by. *)
 let sorted t (q : Observer.query) others =

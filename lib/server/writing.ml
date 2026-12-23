@@ -356,8 +356,7 @@ let delete_all (ask : Ask.t) =
 
 let find_and_modify_fields =
   Fields.[ ("query", Object); ("sort", Object); ("fields", Object); ("update", Any); ("new", Truth); ("upsert", Truth); ("remove", Truth); ("arrayFilters", List);
-           ("collation", Object); ("hint", Any); ("let", Object); ("bypassDocumentValidation", Truth); ("bypassEmptyTsReplacement", Flag);
-           ("maxTimeMS", Any) ]
+           ("collation", Object); ("hint", Any); ("let", Object); ("bypassDocumentValidation", Truth); ("bypassEmptyTsReplacement", Flag) ]
 
 let changed (ask : Ask.t) into vars tx =
   let cmd = ask.cmd in
@@ -365,6 +364,7 @@ let changed (ask : Ask.t) into vars tx =
   let filters = match Fields.list cmd "arrayFilters" with [] -> None | l -> Some l in
   let query = Fields.object_ cmd "query" and fields = Fields.object_ cmd "fields" in
   let shown = Observer.query ?vars (Backend.query ~selector:query ~sort:(Fields.object_ cmd "sort") ~fields ()) in
+  if flag "new" && Projection.positional shown.projection then Refused.refuse 2 "cannot use a positional projection and return the new document";
   let hint, selector, sort = hinted into tx (Bson.get cmd "hint") query (Fields.object_ cmd "sort") in
   let what = if flag "remove" then `Remove else `Update (changes_of "Update" (Bson.get cmd "update")) in
   let read () =

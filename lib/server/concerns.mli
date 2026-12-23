@@ -15,6 +15,9 @@ val is_of_snapshot : Bson.t -> bool
 val time_of : Bson.t -> Burrow.Clock.time option
 (** The moment, if the command says it. *)
 
+val catch_up : Server.t -> Bson.t -> db:string -> unit
+(** Waits until all is there that has the time after which the command wants to read, or an earlier one. *)
+
 val of_write : Server.t -> Bson.t -> Write_concern.t option
 (** What the command says, or else what counts for all.
     @raise Query.Refused.Refused before anything is written, for what this server can never do *)

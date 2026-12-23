@@ -3,6 +3,7 @@
 (tests
  (names
   test_backup
+  test_between
   test_capped
   test_catalog
   test_conformance
@@ -10,10 +11,13 @@
   test_indexes
   test_log
   test_observe
+  test_others
+  test_places
   test_plans
   test_random
   test_store
   test_transactions
+  test_turns
   test_views
   test_writes)
  (modules :standard)
@@ -22,7 +26,7 @@
   ../conformance/documents.json
   (glob_files ../conformance/*.txt))
  (flags
-  (:standard -open Burrow_core -open Burrow__))
- (libraries answers burrow eio_main hunt.unit unix)
+  (:standard -open Burrow_core -open Burrow_raw -open Burrow__))
+ (libraries answers burrow burrow_lmdb burrow_raw eio_main hunt.unit random_places unix)
  (preprocess
   (pps hunt.ppx)))

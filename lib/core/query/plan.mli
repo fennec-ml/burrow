@@ -101,6 +101,9 @@ val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:in
 (** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all.
     @raise Refused.Refused with 291, see [by_distance], and for a [$text] as {!Text_way.choose} *)
 
+val towards : 'i collection -> Matcher.t -> 'i -> 'i t option
+(** By this index from near to far, if it can do that: for who has begun with it and wants more. *)
+
 val map : ('i -> 'j) -> 'i t -> 'j t
 (** The same with something else for each index. *)
 

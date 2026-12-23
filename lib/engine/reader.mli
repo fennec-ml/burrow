@@ -31,6 +31,9 @@ val count : _ Catalog.work -> Catalog.collection -> ?most:int -> Query.Matcher.t
 
 val distinct : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> string -> Bson.t list
 
+val alike : _ Catalog.work -> Catalog.collection -> Catalog.index -> bytes:int -> Bson.t list list * bool
+(** The [_id]s of documents that have a key of the index together, key by key, until they take so many bytes; and whether these are all. *)
+
 val weight : _ Catalog.work -> Catalog.collection -> int * bool
 (** The bytes of all documents by themselves, and whether that is exact: of more than a hundred thousand the first are weighed,
     and the others taken to be like them. *)

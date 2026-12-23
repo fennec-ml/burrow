@@ -87,6 +87,29 @@ let%test_unit "a circle on the sphere is found in degrees, too" =
     done
   done
 
+(* much of a map is drawn in whole degrees: then a point is on the line of an edge, and an edge on the diagonal of a face *)
+let%test_unit "a point is inside or not, whichever corner is the first" =
+  Random.init 5;
+  let one_of l = List.nth l (Random.int (List.length l)) in
+  let on_map (x, y) = (float_of_int (if x > 180 then x - 360 else if x < -180 then x + 360 else x), float_of_int (Int.max (-90) (Int.min 90 y))) in
+  for _ = 1 to 20_000 do
+    let w = 1 + Random.int 60 and h = 1 + Random.int 60 in
+    let x = one_of [ -135; -45; 45; 135; -90; 0; -135 - w; 45 - w; Random.int 300 - 180; Random.int 300 - 180 ] and y = -Random.int (h + 1) in
+    let between = x + (w / 2) in
+    let corners = if w = 1 || Random.bool () then [ (x, y); (x + w, y); (x + w, y + h); (x, y + h) ] else [ (x, y); (between, y); (x + w, y); (x + w, y + h); (x, y + h) ] in
+    let ring = Array.of_list (List.map (fun corner -> point (on_map corner)) (if Random.bool () then corners else List.rev corners)) in
+    let at =
+      if Random.bool () then (Random.int 361 - 180, Random.int 181 - 90)
+      else (one_of [ x; x + w; between; x - 3; x + w + 3; x + 179; between - 180 ], one_of [ y; y + h; 0; y - 2; y + h + 2; -y ])
+    in
+    let p = point (on_map at) and n = Array.length ring in
+    let on_border = Array.exists Fun.id (Array.mapi (fun i a -> Globe.to_arc p a (Shape.next ring i) < 1e-8) ring) in
+    let from i = match Shape.polygon [ Array.init n (fun j -> ring.((i + j) mod n)) ] with Polygon rings -> rings | _ -> [] in
+    let answers = Area.has (Area.round [ Area.figure (Polygon (from 0)) ]) p :: List.init n (fun i -> Shape.holds (from i) p) in
+    if (not on_border) && List.length (List.sort_uniq Bool.compare answers) > 1 then
+      fail (String.concat " " (List.map (fun (x, y) -> Printf.sprintf "[%d,%d]" x y) (at :: corners)))
+  done
+
 let%test_unit "keys of cells" =
   Random.init 4;
   for _ = 1 to 5000 do

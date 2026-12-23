@@ -125,7 +125,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     | "$documents" | "$collStats" | "$indexStats" | "$planCacheStats" -> []
     | "$currentOp" | "$listSessions" | "$listLocalSessions" | "$queryStats" | "$querySettings" -> refuse 73 "%s is not about a collection" name
     | "$changeStream" -> refuse 40573 "$changeStream is only valid as the first stage in a pipeline"
-    | _ -> refuse 31082 "%s needs a search engine" name)
+    | _ -> refuse 31082 "%s needs a search index, and those are a part of MongoDB Atlas" name)
 
 (* ---- where they may stand -------------------------------------------------------------------------------- *)
 

@@ -6,6 +6,7 @@ type query = {
   skip : int;
   limit : int;
   projection : Projection.t;
+  position : Bson.t -> int option;
   scored : bool;
   score : (Bson.t -> float option) option;
 }
@@ -18,6 +19,7 @@ let query ?vars ?text (q : Backend.query) =
   let can_be_scored = Option.is_some asked in
   let vars = if can_be_scored then Some (Scored.known (Option.value ~default:[] vars)) else vars in
   let projection = Projection.compile ?vars q.fields in
+  let position = Projection.position projection (lazy selector) in
   let order = Sorter.of_find ~scored:can_be_scored q.sort in
   if can_be_scored && Sorter.natural order then Refused.refuse 2 "text expression not allowed with $natural sort order";
   let order = if Matcher.id selector = None || Sorter.natural order then order else Sorter.none in
@@ -29,10 +31,10 @@ let query ?vars ?text (q : Backend.query) =
       (Matcher.with_text selector (Doc { reads = None; holds = (fun doc -> Option.is_some (score doc)) }), Some score)
     | _ -> (selector, None)
   in
-  { selector; projection; order; skip = Int.max 0 q.skip; limit = abs q.limit; scored; score = (if scored then score else None) }
+  { selector; projection; position; order; skip = Int.max 0 q.skip; limit = abs q.limit; scored; score = (if scored then score else None) }
 
 let matching ?(limit = 0) selector =
-  { selector; order = Sorter.none; skip = 0; limit; projection = Projection.none; scored = false; score = None }
+  { selector; order = Sorter.none; skip = 0; limit; projection = Projection.none; position = Fun.const None; scored = false; score = None }
 
 let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
 
@@ -43,8 +45,7 @@ let with_score q doc =
 
 let project q doc =
   let doc = with_score q doc in
-  let position = if Projection.positional q.projection then Matcher.position q.selector doc else None in
-  let shown = Projection.apply ?position q.projection doc in
+  let shown = Projection.apply ?position:(q.position doc) q.projection doc in
   if q.scored then Scored.bare shown else shown
 
 (* ---- moves -------------------------------------------------------------------------------------------- *)

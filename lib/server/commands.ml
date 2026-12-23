@@ -32,13 +32,14 @@ let nothing _ = []
 
 (* ---- for a copy of a database that follows it --------------------------------------------------------------- *)
 
-let log_fields = Fields.[ ("fromLsn", Any); ("limit", Number) ]
+let log_fields = Fields.[ ("after", Number); ("limit", Number) ]
 
 let log (ask : Ask.t) : Answer.t =
-  let e = Ask.engine ask in
-  let from_lsn = Option.value ~default:0L (Fields.long ask.cmd "fromLsn") and limit = Option.value ~default:1000 (Fields.number ask.cmd "limit") in
-  let entries = Engine.oplog_tail e ~bytes:Batches.most_bytes ~from_lsn ~limit in
-  [ ("entries", Raws (List.map Oplog.encode entries)); Answer.value "floor" (Int64 (Engine.oplog_floor e)); Answer.value "last" (Int64 (Engine.oplog_lsn e)) ]
+  let e = Ask.engine ask and number name = Fields.number ask.cmd name in
+  if Engine.log e = None then Query.Refused.refuse 76 "the database '%s' keeps no log" ask.db;
+  match Engine.oplog_read e ~after:(Option.value ~default:0 (number "after")) ~bytes:Batches.most_bytes (Option.value ~default:1000 (number "limit")) with
+  | Some (entries, _) -> [ ("entries", Raws (List.map Oplog.encode entries)); Answer.value "last" (Bson.int (Engine.oplog_last e).lsn) ]
+  | None -> Query.Refused.refuse 286 "the log does not go back so far any more: its first entry is number %d" (Engine.oplog_first e)
 
 (* ---- the table --------------------------------------------------------------------------------------------------- *)
 
@@ -76,6 +77,10 @@ let collections =
     command "createIndexes" Writes ~transaction:Inside ~needed:[ "indexes" ] Indexes.create_fields Indexes.create;
     command "listIndexes" Reads Indexes.list_fields Indexes.list;
     command "dropIndexes" ~also:[ "deleteIndexes" ] Writes ~needed:[ "index" ] Indexes.drop_fields Indexes.drop;
+    command "createSearchIndexes" Reads ~others:true [] Indexes.search;
+    command "updateSearchIndex" Reads ~others:true [] Indexes.search;
+    command "dropSearchIndex" Reads ~others:true [] Indexes.search;
+    command "listSearchIndexes" Reads ~others:true [] Indexes.search;
     command "collStats" ~also:[ "collstats" ] Reads Sizes.collection_fields Sizes.collection;
     command "dbStats" ~also:[ "dbstats" ] Reads Sizes.database_fields Sizes.database;
     command "dataSize" ~also:[ "datasize" ] Reads Sizes.data_fields Sizes.data;
@@ -130,7 +135,8 @@ let replica_set =
     command "replSetFreeze" Reads ~admin:true [] frozen;
     command "replSetMaintenance" Reads ~admin:true [] still_primary;
     command "replSetSyncFrom" Reads ~admin:true [] no_source;
-    command "replSetGetRBID" Reads ~admin:true [] Member.rollback_id ]
+    command "replSetGetRBID" Reads ~admin:true [] Member.rollback_id;
+    command "replSetResizeOplog" Writes ~admin:true Member.resize_fields Member.resize_log ]
 
 let users =
   let some_roles name = [ (name, Fields.Text); ("roles", List) ] and some_privileges name = Fields.[ (name, Text); ("privileges", Each (Part Privilege.fields)) ] in
@@ -176,7 +182,7 @@ let known =
   let fields_of name = Option.map (fun c -> c.fields) (Named.find_opt table name) in
   let listed _ = Answer.values [ ("commands", Document (List.map described (List.sort_uniq by_name (List.of_seq (Named.to_seq_values table))))) ] in
   Named.replace table "listCommands" (command "listCommands" Reads [] listed);
-  Named.replace table "explain" (command "explain" Reads Explaining.fields (Explaining.run ~fields_of));
+  Named.replace table "explain" (command "explain" Reads ~levels:All Explaining.fields (Explaining.run ~fields_of));
   table
 
 let find name = Named.find_opt known name

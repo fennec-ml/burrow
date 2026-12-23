@@ -171,7 +171,7 @@ let operators ?now filters edit (name, (operands : Bson.t)) =
       fun edit path operand -> let steps = steps path in add filters edit path steps (compile ~path operand)
   in
   match operands with
-  | Document l -> List.fold_left (fun edit (path, operand) -> one edit path operand) edit l
+  | Document l -> List.fold_left (fun edit (path, operand) -> one edit path operand) edit (if Wide.few l then l else Edit.in_reverse l)
   | v ->
     refuse 9 "Modifiers operate on fields but we found type %s instead. For example: {$mod: {<field>: ...}} not {%s: %s}" (Schema.type_name v)
       name (Bson.to_string v)

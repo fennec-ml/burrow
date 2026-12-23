@@ -5,14 +5,17 @@
       Seq.iter (fun (found : Text_reader.found) -> print_endline (Bson.to_string (Raw.decode found.raw))) found
     ]} *)
 
-type found = {
+type rest
+(** What comes behind one of them. It holds no transaction. *)
+
+type found = private {
   raw : Raw.t;
   score : float option;  (** if the query asks for it, and it is not another branch of an [$or] that has found the document *)
-  rest : rest;  (** what comes behind it *)
+  behind : rest;
 }
 
-and rest
-(** It holds no transaction. *)
+val rest : found -> rest option
+(** None if it is known that nothing comes behind it. *)
 
 val find :
   _ Catalog.work -> Store.db -> Way.t -> Observer.query -> others:(Query.Matcher.t -> Way.plan -> Raw.t list Seq.t) -> found Seq.t

@@ -1,0 +1,91 @@
+(* Commands that are small and would take for ever: others go on meanwhile, they end when they should, and none takes all of the memory. *)
+
+open Support
+
+let range n = d [ ("$range", l [ i 0; i n ]) ]
+let sum_of input inside = d [ ("$reduce", d [ ("input", input); ("initialValue", i 0); ("in", d [ ("$add", l [ s "$$value"; inside ]) ]) ]) ]
+
+(* ten milliards of turns *)
+let endless = sum_of (range 100_000) (sum_of (range 100_000) (s "$$this"))
+
+(* of one document that has the text of 'a's *)
+let of_one e = [ ("aggregate", s "one"); ("pipeline", l [ d [ ("$project", d [ ("v", e) ]) ] ]); ("cursor", d []) ]
+let with_one f = with_client (fun server run -> ignore (run [ ("insert", s "one"); ("documents", l [ d [ ("_id", i 1); ("a", s (String.make 60 'a')) ] ]) ]); f server run)
+let within ms command = command @ [ ("maxTimeMS", i ms) ]
+
+(* how often another fiber had its turn while this was done *)
+let turns (server : server) f =
+  let over = ref false and turns = ref 0 in
+  Eio.Fiber.both (fun () -> Fun.protect f ~finally:(fun () -> over := true)) (fun () -> while not !over do Eio.Time.sleep (Eio.Stdenv.clock server.env) 0.001; incr turns done);
+  !turns
+
+let%test_unit "others go on while one document takes long, and maxTimeMS ends it" =
+  with_one (fun server run ->
+      let pattern = d [ ("$regexMatch", d [ ("input", d [ ("$concat", l (List.init 200 (fun _ -> s "$a"))) ]); ("regex", s "(.*)*(.*)*(.*)*b\\1") ]) ] in
+      let set = d [ ("q", d []); ("u", l [ d [ ("$set", d [ ("v", endless) ]) ] ]) ] in
+      List.iter
+        (fun (what, command) ->
+          (* a pattern has a patience of its own, which a fast machine is through with first *)
+          let ends = function Query.Refused.Refused ((50 | 51156), _) -> true | _ -> false in
+          let had = turns server (fun () -> check_raises (what ^ " ends") ends (fun () -> run (within 400 command))) in
+          check (Printf.sprintf "%s: others had only %d turns" what had) (had > 3))
+        [ ("an expression", of_one endless); ("one that is constant", of_one (sum_of (d [ ("$literal", l [ i 1 ]) ]) endless));
+          ("a pattern", of_one pattern); ("a selector", [ ("find", s "one"); ("filter", d [ ("$expr", endless) ]) ]);
+          ("a map", of_one (d [ ("$size", d [ ("$map", d [ ("input", range 100_000); ("in", endless) ]) ]) ])) ];
+      refused 50 (fun () -> run (within 400 [ ("update", s "one"); ("updates", l [ set ]) ]));
+      is "nothing was written" "cursor.firstBatch.0.v" Null (run [ ("find", s "one") ]))
+
+let%test_unit "it can be killed, and a writer after it is none the worse" =
+  with_one (fun server run ->
+      let update = [ ("update", s "one"); ("updates", l [ d [ ("q", d []); ("u", l [ d [ ("$set", d [ ("v", endless) ]) ] ]) ] ]) ] in
+      let other = server.connect () and third = server.connect () in
+      let rec kill () =
+        let mine = Client.run other ~db:"admin" [ ("currentOp", i 1); ("command.update", s "one") ] in
+        match get "inprog.0.opid" mine with
+        | Null -> Eio.Fiber.yield (); kill ()
+        | id -> ignore (Client.run other ~db:"admin" [ ("killOp", i 1); ("op", id) ])
+      in
+      Eio.Fiber.all
+        [ (fun () -> refused 11601 (fun () -> run update));
+          (fun () -> is "one that waited for the writer" "n" (i 1) (Client.run third ~db:"t" (within 60_000 [ ("insert", s "one"); ("documents", l [ d [ ("_id", i 2) ] ]) ])));
+          kill ])
+
+let%test_unit "a value that doubles is refused before it is large" =
+  with_one (fun _ run ->
+      let doubled first inside = of_one (d [ ("$reduce", d [ ("input", range 60); ("initialValue", first); ("in", inside) ]) ]) in
+      let twice = l [ s "$$value"; s "$$value" ] in
+      refused 10334 (fun () -> run (doubled (s "x") (d [ ("$concat", twice) ])));
+      refused 10334 (fun () -> run (doubled (s "x") (d [ ("$replaceAll", d [ ("input", s "$$value"); ("find", s "x"); ("replacement", s "xx") ]) ])));
+      refused 146 (fun () -> run (doubled (l [ i 1 ]) (d [ ("$concatArrays", twice) ])));
+      refused 146 (fun () -> run (doubled (d []) (d [ ("a", s "$$value"); ("b", s "$$value") ])));
+      refused 146 (fun () -> run (of_one (d [ ("$size", range 2_000_000_000) ]))))
+
+let%test_unit "a command makes the memory grow by so much and no more" =
+  with_server ~max_command_memory:30_000_000 (fun server ->
+      let run = Client.run (server.connect ()) ~db:"t" in
+      let unwound name = [ d [ ("$set", d [ (name, range 1000) ]) ]; d [ ("$unwind", s ("$" ^ name)) ] ] in
+      let all = d [ ("$group", d [ ("_id", Null); ("all", d [ ("$push", d [ ("x", s "$x"); ("y", s "$y"); ("z", s "$z") ]) ]) ]) ] in
+      let command = [ ("aggregate", i 1); ("pipeline", l ((d [ ("$documents", l [ d [] ]) ] :: List.concat_map unwound [ "x"; "y"; "z" ]) @ [ all ])); ("cursor", d []) ] in
+      refused 146 (fun () -> run command);
+      is "the next one" "ok" (Float 1.) (run [ ("ping", i 1) ]))
+
+let%test_unit "what is wide takes no longer for each of its fields" =
+  with_client (fun _ run ->
+      let n = 20_000 in
+      let fields v = List.init n (fun k -> (Printf.sprintf "f%d" k, v k)) in
+      ignore (run [ ("insert", s "wide"); ("documents", l [ d (("_id", i 1) :: fields i) ]) ]);
+      let update what u = is what "nModified" (i 1) (run (within 20_000 [ ("update", s "wide"); ("updates", l [ d [ ("q", d []); ("u", u) ] ]) ])) in
+      let first what name expected command = is what ("cursor.firstBatch.0." ^ name) expected (run (within 20_000 command)) in
+      update "$inc" (d [ ("$inc", d (fields (fun _ -> i 1))) ]);
+      first "all were counted" "f19999" (i 20_000) [ ("find", s "wide") ];
+      first "a projection" "f19999" (i 20_000) [ ("find", s "wide"); ("projection", d (fields (fun _ -> i 1))) ];
+      first "one that leaves out" "f19999" Null [ ("find", s "wide"); ("projection", d (fields (fun _ -> i 0))) ];
+      update "$unset" (d [ ("$unset", d (fields (fun _ -> i 1))) ]);
+      first "nothing is left" "f19999" Null [ ("find", s "wide") ];
+      let values = l (List.init n i) in
+      update "$addToSet" (d [ ("$addToSet", d [ ("l", d [ ("$each", values) ]) ]) ]);
+      first "all of many" "_id" (i 1) [ ("find", s "wide"); ("filter", d [ ("l", d [ ("$all", l (List.init 300 (fun k -> i (n - 1 - k)))) ]) ]); ("projection", d [ ("_id", i 1) ]) ];
+      update "$pullAll" (d [ ("$pullAll", d [ ("l", values) ]) ]);
+      first "an empty array" "l" (l []) [ ("find", s "wide") ])
+
+let () = exit (run ())
