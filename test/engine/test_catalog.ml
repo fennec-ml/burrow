@@ -51,7 +51,7 @@ let%test_unit "one engine to a directory" =
       check "the same, also through a link" (main == Databases.get (Databases.at ~sw (Filename.concat dir "../" ^ Filename.basename dir)) "main");
       check "listed" (Databases.names dbs = [ "main" ]);
       check_raises "not by itself" (function Invalid_argument _ -> true | _ -> false) (fun () -> Engine.open_ ~sw (Filename.concat dir "main"));
-      List.iter (fun name -> check_raises name (( = ) (Databases.Invalid_name name)) (fun () -> Databases.get dbs name)) [ ""; "../x"; "a.b"; String.make 64 'x' ];
+      List.iter (fun name -> check_raises name (( = ) (Databases.Invalid_name name)) (fun () -> Databases.get dbs name)) [ ""; "../x"; "a.b"; "\xe4"; String.make 64 'x' ];
       refused 13297 (fun () -> Databases.get dbs "Main");
       check "whatever the disk says" (Databases.find (Databases.at ~sw dir) "Main" = None);
       Engine.close main;
@@ -59,6 +59,17 @@ let%test_unit "one engine to a directory" =
       let dbs = Databases.at ~sw dir in
       let one, other = Eio.Fiber.pair (fun () -> Databases.get dbs "new") (fun () -> Databases.get dbs "new") in
       check "one for two who ask at a time, while it waits for the disk" (one == other))
+
+let%test_unit "names that a disk may take for one" =
+  eio (fun sw ->
+      let dbs = Databases.at ~sw ~durability:No_sync (directory ()) in
+      let others (name, other) =
+        let engine = Databases.get dbs name in
+        check "not there" (Databases.find dbs other = None);
+        check "nor is it the other one" (match Databases.get dbs other with made -> made != engine | exception Query.Refused.Refused (13297, _) -> true);
+        check "which is there by its own name" (List.mem name (Databases.names dbs))
+      in
+      List.iter others [ ("straße", "strasse"); ("ä", "a\u{308}"); ("Äb", "äb") ])
 
 let%test_unit "one that cannot be opened says why, and leaves the others alone" =
   eio (fun sw ->

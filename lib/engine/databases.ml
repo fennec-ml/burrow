@@ -16,8 +16,9 @@ let bell = Bell.make ()
 
 let at ~sw ?(durability = Store.Full) dir = { sw; dir; durability; asked = Atomic.make Names.empty; found = Atomic.make None }
 
+(* directories bear these names, and on some disks a name is text and nothing else *)
 let valid_name name =
-  name <> "" && String.length name <= 63 && not (String.exists (fun c -> String.contains "/\\. \"$*<>:|?\000" c) name)
+  name <> "" && String.length name <= 63 && String.is_valid_utf_8 name && not (String.exists (fun c -> String.contains "/\\. \"$\000" c) name)
 
 exception Invalid_name of string
 
@@ -27,25 +28,32 @@ let path t name = if valid_name name then Filename.concat t.dir name else raise 
 let open_already t name =
   match Names.find_opt name (Atomic.get t.asked) with Some engine when not (Engine.is_closed engine) -> Some engine | _ -> None
 
-(* As in MongoDB there is no "Shop" beside "shop", since many a disk does not tell them apart. *)
-let differ_in_case a b = a <> b && String.equal (String.lowercase_ascii a) (String.lowercase_ascii b)
+let entries t = match Sys.readdir t.dir with entries -> entries | exception Sys_error _ -> [||]
+
+(* Many a disk takes "Shop" for "shop", and some "strasse" for "straße": what counts is what the directory is called, or a link to it. *)
+let is_called t name dir = Filename.basename dir = name || Array.mem name (entries t)
 
 let is_there t name =
   valid_name name
   && Sys.file_exists (Filename.concat (path t name) "data.mdb")
-  && match Unix.realpath (path t name) with dir -> not (differ_in_case name (Filename.basename dir)) | exception Unix.Unix_error (ENOENT, _, _) -> false
+  && match Unix.realpath (path t name) with dir -> is_called t name dir | exception Unix.Unix_error (ENOENT, _, _) -> false
 
 let exists t name = Option.is_some (open_already t name) || is_there t name
 let opened t = List.filter (fun (_, engine) -> not (Engine.is_closed engine)) (Names.bindings (Atomic.get t.asked))
+let names t = List.sort String.compare (List.filter (exists t) (Array.to_list (entries t)))
 
-let names t =
-  match Sys.readdir t.dir with
-  | entries -> List.sort String.compare (List.filter (exists t) (Array.to_list entries))
-  | exception Sys_error _ -> []
+(* as in MongoDB there is no "Shop" beside "shop", on whatever disk *)
+let differ_in_case a b = a <> b && String.equal (String.lowercase_ascii a) (String.lowercase_ascii b)
 
-let check_case t name =
+let check_new t name =
+  let to_the_disk () =
+    match Unix.realpath (path t name) with
+    | dir -> if is_called t name dir then None else Some (Filename.basename dir)
+    | exception Unix.Unix_error _ -> None
+  in
   let refuse there = Query.Refused.refuse 13297 "db already exists with different case already have: [%s] trying to create [%s]" there name in
-  if not (is_there t name) then Option.iter refuse (List.find_opt (differ_in_case name) (names t))
+  if not (is_there t name) then
+    Option.iter refuse (match List.find_opt (differ_in_case name) (names t) with None -> to_the_disk () | there -> there)
 
 (* What this process has open, by the directory. Opening and closing one takes a while in which other fibers run, so no lock can
    be held meanwhile. Who comes then waits for a promise. *)
@@ -99,7 +107,7 @@ let rec get t name =
   match open_already t name with
   | Some engine -> engine
   | None ->
-    check_case t name;
+    check_new t name;
     let log = if is_there t name then None else logs t in
     let dir = Store.directory (path t name) in
     Option.get (change t name dir (function None -> Some (open_in t ?log name dir) | found -> found))

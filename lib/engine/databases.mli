@@ -17,14 +17,14 @@ val at : sw:Eio.Switch.t -> ?durability:Store.durability -> string -> t
 (** The databases under this directory. Nothing is read or created yet. Engines opened through it live as long as [sw]. *)
 
 val valid_name : string -> bool
-(** What MongoDB accepts: 1 to 63 bytes, without slashes, dots, quotes, spaces and some other signs. So a name never leaves the
-    directory. *)
+(** What MongoDB accepts: 1 to 63 bytes of UTF-8, without slashes, dots, double quotes, spaces and dollar signs. So a name never leaves
+    the directory. *)
 
 val get : t -> string -> Engine.t
 (** Opens the database, creating it if it is new.
     @raise Invalid_name
-    @raise Query.Refused.Refused (13297) if there is one whose name differs only in upper and lower case, and (38) if its files are
-    damaged, not to be read, or of another version of Burrow *)
+    @raise Query.Refused.Refused (13297) if there is one whose name differs only in upper and lower case, or in what the disk does not tell
+    apart, and (38) if its files are damaged, not to be read, or of another version of Burrow *)
 
 val find : t -> string -> Engine.t option
 (** The database if it exists. Creates nothing.
