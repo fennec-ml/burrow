@@ -29,13 +29,19 @@ let rec plain : B.t -> B.t = function
   | v -> v
 
 let show v = Ejson.to_string (plain v)
-let said f = match f () with v -> show v | exception Refused.Refused (code, _) -> Printf.sprintf "refused with %d" code
-let expected v = match v with B.Document [ ("error", Int code) ] -> Printf.sprintf "refused with %d" code | v -> show v
+
+(* of these it has the types of the numbers too *)
+let shown topic = if List.mem topic [ "update"; "changes"; "output" ] then Ejson.to_string else show
+
+let said show f = match f () with v -> show v | exception Refused.Refused (code, _) -> Printf.sprintf "refused with %d" code
+let expected show v = match v with B.Document [ ("error", Int code) ] -> Printf.sprintf "refused with %d" code | v -> show v
 
 type row = { asked : string; mongod : string; burrow : string }
 
 (* what is asked, in rows *)
-let ask topic f = List.map (fun (q, answer) -> { asked = show q; mongod = expected answer; burrow = said (fun () -> f q) }) (questions topic)
+let ask topic f =
+  let show = shown topic in
+  List.map (fun (q, answer) -> { asked = show q; mongod = expected show answer; burrow = said show (fun () -> f q) }) (questions topic)
 
 (* a browser and a small Linux do not know time zones by name *)
 let zones = lazy (match Query.Calendar.zone "Europe/Berlin" 0L with (_ : int64) -> true | exception Refused.Refused _ -> false)
@@ -84,6 +90,15 @@ let output kind ~from ~target q =
   ignore (kind.aggregate from (stages q));
   B.array (kind.find target (Backend.query ~sort:by_id ()))
 
+(* what a change stream says of an update *)
+let changes q =
+  let before = B.Document (("_id", B.int 1) :: B.fields (field q "d")) in
+  let change = Query.Modifier.compile ?filters:(B.get_list q "filters") (field q "u") in
+  let position = Query.Matcher.position (Query.Matcher.compile (field q "q")) before in
+  let after = Query.Modifier.apply ?position change before in
+  if after == before then B.Null
+  else match Query.Modifier.delta ?position change ~before ~after with Some delta -> Query.Delta.describe ~expanded:true delta | None -> B.str "replace"
+
 let expression e =
   let shape = B.doc [ ("_id", B.int 0); ("v", e); ("t", B.doc [ ("$type", e) ]) ] in
   Query.Projection.(apply (project shape)) (List.hd (docs "one"))
@@ -123,6 +138,7 @@ let topics =
     ("projections", found "docs" [ "n"; "tags"; "a.b" ] "projection");
     ("places", found "places" [] "geo");
     ("update", fun () -> ask "update" (update memory (Minimongo.create ())));
+    ("change streams", fun () -> ask "changes" changes);
     ("aggregate", fun () -> Hashtbl.replace others "others" (filled "others"); ask "aggregate" (aggregate memory (filled "docs")));
     ("$out and $merge",
      fun () ->
