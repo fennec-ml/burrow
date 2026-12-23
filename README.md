@@ -117,6 +117,9 @@ let first_five = Minimongo.(fetch (find todos ~sort:(Bson.doc [ ("due", Bson.int
 
 All of it together is 147 KB when compressed, and a test keeps it there.
 
+JavaScript and TypeScript get the same as an npm package, [`@fennec-ml/burrow`](npm/README.md), whose collections are like those of Meteor and
+of MongoDB's driver.
+
 ## The parts
 
 | library | |
