@@ -31,16 +31,16 @@ let find_and_update place ?tx ~sort ~fields ~filters ~upsert ~after selector cha
 
 let find_and_remove place ?tx ~sort ~fields selector = find_and_modify place ?tx ~sort ~fields ~after:false selector `Remove
 
-let rec parts cursor size f =
-  f (Engine.next cursor size);
-  if not (Engine.at_end cursor) then parts cursor size f
+let rec parts ?tx cursor size f =
+  f (Engine.next ?tx cursor size);
+  if not (Engine.at_end cursor) then parts ?tx cursor size f
 
-let iter (e, c) ~size (q : Backend.query) f =
-  parts (Engine.cursor e ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector) size (List.iter f)
+let iter (e, c) ?tx ~size (q : Backend.query) f =
+  parts ?tx (Engine.cursor e ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector) size (List.iter f)
 
-let iter_aggregate (e, c) ~size stages f =
+let iter_aggregate (e, c) ?tx ~size stages f =
   let first, rest = Aggregate.split (Aggregate.compile ~indexes:(Engine.indexes c) stages) in
   if Aggregate.goes_one_by_one rest then
-    parts (Engine.cursor e ~sort:first.sort ~skip:first.skip ?limit:first.limit c first.selector) size (fun docs ->
+    parts ?tx (Engine.cursor e ~sort:first.sort ~skip:first.skip ?limit:first.limit c first.selector) size (fun docs ->
         List.iter f (Aggregate.run rest (List.to_seq docs)))
-  else List.iter f (Engine.aggregate e c stages)
+  else List.iter f (Engine.aggregate e ?tx c stages)

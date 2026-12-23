@@ -51,6 +51,25 @@ let%test_unit "one that fails takes nothing with it that others have written" =
   (try while_open c ~inside:(fun () -> raise Exit) ~meanwhile:(fun () -> ignore (insert c kept)) with Exit -> ());
   equal "only its own is gone" [ kept ] (find c (Backend.query ()))
 
+let%test_unit "without a scheduler a transaction belongs to the thread that began it" =
+  let as_domain f = let d = Domain.spawn f in fun () -> Domain.join d in
+  let as_thread f = let t = Thread.create f () in fun () -> Thread.join t in
+  let beside start =
+    let c = collection (in_memory ()) "a" in
+    let written = Semaphore.Binary.make false and go_on = Semaphore.Binary.make false in
+    let wait_for_end =
+      start (fun () -> transaction (fun () -> ignore (insert c some); Semaphore.Binary.release written; Semaphore.Binary.acquire go_on))
+    in
+    Semaphore.Binary.acquire written;
+    equal "this one is in none" (false, 0) (in_transaction (), count c every);
+    (try transaction (fun () -> ignore (insert c some); equal "its own" 1 (count c every); raise Exit) with Exit -> ());
+    Semaphore.Binary.release go_on;
+    wait_for_end ();
+    equal "what the other wrote" 1 (count c every)
+  in
+  beside as_domain;
+  beside as_thread
+
 let%test_unit "a transaction does not reach into a second database on disk" =
   on_disk (fun ~dir db ->
       Eio.Switch.run @@ fun sw ->
