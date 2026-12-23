@@ -6,12 +6,21 @@ type t = Query.Text_index.table = {
 }
 
 let starting t prefix = Seq.take_while (fun (key, _) -> String.starts_with ~prefix key) (t.from prefix)
-let clear t prefix = List.iter (fun (key, _) -> t.remove key) (List.of_seq (starting t prefix))
+
+let remove_some t prefix ~most =
+  let some = List.of_seq (Seq.map fst (Seq.take most (starting t prefix))) in
+  List.iter t.remove some;
+  List.length some
 
 let number n =
-  let bytes = Bytes.create 4 in
-  Bytes.set_int32_be bytes 0 (Int32.of_int n);
-  Bytes.unsafe_to_string bytes
+  let bytes = Bytes.create 8 in
+  Bytes.set_int64_be bytes 0 (Int64.of_int n);
+  Bytes.sub_string bytes 2 6
+
+let to_number text ~at =
+  if String.length text <> at + 6 then Varint.malformed ();
+  let two at = String.get_uint16_be text at in
+  (two at lsl 32) lor (two (at + 2) lsl 16) lor two (at + 4)
 
 (* ---- in memory ----------------------------------------------------------------------------------- *)
 

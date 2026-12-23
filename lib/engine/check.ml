@@ -34,9 +34,9 @@ let of_keys (w : _ Catalog.work) (index : Catalog.index) =
 
 (* MongoDB counts an entry for each term of a document *)
 let of_texts w (index : Catalog.index) text =
-  let there = Texts.inspect w index text and entries = ref 0 and several = ref false and wrong = ref 0 in
+  let there = lazy (text.Text_index.inspect (Texts.table w index)) and entries = ref 0 and several = ref false and wrong = ref 0 in
   let look ~place doc =
-    match Option.map there.terms (Key.text_document index.spec text ~id:place doc) with
+    match Option.map (Lazy.force there).terms (Key.text_document index.spec text ~id:place doc) with
     | None -> ()
     | Some (Some terms) -> entries := !entries + terms; if terms > 1 then several := true
     | Some None | (exception Refused.Refused _) -> incr wrong
@@ -45,7 +45,7 @@ let of_texts w (index : Catalog.index) text =
     { spec = index.spec;
       entries = !entries;
       multikey = !several;
-      wrong = say "documents that are not in it as they are" !wrong @ say "documents in it that are gone" (if all then there.others () else 0) }
+      wrong = say "documents that are not in it as they are" !wrong @ say "documents in it that are gone" (if all then (Lazy.force there).others () else 0) }
   in
   { look; result }
 

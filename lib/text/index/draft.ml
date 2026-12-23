@@ -25,7 +25,7 @@ let add fields vocabulary ~pause t (prefix, documents) =
     let { Analysis.strings; odd = is_odd; languages } = Analysis.document vocabulary fields value gather in
     if strings = [||] then t
     else begin
-      if is_odd then Postings.add odd t.count [];
+      if is_odd then Postings.add odd t.count Postings.once;
       let others = List.filter (fun language -> not (List.memq language t.languages)) languages in
       { t with count = t.count + 1; documents = (id, strings) :: t.documents; languages = others @ t.languages }
     end
