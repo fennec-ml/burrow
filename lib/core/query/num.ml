@@ -1,6 +1,7 @@
 open Bson
 
 let is_number v = type_rank v = 2
+let is_nan = function Float f -> Float.is_nan f | Decimal128 "NaN" -> true | _ -> false
 let fits n = n >= -2147483648L && n <= 2147483647L
 let of_int64 n = if fits n then Int (Int64.to_int n) else Int64 n
 let small = function Int n -> is_int32 n | _ -> false

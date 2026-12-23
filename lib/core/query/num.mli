@@ -2,6 +2,7 @@
     that outgrows 32 bits is a long. *)
 
 val is_number : Bson.t -> bool
+val is_nan : Bson.t -> bool
 
 val add : Bson.t -> Bson.t -> Bson.t option
 val sub : Bson.t -> Bson.t -> Bson.t option

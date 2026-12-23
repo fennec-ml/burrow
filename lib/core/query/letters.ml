@@ -126,7 +126,11 @@ let lead step set =
   List.iter (fun (a, b) -> go a b 0) set;
   normal !found
 
-let any_case set = lead (-1) (lead 1 set)
+let any_case = function
+  (* most often it is one letter of ASCII, where only k and s have more than two forms *)
+  | [ (c, d) ] as set when c = d && c < 128 && c <> 75 && c <> 107 && c <> 83 && c <> 115 ->
+    if has [ (65, 90); (97, 122) ] c then [ (c land 95, c land 95); (c lor 32, c lor 32) ] else set
+  | set -> lead (-1) (lead 1 set)
 
 let small c =
   let rec go i =
