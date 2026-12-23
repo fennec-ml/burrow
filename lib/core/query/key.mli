@@ -73,7 +73,7 @@ val leads_to : ?collation:Collation.t -> string -> spec -> bool
 
 val key : spec -> Bson.t list -> string
 (** That of an entry with these values, one for each field: as {!Key_codec.encode} has them one behind the other, turned around where a
-    field goes down. *)
+    field goes down. If they are fewer it is what all keys begin with that have them. *)
 
 type entries = {
   keys : string list;  (** distinct, in order; none for a document that the index says nothing of *)

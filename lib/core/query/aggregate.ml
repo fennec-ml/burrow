@@ -212,6 +212,10 @@ let grouping t =
   | { name = "$group"; spec; _ } :: rest -> Option.map (fun grouping -> (grouping, { t with stages = rest })) (Grouping.of_group spec)
   | _ -> None
 
+let single t order =
+  let sort = match Sorter.fields order with [] -> [ ("$natural", if Sorter.backwards order then -1 else 1) ] | fields -> fields in
+  match t.stages with { name = "$group"; spec; _ } :: _ -> Grouping.single ~sort spec | _ -> None
+
 (* This is how drivers count: one group of all documents, and nobody has to look at them for that. *)
 let counting t =
   let from make rest = Some ((fun n -> if n = 0 then [] else [ make n ]), { t with stages = rest }) in

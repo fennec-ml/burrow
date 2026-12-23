@@ -21,10 +21,15 @@ let create ?collation ?(passing = false) by =
 
 let close t = close t.handle
 
-let some_of t raws =
-  match t.by with Fields g -> add t.handle g.by g.folds t.collation raws | Values path -> add_values t.handle path t.collation raws
-
-let rec add t raws = match some_of t raws with None -> false | Some [] -> true | Some rest -> Pace.now (); add t rest
+let add ?(times = 1) t raws =
+  let folds = function Grouping.Count k when times <> 1 -> Grouping.Count (times * k) | fold -> fold in
+  let some =
+    match t.by with
+    | Fields g -> let folds = if times = 1 then g.folds else List.map folds g.folds in add t.handle g.by folds t.collation
+    | Values path -> add_values t.handle path t.collation
+  in
+  let rec go raws = match some raws with None -> false | Some [] -> true | Some rest -> Pace.now (); go rest in
+  go raws
 
 let missing = function Place { kind = 0; _ } -> true | _ -> false
 

@@ -77,7 +77,7 @@ val first : vars:Query.Vars.t -> ?sort:Bson.t -> Query.Aggregate.find -> Observe
 val aggregate_over : ?most:int -> ?into:Query.Output.writing -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
 (** The same over documents that are in no collection. *)
 
-val plan : _ Catalog.work -> Catalog.collection -> ?distinct:string -> Observer.query -> Query.Plan.about Query.Plan.t option
+val plan : _ Catalog.work -> Catalog.collection -> ?single:Query.Grouping.single -> Observer.query -> Query.Plan.about Query.Plan.t option
 (** How a query would be followed, or how the {!distinct} values of this field would be found, and [None] in a collection that has had no
     documents yet. That of a time series asks its buckets. *)
 
