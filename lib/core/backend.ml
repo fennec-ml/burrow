@@ -10,8 +10,9 @@ type query = {
   fields : Bson.t;  (** the projection *)
 }
 
+(** A negative [limit] counts as its opposite, as in MongoDB's drivers, and a negative [skip] as none. *)
 let query ?(selector = Bson.Document []) ?(sort = Bson.Document []) ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) () =
-  { selector; sort; skip; limit; fields }
+  { selector; sort; skip = Int.max 0 skip; limit = abs (Int.max limit (-max_int)); fields }
 
 (** One of several writes, see {!S.write}. *)
 type write =

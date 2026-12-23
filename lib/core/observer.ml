@@ -31,9 +31,11 @@ let query ?vars ?text (q : Backend.query) =
       (Matcher.with_text selector (Doc { reads = None; holds = (fun doc -> Option.is_some (score doc)) }), Some score)
     | _ -> (selector, None)
   in
-  { selector; projection; position; order; skip = Int.max 0 q.skip; limit = abs q.limit; scored; score = (if scored then score else None) }
+  { selector; projection; position; order; skip = q.skip; limit = q.limit; scored; score = (if scored then score else None) }
 
-let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
+(* [max_int] stands for all *)
+let ( ++ ) a b = if a > max_int - b then max_int else a + b
+let wanted q = if q.limit = 0 then max_int else q.skip ++ q.limit
 
 let with_score q doc = match Option.bind q.score (fun score -> score doc) with Some score -> Scored.put score doc | None -> doc
 
@@ -105,13 +107,9 @@ let is_window q = q.skip > 0 || q.limit > 0
 
 (* A window keeps as many behind it as it shows: that many can leave it before anything is read again. *)
 let reserve limit = max 10 limit
-let most q = if q.limit = 0 then max_int else q.skip + q.limit + reserve q.limit
-let last q = if q.limit = 0 then max_int else q.skip + q.limit
+let most q = wanted q ++ reserve q.limit
 
-let wide (q : Backend.query) =
-  let skip = max 0 q.skip and limit = abs q.limit in
-  let limit = if limit = 0 then 0 else skip + limit + reserve limit in
-  { q with skip = 0; limit; fields = Document [] }
+let wide (q : Backend.query) = { q with skip = 0; limit = (if q.limit = 0 then 0 else q.skip ++ q.limit ++ reserve q.limit); fields = Document [] }
 
 let show q ~remember rows =
   if is_window q then
@@ -122,7 +120,7 @@ let show q ~remember rows =
 
 let window q first =
   let from = min q.skip (Array.length first) in
-  Array.to_list (Array.sub first from (min (last q) (Array.length first) - from))
+  Array.to_list (Array.sub first from (min (wanted q) (Array.length first) - from))
 
 let rows q = function
   | Not_kept -> []
@@ -161,7 +159,7 @@ let find_place q row rows =
   in
   go 0 (Array.length rows)
 
-let in_window q i = i >= q.skip && i < last q
+let in_window q i = i >= q.skip && i < wanted q
 
 (* A document has left the place [out] and come to the place [into], where -1 is none. Besides itself only those at the edges of
    the window can have crossed them, and by one place. *)
@@ -174,7 +172,7 @@ let crossed q first ~out ~into =
     if i < 0 || i >= Array.length first || i = out || in_window q i = in_window q (now i) then None
     else Some (if in_window q i then Either.Left (Removed { id = first.(i).id; was = first.(i).doc }) else Right (added first.(i)))
   in
-  List.partition_map Fun.id (List.filter_map at (List.sort_uniq Int.compare [ q.skip - 1; q.skip; last q - 1; last q ]))
+  List.partition_map Fun.id (List.filter_map at (List.sort_uniq Int.compare [ q.skip - 1; q.skip; wanted q - 1; wanted q ]))
 
 let shown_at q i rows = if in_window q i then Some rows.(i).doc else None
 
@@ -189,7 +187,7 @@ let move_in_window q ~first ~more id now =
     | _ -> -1
   in
   let next = match now with Some row when into >= 0 -> with_ row into rest | _ -> rest in
-  if more && Array.length next < last q then raise Read_again;
+  if more && Array.length next < wanted q then raise Read_again;
   let gone, come = crossed q first ~out ~into in
   let moves = gone @ move id (shown_at q out first) (shown_at q into next) @ come in
   let let_go = if out >= 0 && into < 0 then [ id ] else [] in

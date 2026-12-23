@@ -161,6 +161,9 @@ let parts c =
   equal "all, in order" (List.init 250 succ) (ids ~size:7 (query ~sort ()));
   equal "as many as fit exactly" (List.init 250 succ) (ids ~size:125 (query ~sort ()));
   equal "a query" (List.init 5 (fun i -> 6 + (2 * i))) (ids ~size:2 (query ~selector:(doc [ ("even", Bson.bool true) ]) ~sort ~skip:2 ~limit:5 ()));
+  equal "a negative limit is its opposite, and a negative skip is none" [ 1; 2; 3 ] (ids (query ~sort ~skip:(-2) ~limit:(-3) ()));
+  equal "as many as there can be" [ 249; 250 ] (ids (query ~sort ~skip:248 ~limit:max_int ()));
+  equal "and none behind them" [] (ids (query ~sort ~skip:max_int ~limit:min_int ()));
   equal "none" [] (ids (query ~selector:(person "x") ()));
   equal "and it can write meanwhile" 250
     (let n = ref 0 in
