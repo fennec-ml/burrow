@@ -226,7 +226,8 @@ let%test_unit "what an index has of a document, instead of the document" =
       gives "{_id: 3} {_id: 4}" [ ("_id", from 3) ];
       gives "{_id: 1} {_id: 2} {_id: 3} {_id: 4}" [] ~more:[ sort "_id" ];
       let index name key = d [ ("key", d key); ("name", s name) ] in
-      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ index "a" [ ("a", i 1) ]; index "ba" [ ("b", i (-1)); ("a", i 1) ]; index "cd" [ ("c.d", i 1) ] ]) ]);
+      let indexes = [ index "a" [ ("a", i 1) ]; index "ba" [ ("b", i (-1)); ("a", i 1) ]; index "cd" [ ("c.d", i 1) ] ] in
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l indexes) ]);
       gives "{a: 1}" [ ("a", i 1) ];
       gives "{a: null}" [ ("a", Bson.Null) ];
       gives "{a: 1} {a: 3} {a: 4}" [ ("a", from 0) ];
@@ -240,7 +241,8 @@ let%test_unit "what an index has of a document, instead of the document" =
       gives "{} {} {} {}" [];
       gives "{} {} {}" [ ("a", from 0) ] ~more:[ ("hint", d [ ("$natural", i 1) ]) ];
       let first = run [ ("find", s "c"); ("filter", d [ ("a", from 0) ]); ("returnKey", yes); ("batchSize", i 1) ] in
-      check_eq "in parts" ~expected:"[{a: 3}, {a: 4}]" ~got:(Bson.to_string (get "cursor.nextBatch" (run [ ("getMore", cursor first); ("collection", s "c") ])));
+      let next = run [ ("getMore", cursor first); ("collection", s "c") ] in
+      check_eq "in parts" ~expected:"[{a: 3}, {a: 4}]" ~got:(Bson.to_string (get "cursor.nextBatch" next));
       ignore (run (insert [ d [ ("_id", i 5); ("a", l [ i 2; i 9 ]); ("b", i 3) ] ]));
       gives "{b: 3, a: 9}" [ ("b", from 2); ("a", from 8) ] ~more:[ ("hint", s "ba") ];
       gives "{b: 3, a: 2}" [ ("a", from 8) ] ~more:[ ("hint", s "ba") ];
@@ -252,7 +254,10 @@ let%test_unit "what is said of a storage engine is given back" =
   with_client (fun server run ->
       let storage text = ("storageEngine", d [ ("wiredTiger", d [ ("configString", s text) ]) ]) in
       let create more = run (("create", s "x") :: more) in
-      let given_back name = is "as it was said" "cursor.firstBatch.0.options" (d [ storage "a" ]) (run [ ("listCollections", i 1); ("filter", d [ ("name", s name) ]) ]) in
+      let given_back name =
+        let list = run [ ("listCollections", i 1); ("filter", d [ ("name", s name) ]) ] in
+        is "as it was said" "cursor.firstBatch.0.options" (d [ storage "a" ]) list
+      in
       ignore (create [ storage "a" ]);
       given_back "x";
       is "the same again" "ok" (i 1) (create [ storage "a" ]);

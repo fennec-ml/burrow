@@ -97,7 +97,9 @@ let delta ?position t ~before ~after =
   match t with
   | Replacement _ -> None
   | Pipeline _ -> Delta.between ~before ~after
-  | Operators { edit; _ } -> Some (Edit.delta (Operator.context ?matched:position ~insert:false before) edit ~before:(Bson.fields before) ~after:(Bson.fields after))
+  | Operators { edit; _ } ->
+    let context = Operator.context ?matched:position ~insert:false before in
+    Some (Edit.delta context edit ~before:(Bson.fields before) ~after:(Bson.fields after))
 
 (* ---- compiling --------------------------------------------------------------------------------------------- *)
 

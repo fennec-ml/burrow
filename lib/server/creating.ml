@@ -169,5 +169,6 @@ let create (ask : Ask.t) =
 
 let copy e ~tx c ?(kind = Engine.kind c) name =
   let copy = Engine.collection e name in
-  Engine.create_collection e ~tx copy ?collation:(Engine.collation c) ?storage:(Engine.storage c) ?validation:(Engine.validation c) ~images:(Engine.has_images c) ~kind ();
+  Engine.create_collection e ~tx copy ?collation:(Engine.collation c) ?storage:(Engine.storage c) ?validation:(Engine.validation c)
+    ~images:(Engine.has_images c) ~kind ();
   copy
