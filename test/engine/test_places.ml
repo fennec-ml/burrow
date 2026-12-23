@@ -135,6 +135,25 @@ let%test_unit "no more is read than there has to be" =
       read "in a circle" ~keys:250 ~documents:100 (find [ within 0.5 ]);
       read "how many are in a circle" ~keys:250 ~documents:0 (fun effort -> ignore (Engine.count db c (d [ within 0.5 ]) ~effort)))
 
+(* three are in the same place each time *)
+let%test_unit "a page of $geoNear begins where the last one has ended" =
+  Random.init 8;
+  let spots = Array.init 1000 (fun _ -> point (beside (7.1, 50.7) 0.05)) in
+  with_docs (List.init 3000 (fun n -> d [ ("_id", i (n * 7 mod 3000)); ("p", spots.(n mod 1000)) ])) (fun db c ->
+      index db c [ ("p", sphere) ];
+      let near = d [ ("$geoNear", d [ ("near", point (7.1, 50.7)); ("distanceField", s "far"); ("distanceMultiplier", Float 0.001) ]) ] in
+      let page ?effort ?(behind = []) n = Engine.aggregate db c ?effort ((near :: behind) @ [ d [ ("$sort", d [ ("far", up); ("_id", up) ]) ]; d [ ("$limit", i n) ] ]) in
+      let next last =
+        let far = Option.get (Bson.get last "far") and id = Option.get (Bson.get last "_id") in
+        let behind = d [ ("$or", l [ d [ ("far", d [ ("$gt", far) ]) ]; d [ ("far", far); ("_id", d [ ("$gt", id) ]) ] ]) ] in
+        let effort = Effort.make () in
+        let found = page ~effort ~behind:[ d [ ("$match", behind) ] ] 20 in
+        check (Printf.sprintf "%d keys, %d documents" (Effort.keys effort) (Effort.documents effort)) (Effort.keys effort <= 1000 && Effort.documents effort <= 60);
+        found
+      in
+      let rec pages n found = if n = 0 then List.concat (List.rev found) else pages (n - 1) (next (List.nth (List.hd found) 19) :: found) in
+      check_ids "all pages" (ids (page 1000)) (pages 49 [ page 20 ]))
+
 let%test_unit "between two parts others can write" =
   in_town (fun db c ->
       let q = d [ near_town ] in
