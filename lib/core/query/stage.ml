@@ -150,57 +150,6 @@ let count (spec : Bson.t) : Flow.stage =
       let result () = if !n = 0 then Seq.empty else Seq.return (Bson.Document [ (name, Num.of_int64 (Int64.of_int !n)) ]) in
       { add = (fun _ -> incr n); result })
 
-(* ---- $geoNear ---------------------------------------------------------------------------------------- *)
-
-(* The field of the only index for places. *)
-let place (indexes : Key.spec list) =
-  let fields kind = List.concat_map (fun (i : Key.spec) -> List.filter (fun (_, v) -> v = Bson.String kind) (Bson.fields i.keys)) indexes in
-  match (fields "2d", fields "2dsphere") with
-  | [ (name, _) ], _ | [], [ (name, _) ] -> name
-  | [], [] -> refuse 27 "$geoNear requires a 2d or 2dsphere index, but none were found"
-  | _ -> refuse 27 "There is more than one 2d or 2dsphere index; unsure which to use for $geoNear"
-
-let geo_near ?vars ?(indexes = []) spec =
-  let name = "$geoNear" in
-  let retired = [ ("limit", 50858); ("num", 50857); ("start", 50856) ] in
-  List.iter (fun (option, code) -> if Bson.get spec option <> None then refuse code "%s no longer supports the '%s' parameter" name option) retired;
-  let known = [ "near"; "distanceField"; "spherical"; "maxDistance"; "minDistance"; "query"; "distanceMultiplier"; "includeLocs"; "key" ] in
-  let o = read name known spec ~wrong:10065 ~unknown:2 in
-  let constant e = constant ?vars 5860402 e in
-  let near =
-    match constant (need ~missing:5860400 any o "near") with
-    | (Document _ | Array _) as near -> near
-    | _ -> refuse 5860401 "$geoNear requires near argument to be a GeoJSON object or a legacy point(array)"
-  in
-  let bound option =
-    let check v = if Num.is_number v then ("$" ^ option, v) else refuse 14 "%s must be a number" option in
-    Option.map (fun e -> check (constant e)) (any o option)
-  in
-  let is_spherical = Option.fold ~none:false ~some:Expr.truthy (any o "spherical") in
-  let centre = Geo.centre ~all:(List.filter_map bound [ "minDistance"; "maxDistance" ]) ((if is_spherical then "$nearSphere" else "$near"), near) in
-  let times =
-    match Option.bind (number o "distanceMultiplier") Bson.as_float with
-    | None -> 1.
-    | Some f when f >= 0. -> f
-    | Some _ -> refuse 2 "distanceMultiplier must be nonnegative"
-  in
-  let distance_field = path ~wrong:16606 o "distanceField" and place_field = path ~wrong:16607 o "includeLocs" in
-  let key = string o "key" in
-  if key = Some "" then refuse 2 "$geoNear parameter 'key' cannot be the empty string";
-  Option.iter (fun key -> ignore (Path.names key)) key;
-  let set field v doc = match field with None -> doc | Some names -> Path.put names v doc in
-  let sorted limit =
-    let at = Path.parse (match key with Some key -> key | None -> place indexes) in
-    Flow.gather (fun () ->
-        let found = Best.make (Option.value ~default:max_int limit) (fun (a, _, _) (b, _, _) -> Float.compare a b) in
-        let add doc = let d, place = Geo.nearest centre at doc in if Geo.is_in_range centre d then Best.add found (d, place, doc) in
-        let result () = Seq.map (fun (d, place, doc) -> set place_field place (set distance_field (Float (d *. times)) doc)) (List.to_seq (Best.list found)) in
-        { Flow.add; result })
-  in
-  let query = Option.value ~default:(Bson.Document []) (document o "query") in
-  ignore (selector ?vars query);
-  (query, sorted)
-
 (* ---- updates --------------------------------------------------------------------------------------------- *)
 
 let update ?(vars = []) stages =

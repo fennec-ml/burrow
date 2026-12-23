@@ -31,7 +31,6 @@ let index side (c, name, keys, unique) =
 let ask side ~runs (name, times, f) =
   (* a write happens only once *)
   if runs > 1 then f side.db 0;
-  prerr_endline (Printf.sprintf "%s: %.3f ms" name (clock (fun () -> f side.db 1)));
   let run r = clock (fun () -> for n = 1 to times do f side.db ((r * times) + n) done) /. float times in
   (name, measured ~runs run)
 
