@@ -42,21 +42,19 @@ let enqueue_or t ~most ~instead e =
       if too_many then Queue.clear t.waiting;
       add t (Seq.return (if too_many then instead else e)))
 
-let due t = if Queue.is_empty t.fences || fst (Queue.peek t.fences) > t.told then None else Some (snd (Queue.pop t.fences))
+let[@tail_mod_cons] rec opened t =
+  match Queue.peek_opt t.fences with
+  | Some (number, fence) when number <= t.told -> ignore (Queue.pop t.fences); fence :: opened t
+  | _ -> []
 
 let rec go_on t =
-  match
-    locked t (fun () ->
-        match due t with
-        | Some fence -> `Open fence
-        | None -> ( match Queue.take_opt t.waiting with None -> t.telling <- false; `Done | Some (number, events) -> `Tell (number, events, t.subs)))
-  with
-  | `Done -> ()
-  | `Open fence -> Hearer.contained fence (); go_on t
-  | `Tell (number, events, subs) ->
+  match locked t (fun () -> t.telling <- not (Queue.is_empty t.waiting); (Queue.take_opt t.waiting, t.subs)) with
+  | None, _ -> ()
+  | Some (number, events), subs ->
     let tell e = List.iter (fun sub -> if number > sub.after && not sub.over then sub.tell e) subs in
     Hearer.contained (Seq.iter tell) events;
-    locked t (fun () -> t.told <- number);
+    let opened = locked t (fun () -> t.told <- number; opened t) in
+    List.iter (fun fence -> Hearer.contained fence ()) opened;
     go_on t
 
 let pump t = if locked t (fun () -> (not t.telling) && (t.telling <- true; true)) then go_on t
