@@ -125,7 +125,7 @@ All of it together is 147 KB when compressed, and a test keeps it there.
 | `burrow.db` | `Burrow_db`: one database for every address. Most programs need only this. |
 | `burrow` | `Burrow.Engine`: the database on disk, with all that only it can do. |
 | `burrow.server` | `Burrow_server`: MongoDB's protocol in front of it. |
-| `burrow` | The program: a server of its own. |
+| the program `burrow` | A server of its own, in the place of a `mongod`. |
 | `burrow-mongoc` | `Burrow_mongoc`: MongoDB servers, and a `mongod` for tests that ends with the program. |
 
 OCaml 5.2 or later, on Linux and macOS. The [documentation](https://ocaml.org/p/burrow/latest/doc) has a page on operation, and
