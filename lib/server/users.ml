@@ -43,7 +43,8 @@ let some_roles (ask : Ask.t) =
   match roles_named ask with [] -> Refused.refuse 2 "%s command requires a non-empty \"roles\" array" ask.name | roles -> roles
 
 let unless_given (ask : Ask.t) name =
-  if Accounts.is_given ask.server.accounts name then Refused.refuse 20 "User %s was named when this server was started, and is not changed by a client" name
+  if Accounts.is_given ask.server.accounts ~db:ask.db name then
+    Refused.refuse 20 "User %s was named when this server was started, and is not changed by a client" name
 
 let no_restrictions (ask : Ask.t) = if Fields.list ask.cmd "authenticationRestrictions" <> [] then Ask.refuse_option "authenticationRestrictions"
 
@@ -86,7 +87,7 @@ let create (ask : Ask.t) =
   let credentials = credentials ask ~user ~mechanisms password in
   check_roles ask roles;
   let exists () = Refused.refuse 51003 "User \"%s\" already exists" (Account.shown ~db user) in
-  if Accounts.is_given ask.server.accounts user then exists ();
+  if Accounts.is_given ask.server.accounts ~db user then exists ();
   let doc =
     Bson.Document
       ([ ("_id", Bson.str (Accounts.id ~db user)); ("userId", Binary { subtype = 4; data = Sessions.uuid () }); ("user", String user); ("db", String db);

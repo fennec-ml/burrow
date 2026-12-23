@@ -11,7 +11,7 @@ val make : Databases.t -> given:(Account.t * Role.t list) list -> required:bool 
 val required : t -> bool
 
 val find : t -> db:string -> string -> Account.t option
-(** By the database that a client gives as its [authSource]. One that was given is found with any. *)
+(** By the database that a client gives as its [authSource]. One that was given is found with any where no other has this name. *)
 
 val exist : t -> bool
 (** Whether there has been one since the start. *)
@@ -19,7 +19,7 @@ val exist : t -> bool
 val for_the_first : Privilege.rights
 (** What whoever comes from this machine may do while there is none: make one, and set up the replica set. *)
 
-val is_given : t -> string -> bool
+val is_given : t -> db:string -> string -> bool
 
 val given_documents : t -> Bson.t list
 (** As they would stand among the {!users}. *)
