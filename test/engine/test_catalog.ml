@@ -125,7 +125,7 @@ let%test_unit "a collection under another name" =
   let dir = directory () in
   let heard = ref [] in
   let hear what = fun id _ -> heard := (what ^ id) :: !heard in
-  with_db ~dir (fun db ->
+  with_db ~log:logged ~dir (fun db ->
       let a = Engine.collection db "a" and b = Engine.collection db "b" in
       ignore (Engine.insert_many db a [ d [ ("_id", i 1); ("n", i 1) ]; d [ ("_id", i 2); ("n", l [ i 2; i 3 ]) ] ]);
       ignore (Engine.insert db b (d [ ("_id", i 9) ]));
@@ -155,9 +155,9 @@ let%test_unit "a collection under another name" =
       refused 11000 (fun () -> Engine.insert db b (d [ ("n", i 1) ]));
       refused 121 (fun () -> Engine.insert db b all);
       check "sizes" (let z = Engine.sizes db b in z.documents = 2 && z.bytes > 0 && List.map fst z.index_bytes = Engine.index_names b);
-      with_db (fun copy ->
+      with_db ~log:logged (fun copy ->
           let r = Replica.create copy in
-          ignore (Replica.step r ~pull:(fun ~from_lsn -> Engine.oplog_tail db ~from_lsn ~limit:1000));
+          ignore (Replica.step r ~pull:(fun ~after -> Some (tail db ~after)));
           check_eq "a replica follows" ~show:(String.concat " ") ~expected:[ "b"; "c" ] ~got:(Engine.collection_names copy);
           check_docs "with all" (Engine.find db b all) (Engine.find copy (Engine.collection copy "b") all)))
 

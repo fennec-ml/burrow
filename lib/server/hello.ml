@@ -5,16 +5,15 @@ open Burrow
 (* Drivers send it back with their next command, so that all members of a set agree on it. Here there is one. *)
 let unsigned = Bson.doc [ ("hash", Binary { subtype = 0; data = String.make 20 '\000' }); ("keyId", Int64 0L) ]
 
-let times (server : Server.t) operation =
-  if server.replica_set = None then []
-  else Answer.values [ ("$clusterTime", Bson.doc [ ("clusterTime", Answer.time (Clock.now ())); ("signature", unsigned) ]); ("operationTime", Answer.time operation) ]
+let times ~operation =
+  Answer.values [ ("$clusterTime", Bson.doc [ ("clusterTime", Answer.time (Clock.now ())); ("signature", unsigned) ]); ("operationTime", Answer.time operation) ]
 
 (* ---- hello ------------------------------------------------------------------------------------------------ *)
 
 let member (ask : Ask.t) (set : Replica_set.t) =
   let me = Member.me ask set in
   let now = Clock.now () in
-  let last = Bson.doc [ ("ts", Answer.time now); ("t", Int64 (Int64.of_int Replica_set.term)) ] and at = Bson.Date (Int64.of_int (fst now * 1000)) in
+  let last = Bson.doc [ ("ts", Answer.time now); ("t", Int64 (Int64.of_int Replica_set.term)) ] and at = Bson.Date (Clock.milliseconds now) in
   ( [ ("hosts", Bson.Array [ me ]); ("setName", String set.name); ("setVersion", Int (Replica_set.version set)) ],
     [ ("secondary", Bson.Bool false); ("primary", me); ("me", me); ("electionId", set.election);
       ("lastWrite", Bson.doc [ ("opTime", last); ("lastWriteDate", at); ("majorityOpTime", last); ("majorityWriteDate", at) ]) ] )

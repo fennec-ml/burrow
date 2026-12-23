@@ -61,11 +61,13 @@ let was_committed (ask : Ask.t) key (s : Session.t) number =
     List.exists in_there (Burrow.Databases.all ask.server.databases)
   | Written | Open _ | Aborted -> false
 
+let shown key = Bson.doc [ ("id", Session.id key); ("uid", Binary { subtype = 0; data = Session.owner_of key }) ]
+
 let commit (ask : Ask.t) =
   ends ask ~verb:"a commit" (fun key s number ->
       if not (was_committed ask key s number) then begin
-        let note e tx = Retries.remember e tx ~session:key number Transaction in
-        Transaction.commit ~sw:ask.server.sw (Session.open_transaction s number ask.cmd) ask.running ~note
+        let by = Bson.doc [ ("txnNumber", Int64 number); ("lsid", shown key) ] and note e tx = Retries.remember e tx ~session:key number Transaction in
+        Transaction.commit ~sw:ask.server.sw (Session.open_transaction s number ask.cmd) ask.running ~by ~note
       end;
       Session.ended s number Committed)
 
@@ -103,8 +105,7 @@ let listed (ask : Ask.t) ~all =
   let one key (s : Session.t) found =
     if all || Session.owner_of key = ask.peer.owner then
       Bson.doc
-        [ ("_id", Bson.doc [ ("id", Session.id key); ("uid", Binary { subtype = 0; data = Session.owner_of key }) ]);
-          ("lastUse", Date (Int64.of_float (s.used *. 1000.))) ]
+        [ ("_id", shown key); ("lastUse", Date (Int64.of_float (s.used *. 1000.))) ]
       :: found
     else found
   in

@@ -105,8 +105,8 @@ let%test_unit "gathered and sorted, or one after the other" =
   and fields depth = d (List.filter_map (fun name -> if Random.bool () then Some (name, value depth) else None) [ "a"; "b" ]) in
   eio (fun _ ->
       let store = Store.open_ ~durability:No_sync (directory ()) in
-      let catalog = Catalog.open_ store in
-      let write = { Write.catalog; log = Oplog.open_ ~keep:0 store } in
+      let catalog = Catalog.open_ ~bell:(Bell.make ()) store in
+      let write = { Write.catalog; log = Oplog.open_ store } in
       for round = 1 to 30 do
         let w = Catalog.work (Store.begin_write store) in
         let c = Catalog.collection catalog (string_of_int round) in
@@ -142,7 +142,7 @@ let%test_unit "a build that was interrupted is done when the database is opened"
   with_db ~dir (fun db -> let c = Engine.collection db "t" in for n = 1 to 50 do ignore (Engine.insert db c (doc n [ ("n", i n) ])) done);
   eio (fun _ ->
       let store = Store.open_ ~durability:No_sync dir in
-      let catalog = Catalog.open_ store in
+      let catalog = Catalog.open_ ~bell:(Bell.make ()) store in
       let work = Catalog.work (Store.begin_write store) in
       ignore (Catalog.add_index catalog work (Catalog.collection catalog "t") (Query.Key.spec ~name:"n_1" (d [ ("n", up) ])) ~ready:false);
       ignore (Store.commit work.txn);
