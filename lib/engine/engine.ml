@@ -935,6 +935,7 @@ let apply_command t (e : Oplog.entry) what =
 let oplog_follow t = if not (Oplog.follows t.log) then submit t ~alone:true (follow t true)
 
 let oplog_apply t entries =
+  oplog_follow t;
   let last = oplog_last t in
   let is_command (e : Oplog.entry) = match e.what with Command _ -> true | Inserted _ | Replaced _ | Changed _ | Measured _ | Deleted -> false in
   let rec go = function

@@ -484,5 +484,5 @@ val oplog_follow : t -> unit
     it, for that cannot be known. This is remembered in the database, and ends with the first write that is its own. *)
 
 val oplog_apply : t -> Oplog.entry list -> unit
-(** What was written elsewhere. The entries become part of the log here with their numbers, in the same transaction, so
-    {!oplog_last} says how far it has got, whenever it was interrupted. *)
+(** What was written elsewhere, into a copy, see {!oplog_follow}. The entries become part of the log here with their numbers, in the same
+    transaction, so {!oplog_last} says how far it has got, whenever it was interrupted. *)

@@ -186,7 +186,8 @@ let%test_unit "what a replica knows ends with what it has heard" =
               check "what is not done in the end changes nothing" (is_a_copy copy);
               insert copy (Engine.collection copy "t") 3;
               check "with its first own write it is one no more" (not (is_a_copy copy)));
-          using ~sw ~dir (fun copy -> check "nor later" (not (is_a_copy copy)))))
+          using ~sw ~dir (fun copy -> check "nor later" (not (is_a_copy copy)));
+          using ~sw ~log:logged (fun copy -> Engine.oplog_apply copy (tail source); check "who takes what was written elsewhere is a copy" (is_a_copy copy))))
 
 let%test_unit "times go on, whatever the clock says" =
   let before = Clock.now () in
