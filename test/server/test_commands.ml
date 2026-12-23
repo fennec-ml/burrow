@@ -90,6 +90,11 @@ let%test_unit "pipelines" =
       is "which is there" "n" (i 30) (run [ ("count", s "copy") ]);
       refused 40601 (fun () -> aggregate [ [ ("$out", d [ ("db", s "other"); ("coll", s "copy") ]) ] ]);
       is "from nothing" "cursor.firstBatch.0.x" (i 2) (aggregate ~from:(i 1) [ [ ("$documents", l [ d [ ("x", i 1) ]; d [ ("x", i 2) ] ]) ]; [ ("$match", d [ ("x", i 2) ]) ] ]);
+      let made n = [ ("$documents", l (List.init n (fun k -> d [ ("_id", i k) ]))) ] in
+      check "from nothing into a collection" (batch (aggregate ~from:(i 1) [ made 3; [ ("$merge", s "made") ] ]) = []);
+      is "which has them" "n" (i 3) (run [ ("count", s "made") ]);
+      check "in the place of others" (batch (aggregate ~from:(i 1) [ made 2; [ ("$out", s "made") ] ]) = []);
+      is "which are gone" "n" (i 2) (run [ ("count", s "made") ]);
       is "of a collection that is not there" "cursor.firstBatch" (l []) (aggregate ~from:(s "none") [ [ ("$match", d []) ] ]);
       is "counted there" "cursor.firstBatch" (l []) (aggregate ~from:(s "none") [ [ ("$count", s "n") ] ]);
       is "its size" "cursor.firstBatch.0.storageStats.count" (i 30) (aggregate [ [ ("$collStats", d [ ("storageStats", d []) ]) ] ]);

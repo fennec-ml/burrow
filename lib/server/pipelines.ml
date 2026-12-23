@@ -38,7 +38,17 @@ let databases (ask : Ask.t) =
   | Some (Array (Document [ ("$changeStream", spec) ] :: _)) when Bson.get spec "allChangesForCluster" = Some (Bool true) -> [ "*" ]
   | _ -> [ ask.db ]
 
-let writes ask = match List.rev (stages ask) with Bson.Document [ (("$out" | "$merge"), _) ] :: _ -> true | _ -> false
+let output_of stages = match List.rev stages with Bson.Document [ ((("$out" | "$merge") as name), _) ] :: _ -> Some name | _ -> None
+let writes ask = output_of (stages ask) <> None
+
+(* what is read last of all writes is not read from what is written *)
+let check_concern (ask : Ask.t) stages =
+  match (Fields.text (Fields.object_ ask.cmd "readConcern") "level", output_of stages) with
+  | Some "linearizable", Some name ->
+    Refused.refuse 72
+      "Command aggregate does not support { readConcern: { level: \"linearizable\", provenance: \"clientSupplied\" } } :: caused by :: %s cannot be used with a 'linearizable' read concern level"
+      name
+  | _ -> ()
 
 let explains (ask : Ask.t) =
   match Bson.get ask.cmd "explain" with
@@ -54,11 +64,17 @@ let check_cursor (ask : Ask.t) =
 
 (* ---- sources that are no documents of a collection ------------------------------------------------------- *)
 
-let over (ask : Ask.t) ?vars docs stages =
-  let read name selector =
-    match Ask.existing ask name with Some (e, c) -> List.to_seq (Engine.find e ?tx:(Ask.tx ask) c selector) | None -> Seq.empty
-  in
-  Aggregate.run ~pace:(Ask.pace ask) ~read (Aggregate.compile ?vars stages) docs
+let written ask ~ns (output : Output.t) f =
+  let e = Ask.engine ask in
+  Writing.as_one ask (Writing.into ask output.into) (fun tx -> ignore (f e tx));
+  Batches.none ns
+
+let over (ask : Ask.t) ~ns ?vars docs stages =
+  let pipeline = Aggregate.compile ?vars stages and pace = Ask.pace ask in
+  match (Aggregate.output pipeline, Ask.engine_opt ask) with
+  | Some output, _ -> written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace ?vars docs stages)
+  | None, Some e -> Batches.all ask ~ns (Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace ?vars docs stages)
+  | None, None -> Batches.all ask ~ns (Aggregate.run ~pace pipeline docs)
 
 let collection_stats ask name spec =
   let e, c = Ask.there ask name in
@@ -150,7 +166,7 @@ let run (ask : Ask.t) only stages =
   | Bson.Document [ ("$changeStream", spec) ] :: rest, _ -> Batches.first ask ~ns ~docs (Changes (watch ask only ?vars spec rest))
   | _ -> (
     match (source ask ?vars only stages, only) with
-    | Some (docs, rest), _ -> Batches.all ask ~ns (over ask ?vars docs rest)
+    | Some (docs, rest), _ -> over ask ~ns ?vars docs rest
     | None, None -> need_collection stages
     | None, Some name -> (
       let found = Ask.existing ask name in
@@ -158,13 +174,9 @@ let run (ask : Ask.t) only stages =
       let stages = match found with Some (_, c) -> hinted ask c stages | None -> stages in
       let pipeline = Aggregate.compile ?vars ?indexes stages in
       match (Aggregate.output pipeline, found) with
-      | Some output, _ ->
-        let e = Ask.engine ask in
-        Writing.as_one ask (Writing.into ask output.into) (fun tx ->
-            ignore (Engine.aggregate e ~tx ~pace:(Ask.pace ask) ?vars (Engine.collection e name) stages));
-        Batches.none ns
+      | Some output, _ -> written ask ~ns output (fun e tx -> Engine.aggregate e ~tx ~pace:(Ask.pace ask) ?vars (Engine.collection e name) stages)
       | None, Some (e, c) -> Batches.first ask ~ns ~docs (of_collection ask (e, c) ?vars pipeline stages)
-      | None, None -> Batches.all ask ~ns (over ask ?vars Seq.empty stages)))
+      | None, None -> over ask ~ns ?vars Seq.empty stages))
 
 let aggregate (ask : Ask.t) =
   let only =
@@ -175,6 +187,7 @@ let aggregate (ask : Ask.t) =
   in
   let stages = stages ask in
   check_cursor ask;
+  check_concern ask stages;
   Ask.collation ask.cmd;
   if ask.place <> None then refuse_in_transaction stages;
   if explains ask then Explaining.explain ask ask.cmd ~verbosity:"queryPlanner" else run ask only stages

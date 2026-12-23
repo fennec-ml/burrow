@@ -26,4 +26,7 @@ val aggregate : ?most:int -> ?vars:Query.Expr.vars -> _ Catalog.work -> Catalog.
 (** Without [$out] and [$merge], which {!Write.output} is for. [$lookup] and its like read the other collections in the same
     transaction, and with their indexes. *)
 
+val aggregate_over : ?most:int -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
+(** The same over documents that are in no collection. *)
+
 val explain : _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t

@@ -147,6 +147,9 @@ val distinct : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> string 
 val aggregate : t -> ?tx:session -> ?pace:(unit -> unit) -> ?vars:Query.Expr.vars -> collection -> Bson.t list -> Bson.t list
 (** Reads all collections in the state of one moment. [$out] and [$merge] write all or nothing. *)
 
+val aggregate_over : t -> ?tx:session -> ?pace:(unit -> unit) -> ?vars:Query.Expr.vars -> Bson.t Seq.t -> Bson.t list -> Bson.t list
+(** The same over documents that are in no collection, as those of [$documents]. *)
+
 val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 (** Which index a query uses: [stage] is [COLLSCAN], [IXSCAN], [IDHACK] or [OR]. *)
 

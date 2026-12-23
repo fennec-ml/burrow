@@ -350,12 +350,19 @@ let indexes ?tx (c : collection) =
   let usable i = match tx with Some (Writing w) -> Catalog.usable w i | Some (Reading _) | None -> i.Catalog.ready in
   List.filter_map (fun (i : Catalog.index) -> if usable i then Some i.spec else None) c.indexes
 
+let write_out t ?tx ?pace (o : Query.Output.t) run =
+  writing t ?tx ?pace (collection t o.into) (fun w -> Write.output t.write w o (run w));
+  []
+
 let aggregate t ?tx ?pace ?vars c stages =
   let pipeline = Query.Aggregate.compile ?vars ~indexes:(indexes ?tx c) stages in
   let run w = Reader.aggregate ?most:t.most ?vars w t.catalog c pipeline in
-  match Query.Aggregate.output pipeline with
-  | None -> reading t ?tx ?pace run
-  | Some o -> writing t ?tx ?pace (collection t o.into) (fun w -> Write.output t.write w o (run w)); []
+  match Query.Aggregate.output pipeline with None -> reading t ?tx ?pace run | Some o -> write_out t ?tx ?pace o run
+
+let aggregate_over t ?tx ?pace ?vars docs stages =
+  let pipeline = Query.Aggregate.compile ?vars stages in
+  let run w = Reader.aggregate_over ?most:t.most w t.catalog docs pipeline in
+  match Query.Aggregate.output pipeline with None -> reading t ?tx ?pace run | Some o -> write_out t ?tx ?pace o run
 
 let explain t ?sort ?limit c selector = reading t (fun w -> Reader.explain w c (query ?sort ?limit selector))
 let on_scan = Reader.on_scan

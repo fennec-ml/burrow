@@ -211,16 +211,19 @@ let distinct w c selector key =
 let get (w : _ Catalog.work) c id =
   Option.bind (Catalog.table w c) (fun records -> Option.map Raw.decode (Store.find w.txn records (Index.id id)))
 
-let aggregate ?most ?vars (w : _ Catalog.work) catalog c pipeline =
+let aggregate_over ?most (w : _ Catalog.work) catalog docs pipeline =
   let read name selector =
     match Catalog.existing ~within:w catalog name with
     | Some c -> Seq.concat_map (fun batch -> List.to_seq (List.map Raw.decode batch)) (all_matching w c (Matcher.compile selector))
     | None -> Seq.empty
   in
+  Aggregate.run ?most ?pace:w.pace ~read pipeline docs
+
+let aggregate ?most ?vars (w : _ Catalog.work) catalog c pipeline =
   let first, rest = Aggregate.split pipeline in
   let q = Observer.query ?vars (Backend.query ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit ()) in
   let found = match Catalog.table w c with None -> Seq.empty | Some records -> follow w records q (planned w c records q) in
-  let run stages docs = Aggregate.run ?most ?pace:w.pace ~read stages docs in
+  let run stages docs = aggregate_over ?most w catalog docs stages in
   match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) found ~give:(run after)) with
   | Some docs -> docs
   | None ->
