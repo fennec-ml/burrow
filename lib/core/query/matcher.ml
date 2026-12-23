@@ -9,10 +9,24 @@ type condition =
   | In of Bson.t array * Pattern.t list
   | Regex of Pattern.t
   | Exists
+  | Type of int list
+  | Size of int
+  | Mod of { divisor : int64; remainder : int64 }
+  | Bits of { set : bool; all : bool; at : int list }
   | Not of condition list
-  | Element of (Bson.t -> bool)
-  | Test of { array : bool; test : Bson.t -> bool }
+  | Element of { inner : inner; test : Bson.t -> bool }
+  | Place of (Bson.t -> bool)
   | Never
+
+and inner = Itself of condition list | Within of test
+
+and test =
+  | At of { path : Path.t; opens : bool; missing : bool; holds : Bson.t -> bool; condition : condition }
+  | All of test list
+  | Any of test list
+  | Not_all of test list
+  | None_of of test list
+  | Whole of (Bson.t -> bool)
 
 type node =
   | Field of string * condition
@@ -42,6 +56,26 @@ let mem values v =
   in
   go 0 (Array.length values)
 
+let integer (v : Bson.t) =
+  match v with
+  | Int n -> Some (Int64.of_int n)
+  | Int64 n -> Some n
+  | Float f when Float.is_integer f && Float.abs f < 9e18 -> Some (Int64.of_float f)
+  | Decimal128 _ -> (
+    match Bson.as_float v with Some f when Float.is_integer f && Float.abs f < 9e18 -> Some (Int64.of_float f) | _ -> None)
+  | _ -> None
+
+let truncated v =
+  match integer v with
+  | Some _ as n -> n
+  | None -> ( match Bson.as_float v with Some f when Float.abs f < 9e18 -> Some (Int64.of_float f) | _ -> None)
+
+(* what bit a value has at a position, if it has bits *)
+let bit (v : Bson.t) : (int -> bool) option =
+  match v with
+  | Binary { data; _ } -> Some (fun p -> p / 8 < String.length data && Char.code data.[p / 8] lsr (p land 7) land 1 = 1)
+  | _ -> Option.map (fun n p -> Int64.logand (Int64.shift_right n (min p 63)) 1L = 1L) (integer v)
+
 let matches_pattern p (v : Bson.t) =
   match v with
   | String s | Symbol s -> Pattern.matches p s
@@ -58,32 +92,25 @@ let rec holds_one condition v =
   | In (values, patterns) -> mem values v || List.exists (fun p -> matches_pattern p v) patterns
   | Regex p -> matches_pattern p v
   | Exists -> true
+  | Type codes -> List.mem (Schema.type_code v) codes
+  | Size n -> ( match v with Array l -> List.compare_length_with l n = 0 | _ -> false)
+  | Mod { divisor; remainder } -> ( match truncated v with Some n -> Int64.rem n divisor = remainder | None -> false)
+  | Bits { set; all; at } -> (
+    match bit v with
+    | Some bit -> if all then List.for_all (fun p -> bit p = set) at else List.exists (fun p -> bit p = set) at
+    | None -> false)
   | Not conditions -> not (holds conditions v)
-  | Element test -> ( match v with Array l -> List.exists test l | _ -> false)
-  | Test { test; _ } -> test v
+  | Element { test; _ } -> ( match v with Array l -> List.exists test l | _ -> false)
+  | Place test -> test v
   | Never -> false
 
 and holds conditions v = List.for_all (fun c -> holds_one c v) conditions
 
 (* a missing field is null to a comparison *)
 let holds_missing = function (Eq _ | Lt _ | Lte _ | Gt _ | Gte _ | In _) as c -> holds_one c Null | _ -> false
-let opens = function Exists | Element _ | Test { array = true; _ } -> false | _ -> true
+let opens = function Exists | Size _ | Element _ | Place _ -> false | _ -> true
 
 (* ---- reading a selector --------------------------------------------------------- *)
-
-let integer (v : Bson.t) =
-  match v with
-  | Int n -> Some (Int64.of_int n)
-  | Int64 n -> Some n
-  | Float f when Float.is_integer f && Float.abs f < 9e18 -> Some (Int64.of_float f)
-  | Decimal128 _ -> (
-    match Bson.as_float v with Some f when Float.is_integer f && Float.abs f < 9e18 -> Some (Int64.of_float f) | _ -> None)
-  | _ -> None
-
-let truncated v =
-  match integer v with
-  | Some _ as n -> n
-  | None -> ( match Bson.as_float v with Some f when Float.abs f < 9e18 -> Some (Int64.of_float f) | _ -> None)
 
 let truthy : Bson.t -> bool = function
   | Bool false | Null -> false
@@ -99,17 +126,9 @@ let bits name (v : Bson.t) =
         List.filter_map (fun b -> if Char.code data.[i] lsr b land 1 = 1 then Some ((i * 8) + b) else None) (List.init 8 Fun.id)))
   | _ -> ( match integer v with Some n when n >= 0L -> positions n | _ -> refuse 2 "%s takes an Array, a number, or a BinData" name)
 
-let bit (v : Bson.t) : (int -> bool) option =
-  match v with
-  | Binary { data; _ } -> Some (fun p -> p / 8 < String.length data && Char.code data.[p / 8] lsr (p land 7) land 1 = 1)
-  | _ -> Option.map (fun n p -> Int64.logand (Int64.shift_right n (min p 63)) 1L = 1L) (integer v)
-
 let is_operators : Bson.t -> bool = function
   | Document ((k, _) :: _) -> Bson.is_operator_key k && not (List.mem k [ "$ref"; "$id"; "$db" ])
   | _ -> false
-
-let places test = [ Test { array = true; test } ]
-let any test = Test { array = false; test }
 
 let in_ name (v : Bson.t) =
   match v with
@@ -161,21 +180,18 @@ and operator ?vars all (name, (v : Bson.t)) =
   | "$options" -> if List.mem_assoc "$regex" all then [] else refuse 2 "$options needs a $regex"
   | "$type" ->
     if v = Array [] then refuse 9 "$type must match at least one type";
-    let codes = Schema.type_codes v in
-    [ any (fun v -> List.mem (Schema.type_code v) codes) ]
+    [ Type (Schema.type_codes v) ]
   | "$mod" -> (
     match v with
     | Array [ d; r ] -> (
       match (truncated d, truncated r) with
       | Some 0L, _ -> refuse 2 "divisor cannot be 0"
-      | Some d, Some r -> [ any (fun v -> match truncated v with Some n -> Int64.rem n d = r | None -> false) ]
+      | Some divisor, Some remainder -> [ Mod { divisor; remainder } ]
       | _ -> refuse 2 "malformed mod, divisor and remainder must be numbers")
     | _ -> refuse 2 "malformed mod, needs to be an array of a divisor and a remainder")
   | "$size" -> (
     match integer v with
-    | Some n when n >= 0L ->
-      let n = Int64.to_int n in
-      [ Test { array = true; test = (function Array l -> List.compare_length_with l n = 0 | _ -> false) } ]
+    | Some n when n >= 0L -> [ Size (Int64.to_int n) ]
     | _ -> refuse 2 "Failed to parse $size. Expected a non-negative integer")
   | "$all" -> (
     match v with
@@ -191,29 +207,26 @@ and operator ?vars all (name, (v : Bson.t)) =
     | _ -> refuse 2 "$all needs an array")
   | "$elemMatch" -> (
     match v with
-    | Document _ -> [ Element (element ?vars v) ]
+    | Document _ -> let inner = inner ?vars v in [ Element { inner; test = inside inner } ]
     | _ -> refuse 2 "$elemMatch needs an Object")
-  | "$bitsAllSet" -> on_bits name v (fun set p -> List.for_all set p)
-  | "$bitsAnySet" -> on_bits name v (fun set p -> List.exists set p)
-  | "$bitsAllClear" -> on_bits name v (fun set p -> not (List.exists set p))
-  | "$bitsAnyClear" -> on_bits name v (fun set p -> not (List.for_all set p))
-  | "$geoWithin" | "$within" -> places (Geo.within v)
-  | "$geoIntersects" -> places (Geo.intersects v)
-  | "$near" | "$nearSphere" -> places (Geo.near (Geo.centre ~all (name, v)))
+  | "$bitsAllSet" -> [ Bits { set = true; all = true; at = bits name v } ]
+  | "$bitsAnySet" -> [ Bits { set = true; all = false; at = bits name v } ]
+  | "$bitsAllClear" -> [ Bits { set = false; all = true; at = bits name v } ]
+  | "$bitsAnyClear" -> [ Bits { set = false; all = false; at = bits name v } ]
+  | "$geoWithin" | "$within" -> [ Place (Geo.within v) ]
+  | "$geoIntersects" -> [ Place (Geo.intersects v) ]
+  | "$near" | "$nearSphere" -> [ Place (Geo.near (Geo.centre ~all (name, v))) ]
   | "$maxDistance" | "$minDistance" when List.mem_assoc "$near" all || List.mem_assoc "$nearSphere" all -> []
   | "$comment" -> []
   | _ -> refuse 2 "unknown operator: %s" name
 
-and element ?vars (v : Bson.t) =
+and inner ?vars (v : Bson.t) =
   let logical = List.exists (fun k -> Bson.get v k <> None) [ "$and"; "$or"; "$nor"; "$expr" ] in
-  if is_operators v && not logical then holds (condition ?vars v)
-  else
-    let test = run (read ?vars v) in
-    fun v -> (match v with Document _ | Array _ -> true | _ -> false) && test v
+  if is_operators v && not logical then Itself (condition ?vars v) else Within (prepare (read ?vars v))
 
-and on_bits name v check =
-  let positions = bits name v in
-  [ any (fun v -> match bit v with Some set -> check set positions | None -> false) ]
+and inside = function
+  | Itself conditions -> holds conditions
+  | Within test -> fun v -> (match v with Document _ | Array _ -> true | _ -> false) && passes test v
 
 and read ?vars (selector : Bson.t) =
   match selector with
@@ -241,49 +254,40 @@ and clause ?vars (name, (v : Bson.t)) =
   | _ when Bson.is_operator_key name -> refuse 2 "unknown top level operator: %s" name
   | _ -> ( match condition ?vars v with [ c ] -> Field (name, c) | cs -> And (List.map (fun c -> Field (name, c)) cs))
 
-(* paths are parsed once: a node with its paths *)
+(* everything about a condition and its path is found out once *)
 and prepare = function
-  | Field (name, c) -> (
-    match c with
-    | Not cs -> `Not (List.map (fun c -> prepare (Field (name, c))) cs)
-    | c -> `Field (Path.parse name, opens c, holds_missing c, holds_one c, c))
-  | And l -> `And (List.map prepare l)
-  | Or l -> `Or (List.map prepare l)
-  | Nor l -> `Nor (List.map prepare l)
-  | Doc test -> `Doc test
+  | Field (name, Not conditions) -> Not_all (List.map (fun c -> prepare (Field (name, c))) conditions)
+  | Field (name, condition) ->
+    At { path = Path.parse name; opens = opens condition; missing = holds_missing condition; holds = holds_one condition; condition }
+  | And l -> All (List.map prepare l)
+  | Or l -> Any (List.map prepare l)
+  | Nor l -> None_of (List.map prepare l)
+  | Doc test -> Whole test
 
-and eval node doc =
-  match node with
-  | `Field (path, open_last, missing, test, _) -> Path.exists path ~open_last ~missing test doc
-  | `And l -> eval_all l doc
-  | `Or l -> eval_any l doc
-  | `Not l -> not (eval_all l doc)
-  | `Nor l -> not (eval_any l doc)
-  | `Doc test -> test doc
+and passes test doc =
+  match test with
+  | At { path; opens; missing; holds; _ } -> Path.exists path ~open_last:opens ~missing holds doc
+  | All l -> passes_all l doc
+  | Any l -> passes_any l doc
+  | Not_all l -> not (passes_all l doc)
+  | None_of l -> not (passes_any l doc)
+  | Whole test -> test doc
 
-and eval_all l doc = match l with [] -> true | n :: rest -> eval n doc && eval_all rest doc
-and eval_any l doc = match l with [] -> false | n :: rest -> eval n doc || eval_any rest doc
+and passes_all l doc = match l with [] -> true | t :: rest -> passes t doc && passes_all rest doc
+and passes_any l doc = match l with [] -> false | t :: rest -> passes t doc || passes_any rest doc
 
-and run node = eval (prepare node)
-
-type prepared =
-  [ `Field of Path.t * bool * bool * (Bson.t -> bool) * condition
-  | `And of prepared list
-  | `Or of prepared list
-  | `Not of prepared list
-  | `Nor of prepared list
-  | `Doc of Bson.t -> bool ]
-
-type t = { node : node; prepared : prepared; selector : Bson.t }
+type t = { node : node; test : test; selector : Bson.t }
 
 let compile ?vars selector =
   let node = read ?vars selector in
-  { node; prepared = prepare node; selector }
+  { node; test = prepare node; selector }
 
-let matches t doc = eval t.prepared doc
+let matches t doc = passes t.test doc
 let node t = t.node
+let test t = t.test
 let source t = t.selector
 let condition v = condition v
+let element ?vars v = inside (inner ?vars v)
 let all = compile (Document [])
 let is_all t = match t.node with And [] -> true | _ -> false
 let schema = Schema.compile
@@ -301,13 +305,13 @@ let fields t =
 
 let position t doc =
   let rec go = function
-    | `Field (path, _, _, _, Element test) -> Path.position path ~open_last:true ~missing:false test doc
-    | `Field (path, open_last, missing, test, _) -> Path.position path ~open_last ~missing test doc
-    | `And l -> List.fold_left (fun found n -> match go n with -1 -> found | i -> i) (-1) l
-    | `Or l -> ( match List.find_opt (fun n -> eval n doc) l with Some n -> go n | None -> -1)
-    | `Not _ | `Nor _ | `Doc _ -> -1
+    | At { path; condition = Element { test; _ }; _ } -> Path.position path ~open_last:true ~missing:false test doc
+    | At { path; opens; missing; holds; _ } -> Path.position path ~open_last:opens ~missing holds doc
+    | All l -> List.fold_left (fun found t -> match go t with -1 -> found | i -> i) (-1) l
+    | Any l -> ( match List.find_opt (fun t -> passes t doc) l with Some t -> go t | None -> -1)
+    | Not_all _ | None_of _ | Whole _ -> -1
   in
-  match go t.prepared with -1 -> None | i -> Some i
+  match go t.test with -1 -> None | i -> Some i
 
 let nearest t =
   let near = function

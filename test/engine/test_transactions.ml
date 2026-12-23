@@ -152,19 +152,19 @@ let%test_unit "who holds the database can see that others wait" =
 let%test_unit "whoever asks for much can be paced" =
   with_docs (List.init 100 (fun n -> doc n [ ("n", i (n mod 10)) ])) (fun db c ->
       let steps = ref 0 in
-      let pace () = incr steps; if !steps > 150 then raise Exit in
+      let pace () = incr steps; if !steps > 50 then raise Exit in
       let stepped what least f = steps := 0; ignore (f ()); check what (!steps >= least) in
-      stepped "a scan" 100 (fun () -> Engine.count db ~pace c (d [ ("n", d [ ("$gt", i 1) ]) ]));
-      stepped "values" 100 (fun () -> Engine.distinct db ~pace c "n" all);
-      stepped "a page" 10 (fun () -> Engine.next_encoded ~pace (Engine.cursor db c all) ~docs:10 ~bytes:max_int);
-      stepped "a write" 20 (fun () -> Engine.update db ~pace c ~multi:true ~upsert:false (d [ ("n", i 1) ]) (set [ ("x", i 1) ]));
+      stepped "a scan" 1 (fun () -> Engine.count db ~pace c (d [ ("n", d [ ("$gt", i 1) ]) ]));
+      stepped "values" 1 (fun () -> Engine.distinct db ~pace c "n" all);
+      stepped "a page" 1 (fun () -> Engine.next_encoded ~pace (Engine.cursor db c all) ~docs:10 ~bytes:max_int);
+      stepped "a write" 10 (fun () -> Engine.update db ~pace c ~multi:true ~upsert:false (d [ ("n", i 1) ]) (set [ ("x", i 1) ]));
       let many = [ d [ ("$match", d [ ("_id", i 1) ]) ]; d [ ("$set", d [ ("l", d [ ("$range", l [ i 0; i 1000 ]) ]) ]) ]; d [ ("$unwind", s "$l") ]; d [ ("$match", d [ ("l", i (-1)) ]) ] ] in
       steps := 0;
       check_raises "documents that a stage makes" (( = ) Exit) (fun () -> Engine.aggregate db ~pace c many);
       steps := 0;
       check_raises "a write that is stopped" (( = ) Exit) (fun () -> Engine.remove db ~pace c all);
       count "has not begun" 100 (Engine.count db c all);
-      check "without it there is none" (Engine.count db c all = 100 && !steps = 151))
+      check "without it there is none" (Engine.count db c all = 100 && !steps = 51))
 
 let%test_unit "notes are written with the rest or not at all" =
   let dir = directory () in

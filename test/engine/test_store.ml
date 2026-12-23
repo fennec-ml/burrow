@@ -23,7 +23,7 @@ let filled store =
 let%test_unit "ranges, forwards and backwards" =
   with_store (fun store ->
       let t = filled store in
-      let scan ?rev lo hi = Store.read store (fun txn -> List.of_seq (Seq.map fst (Store.scan txn t ?rev { lo; hi }))) in
+      let scan ?rev lo hi = Store.read store (fun txn -> List.of_seq (Seq.map fst (Store.entries_of txn t ?rev { lo; hi }))) in
       let is what expected got = check_eq what ~show:(String.concat " ") ~expected ~got in
       is "all" letters (scan "" None);
       is "all, back" (List.rev letters) (scan ~rev:true "" None);
@@ -64,8 +64,8 @@ let%test_unit "a scan that is left early, or by an exception, leaves nothing ope
   with_store (fun store ->
       let t = filled store in
       for _ = 1 to 2000 do
-        Store.read store (fun txn -> ignore (Seq.uncons (Store.scan txn t Store.everything)));
-        try Store.read store (fun txn -> Seq.iter (fun _ -> raise Exit) (Store.scan txn t Store.everything)) with Exit -> ()
+        Store.read store (fun txn -> ignore (Seq.uncons (Store.entries_of txn t Store.everything)));
+        try Store.read store (fun txn -> Seq.iter (fun _ -> raise Exit) (Store.entries_of txn t Store.everything)) with Exit -> ()
       done)
 
 let%test_unit "readers in several domains" =

@@ -5,7 +5,7 @@ type source =
   | Records  (** the documents themselves, by [_id] *)
   | Entries of Catalog.index
 
-type run = { prefix : int;  (** the bytes that all its keys share *) ranges : Store.range list }
+type run = Scan.run = { prefix : int;  (** the bytes that all its keys share *) ranges : Store.range list }
 
 type scan = {
   source : source;
@@ -22,6 +22,9 @@ type t = {
 
 val one_id : scan -> string option
 (** The key, if this looks for one document in the records. *)
+
+val single : Store.range -> Store.range
+(** Of the records: a point leaves room for one key only, for that is all of an id. *)
 
 val choose :
   Catalog.collection -> Query.Matcher.t -> Query.Sorter.t -> limited:bool -> count:(scan -> most:int -> int) -> t

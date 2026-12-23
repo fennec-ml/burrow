@@ -46,7 +46,7 @@ type +'m work = {
 
 val work : 'm Store.txn -> 'm work
 val keep_pace : _ work -> unit
-(** For each document of many. *)
+(** For each document that is written, and each batch that is read. *)
 
 val table : _ work -> collection -> Store.db option
 val usable : _ work -> index -> bool

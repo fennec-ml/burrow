@@ -109,7 +109,8 @@ type updated = Write.updated = { matched : int; modified : int; upserted : Bson.
     - [tx], the transaction to work in;
     - [vars], what [$$name] stands for in a selector, a projection and a pipeline;
     - [make_id], for a document that comes without an [_id];
-    - [pace], called for each document that is looked at or written. It may let other fibers run, or raise to end it all. *)
+    - [pace], called again and again while documents are looked at, and for each that is written. It may let other fibers run,
+      or raise to end it all. *)
 
 val insert : t -> ?tx:session -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> Bson.t
 (** Gives back the [_id], an ObjectId made here if there was none. *)

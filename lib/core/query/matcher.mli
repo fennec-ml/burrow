@@ -37,7 +37,8 @@ val nearest : t -> (Bson.t -> float) option
 
 (** {2 What a selector says}
 
-    The planner and upserts read these. *)
+    The planner and upserts read these, and lib/raw reads them from C: it knows the order of the constructors and of their
+    fields. *)
 
 type condition =
   | Eq of Bson.t
@@ -48,10 +49,31 @@ type condition =
   | In of Bson.t array * Pattern.t list  (** the values sorted and distinct *)
   | Regex of Pattern.t
   | Exists
+  | Type of int list  (** one of these, as {!Schema.type_code} numbers them *)
+  | Size of int
+  | Mod of { divisor : int64; remainder : int64 }
+  | Bits of { set : bool; all : bool; at : int list }  (** all of these bits, or any, are set, or clear *)
   | Not of condition list  (** not all of them *)
-  | Element of (Bson.t -> bool)  (** an array with such an element *)
-  | Test of { array : bool; test : Bson.t -> bool }  (** any other; [array] for one that looks at an array as a whole *)
+  | Element of { inner : inner; test : Bson.t -> bool }  (** an array with an element that passes [test], which is [inner] compiled *)
+  | Place of (Bson.t -> bool)  (** where on earth *)
   | Never
+
+and inner = Itself of condition list | Within of test  (** what [$elemMatch] asks of an element, or of its fields *)
+
+(** A selector as it is run: every path is parsed, and what a missing field means is known. *)
+and test =
+  | At of {
+      path : Path.t;
+      opens : bool;  (** the elements of an array are asked too *)
+      missing : bool;  (** the answer when there is no such field *)
+      holds : Bson.t -> bool;  (** [condition], compiled *)
+      condition : condition;  (** never a [Not] *)
+    }
+  | All of test list
+  | Any of test list
+  | Not_all of test list
+  | None_of of test list
+  | Whole of (Bson.t -> bool)
 
 type node =
   | Field of string * condition
@@ -61,6 +83,7 @@ type node =
   | Doc of (Bson.t -> bool)
 
 val node : t -> node
+val test : t -> test
 
 val condition : Bson.t -> condition list
 (** What the operand of a field asks: [{$gt: 1}], a pattern, or a value to equal.  *)

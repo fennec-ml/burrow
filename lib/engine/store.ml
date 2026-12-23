@@ -10,7 +10,8 @@ type t = {
   kept : L.txn list Atomic.t; (* and those that go on until they are ended *)
 }
 
-type +'m txn = { raw : L.txn; mutable cursors : L.cursor list; mutable writes : int } constraint 'm = [< `R | `W ]
+type +'m txn = { raw : L.txn; mutable held : held list; mutable writes : int } constraint 'm = [< `R | `W ]
+and held = { release : unit -> unit }
 type db = L.dbi
 
 exception Full_disk
@@ -71,10 +72,10 @@ let reading t =
   | None -> L.txn_begin t.env ~read_only:true
   | Some txn -> ( match L.txn_renew txn with () -> txn | exception e -> L.txn_abort txn; raise e)
 
-let fresh raw = { raw; cursors = []; writes = 0 }
+let fresh raw = { raw; held = []; writes = 0 }
 
-(* LMDB wants no open cursor of a parent that has a child, and forgets them all at the end *)
-let let_go txn = List.iter L.cursor_close txn.cursors; txn.cursors <- []
+(* a child may write, and what was held lies elsewhere then *)
+let let_go txn = List.iter (fun h -> h.release ()) txn.held; txn.held <- []
 let recycle t txn = let_go txn; L.txn_reset txn.raw; push t.idle txn.raw
 
 let read t f =
@@ -114,33 +115,39 @@ let db txn name = Option.get (guarded (fun () -> L.dbi_open txn.raw name ~create
 let entries txn db = L.entries txn.raw db
 let bytes txn db = L.bytes txn.raw db
 let get txn db key = L.get txn.raw db key
+let find txn db key = Raw.find txn.raw db key
 let writing txn f x = txn.writes <- txn.writes + 1; guarded f x
 let put txn db key data = writing txn (L.put txn.raw db key) data
 let add txn db key data = writing txn (L.add txn.raw db key) data || (txn.writes <- txn.writes - 1; false)
 let del txn db key = writing txn (L.del txn.raw db) key || (txn.writes <- txn.writes - 1; false)
 let clear txn db = writing txn (L.clear txn.raw) db
 
-type range = { lo : string; hi : string option }
+type range = Scan.range = { lo : string; hi : string option }
 
 let everything = { lo = ""; hi = None }
 
-(* LMDB has no empty key, neither to store nor to look for *)
-let start lo = if lo = "" then "\000" else lo
-let count txn db ?(most = max_int) { lo; hi } = L.count txn.raw db ~lo:(start lo) ~hi ~most
+(* LMDB has no empty key *)
+let count txn db ?(most = max_int) { lo; hi } = L.count txn.raw db ~lo:(if lo = "" then "\000" else lo) ~hi ~most
 
-let scan txn db ?(rev = false) { lo; hi } =
-  let inside key = if rev then String.compare key lo >= 0 else match hi with None -> true | Some hi -> String.compare key hi < 0 in
+let hold txn release =
+  let held = { release } in
+  txn.held <- held :: txn.held;
   fun () ->
-    let cursor = L.cursor_open txn.raw db in
-    txn.cursors <- cursor :: txn.cursors;
-    let rec from found () =
-      match found with
-      | Some ((key, _) as entry) when inside key -> Seq.Cons (entry, fun () -> from (if rev then L.cursor_prev cursor else L.cursor_next cursor) ())
-      | _ ->
-        if List.memq cursor txn.cursors then begin
-          txn.cursors <- List.filter (fun c -> c != cursor) txn.cursors;
-          L.cursor_close cursor
-        end;
-        Seq.Nil
-    in
-    from (if rev then L.cursor_before cursor hi else L.cursor_from cursor (start lo)) ()
+    if List.memq held txn.held then begin
+      txn.held <- List.filter (fun h -> h != held) txn.held;
+      release ()
+    end
+
+let scan txn ~records ?(once = false) ?(at_once = 256) parts =
+  let scan = Scan.open_ txn.raw ~records ~once ~at_once parts in
+  (scan, hold txn (fun () -> Scan.close scan))
+
+(* copied before the caller can write, which would move them; first a few, for often one is enough *)
+let entries_of txn db ?(rev = false) range =
+  let rec go (scan, close) most () =
+    if Scan.at_end scan then (close (); Seq.Nil)
+    else
+      let found = List.map (fun raw -> (Raw.key raw, Raw.document raw)) (Scan.next scan None ~most) in
+      Seq.append (List.to_seq found) (go (scan, close) (2 * most)) ()
+  in
+  fun () -> go (scan txn ~records:db ~at_once:64 [ { table = db; entries = false; backwards = rev; runs = [ { prefix = 0; ranges = [ range ] } ] } ]) 1 ()
