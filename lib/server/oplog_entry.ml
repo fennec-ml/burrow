@@ -1,13 +1,15 @@
 open Burrow
 open Query
 
-let v2 = ("v", Bson.Int 2)
 let key (e : Oplog.entry) = Bson.doc [ ("_id", e.id) ]
 
 (* ---- the catalog ------------------------------------------------------------------------------------------ *)
 
-let on_id = ("idIndex", Bson.Document (v2 :: Bson.fields (Bson.Document (Key.description Key.id))))
-let created name options = match Kind.of_options options with View _ | Series _ | Clustered _ -> [ ("create", name) ] @ Bson.fields options | Ordinary | Capped _ -> [ ("create", name) ] @ Bson.fields options @ [ on_id ]
+let on_id = ("idIndex", Bson.Document (Key.description Key.id))
+
+let created name options =
+  let on_id = match Kind.of_options options with View _ | Series _ | Clustered _ -> [] | Ordinary | Capped _ -> [ on_id ] in
+  (("create", name) :: Bson.fields options) @ on_id
 
 let command ~db (e : Oplog.entry) what =
   let name = Bson.str e.ns and place name = Bson.str (db ^ "." ^ name) in
@@ -15,9 +17,12 @@ let command ~db (e : Oplog.entry) what =
   | ("create", options) :: _ -> created name options
   | ("drop", _) :: _ -> [ ("drop", name) ]
   | ("dropDatabase", _) :: _ -> [ ("dropDatabase", Int 1) ]
-  | ("rename", String into) :: _ ->
-    let over = Option.fold ~none:[] ~some:(fun uuid -> [ ("dropTarget", uuid) ]) (Bson.get what "over") in
-    [ ("renameCollection", place e.ns); ("to", place into); ("stayTemp", Bool false) ] @ over
+  | ("rename", String into) :: more -> (
+    match List.assoc_opt "filled" more with
+    | Some size -> [ ("convertToCapped", Bson.str into); ("size", size) ]
+    | None ->
+      let over = Option.fold ~none:[] ~some:(fun uuid -> [ ("dropTarget", uuid) ]) (List.assoc_opt "over" more) in
+      [ ("renameCollection", place e.ns); ("to", place into); ("stayTemp", Bool false) ] @ over)
   | ("createIndexes", Array [ index ]) :: _ -> ("createIndexes", name) :: Bson.fields index
   | ("createIndexes", indexes) :: _ -> [ ("commitIndexBuild", name); ("indexes", indexes) ]
   | ("dropIndex", index) :: _ -> [ ("dropIndexes", name); ("index", Option.value ~default:Bson.Null (Bson.get index "name")) ]
@@ -77,5 +82,11 @@ let of_database ~db ~of_ entries =
   in
   documents_of None [] 0 entries
 
+(* The log does not have the documents of a collection that is capped, so nobody hears of the other one that it is until then. *)
+let is_told (e : Oplog.entry) =
+  match e.what with
+  | Command what -> ( match Bson.get what "create" with Some options -> not (Bson.get options "temp" <> None && Bson.get options "capped" <> None) | None -> true)
+  | _ -> true
+
 let documents ~db ~of_ entries =
-  if db = "local" then List.filter_map (fun e -> Option.map (entry ~of_ e) (note e)) entries else of_database ~db ~of_ entries
+  if db = "local" then List.filter_map (fun e -> Option.map (entry ~of_ e) (note e)) entries else of_database ~db ~of_ (List.filter is_told entries)

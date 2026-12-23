@@ -115,9 +115,10 @@ val collection_opt : t -> ?tx:session -> string -> collection option
 val collection_names : t -> string list
 val name : collection -> string
 
-val create_collection : t -> ?tx:session -> collection -> ?validation:Validation.t -> ?images:bool -> ?kind:Kind.t -> unit -> unit
+val create_collection : t -> ?tx:session -> ?uuid:string -> collection -> ?validation:Validation.t -> ?images:bool -> ?kind:Kind.t -> unit -> unit
 (** Without a document: for who wants to see it listed, or another {!Kind} of collection than an ordinary one. Nothing happens if it is
     there already.
+    @param uuid 16 bytes that another server has for it: a new one is made if they are not said
     @param images its documents are in the log as they were before each change, too, for change streams that ask for that
     @raise Query.Refused.Refused (48) if that is of another kind *)
 
@@ -433,10 +434,12 @@ val oplog_at : t -> Clock.time -> Oplog.place option
 val oplog_transaction : t -> Clock.time -> int option
 (** The number of the first entry that has exactly this time. *)
 
-val oplog_read : t -> after:int -> ?of_:collection -> ?bytes:int -> int -> (Oplog.entry list * Oplog.place) option
+val oplog_read : t -> after:int -> ?of_:collection -> ?bytes:int -> ?durable:bool -> int -> (Oplog.entry list * Oplog.place) option
 (** Looks at so many of the entries behind this one, or until those that it gives have so many bytes, and says how far it got; [None]
     if some of what came after it is not kept any more.
-    @param of_ gives only those of this collection, and all that are of the catalog *)
+    @param of_ gives only those of this collection, and all that are of the catalog
+    @param durable waits until they are on the disk, unless this is [No_sync]. It is for whoever takes them to another machine: after a
+    power failure he must not have what is not here any more *)
 
 val oplog_apply : t -> Oplog.entry list -> unit
 (** What was written elsewhere. The entries become part of the log here with their numbers, in the same transaction, so

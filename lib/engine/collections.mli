@@ -12,8 +12,8 @@ type work = Write.work
 val existing : t -> work -> string -> Catalog.collection option
 (** Also one that this transaction has made. *)
 
-val create : t -> work -> Catalog.collection -> Validation.t option -> images:bool -> Kind.t -> unit
-(** One that is there already gets this validation.
+val create : t -> work -> Catalog.collection -> ?uuid:string -> Validation.t option -> images:bool -> Kind.t -> unit
+(** One that is there already gets this validation, and keeps its UUID.
     @raise Query.Refused.Refused (48) if it is of another kind *)
 
 val modify : t -> work -> Catalog.collection -> Bson.t -> unit

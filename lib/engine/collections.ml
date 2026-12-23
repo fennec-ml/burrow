@@ -65,7 +65,8 @@ let make t w (c : collection) validation ~images kind =
   | Series { time; meta = Some meta; _ } -> index (Key.spec ~name:(meta ^ "_1_" ^ time ^ "_1") (Bson.doc [ (meta, Int 1); (time, Int 1) ]))
   | Ordinary | View _ | Capped _ | Clustered _ | Series _ -> ()
 
-let make_another t w c validation ~images kind =
+let make_another t w c ?uuid validation ~images kind =
+  Option.iter (Catalog.set_uuid w c) uuid;
   make t w c validation ~images kind;
   let uuid = if Write.uuid w c = "" then [ ("uuid", uuid_value c.uuid) ] else [] in
   Write.command t w c (("create", options w c) :: uuid)
@@ -115,9 +116,9 @@ let modify t w c changes =
   let of_index = Option.fold ~none:[] ~some:(fun was -> [ ("indexWas", was) ]) (change t w c changes) in
   Write.command t w c ([ ("modify", changes); ("was", was) ] @ of_index)
 
-let create t w (c : collection) validation ~images kind =
+let create t w (c : collection) ?uuid validation ~images kind =
   match existing t w c.name with
-  | None -> make_another t w c validation ~images kind
+  | None -> make_another t w c ?uuid validation ~images kind
   | Some _ when Bson.same (Document (Kind.options (Catalog.kind w c))) (Document (Kind.options kind)) ->
     if not (Bson.same (Validation.all validation) (Validation.all c.validation)) then modify t w c (Validation.all validation)
   | Some _ -> Refused.refuse 48 "%s already exists, but with different options" c.name
@@ -166,7 +167,7 @@ let cap t w (c : collection) ~size =
   ignore (Write.records t w c);
   let capped = begin_anew t w (Printf.sprintf "tmp%s.convertToCapped.%s" (Id.random_id ~n:5 ()) c.name) c (Kind.capped size) in
   take_documents t w ~from:c capped;
-  take_place t w capped ~of_:c [ ("filled", Bool true) ]
+  take_place t w capped ~of_:c [ ("filled", Bson.int size) ]
 
 let fill t w (into : collection) docs =
   Views.refuse w into;

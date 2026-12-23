@@ -37,7 +37,7 @@ let log_fields = Fields.[ ("after", Number); ("limit", Number) ]
 let log (ask : Ask.t) : Answer.t =
   let e = Ask.engine ask and number name = Fields.number ask.cmd name in
   if Engine.log e = None then Query.Refused.refuse 76 "the database '%s' keeps no log" ask.db;
-  match Engine.oplog_read e ~after:(Option.value ~default:0 (number "after")) ~bytes:Batches.most_bytes (Option.value ~default:1000 (number "limit")) with
+  match Engine.oplog_read e ~after:(Option.value ~default:0 (number "after")) ~bytes:Batches.most_bytes ~durable:true (Option.value ~default:1000 (number "limit")) with
   | Some (entries, _) -> [ ("entries", Raws (List.map Oplog.encode entries)); Answer.value "last" (Bson.int (Engine.oplog_last e).lsn) ]
   | None -> Query.Refused.refuse 286 "the log does not go back so far any more: its first entry is number %d" (Engine.oplog_first e)
 
@@ -90,7 +90,8 @@ let collections =
     command "compact" Writes Care.compact_fields Care.compact;
     command "planCacheClear" Writes Care.plan_fields Care.forget_plans;
     command "fsync" Reads ~admin:true Care.sync_fields Care.sync;
-    command "fsyncUnlock" Reads ~admin:true [] Care.unlock ]
+    command "fsyncUnlock" Reads ~admin:true [] Care.unlock;
+    command "applyOps" Writes ~about:Applying.databases [ ("applyOps", List); ("allowAtomic", Flag); ("bypassDocumentValidation", Truth) ] Applying.run ]
 
 let sessions =
   let ends = Fields.[ ("recoveryToken", Any) ] in

@@ -9,7 +9,7 @@ val described : Ask.t -> string -> (string * Bson.t) list
 (** What [listCollections] says of one. *)
 
 val sizes : Ask.t -> string -> (Kind.t * Engine.sizes) option
-(** Of the one with this name, if there is such a one. *)
+(** What [collStats] and others say of the one with this name, if there is such a one. *)
 
 val find :
   Ask.t -> ?vars:Query.Expr.vars -> string -> sort:Bson.t -> ?skip:int -> ?limit:int -> fields:Bson.t -> Bson.t -> Cursors.source
@@ -18,8 +18,8 @@ val find :
 val all : Ask.t -> string -> Bson.t list -> Bson.t list
 (** What stages make of them. *)
 
-val documents : Ask.t -> string -> Bson.t list -> Bson.t Seq.t option
-(** What these stages have to read of the one with this name, if there is such a one. *)
+val documents : Ask.t -> string -> Bson.t list -> Bson.t Seq.t
+(** What these stages have to read. *)
 
 val drop : Ask.t -> string -> unit
 (** Without [system.views] there are no views.

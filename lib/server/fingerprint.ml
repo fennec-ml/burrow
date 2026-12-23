@@ -29,12 +29,11 @@ let stored ask e ~is_wanted =
 
 let run (ask : Ask.t) =
   let start = Unix.gettimeofday () in
-  let is_wanted name = match Fields.list ask.cmd "collections" with [] -> true | names -> List.mem (Bson.String name) names in
+  (* What is in [local] is of this server alone. *)
+  let is_wanted name = ask.db <> "local" && match Fields.list ask.cmd "collections" with [] -> true | names -> List.mem (Bson.String name) names in
   let stored = Option.fold ~none:[] ~some:(stored ask ~is_wanted) (Ask.engine_opt ask) in
-  let derived name = Option.map (fun documents -> (name, of_texts (List.of_seq (Seq.map Codec.encode documents)))) (Derived.documents ask name []) in
-  (* each member of a set has a log of its own *)
-  let derived = List.filter_map derived (List.filter (fun name -> is_wanted name && not (Ask.is_log ask name)) (Derived.names ask)) in
-  let hashes = List.map (fun (c, hash) -> (Engine.name c, hash)) stored @ derived in
+  let derived name = (name, of_texts (List.map Codec.encode (List.of_seq (Derived.documents ask name [])))) in
+  let hashes = List.map (fun (c, hash) -> (Engine.name c, hash)) stored @ List.map derived (List.filter is_wanted (Derived.names ask)) in
   let hashes = List.sort (fun (a, _) (b, _) -> String.compare a b) hashes in
   let capped (c, _) = match Engine.kind c with Capped _ -> Some (Bson.String (Engine.name c)) | _ -> None in
   let uuid (c, _) = (Engine.name c, Bson.Binary { subtype = 4; data = Engine.uuid c }) in

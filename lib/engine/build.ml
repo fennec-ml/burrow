@@ -30,10 +30,10 @@ let gather (w : _ Catalog.work) c (spec : Key.spec) g ~from ~share =
 
 let put t (w : Write.work) c (index : Catalog.index) g =
   Catalog.note w t.Write.catalog c index ~arrays:(join g.arrays (Filling.arrays g.entries (List.length index.spec.fields))) ~cut:g.cut;
-  match Store.fill w.txn index.table g.entries ~unique:(Key.is_unique index.spec) with
+  match Store.fill w.txn (Catalog.to_write index) g.entries ~unique:(Key.is_unique index.spec) with
   | Done -> false
   | More -> true
-  | Twice -> let key, id = Filling.now g.entries in Write.has_twice w c index ~key ~id
+  | Twice -> let key, id = Filling.now g.entries in Entries.has_twice w c index ~key ~id
 
 let rec in_parts most = function
   | [] -> []
@@ -56,4 +56,4 @@ let fill ?(share = 64 lsl 20) (t : Write.t) { read; write; pause } c (index : Ca
       while write (fun w -> put t w c index g) do pause () done);
   index.building <- None;
   (* they have their entries already, unless what was written has been undone *)
-  List.iter (fun ids -> write (fun w -> List.iter (Write.enter_again t w c index) ids); pause ()) (in_parts 1000 (Filling.left_out entries))
+  List.iter (fun ids -> write (fun w -> List.iter (Entries.enter_again t.Write.catalog w c index) ids); pause ()) (in_parts 1000 (Filling.left_out entries))

@@ -23,6 +23,12 @@ type db = L.dbi
 exception Full_disk
 exception Disk_failed of string
 
+let () =
+  Printexc.register_printer (function
+    | Full_disk -> Some "the disk is full"
+    | Disk_failed why -> Some (Printf.sprintf "the disk did not take what was written (%s), and nothing more is written until the database is opened anew" why)
+    | _ -> None)
+
 let guarded f x =
   try f x with
   | L.Error (n, _) when n = L.map_full -> raise Full_disk
@@ -98,7 +104,7 @@ let rec save t id =
             Atomic.set t.saved newest);
       save t id
 
-let sync t = within t (fun () -> save t (L.newest t.env))
+let sync ?upto t = within t (fun () -> save t (match upto with Some id -> id | None -> L.newest t.env))
 let confirm t id = if t.durability = Full then within t (fun () -> save t id)
 let durability t = t.durability
 let saving t = Atomic.get t.saving <> None
@@ -112,7 +118,10 @@ let settle t (time : Clock.time) = within t (fun () -> L.settle t.env time)
 
 let backup t ~dir ~compact =
   (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());
-  within t (fun () -> Waiting.aside (fun () -> guarded (fun () -> L.env_copy t.env dir ~compact; L.sync_names (Filename.dirname dir)) ()))
+  within t (fun () ->
+      Waiting.aside (fun () -> guarded (fun () -> L.env_copy t.env dir ~compact; L.sync_names (Filename.dirname dir)) ());
+      (* who goes on from the copy with the log must not have what a power failure takes away here *)
+      if t.durability <> No_sync then save t (L.newest t.env))
 
 (* ---- transactions ---------------------------------------------------------------- *)
 
@@ -194,9 +203,10 @@ let del txn db key = writing txn (L.del txn.raw db) key || (txn.writes <- txn.wr
 let fill txn db filling ~unique = writing txn (fun unique -> Filling.put filling txn.raw db ~unique) unique
 let put_aside t filling = Waiting.aside (fun () -> guarded (fun dir -> Filling.put_aside filling ~dir) t.dir)
 
-let arrange t filling =
-  let work () = guarded (fun dir -> Filling.arrange filling ~dir) t.dir in
-  if Filling.bytes filling < 1 lsl 20 (* sooner done than another thread is there *) then work () else Waiting.aside work
+(* a little is sooner done than another thread is there *)
+let aside_if_large filling work = if Filling.bytes filling < 1 lsl 20 then work () else Waiting.aside work
+let arrange t filling = aside_if_large filling (fun () -> guarded (fun dir -> Filling.arrange filling ~dir) t.dir)
+let put_down txn db filling = aside_if_large filling (fun () -> guarded (Filling.put_down filling txn.raw) db)
 
 let clear txn db = writing txn (L.clear txn.raw) db
 

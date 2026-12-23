@@ -32,7 +32,7 @@ let read_log (ask : Ask.t) ?vars ~backwards ~skip ~limit ~fields selector : Curs
         | Some entry -> (
           match Aggregate.run stages (Seq.return entry) with
           | [ _ ] when !skip > 0 -> decr skip; go docs room all
-          | [ shown ] -> decr left; let shown = Codec.encode shown in go (docs - 1) (room - String.length shown) (shown :: all)
+          | [ shown ] -> decr left; let shown = Limits.encode_made shown in go (docs - 1) (room - String.length shown) (shown :: all)
           | _ -> go docs room all)
     in
     go docs Batches.most_bytes []
@@ -49,26 +49,24 @@ let described (ask : Ask.t) name =
   if name = log then ("options", Bson.doc [ ("capped", Bool true); ("size", Int (reach ask).bytes); ("autoIndexId", Bool false) ]) :: more
   else (("options", Bson.doc []) :: more) @ [ ("idIndex", Indexes.of_id) ]
 
-let sizes (ask : Ask.t) name : (Kind.t * Engine.sizes) option =
+let sizes (ask : Ask.t) name =
+  let weigh (sizes : Engine.sizes) doc = { sizes with documents = sizes.documents + 1; weight = sizes.weight + Codec.length doc } in
   match name with
-  | "system.views" ->
-    let all = List.map (view ask) (views ask) in
-    let weight = List.fold_left (fun n doc -> n + Codec.length doc) 0 all in
-    Some (Kind.ordinary, { documents = List.length all; weight; exact = true; bytes = 0; index_bytes = [] })
+  | "system.views" when views ask <> [] ->
+    Some (Kind.ordinary, List.fold_left weigh { documents = 0; weight = 0; exact = true; bytes = 0; index_bytes = [] } (List.map (view ask) (views ask)))
   | _ when Ask.is_log ask name -> Some (Kind.capped (reach ask).bytes, Oplog_reader.size ask.server.databases)
   | _ -> None
 
 let documents ask name stages =
   match name with
-  | "system.views" -> Some (List.to_seq (List.map (view ask) (views ask)))
+  | "system.views" -> List.to_seq (List.map (view ask) (views ask))
   | _ when Ask.is_log ask name ->
     let since = match stages with Bson.Document [ ("$match", selector) ] :: _ -> Oplog_reader.since selector | _ -> Clock.none in
     let reader = open_log ask ~since ~backwards:false in
-    Some (Seq.of_dispenser (fun () -> Oplog_reader.next ~pace:(Ask.pace ask) reader))
-  | _ -> None
+    Seq.of_dispenser (fun () -> Oplog_reader.next ~pace:(Ask.pace ask) reader)
+  | _ -> Seq.empty
 
-let read ask name stages = Option.value ~default:Seq.empty (documents ask name stages)
-let run ask ?vars name stages = Aggregate.run ~pace:(Ask.pace ask) (Aggregate.compile ?vars stages) (read ask name stages)
+let run ask ?vars name stages = Aggregate.run ~pace:(Ask.pace ask) (Aggregate.compile ?vars stages) (documents ask name stages)
 let all ask name stages = run ask name stages
 
 let find ask ?vars name ~sort ?(skip = 0) ?(limit = 0) ~fields selector : Cursors.source =
