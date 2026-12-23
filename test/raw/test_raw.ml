@@ -402,6 +402,19 @@ let%test_unit "sorting" =
         done
       done)
 
+(* They go by eight bytes at a time, and whether they are in order already takes a look at all the rest. *)
+let%test_unit "sorting by long texts that begin alike, and are nearly in order" =
+  let n = 200 and alike = String.make 100_000 'x' in
+  with_table (fun txn table ->
+      let put k last = L.put txn table (key k) (Codec.encode (d [ ("t", Bson.str (alike ^ key last)) ])) in
+      List.iter (fun k -> put k (if k = n - 1 then 0 else k + 1)) (List.init n Fun.id);
+      let scan = Scan.open_ txn ~records:table (how false) ~at_once:64 [ records table [ everything ] ] and sort = Sort.create ~skip:0 ~limit:max_int in
+      while not (Scan.at_end scan) do check "none is left to OCaml" (Sort.take sort scan None (Query.Sorter.compile (d [ ("t", Bson.int 1) ])) = []) done;
+      let rec go found = if Sort.at_end sort then List.concat (List.rev found) else go (Sort.next sort ~most:max_int :: found) in
+      check_eq "in order" ~show:(String.concat " ") ~expected:(List.init n (fun k -> key (if k = 0 then n - 1 else k - 1))) ~got:(List.map Raw.key (go []));
+      Scan.close scan;
+      Sort.close sort)
+
 let grouped ?collation raws by =
   let group = Group.create ?collation by in
   Fun.protect ~finally:(fun () -> Group.close group) (fun () -> if Group.add group raws then Some (List.of_seq (Group.result group)) else None)

@@ -19,12 +19,19 @@ static uint64_t pivot(const line *a, size_t n) {
   return middle(middle(of[0], of[1], of[2]), middle(of[3], of[4], of[5]), middle(of[6], of[7], of[8]));
 }
 
+/* Whether they are in order as they are. To find that out can take a look at all of their bytes, so it is asked again only where twice as
+   many are equal as the last time. */
+static int is_sorted(bytes texts, const line *a, size_t n, uint32_t depth) {
+  if (depth & (depth - 1)) return 0;
+  size_t i = 1;
+  while (i < n && !comes_first(texts, &a[i], &a[i - 1], depth)) i++;
+  return i == n;
+}
+
 /* Quicksort by eight bytes at a time. Those with the same eight go on with the next. */
 static void sort_from(bytes texts, line *a, size_t n, uint32_t depth) {
   while (n > 16) {
-    size_t sorted = 1;
-    while (sorted < n && !comes_first(texts, &a[sorted], &a[sorted - 1], depth)) sorted++;
-    if (sorted == n) return;
+    if (is_sorted(texts, a, n, depth)) return;
     uint64_t p = pivot(a, n);
     size_t low = 0, at = 0, high = n;
     while (at < high) {
