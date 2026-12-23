@@ -11,6 +11,15 @@ val described : Engine.collection -> Bson.t list
 val number : ?tx:Engine.session -> Engine.collection -> int
 val create_fields : (string * Fields.kind) list
 val create : Ask.t -> Answer.t
+
+val check_storage : Bson.t -> unit
+(** [{wiredTiger: {...}}], which means nothing here.
+    @raise Query.Refused.Refused (72) for another engine *)
+
+val check_on_id : Bson.t -> usual:Query.Collation.t option -> Bson.t -> unit
+(** What a command says of the first index of a new collection with this collation: nothing can be said of it.
+    @raise Query.Refused.Refused *)
+
 val list_fields : (string * Fields.kind) list
 val list : Ask.t -> Answer.t
 

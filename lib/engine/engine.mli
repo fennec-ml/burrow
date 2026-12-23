@@ -116,9 +116,10 @@ val collection_names : t -> string list
 val name : collection -> string
 
 val create_collection :
-  t -> ?tx:session -> collection -> ?collation:Query.Collation.t -> ?validation:Validation.t -> ?images:bool -> ?kind:Kind.t -> unit -> unit
+  t -> ?tx:session -> ?uuid:string -> collection -> ?collation:Query.Collation.t -> ?validation:Validation.t -> ?images:bool -> ?kind:Kind.t -> unit -> unit
 (** Without a document: for who wants to see it listed, or another {!Kind} of collection than an ordinary one. Nothing happens if it is
     there already.
+    @param uuid 16 bytes that another server has for it: a new one is made if they are not said
     @param collation see {!ensure_collation}
     @param images its documents are in the log as they were before each change, too, for change streams that ask for that
     @raise Query.Refused.Refused (48) if that is of another kind, or has another collation *)
@@ -445,6 +446,9 @@ val time : t -> session -> Clock.time
 
 val oplog_first : t -> int
 (** The number of the oldest entry, or of the next one if there are none. *)
+
+val oplog_sizes : t -> sizes
+(** Of the log, whose entries are its documents. *)
 
 val oplog_at : t -> Clock.time -> Oplog.place option
 (** Behind all that is not later than this time, with what is just being written; [None] if the log does not go back so far. *)

@@ -1,6 +1,6 @@
 open Query
 
-let ns_info = Fields.(make ~needed:[ "ns" ] [ ("ns", Text); ("collectionUUID", Any); ("encryptionInformation", Any) ])
+let ns_info = Fields.(make ~needed:[ "ns" ] [ ("ns", Text); Meant.field; ("encryptionInformation", Any) ])
 
 let fields =
   Writing.shared
@@ -22,7 +22,9 @@ let split ns =
   | Some i when i > 0 && i < String.length ns - 1 -> (String.sub ns 0 i, String.sub ns (i + 1) (String.length ns - i - 1))
   | _ -> Refused.refuse 73 "Invalid namespace specified for bulkWrite: '%s'" ns
 
-let namespaces (ask : Ask.t) = List.map (fun d -> split (Option.get (Fields.text d "ns"))) (Fields.list ask.cmd "nsInfo")
+let infos (ask : Ask.t) = Fields.list ask.cmd "nsInfo"
+let namespace info = split (Option.get (Fields.text info "ns"))
+let namespaces ask = List.map namespace (infos ask)
 let databases ask = List.sort_uniq String.compare (List.map fst (namespaces ask))
 
 (* ---- what ------------------------------------------------------------------------------------------------- *)
@@ -41,18 +43,21 @@ let statement (ask : Ask.t) places index op =
   match op with
   | Document (("insert", _) :: _) ->
     checked insert_fields;
-    (Insert, Writing.insert ask (place ()) index (doc "document"))
+    let into, meant = place () in
+    (Insert, meant (Writing.insert ask into index (doc "document")))
   | Document (("update", _) :: _) ->
     checked update_fields;
-    let into = place () in
+    let into, meant = place () in
     let u : Writing.change =
       { selector = doc "filter"; change = Writing.changes_of "Update" (Bson.get op "updateMods"); multi = flag "multi"; upsert = flag "upsert"; sort = doc "sort";
         filters = Fields.list op "arrayFilters"; hint; constants = doc "constants" }
     in
-    (Update, Writing.before_that (fun () -> Writing.check_change u) (Writing.update ask into ~said:op index u))
+    (Update, meant (Writing.before_that (fun () -> Writing.check_change u) (Writing.update ask into ~said:op index u)))
   | Document (("delete", _) :: _) ->
     checked delete_fields;
-    (Delete, Writing.before_that (fun () -> Hint.check hint) (Writing.delete ask (place ()) ~said:op index ~selector:(doc "filter") ~multi:(flag "multi") ~hint))
+    let into, meant = place () in
+    let s = Writing.delete ask into ~said:op index ~selector:(doc "filter") ~multi:(flag "multi") ~hint in
+    (Delete, meant (Writing.before_that (fun () -> Hint.check hint) s))
   | Document ((name, _) :: _) -> Refused.refuse 40415 "BSON field 'bulkWrite.%s' is an unknown field." name
   | _ -> Refused.refuse 40415 "BSON field 'bulkWrite' is an unknown field."
 
@@ -68,8 +73,12 @@ let of_error kinds (index, e) =
   (index, Bson.Document ([ ("ok", Bson.Float 0.); ("idx", Int index) ] @ Answer.fields e @ [ ("n", Bson.Int 0) ] @ modified))
 
 let run (ask : Ask.t) =
-  let place (db, name) = let there = { ask with db } in Writing.into there (Ask.collection_name there (Some (String name))) in
-  let places = Array.of_list (List.map place (namespaces ask)) in
+  let place info =
+    let db, name = namespace info in
+    let there = { ask with db } in
+    (Writing.into there (Ask.collection_name there (Some (String name))), Writing.if_meant there name info)
+  in
+  let places = Array.of_list (List.map place (infos ask)) in
   let statements = List.mapi (statement ask places) (Writing.batch ask "ops") in
   let kinds = Array.of_list (List.map fst statements) in
   let outcome = Writing.run ask ~ordered:(Writing.is_ordered ask) (List.map snd statements) in

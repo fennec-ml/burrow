@@ -12,8 +12,9 @@ type work = Write.work
 val existing : t -> work -> string -> Catalog.collection option
 (** Also one that this transaction has made. *)
 
-val create : t -> work -> Catalog.collection -> ?collation:Query.Collation.t -> Validation.t option -> images:bool -> Kind.t -> unit
+val create : t -> work -> Catalog.collection -> ?uuid:string -> ?collation:Query.Collation.t -> Validation.t option -> images:bool -> Kind.t -> unit
 (** One that is there already gets this validation.
+    @param uuid if it is known by one already, elsewhere
     @raise Query.Refused.Refused (48) if it is of another kind or has another collation *)
 
 val modify : t -> work -> Catalog.collection -> Bson.t -> unit

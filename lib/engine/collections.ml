@@ -64,7 +64,8 @@ let make t w (c : collection) ~collation validation ~images kind =
   | Series { time; meta = Some meta; _ } -> index (Key.spec ~name:(meta ^ "_1_" ^ time ^ "_1") ?collation (Bson.doc [ (meta, Int 1); (time, Int 1) ]))
   | Ordinary | View _ | Capped _ | Clustered _ | Series _ -> ()
 
-let make_another t w c ~collation validation ~images kind =
+let make_another t w c ?uuid ~collation validation ~images kind =
+  Option.iter (Catalog.set_uuid w c) uuid;
   make t w c ~collation validation ~images kind;
   let uuid = if Write.uuid w c = "" then [ ("uuid", uuid_value c.uuid) ] else [] in
   Write.command t w c (("create", options w c) :: uuid)
@@ -117,9 +118,9 @@ let modify t w c changes =
   let of_index = Option.fold ~none:[] ~some:(fun was -> [ ("indexWas", was) ]) (change t w c changes) in
   Write.command t w c ([ ("modify", changes); ("was", was) ] @ of_index)
 
-let create t w (c : collection) ?collation validation ~images kind =
+let create t w (c : collection) ?uuid ?collation validation ~images kind =
   let is_alike () = Bson.same (Document (Kind.options (Catalog.kind w c))) (Document (Kind.options kind)) && Collation.same collation c.collation in
-  if existing t w c.name = None then make_another t w c ~collation validation ~images kind
+  if existing t w c.name = None then make_another t w c ?uuid ~collation validation ~images kind
   else if not (is_alike ()) then Refused.refuse 48 "%s already exists, but with different options" c.name
   else if not (Bson.same (Validation.all validation) (Validation.all c.validation)) then modify t w c (Validation.all validation)
 

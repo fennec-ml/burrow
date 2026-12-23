@@ -7,7 +7,7 @@ let document t = copy t.at t.size
 let key t = copy t.key t.key_size
 
 external seed : int -> unit = "burrow_raw_seed" [@@noalloc]
-external decode : string array -> int -> int -> string list option -> Bson.t = "burrow_raw_decode"
+external decode_bytes : string array -> int -> int -> int -> string list option -> Bson.t = "burrow_raw_decode"
 
 (* the names of fields that came by last, so that each is made once; the length has to be a power of two *)
 let names = Array.make 2048 ""
@@ -17,12 +17,10 @@ let () = seed (Random.State.bits (Random.State.make_self_init ()))
    longer than to read everything. *)
 let decode ?only t =
   let only = match only with Some names when List.compare_length_with names 64 > 0 -> None | _ -> only in
-  match (decode names t.at t.size only, only) with
+  match (decode_bytes names t.at t.size 3 only, only) with
   | Null, None -> Codec.decode (document t)
   | Null, Some only -> Codec.decode_fields only (document t)
   | doc, _ -> doc
-
-external decode_value : string array -> int -> int -> int -> Bson.t = "burrow_raw_decode_value"
 
 (* Codec knows documents only *)
 let as_field kind bytes =
@@ -62,6 +60,6 @@ let test matcher =
   if calls test > 100 then Query.Matcher.Whole (Query.Matcher.matches matcher) else test
 
 let value ~at ~size ~kind =
-  match decode_value names at size kind with
+  match decode_bytes names at size kind None with
   | Null when kind <> 0 -> ( match Codec.decode (as_field kind (copy at size)) with Document [ (_, v) ] -> v | _ -> Null)
   | v -> v

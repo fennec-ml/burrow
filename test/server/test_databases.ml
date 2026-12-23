@@ -107,4 +107,50 @@ let%test_unit "one that is damaged is no hindrance for the others" =
       Eio_unix.sleep 0.05;
       check_docs "and the server goes on" [ 1 ] (found run "shop" "c"))
 
+(* Somebody else may have put another collection in its place since the client looked. *)
+let%test_unit "which collection is meant, by its UUID" =
+  with_client @@ fun server run ->
+  let uuid name = get "cursor.firstBatch.0.info.uuid" (run [ ("listCollections", i 1); ("filter", d [ ("name", s name) ]) ]) in
+  let add name = ignore (run [ ("insert", s name); ("documents", l [ d [ ("_id", s name) ] ]) ]) in
+  add "a";
+  let meant = ("collectionUUID", uuid "a") and find name = [ ("find", s name) ] in
+  is "it is this one" "cursor.firstBatch.0._id" (s "a") (run (find "a" @ [ meant ]));
+  is "or named so altogether" "cursor.firstBatch.0._id" (s "a") (run [ ("find", snd meant) ]);
+  ignore (Client.run (server.connect ()) ~db:"admin" [ ("renameCollection", s "t.a"); ("to", s "t.b") ]);
+  add "a";
+  let other = d [ ("db", s "t"); meant; ("expectedCollection", s "a"); ("actualCollection", s "b") ] in
+  let told what path answer = List.iter (fun (name, v) -> is what (path ^ name) v answer) (("code", i 361) :: Bson.fields other) in
+  let c = server.connect () in
+  let refused_so ?(db = "t") what cmd = told what "" (Client.ask c ~db (cmd @ [ meant ])) in
+  refused_so "find" (find "a");
+  refused_so "aggregate" [ ("aggregate", s "a"); ("pipeline", l []); ("cursor", d []) ];
+  refused_so "createIndexes" [ ("createIndexes", s "a"); ("indexes", l [ d [ ("key", d [ ("x", i 1) ]); ("name", s "x_1") ] ]) ];
+  refused_so "dropIndexes" [ ("dropIndexes", s "a"); ("index", s "*") ];
+  refused_so "collMod" [ ("collMod", s "a") ];
+  refused_so "drop" [ ("drop", s "a") ];
+  refused_so "renameCollection" ~db:"admin" [ ("renameCollection", s "t.a"); ("to", s "t.c") ];
+  let docs = l [ d [ ("_id", i 1) ]; d [ ("_id", i 2) ] ] and nothing = d [] in
+  let one_by_one what cmd = let r = run (cmd @ [ ("ordered", no); meant ]) in is what "n" (i 0) r; told what "writeErrors.0." r; told what "writeErrors.1." r in
+  one_by_one "insert" [ ("insert", s "a"); ("documents", docs) ];
+  one_by_one "update" [ ("update", s "a"); ("updates", l (List.init 2 (fun _ -> d [ ("q", nothing); ("u", d [ ("$set", d [ ("x", i 1) ]) ]) ]))) ];
+  one_by_one "delete" [ ("delete", s "a"); ("deletes", l (List.init 2 (fun _ -> d [ ("q", nothing); ("limit", i 0) ]))) ];
+  let insert id into = d [ ("insert", i into); ("document", d [ ("_id", i id) ]) ] in
+  let bulk =
+    Client.run c ~db:"admin"
+      [ ("bulkWrite", i 1); ("ops", l [ insert 1 0; insert 2 1 ]); ("nsInfo", l [ d [ ("ns", s "t.a"); meant ]; d [ ("ns", s "t.b"); meant ] ]); ("ordered", no) ]
+  in
+  told "bulkWrite" "cursor.firstBatch.0." bulk;
+  is "and only there" "nInserted" (i 1) bulk;
+  check_eq "nothing was written" ~show:Bson.to_string ~equal:Bson.equal ~expected:(l [ s "a" ]) ~got:(ids (run (find "a")));
+  let nobody = ("collectionUUID", Bson.Binary { subtype = 4; data = String.make 16 '\001' }) and in_all = [ ("aggregate", i 1); ("pipeline", l [ d [ ("$documents", l []) ] ]); ("cursor", d []) ] in
+  is "of none" "writeErrors.0.actualCollection" Null (run [ ("insert", s "a"); ("documents", docs); nobody ]);
+  refused 26 (fun () -> run [ ("find", snd nobody) ]);
+  refused 73 (fun () -> run [ ("drop", snd nobody) ]);
+  refused 14 (fun () -> run (find "a" @ [ ("collectionUUID", i 1) ]));
+  refused 207 (fun () -> run (find "a" @ [ ("collectionUUID", Bson.Binary { subtype = 4; data = "x" }) ]));
+  refused 40415 (fun () -> run [ ("count", s "a"); meant ]);
+  refused 4928901 (fun () -> run (in_all @ [ meant ]));
+  refused 4928900 (fun () -> run [ ("aggregate", s "a"); ("pipeline", l [ d [ ("$changeStream", nothing) ] ]); ("cursor", d []); meant ]);
+  refused 323 (fun () -> run (find "a" @ [ meant; ("apiVersion", s "1"); ("apiStrict", yes) ]))
+
 let () = exit (run ())

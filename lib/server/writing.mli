@@ -62,6 +62,9 @@ val check_change : change -> unit
 val before_that : (unit -> unit) -> statement -> statement
 (** Something to check first, that this statement alone is refused for. *)
 
+val if_meant : Ask.t -> string -> Bson.t -> statement -> statement
+(** [if_meant ask collection said] has it refused by {!Meant.check}. *)
+
 (** {1 Commands} *)
 
 val shared : (string * Fields.kind) list

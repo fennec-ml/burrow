@@ -15,6 +15,9 @@ val compile : ?vars:Vars.t -> Bson.t -> t
 val project : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
 (** [$project], which has neither [$elemMatch] nor [emails.$], and the [$slice] of expressions. For [late] see {!Expr.compile}. *)
 
+val choose : Bson.t -> t
+(** That of a wildcard index, which computes nothing. *)
+
 val add_fields : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
 val remove : string list -> t
 

@@ -33,10 +33,7 @@ let sound spec entries : Check.index = { spec; entries; multikey = false; wrong 
 let nothing_read : Check.t = { documents = 0; unreadable = 0; invalid = 0; wrong = []; indexes = [] }
 
 (* MongoDB counts the index of the [_id] with the others, and here the documents lie by it *)
-let with_id c (found : Check.t) =
-  match (Engine.kind c, Engine.on_id c) with
-  | Ordinary, Some spec -> { found with indexes = sound spec found.documents :: found.indexes }
-  | _ -> found
+let with_id on_id (found : Check.t) = Option.fold ~none:found ~some:(fun spec -> { found with indexes = sound spec found.documents :: found.indexes }) on_id
 
 let in_words (found : Check.t) =
   found.wrong @ List.concat_map (fun (i : Check.index) -> List.map (fun wrong -> i.spec.name ^ ": " ^ wrong) i.wrong) found.indexes
@@ -66,20 +63,21 @@ let repair (ask : Ask.t) e c (found : Check.t) =
 
 let validated ask e c =
   Ask.no_view ask c;
-  let told = told ask (Engine.name c) ~uuid:(Engine.uuid c) in
-  if Fields.flag ask.cmd "metadata" then told (with_id c { nothing_read with indexes = List.map (fun spec -> sound spec 0) (Engine.indexes c) })
+  let told = told ask (Engine.name c) ~uuid:(Engine.uuid c) and with_id = with_id (if Engine.kind c = Kind.ordinary then Engine.on_id c else None) in
+  if Fields.flag ask.cmd "metadata" then told (with_id { nothing_read with indexes = List.map (fun spec -> sound spec 0) (Engine.indexes c) })
   else
     let found = Engine.check e ~pace:(Ask.pace ask) c in
     let after = repair ask e c found in
-    told ~repaired:(after <> None) (with_id c (Option.value ~default:found after))
+    told ~repaired:(after <> None) (with_id (Option.value ~default:found after))
 
 let validate (ask : Ask.t) =
   check_options ask;
   let name = Ask.collection ask in
-  let derived documents = let n = List.length documents in told ask name { nothing_read with documents = n; indexes = [ sound Key.id n ] } in
-  match (Ask.existing ask name, Derived.documents ask name) with
+  match (Ask.existing ask name, Derived.sizes ask name) with
   | Some (e, c), _ -> Answer.values (validated ask e c)
-  | None, Some documents -> Answer.values (derived documents)
+  | None, Some (kind, { documents; _ }) ->
+    let on_id = if kind = Kind.ordinary then Some Key.id else None in
+    Answer.values (told ask name (with_id on_id { nothing_read with documents }))
   | None, None -> Refused.refuse 26 "Collection '%s' does not exist to validate." (Ask.namespace ask name)
 
 (* ---- what is done for it --------------------------------------------------------------------------------------- *)
@@ -108,7 +106,7 @@ let compact (ask : Ask.t) =
    | _ -> ());
   if in_a_set ask && not (Fields.flag ask.cmd "force") then
     Refused.refuse 20 "will not run compact on an active replica set primary as this will slow down other running operations. use force:true to force";
-  if Derived.documents ask name = None then ignore (there ask ~view:"can't compact a view");
+  if not (List.mem name (Derived.names ask)) then ignore (there ask ~view:"can't compact a view");
   Answer.values [ ((if Fields.flag ask.cmd "dryRun" then "estimatedBytesFreed" else "bytesFreed"), Int 0) ]
 
 let plan_fields = Fields.[ ("query", Object); ("projection", Object); ("sort", Object) ]

@@ -11,6 +11,7 @@ type kind =
   | Bytes
   | Time
   | Id
+  | Uuid
   | Object
   | List
   | Part of t
@@ -55,6 +56,8 @@ and be kind path name (v : Bson.t) =
   | Not_null kind, v -> be kind path name v
   | _, Null -> ()
   | Any, _ | Text, String _ | Flag, Bool _ | Truth, Bool _ | Long, Int64 _ | Bytes, Binary _ | Time, Timestamp _ | Id, Object_id _ | Object, Document _ | List, Array _ -> ()
+  | Uuid, Binary { subtype = 4; data } -> if String.length data <> 16 then Refused.refuse 207 "uuid must be a 16-byte binary field with UUID (4) subtype"
+  | Uuid, Binary _ -> Refused.refuse 14 "BSON field '%s.%s' is the wrong binData type, expected type 'UUID'" path name
   | Part t, Document fields -> check_in t (path ^ "." ^ name) fields
   | Each kind, Array l ->
     let path = path ^ "." ^ name in
@@ -70,7 +73,7 @@ and be kind path name (v : Bson.t) =
   | Text, _ -> wrong " 'string'"
   | Flag, _ -> wrong " 'bool'"
   | Long, _ -> wrong " 'long'"
-  | Bytes, _ -> wrong " 'binData'"
+  | (Bytes | Uuid), _ -> wrong " 'binData'"
   | Time, _ -> wrong " 'timestamp'"
   | Id, _ -> wrong " 'objectId'"
   | (Object | Part _), _ -> wrong " 'object'"

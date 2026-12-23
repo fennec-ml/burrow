@@ -99,9 +99,9 @@ type target = {
   update : Matcher.t -> Modifier.t Lazy.t option -> bool;
 }
 
-(* What tells which document of the target is meant. *)
+(* What tells which document of the target is meant: the one with the same values, whatever these would mean as conditions. *)
 let key on ~sparse doc =
-  let value path =
+  let same path =
     let rec at (v : Bson.t) names =
       match (v, names) with
       | Array _, _ -> refuse 51185 "$merge write error: 'on' field '%s' is an array" path
@@ -110,9 +110,9 @@ let key on ~sparse doc =
     in
     match at doc (String.split_on_char '.' path) with
     | Null when sparse -> refuse 51132 "$merge write error: 'on' field '%s' cannot be missing or null, as the index on it is sparse" path
-    | v -> (path, v)
+    | v -> (path, Bson.doc [ ("$eq", v) ])
   in
-  Bson.Document (List.map value on)
+  Bson.Document (List.map same on)
 
 (* Each document becomes an update of the one that is there. If none is, it is inserted as it is. *)
 let merge_into target { on; matched; unmatched; collation } docs =

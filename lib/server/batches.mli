@@ -21,6 +21,9 @@ val during : ?understood:(unit -> unit) -> string -> (unit -> 'a) -> 'a
     find command: shop.orders :: caused by :: …"].
     @param understood finds out whether it was. It is called after an error, and refuses what could not be done with any documents *)
 
+val command : string -> string -> string
+(** What {!during} is told of this command on this collection. *)
+
 val usual : int
 (** How many documents there are in a first batch if the client does not say. *)
 
