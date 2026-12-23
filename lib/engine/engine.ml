@@ -122,6 +122,8 @@ let run_alone t (Job { body; reply; _ }) =
   | exception e -> give_up w; (None, (fun () -> reply (Error e)), [])
   | v -> let done_ = commit t w in (Some done_, (fun () -> reply (Ok v)), [])
 
+let in_background ~sw f = Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw (fun () -> f (); `Stop_daemon))
+
 let lock t =
   Atomic.incr t.waiting;
   Fun.protect (fun () -> Eio.Mutex.lock t.lock) ~finally:(fun () -> Atomic.decr t.waiting)
@@ -140,7 +142,7 @@ let rec run t jobs =
   | done_, answer, again ->
     (* in a fiber of their own, for an observer may write, and this one may have to do it *)
     (match done_ with
-     | Some { fans = _ :: _ as fans; _ } -> Eio.Fiber.fork_daemon ~sw:t.sw (fun () -> List.iter Fanout.pump fans; `Stop_daemon)
+     | Some { fans = _ :: _ as fans; _ } -> in_background ~sw:t.sw (fun () -> List.iter Fanout.pump fans)
      | _ -> ());
     answer ();
     List.iter (fun job -> lock t; run t [ job ]) again
@@ -193,7 +195,7 @@ let submit t ~alone body =
     end
     else begin
       let promise, resolver = Eio.Promise.create () in
-      Eio.Stream.add t.queue (Some (Job { alone; body; reply = Eio.Promise.resolve resolver }));
+      Eio.Stream.add t.queue (Some (Job { alone; body = Turns.lent body; reply = Eio.Promise.resolve resolver }));
       if Atomic.get t.closed then begin Waiting.await t.ended; refuse_rest t end;
       Waiting.await promise
     end
@@ -273,7 +275,7 @@ let commit_txn t = function
     going_on w.txn;
     let { id; fans } = end_txn t (fun () -> Eio.Cancel.protect (fun () -> commit t w)) in
     Eio.Cancel.protect (fun () -> Store.confirm t.store id);
-    List.iter Fanout.pump fans
+    Turns.alone (fun () -> List.iter Fanout.pump fans)
   | Reading { at; _ } -> Store.end_read t.store at
 
 let abort_txn t = function
@@ -555,7 +557,12 @@ let fill t c index =
 (* the fields whose dates say when a document is over, and after how many seconds *)
 let expiring (c : collection) =
   let by_index (i : Catalog.index) = match (i.spec.expire_after, i.spec.fields) with Some seconds, [ field ] when i.ready -> Some (field.name, seconds) | _ -> None in
-  let by_kind = match c.kind with Clustered { expire_after = Some seconds; _ } -> [ ("_id", float_of_int seconds) ] | _ -> [] in
+  let by_kind =
+    match c.kind with
+    | Clustered { expire_after = Some seconds; _ } -> [ ("_id", float_of_int seconds) ]
+    | Series { time; expire_after = Some seconds; _ } -> [ (time, float_of_int seconds) ]
+    | _ -> []
+  in
   by_kind @ List.filter_map by_index c.indexes
 
 let expire t =
@@ -579,12 +586,11 @@ let expire t =
 let watch_expiry t =
   if (not t.expiring) && List.exists (fun c -> expiring c <> []) (Catalog.all t.catalog) then begin
     t.expiring <- true;
-    Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
+    in_background ~sw:t.sw (fun () ->
         while not (Atomic.get t.closed) do
           Eio_unix.sleep 60.;
           try if not (Atomic.get t.closed) then expire t with Closed | Store.Full_disk | Store.Disk_failed _ | Query.Refused.Refused _ -> ()
-        done;
-        `Stop_daemon)
+        done)
   end
 
 (* what changes the catalog has a transaction to itself, or is part of an open one *)
@@ -673,7 +679,11 @@ let create_in t (w : Write.work) (c : collection) validation kind =
   check_if_view t w c kind;
   Catalog.set_validation t.catalog w c validation;
   if kind <> Kind.ordinary then Catalog.set_kind t.catalog w c kind;
-  match kind with Capped _ -> ignore (Catalog.add_index t.catalog w c Query.Key.id ~ready:true) | _ -> ()
+  let index spec = ignore (Catalog.add_index t.catalog w c spec ~ready:true) in
+  match kind with
+  | Capped _ -> index Query.Key.id
+  | Series { time; meta = Some meta; _ } -> index (Query.Key.spec ~name:(meta ^ "_1_" ^ time ^ "_1") (Bson.doc [ (meta, Int 1); (time, Int 1) ]))
+  | Ordinary | View _ | Clustered _ | Series _ -> ()
 
 (* and what was said of it before *)
 let index_named (c : collection) name = List.find_opt (fun (i : Catalog.index) -> i.spec.name = name) c.indexes
@@ -854,15 +864,14 @@ let open_ ~sw ?durability ?map_size ?max_dbs ?query_limit ?(oplog_keep = 1_000_0
         queue = Eio.Stream.create 4096; closed = Atomic.make false; ended; crowded = false; at_once = 0; seen = -1; turn = Atomic.make 0;
         logged = Eio.Condition.create (); elsewhere = Eio.Condition.create (); looking = Eio.Mutex.create (); held = None; expiring = false }
     in
-    Eio.Fiber.fork_daemon ~sw (fun () -> Fun.protect (fun () -> write_all t) ~finally:(Eio.Promise.resolve ending); `Stop_daemon);
+    in_background ~sw (fun () -> Fun.protect (fun () -> write_all t) ~finally:(Eio.Promise.resolve ending));
     watch_expiry t;
     (* indexes that were being built when the process ended *)
     List.iter
       (fun (c : collection) ->
         List.iter
           (fun (i : Catalog.index) ->
-            if not i.ready then
-              Eio.Fiber.fork_daemon ~sw (fun () -> (try fill t c i with Closed | Query.Refused.Refused _ | Store.Full_disk | Store.Disk_failed _ -> ()); `Stop_daemon))
+            if not i.ready then in_background ~sw (fun () -> try fill t c i with Closed | Query.Refused.Refused _ | Store.Full_disk | Store.Disk_failed _ -> ()))
           c.indexes)
       (Catalog.all catalog);
     (* a transaction that is still there then has nobody any more who would end it *)

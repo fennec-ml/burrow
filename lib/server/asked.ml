@@ -6,6 +6,7 @@ type t = {
   looks_for : Stages.asked;
   selector : Bson.t;
   staged : Staged.t option;
+  near : bool;
   rest : Bson.t list;
   output : Bson.t option;
 }
@@ -17,10 +18,10 @@ let in_collection (ask : Ask.t) name found ?hint ?min ?max ?(sort = nothing) ?(s
   let sort = Hint.order hint sort and tx = Ask.tx ask in
   let looks_for kind hint : Stages.asked = { ns = Ask.namespace ask name; kind; selector; sort; skip; limit; fields; hint; min; max } in
   match found with
-  | None -> { base = None; looks_for = looks_for Kind.ordinary None; selector; staged = None; rest = []; output = None }
+  | None -> { base = None; looks_for = looks_for Kind.ordinary None; selector; staged = None; near = false; rest = []; output = None }
   | Some (_, c) ->
     let selector_there = Hint.within ?tx c hint selector in
-    { base = found; looks_for = looks_for (Engine.kind c) (Hint.name ?tx c hint); selector = selector_there; staged = None; rest = []; output = None }
+    { base = found; looks_for = looks_for (Engine.kind c) (Hint.name ?tx c hint); selector = selector_there; staged = None; near = false; rest = []; output = None }
 
 (* MongoDB shows what is in the documents, and not how that was said *)
 let shown_fields (fields : Bson.t) : Bson.t =
@@ -31,10 +32,13 @@ let shown_fields (fields : Bson.t) : Bson.t =
 let in_pipeline (ask : Ask.t) (e, c) ?hint ?sort stages =
   let output = List.find_opt writes stages in
   let staged = Staged.make ask (e, c) ?hint ?sort (List.filter (fun stage -> not (writes stage)) stages) in
-  let first, rest = Aggregate.split (Staged.compile ask ?vars:(Ask.vars ask ask.cmd) staged) in
+  let pipeline = Staged.compile ask ?vars:(Ask.vars ask ask.cmd) staged in
+  let first, rest = Aggregate.split pipeline in
   let fields, rest =
     match List.map fst (fst (Aggregate.counted rest)) with
     | [] -> (nothing, [])
+    (* it tells how far away each of them is, which is a part of the search *)
+    | Document [ ("$geoNear", _) ] :: others -> (nothing, others)
     | Document [ ("$project", fields) ] :: others -> (shown_fields fields, others)
     | stages -> (Staged.needed rest, stages)
   in
@@ -43,7 +47,7 @@ let in_pipeline (ask : Ask.t) (e, c) ?hint ?sort stages =
     { ns = Ask.namespace ask (Engine.name staged.base); kind = Engine.kind staged.base; selector = first.selector; sort; skip = first.skip; limit = first.limit; fields;
       hint = staged.hint; min = None; max = None }
   in
-  { base = Some (e, staged.base); looks_for; selector = first.selector; staged = Some staged; rest; output }
+  { base = Some (e, staged.base); looks_for; selector = first.selector; staged = Some staged; near = Aggregate.is_near pipeline; rest; output }
 
 let some_limit = function Some 0 | None -> None | limit -> limit
 

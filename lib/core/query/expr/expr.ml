@@ -22,47 +22,45 @@ and[@tail_mod_cons] within names = function
   | (Bson.Document _ as d) :: rest -> ( match at names d with v when v == missing -> within names rest | v -> v :: within names rest)
   | _ :: rest -> within names rest
 
-let check_field name =
-  let wrong code = refuse code "%S is no name for a field" name in
-  if name = "" then wrong 15998;
-  if name.[0] = '$' then wrong 16410;
-  if String.contains name '\000' then wrong 16411
-
-let names_of path =
-  if String.ends_with ~suffix:"." path then refuse 40353 "'%s' ends with a dot" path;
-  let names = String.split_on_char '.' path in
-  List.iter check_field names;
-  names
-
 let along names = function
   | Constant v -> Constant (at names v)
   | Computed f -> ( match names with [] -> Computed f | _ -> Computed (fun env -> at names (f env)))
 
+(* The clock is asked once, when the time is first wanted. *)
+let at_one_time vars = if List.mem_assoc "NOW" vars then vars else ("NOW", ref missing) :: vars
+
+let now scope =
+  let time = List.assoc "NOW" scope.vars in
+  match !time with
+  | Date ms -> ms
+  | _ -> let ms = !Calendar.now () in time := Date ms; ms
+
 let variable scope name =
-  match (List.assoc_opt name scope.locals, List.assoc_opt name scope.vars) with
-  | Some t, _ ->
+  match List.assoc_opt name scope.locals with
+  | Some t ->
     scope.frame.used <- t :: scope.frame.used;
     t
-  | None, Some cell -> Computed (fun _ -> !cell)
-  | None, None -> (
-    match name with
-    | "ROOT" | "CURRENT" -> Computed (fun env -> env.root)
-    | "REMOVE" -> Constant missing
-    | "NOW" -> Constant (Date (!Calendar.now ()))
-    | "CLUSTER_TIME" -> Constant (Timestamp { t = Int64.to_int (Int64.div (!Calendar.now ()) 1000L); i = 1 })
-    | "USER_ROLES" -> Constant (Array [])
+  | None -> (
+    match (name, List.assoc_opt name scope.vars) with
+    | "NOW", _ -> Constant (Date (now scope))
+    | _, Some cell -> Computed (fun _ -> !cell)
+    | ("ROOT" | "CURRENT"), None -> Computed (fun env -> env.root)
+    | "REMOVE", None -> Constant missing
+    | "CLUSTER_TIME", None -> Constant (Timestamp { t = Int64.to_int (Int64.div (now scope) 1000L); i = 1 })
+    | "USER_ROLES", None -> Constant (Array [])
     | _ -> refuse 17276 "there is no variable '%s'" name)
 
 let path scope s =
   if String.starts_with ~prefix:"$$" s then begin
-    let dot = Option.value ~default:(String.length s) (String.index_opt s '.') in
-    let name = String.sub s 2 (dot - 2) in
+    let path = String.sub s 2 (String.length s - 2) in
+    let name = Path.top path in
     check_name ~own:true name;
-    along (if dot = String.length s then [] else names_of (String.sub s (dot + 1) (String.length s - dot - 1))) (variable scope name)
+    let start = variable scope name in
+    along (List.tl (Path.names path)) start
   end
   else if s = "$" then refuse 16872 "'$' is no path"
   else
-    match (names_of (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals || List.mem_assoc "CURRENT" scope.vars) with
+    match (Path.names (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals || List.mem_assoc "CURRENT" scope.vars) with
     | [ name ], false -> Computed (fun env -> match env.root with Document d -> field name d | _ -> missing)
     | names, _ -> along names (variable scope "CURRENT")
 
@@ -85,8 +83,8 @@ let array terms =
 let operator op =
   let rec first = function [] -> None | find :: rest -> ( match find op with None -> first rest | found -> found) in
   first
-    [ Arithmetic.find; Logic.find; Strings.find; Regexes.find; Types.find; Convert.find; Objects.find; Arrays.find; Loops.find; Sets.find; Gather.find; Dates.find;
-      Hashes.find; Vectors.find; Fresh.find ]
+    [ Arithmetic.find; Logic.find; Strings.find; Regexes.find; Types.find; Convert.find; Extended.find; Objects.find; Arrays.find; Loops.find;
+      Sets.find; Gather.find; Dates.find; Hashes.find; Vectors.find; Fresh.find ]
 
 let rec build scope e = match term scope e with Constant v when scope.late -> Computed (fun _ -> v) | t -> t
 
@@ -98,7 +96,7 @@ and term scope (e : Bson.t) =
   | Document ((op, _) :: _) when Bson.is_operator_key op -> refuse 15983 "nothing can stand beside an operator: %s" (Bson.to_string e)
   | Document fields ->
     let add read (name, e) =
-      check_field name;
+      Path.check_name name;
       if String.contains name '.' then refuse 16412 "'%s' is a path, and no name for a field" name;
       if List.mem_assoc name read then refuse 16406 "there are two fields '%s'" name;
       (name, build scope e) :: read
@@ -111,11 +109,11 @@ type t = { term : Term.t; size : int }
 
 let compile ?(vars = []) ?(late = false) e =
   let frame = { size = 0; failed = None; used = [] } in
-  let term = build { vars; locals = []; depth = 0; late; frame; build } e in
+  let term = build { vars = at_one_time vars; locals = []; depth = 0; late; frame; build } e in
   Option.iter raise frame.failed;
   { term; size = frame.size }
 
-let run { term; size } root = value { root; slots = (if size = 0 then [||] else Array.make size missing) } term
+let run { term; size } root = value { root; slots = (if size = 0 then [||] else Array.make size missing); turns = 0 } term
 let missing = missing
 let truthy = truthy
 

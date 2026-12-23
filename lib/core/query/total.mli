@@ -39,6 +39,7 @@ type floats = { mutable sum : float; mutable lost : float; mutable plain : float
 val floats : unit -> floats
 val add_float : floats -> float -> unit
 val float : floats -> float
+val clear : floats -> unit
 
 val given : floats -> ints:int -> longs:int -> doubles:int -> t
 (** Of so many numbers of each kind that were added elsewhere in the same way. *)

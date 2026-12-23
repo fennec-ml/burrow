@@ -36,26 +36,23 @@ type node =
   | Nor of node list
   | Doc of { reads : string list option; holds : Bson.t -> bool }
 
-(* ---- a value against a condition --------------------------------------------- *)
+(* ---- a value against a condition: what the condition alone says is found out once ----------- *)
 
-let is_nan : Bson.t -> bool = function Float f -> Float.is_nan f | Decimal128 "NaN" -> true | _ -> false
+(* A range holds values of its own type only, unless it is bounded by the ends of the order, and no NaN but the one it begins or
+   ends with. *)
+let range (bound : Bson.t) fits : Bson.t -> bool =
+  match bound with
+  | Min_key | Max_key -> fun v -> fits (Bson.compare v bound)
+  | _ ->
+    let rank = Bson.type_rank bound and to_nan = Num.is_nan bound in
+    fun v -> Bson.type_rank v = rank && match Bson.compare v bound with 0 -> fits 0 | c -> fits c && not (to_nan || Num.is_nan v)
 
-(* a range holds values of its own type only, unless it is bounded by the ends of the order *)
-let comparable (bound : Bson.t) v =
-  match bound with Min_key | Max_key -> true | _ -> Bson.type_rank v = Bson.type_rank bound
-
-let ordered bound v = comparable bound v && not (Bson.type_rank bound = Bson.type_rank v && (is_nan v || is_nan bound))
-let below bound v = ordered bound v && Bson.compare v bound < 0
-let above bound v = ordered bound v && Bson.compare v bound > 0
-
-let mem values v =
-  let rec go lo hi =
-    lo < hi
-    &&
-    let mid = (lo + hi) / 2 in
-    match Bson.compare v (Array.unsafe_get values mid) with 0 -> true | c -> if c < 0 then go lo mid else go (mid + 1) hi
-  in
-  go 0 (Array.length values)
+(* whether it is among values that are sorted, from [lo] and before [hi] *)
+let rec among values lo hi v =
+  lo < hi
+  &&
+  let mid = (lo + hi) / 2 in
+  match Bson.compare v (Array.unsafe_get values mid) with 0 -> true | c -> if c < 0 then among values lo mid v else among values (mid + 1) hi v
 
 (* the whole number that $mod sees *)
 let truncated (v : Bson.t) =
@@ -78,32 +75,33 @@ let matches_pattern p (v : Bson.t) =
   | Regex { pattern; options } -> Pattern.source p = (pattern, options)
   | _ -> false
 
-let rec holds_one condition v =
-  match condition with
-  | Eq x -> Bson.equal x v
-  | Lt x -> below x v
-  | Gt x -> above x v
-  | Lte x -> below x v || Bson.equal x v
-  | Gte x -> above x v || Bson.equal x v
-  | In (values, patterns) -> mem values v || List.exists (fun p -> matches_pattern p v) patterns
-  | Regex p -> matches_pattern p v
-  | Exists -> true
-  | Type codes -> List.mem (Schema.type_code v) codes
-  | Size n -> ( match v with Array l -> List.compare_length_with l n = 0 | _ -> false)
-  | Mod { divisor; remainder } -> ( match truncated v with Some n -> Int64.rem n divisor = remainder | None -> false)
+let rec meets : condition -> Bson.t -> bool = function
+  | Eq x -> fun v -> Bson.equal x v
+  | Lt x -> range x (fun c -> c < 0)
+  | Lte x -> range x (fun c -> c <= 0)
+  | Gt x -> range x (fun c -> c > 0)
+  | Gte x -> range x (fun c -> c >= 0)
+  | In (values, []) -> fun v -> among values 0 (Array.length values) v
+  | In (values, patterns) -> fun v -> among values 0 (Array.length values) v || List.exists (fun p -> matches_pattern p v) patterns
+  | Regex p -> fun v -> matches_pattern p v
+  | Exists -> fun _ -> true
+  | Type codes -> fun v -> List.memq (Schema.type_code v) codes
+  | Size n -> ( function Array l -> List.compare_length_with l n = 0 | _ -> false)
+  | Mod { divisor; remainder } -> fun v -> ( match truncated v with Some n -> Int64.rem n divisor = remainder | None -> false)
   | Bits { set; all; at } -> (
-    match bit v with
-    | Some bit -> if all then List.for_all (fun p -> bit p = set) at else List.exists (fun p -> bit p = set) at
-    | None -> false)
-  | Not conditions -> not (holds conditions v)
-  | Element { test; _ } -> ( match v with Array l -> List.exists test l | _ -> false)
-  | Place p -> p.holds v
-  | Near _ | Never -> false
+    fun v ->
+      match bit v with
+      | Some bit -> if all then List.for_all (fun p -> bit p = set) at else List.exists (fun p -> bit p = set) at
+      | None -> false)
+  | Not conditions -> let test = holds conditions in fun v -> not (test v)
+  | Element { test; _ } -> ( function Array l -> List.exists test l | _ -> false)
+  | Place p -> p.holds
+  | Near _ | Never -> fun _ -> false
 
-and holds conditions v = List.for_all (fun c -> holds_one c v) conditions
+and holds conditions = Schema.all (List.map meets conditions)
 
 (* a missing field is null to a comparison *)
-let holds_missing = function (Eq _ | Lt _ | Lte _ | Gt _ | Gte _ | In _) as c -> holds_one c Null | _ -> false
+let holds_missing = function (Eq _ | Lt _ | Lte _ | Gt _ | Gte _ | In _) as c -> meets c Null | _ -> false
 let opens = function Exists | Size _ | Element _ | Place _ | Near _ -> false | _ -> true
 
 (* ---- what MongoDB makes of a selector before it asks ----------------------------
@@ -118,6 +116,7 @@ let rec simplify node =
     | Some true, _ -> And []
     | Some false, _ -> Or []
     | None, In ([| v |], []) -> Field (path, Eq v)
+    | None, In ([||], [ p ]) -> Field (path, Regex p)
     | None, _ -> node)
   | And l -> (
     let others, ands = List.partition_map (fun n -> match simplify n with And l -> Right l | n -> Left n) l in
@@ -128,9 +127,10 @@ let rec simplify node =
     let others, ors = List.partition_map (fun n -> match simplify n with Or l -> Right l | n -> Left n) l in
     match others @ List.concat ors with
     | [ one ] -> one
-    | Field (path, _) :: _ as l when List.for_all (function Field (p, (Eq _ | In _ | Regex _)) -> String.equal p path | _ -> false) l ->
-      let values = List.concat_map (function Field (_, Eq v) -> [ v ] | Field (_, In (values, _)) -> Array.to_list values | _ -> []) l in
-      let patterns = List.concat_map (function Field (_, Regex p) -> [ p ] | Field (_, In (_, patterns)) -> patterns | _ -> []) l in
+    (* only of single values: an [$in] that is there already stays a condition of its own *)
+    | Field (path, _) :: _ as l when List.for_all (function Field (p, (Eq _ | Regex _)) -> String.equal p path | _ -> false) l ->
+      let values = List.filter_map (function Field (_, Eq v) -> Some v | _ -> None) l in
+      let patterns = List.filter_map (function Field (_, Regex p) -> Some p | _ -> None) l in
       simplify (Field (path, In (Array.of_list (List.sort_uniq Bson.compare values), patterns)))
     | l -> if List.exists (function And [] -> true | _ -> false) l then And [] else Or l)
   | Nor l -> ( match simplify (Or l) with And [] -> Or [] | Or [] -> And [] | _ -> node)
@@ -218,7 +218,10 @@ let of_field =
   [ "$eq"; "$ne"; "$gt"; "$gte"; "$lt"; "$lte"; "$in"; "$nin"; "$exists"; "$type"; "$size"; "$all"; "$elemMatch"; "$mod"; "$regex"; "$options";
     "$bitsAllSet"; "$bitsAnySet"; "$bitsAllClear"; "$bitsAnyClear"; "$geoWithin"; "$within"; "$geoIntersects"; "$near"; "$nearSphere"; "$geoNear" ]
 
-let is_condition : Bson.t -> bool = function Regex _ -> true | Document ((k, _) :: _) -> List.mem k of_field | _ -> false
+let is_condition : Bson.t -> bool = function
+  | Regex _ -> true
+  | Document ((k, _) :: _) -> Bson.is_operator_key k && List.exists (String.equal k) of_field
+  | _ -> false
 
 let of_document = [ "$and"; "$or"; "$nor"; "$expr"; "$jsonSchema"; "$comment"; "$where"; "$text"; "$sampleRate"; "$alwaysTrue"; "$alwaysFalse" ]
 
@@ -344,7 +347,7 @@ and prepare = function
   | Field (name, Not conditions) -> Not_all (List.map (fun c -> prepare (Field (name, c))) conditions)
   | Field (name, Near centre) -> let path = Path.parse name in Whole (fun doc -> Geo.is_in_range centre (fst (Geo.nearest centre path doc)))
   | Field (name, condition) ->
-    At { path = Path.parse name; opens = opens condition; missing = holds_missing condition; holds = holds_one condition; condition }
+    At { path = Path.parse name; opens = opens condition; missing = holds_missing condition; holds = meets condition; condition }
   | And l -> All (List.map prepare l)
   | Or l -> Any (List.map prepare l)
   | Nor l -> None_of (List.map prepare l)
@@ -378,8 +381,8 @@ let compile ?vars selector =
 
 let matches t doc = passes t.test doc
 let node t = t.node
-let id t = match t.node with Field ("_id", Eq (Null | Array _)) -> None | Field ("_id", Eq v) -> Some v | _ -> None
 let simplified t = simplify t.node
+let id t = match simplified t with Field ("_id", Eq (Null | Array _)) -> None | Field ("_id", Eq v) -> Some v | _ -> None
 let test t = t.test
 let rec missing = function Not l -> not (List.for_all missing l) | c -> holds_missing c
 let source t = t.selector
@@ -423,13 +426,15 @@ let turn = function
 
 (* What is asked last tells the place. *)
 let position t =
-  let at_end c ~opened (v : Bson.t) =
-    let itself () = if holds_one c v then Path.alone else Path.nowhere in
-    match (c, v) with
-    | Element { test; _ }, Array l -> Path.first test l
-    | Size _, _ -> itself ()
-    | _, Array l when opened -> ( match Path.first (holds_one c) l with i when i = Path.nowhere -> itself () | i -> i)
-    | _ -> itself ()
+  let at_end c =
+    let test = meets c in
+    let itself v = if test v then Path.alone else Path.nowhere in
+    fun ~opened (v : Bson.t) ->
+      match (c, v) with
+      | Element { test; _ }, Array l -> Path.first test l
+      | Size _, _ -> itself v
+      | _, Array l when opened -> ( match Path.first test l with i when i = Path.nowhere -> itself v | i -> i)
+      | _ -> itself v
   in
   let find ((_, path), c) = Path.position (Path.parse path) ~missing:(if holds_missing c then Path.alone else Path.nowhere) ~at_end:(at_end c) in
   let asked = function Field (_, Not _) -> None | Field (path, c) -> Some ((turn c, path), c) | _ -> None in

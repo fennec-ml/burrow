@@ -67,18 +67,6 @@ let from_key_to_key (index : Catalog.index option) ~min ~max : Plan.range =
     Refused.refuse 51175 "The value provided for min() does not come before the value provided for max() in the hinted index";
   { lo; hi }
 
-let rec within range (plan : plan) =
-  let scan (s : _ Plan.scan) =
-    let { Plan.lo; hi } = range s in
-    let both (r : Plan.range) : Plan.range option =
-      let lo = max r.lo lo and hi = match (r.hi, hi) with Some a, Some b -> Some (min a b) | None, one | one, None -> one in
-      match hi with Some hi when String.compare hi lo <= 0 -> None | _ -> Some { lo; hi }
-    in
-    let run (r : Plan.run) = { r with ranges = List.filter_map both r.ranges; inside = List.filter_map both r.inside } in
-    { s with runs = List.map run s.runs }
-  in
-  { plan with scans = List.map scan plan.scans; instead = Option.map (fun (enough, other) -> (enough, within range other)) plan.instead }
-
 (* ---- making a plan ------------------------------------------------------------------------------------- *)
 
 let shown plan = Plan.map about plan
@@ -99,7 +87,7 @@ let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~r
     if min = None && max = None then choose (insisting index selector all)
     else
       let range = from_key_to_key index ~min ~max in
-      { (within (fun _ -> range) (choose (insisting index selector all))) with whole = false }
+      { (Plan.within (fun _ -> range) (choose (insisting index selector all))) with whole = false }
   | _ -> choose all
 
 let choose w (c : Catalog.collection) records selector order ~reading ~wanted =

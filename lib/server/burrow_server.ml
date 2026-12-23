@@ -28,9 +28,9 @@ let account (tuning : Tuning.t) u =
   (account, u.roles)
 
 let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica_set ?(max_message_bytes = 48_000_000) ?(max_connections = 10_000)
-    ?(test_commands = false) ?(on_event = ignore) ?slow_ms ?program databases =
+    ?max_command_memory ?(test_commands = false) ?(on_event = ignore) ?slow_ms ?program databases =
   Lazy.force seeded;
-  let tuning = Tuning.usual ?slow_ms () in
+  let tuning = Tuning.usual ?slow_ms ?command_memory:max_command_memory () in
   let accounts = Accounts.make databases ~given:(List.map (account tuning) users) ~required:login_needed in
   let server = Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~accounts ~tuning ?replica_set ?program ~test_commands databases in
   Member.resume server;
@@ -124,8 +124,8 @@ let listen t ~net ?tls ?(plain_too = false) addr =
   Eio.Net.listening_addr socket
 
 let serve ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Url.default_port)) ?users ?read_only ?replica_set ?tls ?max_message_bytes ?max_connections
-    ?test_commands ?on_event ?slow_ms databases =
-  let t = make ~sw ?users ?read_only ?replica_set ?max_message_bytes ?max_connections ?test_commands ?on_event ?slow_ms databases in
+    ?max_command_memory ?test_commands ?on_event ?slow_ms databases =
+  let t = make ~sw ?users ?read_only ?replica_set ?max_message_bytes ?max_connections ?max_command_memory ?test_commands ?on_event ?slow_ms databases in
   ignore (listen t ~net ?tls addr : Eio.Net.Sockaddr.stream)
 
 (* ---- by an address -------------------------------------------------------------------------------------- *)

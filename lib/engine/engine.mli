@@ -30,7 +30,7 @@ val open_ :
   t
 (** Makes the directory if it is not there. A process can open it only once, for which there is {!Databases}.
     @param durability [Full] unless given
-    @param map_size the most bytes the file can grow to, a terabyte; it takes address space only
+    @param map_size the most bytes the file can grow to, 64 terabytes
     @param max_dbs how many collections and indexes there can be, 4096
     @param query_limit the documents that one query may give or sort; beyond it is refused (292)
     @param oplog_keep the entries of the log to keep, a million; with 0 there is no log, and about half as much is written

@@ -14,5 +14,8 @@ val conditions : Bson.t -> Bson.t list
 val is_never : Bson.t list -> bool
 (** Whether these are the conditions that no document meets, [{$alwaysFalse: 1}]. *)
 
+val is_near : Bson.t -> bool
+(** Whether this condition is a [$near] or [$nearSphere], which gives an order as well. *)
+
 val together : Bson.t list -> Bson.t
 val selector : Bson.t -> Bson.t

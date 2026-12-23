@@ -1,0 +1,223 @@
+# pipelines over "places", which has a 2dsphere index on "at" and a 2d one on "p"
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"key":"at","distanceField":"d"}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"15742.858041410567"}},{"_id":{"$numberInt":"6"},"d":{"$numberDouble":"31485.692105007154"}},{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"55684.86508824024"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78713.81064540471"}},{"_id":{"$numberInt":"12"},"d":{"$numberDouble":"110198.66350007981"}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"111318.84502145034"}},{"_id":{"$numberInt":"13"},"d":{"$numberDouble":"111356.14820504547"}},{"_id":{"$numberInt":"7"},"d":{"$numberDouble":"786642.899270763"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"1570268.5549077066"}},{"_id":{"$numberInt":"10"},"d":{"$numberDouble":"5683793.869756009"}},{"_id":{"$numberInt":"11"},"d":{"$numberDouble":"5708631.7249277355"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d"}},{"$project":{"d":1}}]
+=> {"error":{"$numberInt":"291"}}
+[{"$geoNear":{"near":[0,0],"distanceField":"d"}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"0.14142135623730953"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.7071067811865476"}},{"_id":{"$numberInt":"2"},"d":{"$numberInt":"1"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"14.142135623730951"}},{"_id":{"$numberInt":"10"},"d":{"$numberDouble":"51.194726290898366"}},{"_id":{"$numberInt":"11"},"d":{"$numberDouble":"51.413278440496285"}},{"_id":{"$numberInt":"9"},"d":{"$numberInt":"179"}}]
+[{"$geoNear":{"near":[0,0],"distanceField":"d","spherical":true}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"0.0024682676724119357"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.012341263173265504"}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"0.017453292519943295"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"0.24619691677893205"}},{"_id":{"$numberInt":"10"},"d":{"$numberDouble":"0.8911421692598124"}},{"_id":{"$numberInt":"11"},"d":{"$numberDouble":"0.895036409734519"}},{"_id":{"$numberInt":"9"},"d":{"$numberDouble":"3.12413936106985"}}]
+[{"$geoNear":{"near":[0,0],"distanceField":"d","spherical":true,"key":"at"}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"0.0024682676724119357"}},{"_id":{"$numberInt":"6"},"d":{"$numberDouble":"0.004936531585426248"}},{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"0.008730635312748349"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.012341263173265504"}},{"_id":{"$numberInt":"12"},"d":{"$numberDouble":"0.017277663175566362"}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"0.017453292519943295"}},{"_id":{"$numberInt":"13"},"d":{"$numberDouble":"0.01745914115568045"}},{"_id":{"$numberInt":"7"},"d":{"$numberDouble":"0.1233349899297225"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"0.24619691677893205"}},{"_id":{"$numberInt":"10"},"d":{"$numberDouble":"0.8911421692598124"}},{"_id":{"$numberInt":"11"},"d":{"$numberDouble":"0.895036409734519"}}]
+[{"$geoNear":{"near":[0,0],"distanceField":"d","key":"at"}},{"$project":{"d":1}}]
+=> {"error":{"$numberInt":"291"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"p"}}]
+=> {"error":{"$numberInt":"291"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","spherical":false}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"15742.858041410567"}},{"_id":{"$numberInt":"6"},"d":{"$numberDouble":"31485.692105007154"}},{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"55684.86508824024"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78713.81064540471"}},{"_id":{"$numberInt":"12"},"d":{"$numberDouble":"110198.66350007981"}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"111318.84502145034"}},{"_id":{"$numberInt":"13"},"d":{"$numberDouble":"111356.14820504547"}},{"_id":{"$numberInt":"7"},"d":{"$numberDouble":"786642.899270763"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"1570268.5549077066"}},{"_id":{"$numberInt":"10"},"d":{"$numberDouble":"5683793.869756009"}},{"_id":{"$numberInt":"11"},"d":{"$numberDouble":"5708631.7249277355"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"o"}}]
+=> {"error":{"$numberInt":"291"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":""}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":1}}]
+=> {"error":{"$numberInt":"14"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"$at"}}]
+=> {"error":{"$numberInt":"16410"}}
+[{"$geoNear":1}]
+=> {"error":{"$numberInt":"10065"}}
+[{"$geoNear":{}}]
+=> {"error":{"$numberInt":"5860400"}}
+[{"$geoNear":{"distanceField":"d","key":"at"}}]
+=> {"error":{"$numberInt":"5860400"}}
+[{"$geoNear":{"near":"x","distanceField":"d","key":"at"}}]
+=> {"error":{"$numberInt":"5860401"}}
+[{"$geoNear":{"near":"$at","distanceField":"d","key":"at"}}]
+=> {"error":{"$numberInt":"5860402"}}
+[{"$geoNear":{"near":{},"distanceField":"d","key":"at"}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$geoNear":{"near":[0],"distanceField":"d","key":"p"}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$geoNear":{"near":{"x":0,"y":0},"distanceField":"d","key":"p"}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"0.14142135623730953"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.7071067811865476"}},{"_id":{"$numberInt":"2"},"d":{"$numberInt":"1"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"14.142135623730951"}},{"_id":{"$numberInt":"10"},"d":{"$numberDouble":"51.194726290898366"}},{"_id":{"$numberInt":"11"},"d":{"$numberDouble":"51.413278440496285"}},{"_id":{"$numberInt":"9"},"d":{"$numberInt":"179"}}]
+[{"$geoNear":{"near":{"$geometry":{"type":"Point","coordinates":[0,0]}},"distanceField":"d","key":"at"}}]
+=> {"error":{"$numberInt":"168"}}
+[{"$geoNear":{"near":{"coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$project":{"d":1}},{"$limit":2}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"15742.858041410567"}},{"_id":{"$numberInt":"6"},"d":{"$numberDouble":"31485.692105007154"}}]
+[{"$geoNear":{"near":{"x":1,"y":1,"coordinates":[0,0]},"distanceField":"d","key":"at"}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[{"$add":[0,7]},{"$literal":50}]},"distanceField":"d","key":"at"}},{"$project":{"d":1}},{"$limit":3}]
+=> [{"_id":{"$numberInt":"10"},"d":{"$numberDouble":"78246.25248950307"}},{"_id":{"$numberInt":"11"},"d":{"$numberDouble":"104678.08248300616"}},{"_id":{"$numberInt":"12"},"d":{"$numberDouble":"3532044.076176031"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[200,0]},"distanceField":"d","key":"at"}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$geoNear":{"near":{"type":"LineString","coordinates":[[0,0],[1,1]]},"distanceField":"d","key":"at"}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$geoNear":{"near":[200,0],"distanceField":"d","key":"at","spherical":true}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$geoNear":{"near":[0,0,1],"distanceField":"d","key":"p"}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"0.14142135623730953"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.7071067811865476"}},{"_id":{"$numberInt":"2"},"d":{"$numberInt":"1"}}]
+[{"$geoNear":{"near":[0,0,1],"maxDistance":2,"distanceField":"d","key":"p"}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"0.14142135623730953"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.7071067811865476"}},{"_id":{"$numberInt":"2"},"d":{"$numberInt":"1"}}]
+# limits
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","maxDistance":100000}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"15742.858041410567"}},{"_id":{"$numberInt":"6"},"d":{"$numberDouble":"31485.692105007154"}},{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"55684.86508824024"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78713.81064540471"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","minDistance":100000}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"12"},"d":{"$numberDouble":"110198.66350007981"}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"111318.84502145034"}},{"_id":{"$numberInt":"13"},"d":{"$numberDouble":"111356.14820504547"}},{"_id":{"$numberInt":"7"},"d":{"$numberDouble":"786642.899270763"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"1570268.5549077066"}},{"_id":{"$numberInt":"10"},"d":{"$numberDouble":"5683793.869756009"}},{"_id":{"$numberInt":"11"},"d":{"$numberDouble":"5708631.7249277355"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","minDistance":50000,"maxDistance":{"$multiply":[2,100000]}}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"55684.86508824024"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78713.81064540471"}},{"_id":{"$numberInt":"12"},"d":{"$numberDouble":"110198.66350007981"}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"111318.84502145034"}},{"_id":{"$numberInt":"13"},"d":{"$numberDouble":"111356.14820504547"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","maxDistance":-1}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","minDistance":-1}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","maxDistance":"far"}}]
+=> {"error":{"$numberInt":"14"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","maxDistance":null}}]
+=> {"error":{"$numberInt":"14"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","minDistance":null}}]
+=> {"error":{"$numberInt":"14"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","maxDistance":{"$numberDouble":"NaN"}}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","minDistance":{"$numberDouble":"Infinity"}}}]
+=> []
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","maxDistance":{"$numberDouble":"Infinity"}}},{"$count":"n"}]
+=> [{"n":{"$numberInt":"11"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","maxDistance":"$_id"}}]
+=> {"error":{"$numberInt":"7555702"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","minDistance":"$_id"}}]
+=> {"error":{"$numberInt":"7555701"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","spherical":"$_id"}}]
+=> [{"_id":{"$numberInt":"4"},"at":{"type":"Point","coordinates":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]},"p":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}],"d":{"$numberDouble":"15742.858041410567"}},{"_id":{"$numberInt":"6"},"at":{"type":"Polygon","coordinates":[[[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}]]]},"d":{"$numberDouble":"31485.692105007154"}},{"_id":{"$numberInt":"5"},"at":{"type":"LineString","coordinates":[[{"$numberInt":"-1"},{"$numberDouble":"0.5"}],[{"$numberInt":"3"},{"$numberDouble":"0.5"}]]},"d":{"$numberDouble":"55684.86508824024"}},{"_id":{"$numberInt":"1"},"at":{"type":"Point","coordinates":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}]},"p":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}],"d":{"$numberDouble":"78713.81064540471"}},{"_id":{"$numberInt":"12"},"at":{"type":"MultiPoint","coordinates":[[{"$numberInt":"20"},{"$numberInt":"20"}],[{"$numberDouble":"0.7"},{"$numberDouble":"0.7"}]]},"d":{"$numberDouble":"110198.66350007981"}},{"_id":{"$numberInt":"2"},"at":{"type":"Point","coordinates":[{"$numberInt":"1"},{"$numberInt":"0"}]},"p":[{"$numberInt":"1"},{"$numberInt":"0"}],"d":{"$numberDouble":"111318.84502145034"}},{"_id":{"$numberInt":"13"},"at":{"type":"Polygon","coordinates":[[[{"$numberInt":"-2"},{"$numberInt":"-2"}],[{"$numberInt":"-2"},{"$numberInt":"3"}],[{"$numberInt":"3"},{"$numberInt":"3"}],[{"$numberInt":"3"},{"$numberInt":"-2"}],[{"$numberInt":"-2"},{"$numberInt":"-2"}]],[[{"$numberDouble":"-1.1"},{"$numberInt":"-1"}],[{"$numberDouble":"-1.1"},{"$numberInt":"2"}],[{"$numberInt":"2"},{"$numberInt":"2"}],[{"$numberInt":"2"},{"$numberInt":"-1"}],[{"$numberDouble":"-1.1"},{"$numberInt":"-1"}]]]},"d":{"$numberDouble":"111356.14820504547"}},{"_id":{"$numberInt":"7"},"at":{"type":"Polygon","coordinates":[[[{"$numberInt":"5"},{"$numberInt":"5"}],[{"$numberInt":"5"},{"$numberInt":"6"}],[{"$numberInt":"6"},{"$numberInt":"6"}],[{"$numberInt":"6"},{"$numberInt":"5"}],[{"$numberInt":"5"},{"$numberInt":"5"}]]]},"d":{"$numberDouble":"786642.899270763"}},{"_id":{"$numberInt":"3"},"at":{"type":"Point","coordinates":[{"$numberInt":"10"},{"$numberInt":"10"}]},"p":[{"$numberInt":"10"},{"$numberInt":"10"}],"d":{"$numberDouble":"1570268.5549077066"}},{"_id":{"$numberInt":"10"},"at":{"type":"Point","coordinates":[{"$numberDouble":"7.1"},{"$numberDouble":"50.7"}]},"p":[{"$numberDouble":"7.1"},{"$numberDouble":"50.7"}],"d":{"$numberDouble":"5683793.869756009"}},{"_id":{"$numberInt":"11"},"at":{"type":"Point","coordinates":[{"$numberDouble":"6.96"},{"$numberDouble":"50.94"}]},"p":[{"$numberDouble":"6.96"},{"$numberDouble":"50.94"}],"d":{"$numberDouble":"5708631.7249277355"}}]
+[{"$geoNear":{"near":[0,0],"distanceField":"d","key":"p","maxDistance":2,"minDistance":0.5}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.7071067811865476"}},{"_id":{"$numberInt":"2"},"d":{"$numberInt":"1"}}]
+[{"$geoNear":{"near":[0,0],"distanceField":"d","key":"p","maxDistance":0.02,"spherical":true}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"0.0024682676724119357"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.012341263173265504"}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"0.017453292519943295"}}]
+# what is told
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"key":"at","maxDistance":80000}},{"$sort":{"_id":1}}]
+=> [{"_id":{"$numberInt":"1"},"at":{"type":"Point","coordinates":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}]},"p":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}]},{"_id":{"$numberInt":"4"},"at":{"type":"Point","coordinates":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]},"p":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]},{"_id":{"$numberInt":"5"},"at":{"type":"LineString","coordinates":[[{"$numberInt":"-1"},{"$numberDouble":"0.5"}],[{"$numberInt":"3"},{"$numberDouble":"0.5"}]]}},{"_id":{"$numberInt":"6"},"at":{"type":"Polygon","coordinates":[[[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}]]]}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"a.d","includeLocs":"a.l","key":"at","maxDistance":80000}}]
+=> [{"_id":{"$numberInt":"4"},"at":{"type":"Point","coordinates":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]},"p":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}],"a":{"d":{"$numberDouble":"15742.858041410567"},"l":{"type":"Point","coordinates":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]}}},{"_id":{"$numberInt":"6"},"at":{"type":"Polygon","coordinates":[[[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}]]]},"a":{"d":{"$numberDouble":"31485.692105007154"},"l":{"type":"Polygon","coordinates":[[[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}]]]}}},{"_id":{"$numberInt":"5"},"at":{"type":"LineString","coordinates":[[{"$numberInt":"-1"},{"$numberDouble":"0.5"}],[{"$numberInt":"3"},{"$numberDouble":"0.5"}]]},"a":{"d":{"$numberDouble":"55684.86508824024"},"l":{"type":"LineString","coordinates":[[{"$numberInt":"-1"},{"$numberDouble":"0.5"}],[{"$numberInt":"3"},{"$numberDouble":"0.5"}]]}}},{"_id":{"$numberInt":"1"},"at":{"type":"Point","coordinates":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}]},"p":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}],"a":{"d":{"$numberDouble":"78713.81064540471"},"l":{"type":"Point","coordinates":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}]}}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","includeLocs":"at","key":"at","maxDistance":80000}}]
+=> [{"_id":{"$numberInt":"4"},"at":{"type":"Point","coordinates":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]},"p":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}],"d":{"$numberDouble":"15742.858041410567"}},{"_id":{"$numberInt":"6"},"at":{"type":"Polygon","coordinates":[[[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}]]]},"d":{"$numberDouble":"31485.692105007154"}},{"_id":{"$numberInt":"5"},"at":{"type":"LineString","coordinates":[[{"$numberInt":"-1"},{"$numberDouble":"0.5"}],[{"$numberInt":"3"},{"$numberDouble":"0.5"}]]},"d":{"$numberDouble":"55684.86508824024"}},{"_id":{"$numberInt":"1"},"at":{"type":"Point","coordinates":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}]},"p":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}],"d":{"$numberDouble":"78713.81064540471"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"_id","key":"at","maxDistance":80000}}]
+=> [{"_id":{"$numberDouble":"15742.858041410567"},"at":{"type":"Point","coordinates":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]},"p":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]},{"_id":{"$numberDouble":"31485.692105007154"},"at":{"type":"Polygon","coordinates":[[[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}]]]}},{"_id":{"$numberDouble":"55684.86508824024"},"at":{"type":"LineString","coordinates":[[{"$numberInt":"-1"},{"$numberDouble":"0.5"}],[{"$numberInt":"3"},{"$numberDouble":"0.5"}]]}},{"_id":{"$numberDouble":"78713.81064540471"},"at":{"type":"Point","coordinates":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}]},"p":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}]}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"at.d","key":"at","maxDistance":80000}}]
+=> [{"_id":{"$numberInt":"4"},"at":{"type":"Point","coordinates":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}],"d":{"$numberDouble":"15742.858041410567"}},"p":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]},{"_id":{"$numberInt":"6"},"at":{"type":"Polygon","coordinates":[[[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}]]],"d":{"$numberDouble":"31485.692105007154"}}},{"_id":{"$numberInt":"5"},"at":{"type":"LineString","coordinates":[[{"$numberInt":"-1"},{"$numberDouble":"0.5"}],[{"$numberInt":"3"},{"$numberDouble":"0.5"}]],"d":{"$numberDouble":"55684.86508824024"}}},{"_id":{"$numberInt":"1"},"at":{"type":"Point","coordinates":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}],"d":{"$numberDouble":"78713.81064540471"}},"p":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}]}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"at.coordinates","key":"at","maxDistance":80000}}]
+=> [{"_id":{"$numberInt":"4"},"at":{"type":"Point","coordinates":{"$numberDouble":"15742.858041410567"}},"p":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]},{"_id":{"$numberInt":"6"},"at":{"type":"Polygon","coordinates":{"$numberDouble":"31485.692105007154"}}},{"_id":{"$numberInt":"5"},"at":{"type":"LineString","coordinates":{"$numberDouble":"55684.86508824024"}}},{"_id":{"$numberInt":"1"},"at":{"type":"Point","coordinates":{"$numberDouble":"78713.81064540471"}},"p":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}]}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"at.coordinates.d","key":"at","maxDistance":80000}}]
+=> [{"_id":{"$numberInt":"4"},"at":{"type":"Point","coordinates":{"d":{"$numberDouble":"15742.858041410567"}}},"p":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]},{"_id":{"$numberInt":"6"},"at":{"type":"Polygon","coordinates":{"d":{"$numberDouble":"31485.692105007154"}}}},{"_id":{"$numberInt":"5"},"at":{"type":"LineString","coordinates":{"d":{"$numberDouble":"55684.86508824024"}}}},{"_id":{"$numberInt":"1"},"at":{"type":"Point","coordinates":{"d":{"$numberDouble":"78713.81064540471"}}},"p":[{"$numberDouble":"0.5"},{"$numberDouble":"0.5"}]}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":1,"key":"at"}}]
+=> {"error":{"$numberInt":"16606"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"","key":"at"}}]
+=> {"error":{"$numberInt":"40352"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"$d","key":"at"}}]
+=> {"error":{"$numberInt":"16410"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d.","key":"at"}}]
+=> {"error":{"$numberInt":"40353"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","includeLocs":1,"key":"at"}}]
+=> {"error":{"$numberInt":"16607"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","includeLocs":"","key":"at"}}]
+=> {"error":{"$numberInt":"40352"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","distanceMultiplier":0.001,"maxDistance":80000,"key":"at"}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"15.742858041410567"}},{"_id":{"$numberInt":"6"},"d":{"$numberDouble":"31.485692105007153"}},{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"55.684865088240244"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78.7138106454047"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","distanceMultiplier":0,"maxDistance":80000,"key":"at"}},{"$project":{"d":1}},{"$sort":{"_id":1}}]
+=> [{"_id":{"$numberInt":"1"},"d":{"$numberInt":"0"}},{"_id":{"$numberInt":"4"},"d":{"$numberInt":"0"}},{"_id":{"$numberInt":"5"},"d":{"$numberInt":"0"}},{"_id":{"$numberInt":"6"},"d":{"$numberInt":"0"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","distanceMultiplier":-1,"key":"at"}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","distanceMultiplier":"x","key":"at"}}]
+=> {"error":{"$numberInt":"14"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","distanceMultiplier":{"$add":[1,1]},"key":"at"}}]
+=> {"error":{"$numberInt":"14"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","num":1,"key":"at"}}]
+=> {"error":{"$numberInt":"50857"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","limit":1,"key":"at"}}]
+=> {"error":{"$numberInt":"50858"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","start":1,"key":"at"}}]
+=> {"error":{"$numberInt":"50856"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","uniqueDocs":true,"key":"at","maxDistance":50000}}]
+=> [{"_id":{"$numberInt":"4"},"at":{"type":"Point","coordinates":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]},"p":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}],"d":{"$numberDouble":"15742.858041410567"}},{"_id":{"$numberInt":"6"},"at":{"type":"Polygon","coordinates":[[[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}]]]},"d":{"$numberDouble":"31485.692105007154"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","other":true,"key":"at"}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$geoNear":{"near":[0,0],"distanceField":"d","spherical":"yes","key":"p","maxDistance":0.02}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"0.0024682676724119357"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.012341263173265504"}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"0.017453292519943295"}}]
+[{"$geoNear":{"near":[0,0],"distanceField":"d","spherical":0,"key":"p","maxDistance":1}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"0.14142135623730953"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.7071067811865476"}},{"_id":{"$numberInt":"2"},"d":{"$numberInt":"1"}}]
+[{"$geoNear":{"near":[0,0],"distanceField":"d","spherical":null,"key":"p","maxDistance":1}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"0.14142135623730953"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.7071067811865476"}},{"_id":{"$numberInt":"2"},"d":{"$numberInt":"1"}}]
+# beside other conditions, and what follows
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","query":{"_id":{"$gt":4}},"key":"at"}},{"$limit":3},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"6"},"d":{"$numberDouble":"31485.692105007154"}},{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"55684.86508824024"}},{"_id":{"$numberInt":"12"},"d":{"$numberDouble":"110198.66350007981"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","query":{"at":{"$geoWithin":{"$centerSphere":[[0,0],0.02]}}},"key":"at"}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"15742.858041410567"}},{"_id":{"$numberInt":"6"},"d":{"$numberDouble":"31485.692105007154"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78713.81064540471"}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"111318.84502145034"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","query":{"at":{"$near":{"type":"Point","coordinates":[0,0]}}},"key":"at"}}]
+=> {"error":{"$numberInt":"5626500"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","query":1,"key":"at"}}]
+=> {"error":{"$numberInt":"14"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","query":{"$nope":1},"key":"at"}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","query":{"$expr":{"$lt":["$_id",4]}},"key":"at"}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78713.81064540471"}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"111318.84502145034"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"1570268.5549077066"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","query":{"$or":[{"_id":3},{"_id":{"$lt":2}}]},"key":"at"}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78713.81064540471"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"1570268.5549077066"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$match":{"_id":{"$lt":4}}},{"$skip":1},{"$limit":1},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"111318.84502145034"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$match":{"d":{"$gt":50000}}},{"$limit":3},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"55684.86508824024"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78713.81064540471"}},{"_id":{"$numberInt":"12"},"d":{"$numberDouble":"110198.66350007981"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$match":{"d":{"$gt":50000,"$lt":200000},"_id":{"$ne":2}}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"55684.86508824024"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78713.81064540471"}},{"_id":{"$numberInt":"12"},"d":{"$numberDouble":"110198.66350007981"}},{"_id":{"$numberInt":"13"},"d":{"$numberDouble":"111356.14820504547"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$match":{"d":{"$lte":-1}}}]
+=> []
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$match":{"d":{"$gt":"a"}}}]
+=> []
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$match":{"$or":[{"d":{"$lt":20000}},{"d":{"$gt":1000000}}]}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"15742.858041410567"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"1570268.5549077066"}},{"_id":{"$numberInt":"10"},"d":{"$numberDouble":"5683793.869756009"}},{"_id":{"$numberInt":"11"},"d":{"$numberDouble":"5708631.7249277355"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","distanceMultiplier":0.001}},{"$match":{"d":{"$gte":50,"$lt":200}}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"55.684865088240244"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78.7138106454047"}},{"_id":{"$numberInt":"12"},"d":{"$numberDouble":"110.19866350007982"}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"111.31884502145034"}},{"_id":{"$numberInt":"13"},"d":{"$numberDouble":"111.35614820504547"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$limit":4},{"$match":{"d":{"$gt":50000}}},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"55684.86508824024"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78713.81064540471"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"a.d","key":"at"}},{"$match":{"a.d":{"$gt":50000}}},{"$limit":2},{"$project":{"a":1}}]
+=> [{"_id":{"$numberInt":"5"},"a":{"d":{"$numberDouble":"55684.86508824024"}}},{"_id":{"$numberInt":"1"},"a":{"d":{"$numberDouble":"78713.81064540471"}}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$sort":{"d":1}},{"$skip":2},{"$limit":2},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"55684.86508824024"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78713.81064540471"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$sort":{"d":-1}},{"$limit":2},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"11"},"d":{"$numberDouble":"5708631.7249277355"}},{"_id":{"$numberInt":"10"},"d":{"$numberDouble":"5683793.869756009"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$sort":{"_id":1}},{"$limit":2},{"$project":{"d":1}}]
+=> [{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78713.81064540471"}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"111318.84502145034"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","maxDistance":200000}},{"$group":{"_id":null,"n":{"$sum":1},"far":{"$max":"$d"},"first":{"$first":"$_id"}}}]
+=> [{"_id":null,"n":{"$numberInt":"7"},"far":{"$numberDouble":"111356.14820504547"},"first":{"$numberInt":"4"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$facet":{"first":[{"$limit":1},{"$project":{"_id":1}}],"n":[{"$count":"n"}]}}]
+=> [{"first":[{"_id":{"$numberInt":"4"}}],"n":[{"n":{"$numberInt":"11"}}]}]
+[{"$match":{"_id":1}},{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}}]
+=> {"error":{"$numberInt":"40603"}}
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}}]
+=> {"error":{"$numberInt":"40603"}}
+[{"$facet":{"a":[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}}]}}]
+=> {"error":{"$numberInt":"40600"}}
+[{"$match":{"at":{"$near":{"type":"Point","coordinates":[0,0]}}}}]
+=> {"error":{"$numberInt":"5626500"}}
+# in other stages
+[{"$match":{"_id":{"$in":[1,3]}}},{"$sort":{"_id":1}},{"$lookup":{"from":"places","let":{"here":"$at"},"pipeline":[{"$geoNear":{"near":"$$here","distanceField":"d","key":"at"}},{"$skip":2},{"$limit":2},{"$project":{"d":1}}],"as":"near"}},{"$project":{"near":1}}]
+=> [{"_id":{"$numberInt":"1"},"near":[{"_id":{"$numberInt":"6"},"d":{"$numberDouble":"15742.618266831487"}},{"_id":{"$numberInt":"12"},"d":{"$numberDouble":"31484.852900691152"}}]},{"_id":{"$numberInt":"3"},"near":[{"_id":{"$numberInt":"13"},"d":{"$numberDouble":"1098106.9394807892"}},{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"1311130.9814708417"}}]}]
+[{"$match":{"_id":{"$in":[1,3]}}},{"$sort":{"_id":1}},{"$lookup":{"from":"places","let":{"here":"$at"},"pipeline":[{"$geoNear":{"near":"$$here","distanceField":"d","maxDistance":200000}},{"$project":{"d":1}}],"as":"near"}},{"$project":{"near":1}}]
+=> {"error":{"$numberInt":"291"}}
+[{"$match":{"_id":{"$in":[1,3]}}},{"$sort":{"_id":1}},{"$lookup":{"from":"places","let":{"here":"$at","me":"$_id"},"pipeline":[{"$geoNear":{"near":"$$here","distanceField":"d","key":"at"}},{"$match":{"$expr":{"$ne":["$_id","$$me"]}}},{"$skip":1},{"$limit":2},{"$project":{"d":1}}],"as":"near"}},{"$project":{"near":1}}]
+=> [{"_id":{"$numberInt":"1"},"near":[{"_id":{"$numberInt":"6"},"d":{"$numberDouble":"15742.618266831487"}},{"_id":{"$numberInt":"12"},"d":{"$numberDouble":"31484.852900691152"}}]},{"_id":{"$numberInt":"3"},"near":[{"_id":{"$numberInt":"13"},"d":{"$numberDouble":"1098106.9394807892"}},{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"1311130.9814708417"}}]}]
+[{"$match":{"_id":{"$in":[1,3]}}},{"$sort":{"_id":1}},{"$lookup":{"from":"places","let":{"here":"$at","me":"$_id"},"pipeline":[{"$geoNear":{"near":"$$here","distanceField":"d","key":"at"}},{"$match":{"$expr":{"$eq":["$_id","$$me"]}}},{"$project":{"d":1}}],"as":"near"}},{"$project":{"near":1}}]
+=> [{"_id":{"$numberInt":"1"},"near":[{"_id":{"$numberInt":"1"},"d":{"$numberInt":"0"}}]},{"_id":{"$numberInt":"3"},"near":[{"_id":{"$numberInt":"3"},"d":{"$numberInt":"0"}}]}]
+[{"$match":{"_id":{"$in":[1,3]}}},{"$sort":{"_id":1}},{"$lookup":{"from":"places","let":{"far":{"$multiply":["$_id",50000]}},"pipeline":[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","maxDistance":"$$far","key":"at"}},{"$project":{"d":1}}],"as":"near"}},{"$project":{"near":1}}]
+=> [{"_id":{"$numberInt":"1"},"near":[{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"15742.858041410567"}},{"_id":{"$numberInt":"6"},"d":{"$numberDouble":"31485.692105007154"}}]},{"_id":{"$numberInt":"3"},"near":[{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"15742.858041410567"}},{"_id":{"$numberInt":"6"},"d":{"$numberDouble":"31485.692105007154"}},{"_id":{"$numberInt":"5"},"d":{"$numberDouble":"55684.86508824024"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"78713.81064540471"}},{"_id":{"$numberInt":"12"},"d":{"$numberDouble":"110198.66350007981"}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"111318.84502145034"}},{"_id":{"$numberInt":"13"},"d":{"$numberDouble":"111356.14820504547"}}]}]
+[{"$match":{"_id":{"$in":[1,3]}}},{"$sort":{"_id":1}},{"$lookup":{"from":"places","pipeline":[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d"}},{"$limit":1},{"$project":{"d":1}}],"as":"near"}},{"$project":{"near":1}}]
+=> {"error":{"$numberInt":"291"}}
+[{"$match":{"_id":8}},{"$lookup":{"from":"places","let":{"here":"$at"},"pipeline":[{"$geoNear":{"near":"$$here","distanceField":"d","key":"at"}}],"as":"near"}}]
+=> {"error":{"$numberInt":"5860401"}}
+[{"$match":{"_id":3}},{"$lookup":{"from":"places","let":{"times":2},"pipeline":[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","distanceMultiplier":"$$times"}}],"as":"near"}}]
+=> {"error":{"$numberInt":"14"}}
+[{"$match":{"_id":3}},{"$lookup":{"from":"places","localField":"_id","foreignField":"_id","pipeline":[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}}],"as":"near"}}]
+=> {"error":{"$numberInt":"40603"}}
+[{"$match":{"_id":3}},{"$lookup":{"from":"nowhere","pipeline":[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}}],"as":"near"}}]
+=> {"error":{"$numberInt":"26"}}
+[{"$match":{"_id":3}},{"$lookup":{"from":"docs","pipeline":[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d"}}],"as":"near"}}]
+=> {"error":{"$numberInt":"27"}}
+[{"$match":{"_id":3}},{"$lookup":{"pipeline":[{"$documents":[{"a":1}]},{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d"}}],"as":"near"}}]
+=> {"error":{"$numberInt":"40603"}}
+[{"$match":{"_id":8}},{"$unionWith":{"coll":"places","pipeline":[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d"}},{"$limit":2},{"$project":{"d":1}}]}}]
+=> {"error":{"$numberInt":"291"}}

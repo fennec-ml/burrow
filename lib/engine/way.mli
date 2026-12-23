@@ -20,9 +20,6 @@ val again : _ Catalog.work -> Catalog.collection -> plan -> t
 val instead : _ Catalog.work -> t -> plan -> t
 (** The other plan, for this one has not led to enough. *)
 
-val within : (Catalog.index Query.Plan.scan -> Query.Plan.range) -> plan -> plan
-(** What of it lies in this range of the keys as well. *)
-
 val shown : plan -> Query.Plan.about Query.Plan.t
 val explain : _ Catalog.work -> Catalog.collection -> Store.db -> plan -> Bson.t
 

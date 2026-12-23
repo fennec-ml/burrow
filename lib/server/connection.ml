@@ -72,9 +72,10 @@ let shown (cmd : Bson.t) =
 let answer t ~size cmd =
   let name = match (cmd : Bson.t) with Document ((name, _) :: _) -> name | _ -> "" in
   let db = Option.value ~default:"" (Fields.text cmd "$db") in
-  let running = Running.start ~takes_long:(fun _ -> if t.listening = None then listen t) () and before = Burrow.Clock.now () in
-  Peer.does t.peer (Some { running; db; command = cmd; session = None });
   let server = t.server in
+  let takes_long _ = if t.listening = None then listen t in
+  let running = Running.start ~takes_long ~memory:server.tuning.command_memory () and before = Burrow.Clock.now () in
+  Peer.does t.peer (Some { running; db; command = cmd; session = None });
   let refused e = Counts.refused server.counts; Answer.refused e in
   let refuse code why = refused { code; why; more = [] } in
   let answer =
@@ -138,6 +139,8 @@ let serve (server : Server.t) flow ~local ~reached ~hear address =
       Hashtbl.replace server.peers peer.number peer;
       Peer.tell peer Came;
       Eio.Switch.on_release sw (fun () -> Hashtbl.remove server.peers peer.number; Peer.tell peer Went);
+      (* what takes long inside of a document's work, wherever that is, lets others go on in the name of the command *)
+      let step () = Option.iter (fun (doing : Peer.doing) -> Running.look doing.running) peer.doing in
       let rec go () =
         let message = receive t in
         (match message.command with
@@ -145,7 +148,7 @@ let serve (server : Server.t) flow ~local ~reached ~hear address =
          | Error (code, why) -> if not message.no_reply then send t (Frame.reply message (Answer.refused { code; why; more = [] })));
         if not (is_ending t) then go ()
       in
-      try go () with
+      try Burrow.Turns.taking step go with
       | End_of_file | Failing.Closed -> ()
       | Eio.Cancel.Cancelled _ as e -> raise e
       | e -> Peer.tell peer (Broken e))

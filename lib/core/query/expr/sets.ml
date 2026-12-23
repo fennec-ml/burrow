@@ -8,19 +8,19 @@ let unique l =
     | a :: rest -> a :: once rest
     | [] -> []
   in
-  once (List.stable_sort Bson.compare l)
+  once (Pace.sort Bson.compare l)
 
 let table l =
   let t = Table.create 16 in
-  List.iter (fun v -> Table.replace t v ()) l;
+  List.iteri (fun i v -> Pace.at i; Table.replace t v ()) l;
   t
 
 let union op env terms =
-  let rec all = function
+  let[@tail_mod_cons] rec all = function
     | [] -> []
     | t :: rest -> ( match value env t with v when nothing v -> raise_notrace Exit | v -> let l = elements 17043 op v in l :: all rest)
   in
-  match all terms with l -> Bson.Array (unique (List.concat l)) | exception Exit -> Null
+  match all terms with l -> Bson.Array (unique (List.concat_map Fun.id l)) | exception Exit -> Null
 
 (* equal numbers can have different types: the ones of the smaller set stay *)
 let intersection op env terms =
