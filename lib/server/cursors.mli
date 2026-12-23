@@ -68,7 +68,9 @@ val to_list : t -> cursor list
 
 (** {1 When they end by themselves} *)
 
-val end_session : t -> string -> unit
+val end_sessions : t -> (string -> bool) -> unit
+(** The cursors of those sessions. *)
+
 val end_transaction : t -> string -> unit
 
 val expire : t -> known:(string -> bool) -> unused_ms:int -> unit
