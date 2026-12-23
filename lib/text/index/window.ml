@@ -1,6 +1,7 @@
 let met = 1
 let excluded = 2
-let bit at = if at < 60 then 4 lsl at else 0
+let bits = 60
+let bit at = if at < bits then 4 lsl at else 0
 
 type word = { postings : Postings.reader; at : int; says : int }
 type candidate = { number : int; score : float; said : int; is_likely : bool }
@@ -12,12 +13,15 @@ type t = {
   scores : float array;
   longest : int array;  (* how often the word at hand, in all its forms, is in the longest string *)
   others : (int * int) list array;  (* and in others, where few are *)
+  numbers : int array;  (* the documents that had such a word last, each with all of its strings, which many words ask for *)
+  strings : Score.strings array;
   mutable low : int;  (* the first and the last document that has any word: of a rare one there are few in a window *)
   mutable high : int;
 }
 
 let make () =
-  { said = Array.make size 0; scores = Array.make size 0.; longest = Array.make size 0; others = Array.make size []; low = size; high = -1 }
+  { said = Array.make size 0; scores = Array.make size 0.; longest = Array.make size 0; others = Array.make size [];
+    numbers = Array.make size (-1); strings = Array.make size (Score.strings [||]); low = size; high = -1 }
 
 (* ---- one word ------------------------------------------------------------------------------------------------------- *)
 
@@ -53,7 +57,12 @@ let add_scores t documents weights ~first =
         t.longest.(slot) <- 0
       end
     | others ->
-      t.scores.(slot) <- t.scores.(slot) +. Score.of_places weights (Documents.strings documents (first + slot)) { longest; others };
+      let number = first + slot in
+      if t.numbers.(slot) <> number then begin
+        t.numbers.(slot) <- number;
+        t.strings.(slot) <- Documents.strings documents number
+      end;
+      t.scores.(slot) <- t.scores.(slot) +. Score.of_places weights t.strings.(slot) { longest; others };
       t.longest.(slot) <- 0;
       t.others.(slot) <- []
   done
@@ -75,9 +84,10 @@ let candidates t ~first ~likely =
   !found
 
 let read t documents ~first ~weights ~removed ~passed ~likely words =
-  let word forms =
+  let word at forms =
+    Query.Pace.at at;
     List.iter (read_form t documents ~first ~scored:(weights <> None) ~removed ~passed) forms;
     Option.iter (fun weights -> add_scores t (Lazy.force documents) weights ~first) weights
   in
-  List.iter word words;
+  List.iteri word words;
   candidates t ~first ~likely

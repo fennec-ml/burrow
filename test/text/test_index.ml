@@ -34,11 +34,12 @@ let search () =
 
 type state = { index : Text_index.t; mutable memory : Text_index.memory; mutable living : (string * Bson.t) Map.t; mutable last : int }
 
-let state () =
-  let weights = pick [ [ ("a", 1) ]; [ ("a", 3); ("b", 1) ]; [ ("$**", 1); ("c", 10) ] ] in
-  let options = [ ("weights", Bson.doc (List.map (fun (name, n) -> (name, Bson.int n)) weights)); ("default_language", Bson.str (pick languages)) ] in
+let with_weights weights language =
+  let options = [ ("weights", Bson.doc (List.map (fun (name, n) -> (name, Bson.int n)) weights)); ("default_language", Bson.str language) ] in
   let index = Text_index.make [ ("_fts", Bson.str "text"); ("_ftsx", Bson.int 1) ] ~options in
   { index; memory = index.memory; living = Map.empty; last = 0 }
+
+let state () = with_weights (pick [ [ ("a", 1) ]; [ ("a", 3); ("b", 1) ]; [ ("$**", 1); ("c", 10) ] ]) (pick languages)
 
 let edit s f = s.memory <- s.memory.edited f
 let write s ~gone ~come =
@@ -188,5 +189,34 @@ let%test_unit "one that another version wrote is not asked, and seen as wrong" =
   let search = s.index.search (Text_index.asked (Bson.doc [ ("$search", Bson.str "house") ])) in
   check "refused" (match search.count ~prefix:"x" (lookup s search) with _ -> false | exception Query.Refused.Refused (38, _) -> true);
   check "wrong" (inspected s = ([ None ], 0))
+
+(* What has ten times as many words takes ten times as long, and others go on meanwhile. *)
+let%test_unit "very long texts and searches [budget 20s: fifty thousand words in each]" =
+  let n = 50_000 and s = with_weights [ ("a", 1) ] "english" in
+  let words = List.init n (Printf.sprintf "w%dq") in
+  let each f = String.concat " " (List.map f words) and quoted text = "\"" ^ text ^ "\"" in
+  let turns = ref 0 in
+  let others_go_on what f =
+    turns := 0;
+    f ();
+    check (Printf.sprintf "%s: others had %d turns" what !turns) (!turns >= n / 256)
+  in
+  let comes id text = others_go_on id (fun () -> write s ~gone:[] ~come:[ (id, ("", Bson.doc [ ("a", text) ])) ]) in
+  let finds what text ids =
+    let search = s.index.search (Text_index.asked (Bson.doc [ ("$search", Bson.str text) ])) in
+    others_go_on what (fun () ->
+        let found = found (search.all ~prefix:"" ~scored:true) (fun () -> lookup s search) in
+        check_eq what ~show:(String.concat ", ") ~expected:ids ~got:(List.sort compare (List.map fst found)))
+  in
+  Query.Pace.make_room := (fun () -> incr turns);
+  Fun.protect ~finally:(fun () -> Query.Pace.make_room := ignore) @@ fun () ->
+  comes "a long text" (Bson.str (each Fun.id));
+  comes "many texts" (Bson.array (List.map Bson.str words));
+  write s ~gone:[] ~come:[ ("tea", ("", Bson.doc [ ("a", Bson.str "tea") ])) ];
+  finds "words" (each Fun.id) [ "a long text"; "many texts" ];
+  finds "a phrase" (quoted (each Fun.id)) [ "a long text" ];
+  finds "phrases" ("tea " ^ each (fun word -> quoted ("x" ^ word))) [];
+  finds "excluded words" ("tea " ^ each (( ^ ) "-")) [ "tea" ];
+  finds "excluded phrases" ("tea " ^ each (fun word -> "-" ^ quoted word)) [ "tea" ]
 
 let () = exit (run ())

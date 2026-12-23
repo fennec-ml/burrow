@@ -10,17 +10,18 @@ let has_phrases (search : Search.t) texts =
 (* the words that a language leaves out are there for another *)
 let has_terms ({ case; diacritics; _ } : Search.t) texts terms =
   let among ((language : Language.t), text) =
+    Query.Pace.step ();
     let found = ref false in
     let word first last =
       if not !found then begin
         let word = String.sub text first (last - first) in
-        found := List.mem (Language.stem ~case ~diacritics language word) terms && Language.whole word <> ""
+        found := Term.Set.mem (Language.stem ~case ~diacritics language word) terms && Language.whole word <> ""
       end
     in
     Words.iter ~apostrophe:language.apostrophe text word;
     !found
   in
-  terms <> [] && List.exists among texts
+  (not (Term.Set.is_empty terms)) && List.exists among texts
 
 let holds fields (search : Search.t) doc =
   let texts = texts fields doc in
@@ -41,8 +42,7 @@ let terms (fields : Fields.t) ?(only = Fun.const true) doc =
   scores (List.sort (fun (a, _) (b, _) -> String.compare a b) !found)
 
 let score fields (search : Search.t) =
-  let stems = List.map Term.of_stem search.terms in
-  let only key = List.exists (fun stem -> String.starts_with ~prefix:stem key) stems in
+  let only = Term.is_of_one search.terms in
   fun doc ->
     let found = terms fields ~only doc in
     if found <> [] && holds fields search doc then Some (List.fold_left (fun sum (_, score) -> sum +. score) 0. found) else None

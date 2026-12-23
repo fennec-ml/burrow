@@ -33,7 +33,7 @@ type search = {
   all : prefix:string -> scored:bool -> reading;
   best : prefix:string -> enough:int option -> reading;
   in_full : Bson.t;
-  explained : Bson.t;
+  explained : unit -> Bson.t;
 }
 
 let places search = search.words + 1

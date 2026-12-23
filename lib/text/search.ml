@@ -1,14 +1,14 @@
-type phrase = { text : string; folded : string; turkish : string; terms : string list }
+type phrase = { text : string; folded : string; turkish : string; terms : Term.Set.t }
 
 type t = {
   language : Language.t;
   case : bool;
   diacritics : bool;
-  terms : string list;
+  terms : Term.Set.t;
   phrases : phrase list;
-  not_terms : string list;
+  not_terms : Term.Set.t;
   not_phrases : phrase list;
-  exact : string list option;
+  exact : Term.Set.t option;
 }
 
 (* ---- what is written there ----------------------------------------------------------------------------- *)
@@ -67,18 +67,28 @@ let read (language : Language.t) text =
 (* ---- what it asks for ------------------------------------------------------------------------------------- *)
 
 (* To MongoDB the case of a phrase never counts in a Turkish text. *)
-let folded ~turkish ~case ~diacritics text = Letters.fold ~turkish ~case:(case && not turkish) ~diacritics text
+let folded ~turkish ~case ~diacritics text =
+  Query.Pace.after (String.length text / 8);
+  Letters.fold ~turkish ~case:(case && not turkish) ~diacritics text
 
 let make ?(case = false) ?(diacritics = false) ~language text =
   let { words; quoted; not_words; not_quoted } = read language text in
-  let that_count = List.filter (fun word -> not (Language.leaves_out language word)) in
-  let terms ~case ~diacritics words = List.sort_uniq String.compare (List.map (Language.stem ~case ~diacritics language) (that_count words)) in
+  let terms ~case ~diacritics words =
+    let terms = ref Term.Set.empty in
+    let add at word =
+      Query.Pace.at at;
+      if not (Language.leaves_out language word) then terms := Term.Set.add (Language.stem ~case ~diacritics language word) !terms
+    in
+    List.iteri add words;
+    !terms
+  in
   let words_of text =
     let words = ref [] in
     Words.iter ~apostrophe:language.apostrophe text (fun first last -> words := String.sub text first (last - first) :: !words);
     !words
   in
   let phrase text =
+    Query.Pace.step ();
     { text;
       folded = folded ~turkish:false ~case ~diacritics text;
       turkish = folded ~turkish:true ~case ~diacritics text;
@@ -95,4 +105,6 @@ let make ?(case = false) ?(diacritics = false) ~language text =
 
 let is_in { case; diacritics; _ } (language : Language.t) text phrase =
   let turkish = language.turkish in
+  Query.Pace.step ();
+  Query.Pace.after (String.length text / 8);
   Letters.has ~turkish ~case:(case && not turkish) ~diacritics text (if turkish then phrase.turkish else phrase.folded)

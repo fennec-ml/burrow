@@ -12,6 +12,17 @@ let key ~stem ~form =
 
 let stem key = String.sub key 0 (String.index key '\000')
 
+module Set = Set.Make (String)
+
+(* A few are looked for where they lie. *)
+let is_of_one stems =
+  if Set.cardinal stems <= 16 then
+    let stems = List.map of_stem (Set.elements stems) in
+    fun key -> List.exists (fun stem -> String.starts_with ~prefix:stem key) stems
+  else
+    let stems = Set.map shorten stems in
+    fun key -> Set.mem (stem key) stems
+
 (* From [first] on, and two bytes further from [gap] on, where the stem ends. *)
 type form = { key : string; first : int; gap : int; length : int }
 

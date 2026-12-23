@@ -10,7 +10,14 @@ let rec skip kinds text at stop =
   if at < stop && String.unsafe_get kinds (Char.code (String.unsafe_get text at)) = 'w' then skip kinds text (at + 1) stop else at
 
 let iter ~apostrophe text word =
-  let ends first last = if first < last then word first last in
+  let words = ref 0 in
+  let ends first last =
+    if first < last then begin
+      word first last;
+      incr words;
+      Query.Pace.at !words
+    end
+  in
   let rec go first at =
     let at = skip kinds text at (String.length text) in
     if at = String.length text then ends first at

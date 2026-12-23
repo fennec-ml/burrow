@@ -5,16 +5,16 @@ let id_key id = "i" ^ id
 (* ---- one document ------------------------------------------------------------------------------------------------------------ *)
 
 (* Most is asked of the longest string, so it comes first, with its place among all of them. Then come the id and the other strings. *)
-let encode (id, strings) =
-  let bytes = Buffer.create 32 and longest = Score.longest strings in
+let encode (id, { Score.each; longest }) =
+  let bytes = Buffer.create 32 in
   let string s =
     Varint.add bytes ((Score.length s lsl 1) lor Bool.to_int (Score.is_whole s));
     Varint.add bytes (Score.weight s)
   in
-  string strings.(longest);
+  string each.(longest);
   Varint.add bytes longest;
   Varint.add_string bytes id;
-  Array.iteri (fun at s -> if at <> longest then string s) strings;
+  Array.iteri (fun at s -> if at <> longest then string s) each;
   Buffer.contents bytes
 
 let read_string reader =
@@ -74,14 +74,13 @@ let strings t number =
   let longest = read_string reader in
   let place = Varint.read reader in
   let _ : string = Varint.read_string reader in
-  let rec from at =
-    if at = place then longest :: from (at + 1)
-    else if reader.at >= stop then if at < place then Varint.malformed () else []
-    else
-      let string = read_string reader in
-      string :: from (at + 1)
+  let rec from at before =
+    if at = place then from (at + 1) (longest :: before)
+    else if reader.at < stop then from (at + 1) (read_string reader :: before)
+    else if at < place then Varint.malformed ()
+    else Array.of_list (List.rev before)
   in
-  Array.of_list (from 0)
+  Score.strings (from 0 [])
 
 (* ---- changing them ------------------------------------------------------------------------------------------------------------- *)
 

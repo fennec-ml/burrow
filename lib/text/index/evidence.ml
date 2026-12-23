@@ -1,5 +1,6 @@
 (* What one of the forms of a document has to do. *)
 type need = Has of string | Begins of string | Ends of string | Is of string
+type needs = { is_one_word : bool; each : need list }
 
 let text (Has text | Begins text | Ends text | Is text) = text
 let byte_order_mark = "\u{feff}"
@@ -12,6 +13,9 @@ let meets form = function
   | Ends part -> Term.has form ~at:(Term.length form - String.length part) part
   | Is word -> Term.length form = String.length word && Term.has form ~at:0 word
 
+(* Which has so many words of a phrase most likely has the others. *)
+let enough = 16
+
 (* An apostrophe is part of a word in one language and not in others, so that "don't" can be one form or two. *)
 let needs phrase =
   let words = ref [] in
@@ -21,9 +25,9 @@ let needs phrase =
     let word = String.sub phrase first (last - first) in
     if quoted || (first = 0 && last = length) then Has word else if last = length then Begins word else if first = 0 then Ends word else Is word
   in
-  List.map need !words
+  { is_one_word = !words = [ (0, length) ]; each = List.map need (List.filteri (fun at _ -> at < enough) (List.rev !words)) }
 
-let shows form phrase = match needs phrase with [ (Has word as need) ] -> word = phrase && meets form need | _ -> false
+let shows form { is_one_word; each } = is_one_word && List.for_all (meets form) each
 
 (* ---- some of the documents of a part, a bit for each --------------------------------------------------------------- *)
 
@@ -78,11 +82,9 @@ let start table part ~prefix ~languages phrases =
     let low, high = if is_first then (prefix ^ String.sub text 0 1, prefix ^ text ^ "\255") else (prefix, prefix ^ "\255") in
     { need; pairs = Pairs.of_text ~is_first ~is_last text; low; high; those = none () }
   in
-  let phrase folded =
-    let needs = needs folded in
-    let is_one_word = match needs with [ Has word ] -> word = folded | _ -> false in
-    let told = List.filter is_told needs in
-    { is_one_word; is_told = told <> []; sought = List.map sought (if is_one_word then needs else told) }
+  let phrase { is_one_word; each } =
+    let told = List.filter is_told each in
+    { is_one_word; is_told = told <> []; sought = List.map sought (if is_one_word then each else told) }
   in
   { phrases = List.map (Option.map phrase) phrases; odd; from = Some prefix }
 

@@ -8,20 +8,22 @@
 type need
 (** What a form has to do. *)
 
-val needs : string -> need list
-(** Those of a phrase. *)
+type needs = private { is_one_word : bool; each : need list }
+
+val needs : string -> needs
+(** Those of a phrase, or of its first words if it is very long. *)
 
 val meets : Term.form -> need -> bool
 
-val shows : Term.form -> string -> bool
+val shows : Term.form -> needs -> bool
 (** Whether every document with this form has the phrase. *)
 
 (** {2 All words of a part} *)
 
 type t
 
-val start : Table.t -> Segment.t -> prefix:string -> languages:Language.t list -> string option list -> t
-(** For each phrase, if there is any. Nothing is read yet. [languages] are those of the documents. *)
+val start : Table.t -> Segment.t -> prefix:string -> languages:Language.t list -> needs option list -> t
+(** For each phrase, if the words can say anything of it. Nothing is read yet. [languages] are those of the documents. *)
 
 val go_on : Table.t -> Segment.t -> prefix:string -> t -> unit
 (** Reads some of the words of the part that begin with [prefix]: that takes about as long as to look for the phrases in one document. So whoever does it for each

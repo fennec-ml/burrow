@@ -67,7 +67,7 @@ type search = {
   all : prefix:string -> scored:bool -> reading;  (** in an order that says nothing: first come those that are found soonest *)
   best : prefix:string -> enough:int option -> reading;  (** the best first. [enough] says how many will do, if every one that is found is taken *)
   in_full : Bson.t;  (** what [$text] was given, with what it can be given besides as the index has it *)
-  explained : Bson.t;  (** as MongoDB shows how it understood it *)
+  explained : unit -> Bson.t;  (** as MongoDB shows how it understood it *)
 }
 (** A [$text] as one index understands it. The prefix is the one of {!type-document}. *)
 

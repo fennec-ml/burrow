@@ -1,4 +1,4 @@
-type t = { strings : Score.string_ array; odd : bool; languages : Language.t list }
+type t = { strings : Score.strings; odd : bool; languages : Language.t list }
 
 (* whether nothing is left in a phrase of what is between two words *)
 let vanishes text first last =
@@ -11,6 +11,7 @@ let document vocabulary fields doc found =
   let first = Vocabulary.new_string vocabulary in
   let this = ref first and strings = ref [] and words = ref [] and odd = ref false and languages = ref [] in
   let string text ~weight (language : Language.t) =
+    Query.Pace.step ();
     if not (List.memq language !languages) then languages := language :: !languages;
     let table = Vocabulary.table vocabulary language and string = !this in
     let length = ref 0 and behind = ref max_int and last_word = ref Vocabulary.left_out in
@@ -32,8 +33,8 @@ let document vocabulary fields doc found =
     end
   in
   Fields.iter fields doc string;
-  let strings = Array.of_list (List.rev !strings) in
-  let longest = first + Score.longest strings in
+  let strings = Score.strings (Array.of_list (List.rev !strings)) in
+  let longest = first + strings.longest in
   let places (word : Vocabulary.word) : Postings.places =
     if word.string = longest && word.before = [] then if word.times = 1 then Postings.once else { longest = word.times; others = [] }
     else
