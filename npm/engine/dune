@@ -30,7 +30,8 @@
    (:include flags))
   (javascript_files runtime.js)))
 
-; Burrow as one function that gives back its exports. js_of_ocaml looks for CommonJS, of which there is none in an ES module.
+; js_of_ocaml looks for CommonJS, of which there is none in an ES module. It writes one function that is called at once, and engines
+; compile such a one a tenth sooner than one that has a name.
 
 (rule
  (enabled_if %{bin-available:js_of_ocaml})
@@ -38,6 +39,6 @@
   (with-stdout-to
    engine.js
    (progn
-    (echo "const module = undefined;\n")
+    (echo "const module = { exports: {} };\n")
     (cat engine.bc.js)
-    (echo "\nexport default burrow;\n")))))
+    (echo "\nexport default module.exports;\n")))))

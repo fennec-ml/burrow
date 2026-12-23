@@ -25,6 +25,6 @@
   (with-stdout-to
    engine.js
    (progn
-    (echo "const module = undefined;\n")
+    (echo "const module = { exports: {} };\n")
     (cat engine.bc.js)
-    (echo "\nexport default burrow;\n")))))
+    (echo "\nexport default module.exports;\n")))))
