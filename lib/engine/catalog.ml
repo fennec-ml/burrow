@@ -338,6 +338,11 @@ let set_indexes w c indexes =
   c.indexes <- indexes;
   w.undo <- (fun () -> c.indexes <- was) :: w.undo
 
+(* others may not ask it before it is on disk *)
+let usable_here w index =
+  w.built <- index :: w.built;
+  w.after <- (fun () -> index.ready <- true) :: w.after
+
 let add_index t w c (spec : Query.Key.spec) ~ready =
   ignore (create t w c);
   let table = Store.db w.txn (index_table c.name spec.name) in
@@ -347,11 +352,7 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
   save_index t w c spec ~arrays ~cut:false ~ready;
   let index = { spec; table; arrays; cut = false; ready = false; building = filling ~ready } in
   set_indexes w c (c.indexes @ [ index ]);
-  (* others may not ask it before it is on disk *)
-  if ready then begin
-    w.built <- index :: w.built;
-    w.after <- (fun () -> index.ready <- true) :: w.after
-  end;
+  if ready then usable_here w index;
   index
 
 let drop_index t w c index =
@@ -364,6 +365,7 @@ let drop_index t w c index =
 let set_spec t w c index spec =
   save_index t w c spec ~arrays:index.arrays ~cut:index.cut ~ready:(usable w index);
   let changed = { index with spec } in
+  if List.memq index w.built then usable_here w changed;
   set_indexes w c (List.map (fun i -> if i == index then changed else i) c.indexes)
 
 let set_ready t w c index =

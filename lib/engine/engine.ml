@@ -762,7 +762,7 @@ let modify_index t (w : Write.work) (c : collection) given =
   let name = Option.value ~default:"" (Bson.get_string given "name") in
   match index_named c name with
   | None -> Query.Refused.refuse 27 "cannot find index %s for ns %s" name c.name
-  | Some i when not i.ready -> Query.Refused.refuse 117 "the index %s is being built" name
+  | Some i when not (Catalog.usable w i) -> Query.Refused.refuse 117 "the index %s is being built" name
   | Some i ->
     let given = List.remove_assoc "name" (Bson.fields given) and described = Query.Key.description i.spec in
     let changes = List.concat_map meant given in

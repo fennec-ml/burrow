@@ -77,9 +77,17 @@ let check_cursor (ask : Ask.t) =
 
 (* ---- writing what comes out ------------------------------------------------------------------------------- *)
 
+let refuse_capped ask c =
+  match Engine.kind c with Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" (Ask.namespace ask (Engine.name c)) | _ -> ()
+
 let written ask ~ns (output : Output.t) f =
-  let there = target ask in
-  let write () = Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx)) in
+  let there = target ask and stage = output_of (stages ask) in
+  let is_there = Option.map snd (Ask.existing there output.into) in
+  if stage = Some "$merge" then Option.iter (Ask.no_view there) is_there;
+  let write () =
+    if stage = Some "$out" then Option.iter (refuse_capped there) is_there;
+    Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx))
+  in
   Batches.during ("aggregate command on namespace: " ^ ns) write;
   Batches.made ask ~ns []
 
@@ -92,7 +100,9 @@ let internal (ask : Ask.t) name =
 let read_first ask ~ns ?vars stages read =
   let last, before = match List.rev stages with [] -> ([], []) | last :: before -> ([ last ], List.rev before) in
   match Aggregate.output (Aggregate.compile ?vars last) with
-  | None -> Batches.made ask ~ns (read stages)
+  | None ->
+    let understood () = ignore (Aggregate.compile ?vars stages) in
+    Batches.made ask ~ns (Batches.during ("aggregate command on namespace: " ^ ns) ~understood (fun () -> read stages))
   | Some output ->
     let docs = List.to_seq (read before) in
     written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?vars docs last)
