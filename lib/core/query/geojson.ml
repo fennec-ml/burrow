@@ -46,7 +46,11 @@ let corners name v =
 let line v =
   let l = corners "LineString coordinates" v in
   if Array.length l < 2 then wrong "GeoJSON LineString must have at least 2 vertices, instead got %d vertices: %s" (Array.length l) (shown v);
-  Array.iteri (fun i p -> if i > 0 && Globe.(same p (times (-1.) l.(i - 1))) then wrong "GeoJSON LineString is not valid: Vertices %d and %d are identical or antipodal: %s" (i - 1) i (shown v)) l;
+  let follows i p =
+    if i > 0 && Globe.(same p (times (-1.) l.(i - 1))) then
+      wrong "GeoJSON LineString is not valid: Vertices %d and %d are identical or antipodal: %s" (i - 1) i (shown v)
+  in
+  Array.iteri follows l;
   Area.figure (Line l)
 
 let ring v =

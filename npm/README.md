@@ -23,7 +23,7 @@ npm install @fennec-ml/burrow
 ```
 
 - **The answers of MongoDB.** All query and update operators, all aggregation stages for documents and about 170 expressions, with
-  MongoDB's rules for arrays, missing fields and numbers of different kinds. 2800 answers of a real server are recorded, and every
+  MongoDB's rules for arrays, missing fields and numbers of different kinds. 2900 answers of a real server are recorded, and every
   version of this package has to give the same.
 - **A better minimongo.** The collection of Meteor, with the names of MongoDB's driver next to those of Meteor, and with pipelines, indexes,
   transactions and validators.
@@ -152,7 +152,7 @@ import { Collection } from "@fennec-ml/burrow/lite";
 ```
 
 This is the same without pipelines, expressions (`$expr`, computed fields in projections), indexes, `$jsonSchema` and places, and it
-says so when it is asked for one of them. It has 70 KB instead of 172 KB when compressed with Brotli, or 80 KB instead of 204 KB with
+says so when it is asked for one of them. It has 70 KB instead of 175 KB when compressed with Brotli, or 81 KB instead of 208 KB with
 gzip.
 
 ## How fast

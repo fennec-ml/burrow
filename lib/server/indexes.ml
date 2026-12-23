@@ -319,7 +319,8 @@ let check_change d (spec : Key.spec) =
   if on_id && Fields.flag d "hidden" then Refused.refuse 2 "can't hide _id index";
   match Fields.number d "expireAfterSeconds" with
   | Some _ when on_id -> Refused.refuse 72 "the _id field does not support TTL indexes"
-  | Some _ when spec.expire_after = None && List.compare_length_with (Bson.fields spec.keys) 1 <> 0 -> Refused.refuse 72 "TTL indexes are single-field indexes, compound indexes do not support TTL"
+  | Some _ when spec.expire_after = None && List.compare_length_with (Bson.fields spec.keys) 1 <> 0 ->
+    Refused.refuse 72 "TTL indexes are single-field indexes, compound indexes do not support TTL"
   | _ -> ()
 
 let longest = 0x7fffffff

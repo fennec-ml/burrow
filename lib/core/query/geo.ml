@@ -122,7 +122,8 @@ let centre ~all (name, (operand : Bson.t)) =
     if all <> [] then refuse "geo near accepts just one argument: the distances stand beside $geometry";
     let shape = List.assoc "$geometry" options in
     on_earth (or_refuse Geojson.point shape) ~radian:Globe.earth ~is_geojson:true (limits ~within:true options)
-  | Document ((_, first) :: _) when Bson.get operand "coordinates" <> None && not (Num.is_number first) -> on_earth (or_refuse Geojson.point operand) ~radian:Globe.earth ~is_geojson:true (limits all)
+  | Document ((_, first) :: _) when Bson.get operand "coordinates" <> None && not (Num.is_number first) ->
+    on_earth (or_refuse Geojson.point operand) ~radian:Globe.earth ~is_geojson:true (limits all)
   | _ ->
     let x, y = or_refuse Geojson.pair operand in
     let third =

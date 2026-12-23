@@ -113,7 +113,8 @@ let bucket ?vars spec =
   let edges = Array.map seen bounds in
   let within v = Bson.compare v edges.(0) >= 0 && Bson.compare v edges.(last) < 0 in
   let default = Option.map (constant ?vars 40195) (any o "default") in
-  if Option.fold ~none:false ~some:(fun v -> within (seen v)) default then refuse 40199 "The $bucket 'default' field must be less than the lowest boundary or greater than or equal to the highest boundary";
+  if Option.fold ~none:false ~some:(fun v -> within (seen v)) default then
+    refuse 40199 "The $bucket 'default' field must be less than the lowest boundary or greater than or equal to the highest boundary";
   let outputs = outputs ?vars (or_count (document ~wrong:40196 o "output")) in
   let value = Expr.compile ?vars by_ in
   let rec below v low high =

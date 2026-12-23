@@ -5,7 +5,12 @@
         Window.set_fields
           (Bson.doc
              [ ("partitionBy", Bson.str "$account"); ("sortBy", Bson.doc [ ("day", Bson.int 1) ]);
-               ("output", Bson.doc [ ("balance", Bson.doc [ ("$sum", Bson.str "$amount"); ("window", Bson.doc [ ("documents", Bson.array [ Bson.str "unbounded"; Bson.str "current" ]) ]) ]) ]) ])
+               ("output",
+                Bson.doc
+                  [ ("balance",
+                     Bson.doc
+                       [ ("$sum", Bson.str "$amount");
+                         ("window", Bson.doc [ ("documents", Bson.array [ Bson.str "unbounded"; Bson.str "current" ]) ]) ]) ]) ])
       in
       Flow.run running_total (List.to_seq bookings)
     ]} *)

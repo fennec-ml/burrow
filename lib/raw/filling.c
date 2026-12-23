@@ -23,7 +23,8 @@
 #include "scan.h"
 #include "seen.h"
 
-enum { MOST_FIELDS = 32, BITS = 30 /* as in Path */, LONGEST = 1400, WHOLE = LONGEST - 16, LONGEST_ID = 500 /* as in Index */, GOES = 1 << 15, PUT_AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
+enum { MOST_FIELDS = 32, BITS = 30 /* as in Path */, LONGEST = 1400, WHOLE = LONGEST - 16, LONGEST_ID = 500 /* as in Index */ };
+enum { GOES = 1 << 15, PUT_AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
 
 /* an entry: a key and, behind it, the id of its document */
 typedef struct { const uint8_t *at; uint32_t size, id_size; } pair;

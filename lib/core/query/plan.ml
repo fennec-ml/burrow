@@ -449,7 +449,10 @@ let rec ways ?(in_or = false) ?(gaps = false) t cost sort nodes =
     let helps = partly || is_there first || List.mem_assoc first sort.by || (gaps && List.exists (fun (f : Key.field) -> is_there f.name) spec.fields) in
     if t.insisted || (helps && has_all facts spec) then Some (candidate t said (Entries i) about ~partly ~given:(given spec), cut || t.long_ids) else None
   in
-  let records = candidate t (if t.by_id then said else ([], nodes = [])) Records { spec = Key.id_in t.collation; arrays = [ 0 ]; cut = t.long_ids } ~partly:false ~given:(fun _ -> false) in
+  let records =
+    let about = { spec = Key.id_in t.collation; arrays = [ 0 ]; cut = t.long_ids } in
+    candidate t (if t.by_id then said else ([], nodes = [])) Records about ~partly:false ~given:(fun _ -> false)
+  in
   let all = if records.certain then [] else List.filter_map of_index t.indexes in
   let plain = List.filter_map (fun ((c : _ candidate), _) -> if c.narrow || t.insisted || (gaps && asked c.scan > 0) then Some (way t sort c) else None) all in
   let in_order = if sort.by = [] then [] else List.concat_map (fun (c, cut) -> ordered t ~cut ~in_or sort c) (if t.by_id then (records, t.long_ids) :: all else all) in
@@ -718,8 +721,9 @@ let rec explain t { scans; nearest; text; merged; each; _ } : Bson.t =
     | Entries i ->
       let { spec; arrays; _ } = t.about i in
       Document
-        [ ("stage", String (if each > 0 then "DISTINCT_SCAN" else "IXSCAN")); ("keyPattern", spec.keys); ("indexName", String spec.name); ("isMultiKey", Bool (List.exists (( <> ) 0) arrays));
-          ("isUnique", Bool (Key.is_unique spec)); ("isSparse", Bool spec.sparse); ("isPartial", Bool (spec.partial <> None)); ("direction", direction) ]
+        [ ("stage", String (if each > 0 then "DISTINCT_SCAN" else "IXSCAN")); ("keyPattern", spec.keys); ("indexName", String spec.name);
+          ("isMultiKey", Bool (List.exists (( <> ) 0) arrays)); ("isUnique", Bool (Key.is_unique spec)); ("isSparse", Bool spec.sparse);
+          ("isPartial", Bool (spec.partial <> None)); ("direction", direction) ]
   in
   let either stages : Bson.t = Document [ ("stage", String "OR"); ("inputStages", Array stages) ] in
   match (nearest, scans) with
