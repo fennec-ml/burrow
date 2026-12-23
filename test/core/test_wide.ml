@@ -37,14 +37,16 @@ let%test_unit "names that are changed" =
   each (fun n what ->
       let doc = numbers n i in
       same ("each" ^ what) (n + 3) doc;
-      check_doc ("inside of others" ^ what) (d [ ("o", d [ ("p", rename (renamed n) (d doc)) ]) ]) (rename (within "o.p." (renamed n)) (d [ ("o", d [ ("p", d doc) ]) ]));
+      let inside doc = d [ ("o", d [ ("p", doc) ]) ] in
+      check_doc ("inside of others" ^ what) (inside (rename (renamed n) (d doc))) (rename (within "o.p." (renamed n)) (inside (d doc)));
       check_raises ("in an array" ^ what) (function Refused.Refused (2, _) -> true | _ -> false) (fun () ->
           rename (renamed n @ [ ("l.0", "y") ]) (d (doc @ [ ("l", l [ i 1 ]) ]))));
   let n = 20_000 and before = Sys.time () in
   same "very many" n (numbers n i);
   ignore (rename (within "o." (renamed n)) (d [ ("o", d (numbers n i)) ]));
   let whole = d (("_id", i 1) :: numbers n i) in
-  check_doc "and so is a whole document, with its _id" whole (Modifier.apply (Modifier.compile (d [ ("$set", whole) ])) (d (("_id", i 1) :: numbers n (fun _ -> Bson.Null))));
+  let empty = d (("_id", i 1) :: numbers n (fun _ -> Bson.Null)) in
+  check_doc "and so is a whole document, with its _id" whole (Modifier.apply (Modifier.compile (d [ ("$set", whole) ])) empty);
   check "are done in a moment" (Sys.time () -. before < 2.)
 
 let%test_unit "paths that meet are refused, among many as among two" =

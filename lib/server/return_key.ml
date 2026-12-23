@@ -6,7 +6,10 @@ let is_in (range : Plan.range) key = String.compare range.lo key <= 0 && Option.
 
 (* Whether a mongod reads this index from its end, for that order. *)
 let is_turned ~sort (spec : Key.spec) =
-  let by (name, v) = Option.map (fun (f : Key.field) -> f.down <> (Bson.as_float v = Some (-1.))) (List.find_opt (fun (f : Key.field) -> f.name = name) spec.fields) in
+  let by (name, v) =
+    let field = List.find_opt (fun (f : Key.field) -> f.name = name) spec.fields in
+    Option.map (fun (f : Key.field) -> f.down <> (Bson.as_float v = Some (-1.))) field
+  in
   Option.value ~default:false (List.find_map by (Bson.fields sort))
 
 (* Whether each value in this key is what the scan asks of it. *)
