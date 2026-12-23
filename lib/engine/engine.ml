@@ -59,6 +59,7 @@ type committed = { id : int; time : Clock.time; known : bool }
 let commit t ?by (w : Write.work) =
   let place, id =
     match
+      Catalog.write_texts w;
       let place = Oplog.close t.log w.txn ?session:by w.log in
       Catalog.settle w;
       (place, Store.commit w.txn)
@@ -101,10 +102,11 @@ let after t { id; known; _ } =
 (* What [body] writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 let inside (w : Write.work) body =
   Catalog.settle w;
+  let txn = Store.child w.txn in
   let child =
-    { (Catalog.work ~log:w.log (Store.child w.txn)) with
-      created = w.created; gone = w.gone; kinds = w.kinds; built = w.built; touched = w.touched; kept = w.kept; pace = w.pace; effort = w.effort;
-      hint = w.hint; misfit = w.misfit; unchecked = w.unchecked; verbatim = w.verbatim }
+    { (Catalog.work ~log:w.log txn) with
+      created = w.created; gone = w.gone; kinds = w.kinds; built = w.built; touched = w.touched; kept = w.kept; texts = Text_writer.within w.texts txn;
+      pace = w.pace; effort = w.effort; hint = w.hint; misfit = w.misfit; unchecked = w.unchecked; verbatim = w.verbatim }
   in
   match let v = body child in Catalog.settle child; v with
   | exception e -> w.clash <- child.clash; w.invalid <- child.invalid; give_up child; raise e
@@ -119,6 +121,7 @@ let inside (w : Write.work) body =
     w.log <- child.log;
     w.touched <- child.touched;
     w.kept <- child.kept;
+    w.texts <- Text_writer.within child.texts w.txn;
     w.undo <- child.undo @ w.undo;
     w.after <- child.after @ w.after;
     v
@@ -391,10 +394,10 @@ let vars_of t ?tx c given = vars t ?tx c (Option.value ~default:Query.Vars.none 
 
 let query ~vars ?sort ?skip ?limit ?fields selector = Observer.query ~vars (Backend.query ~selector ?sort ?skip ?limit ?fields ())
 
-let find_and_modify t ?tx ?pace ?effort ?hint ?sort ?(upsert = false) ?filters ?vars ?make_id c selector what =
+let find_and_modify t ?tx ?pace ?effort ?hint ?sort ?fields ?(upsert = false) ?filters ?vars ?make_id c selector what =
   writing t ?tx ?pace ?effort ?hint:(index_of c hint) c (fun w ->
       let vars = vars_in w c vars in
-      Write.find_and_modify t.write w c (query ~vars ?sort selector) ~upsert ?filters ~vars ?make_id what)
+      Write.find_and_modify t.write w c (query ~vars ?sort ?fields selector) ~upsert ?filters ~vars ?make_id what)
 
 (* ---- reading ---------------------------------------------------------------------------------------------- *)
 
@@ -496,23 +499,25 @@ type cursor = {
   of_ : collection;
   life : int;
   q : Observer.query;
+  scored : bool;
   tail : bool;
   hint : Catalog.hint option;
   from_view : [ `R | `W ] Catalog.work -> Bson.t list;
   mutable rest : rest;
 }
 
-let cursor engine ?hint ?min ?max ?vars ?sort ?skip ?limit ?fields ?(tail = false) c selector =
+let cursor engine ?hint ?min ?max ?vars ?sort ?skip ?limit ?fields ?(tail = false) ?(scored = false) c selector =
   let vars = vars_of engine c vars in
+  let q = query ~vars ?sort ?skip ?limit ?fields selector in
   let from_view w = from_view engine w ~vars ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector) in
   let hint = index_of ?min ?max ?collation:vars.collation c hint in
-  { engine; of_ = c; life = c.life; q = query ~vars ?sort ?skip ?limit ?fields selector; tail; hint; from_view; rest = All }
+  { engine; of_ = c; life = c.life; q = { q with scored = q.scored || scored }; scored; tail; hint; from_view; rest = All }
 
 let at_end cursor = cursor.rest = Nothing
 
 (* [give] is for the documents of a collection, [make] for those that a view has made *)
 let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~size =
-  let { engine; of_; life; q; tail; hint; from_view; rest } = cursor in
+  let { engine; of_; life; q; tail; hint; from_view; rest; _ } = cursor in
   let some_of made =
     let taken, rest = Reader.take ~docs ~bytes ~give:make ~size (Seq.return made) in
     (List.map snd taken, match List.concat (List.of_seq (Option.value ~default:Seq.empty rest)) with [] -> Nothing | rest -> Made rest)
@@ -539,11 +544,11 @@ let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~size =
   taken
 
 let next ?tx ?pace ?effort cursor docs =
-  next_with ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give:(Reader.project cursor.q) ~make:Fun.id ~size:(fun _ -> 0)
+  next_with ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give:(Reader.project ~scored:cursor.scored cursor.q) ~make:Fun.id ~size:(fun _ -> 0)
 
 let next_encoded ?tx ?pace ?effort cursor ~docs ~bytes =
   let project = Reader.project cursor.q in
-  let give = if cursor.q.projection == Query.Projection.none then Raw.document else fun raw -> Limits.encode_made (project raw) in
+  let give = if cursor.q.projection == Query.Projection.none then fun ?score:_ raw -> Raw.document raw else fun ?score raw -> Limits.encode_made (project ?score raw) in
   next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make:Limits.encode_made ~size:String.length
 
 let on_scan = Way.on_scan
@@ -577,7 +582,7 @@ let observe t (c : collection) q tell =
     let q = Observer.query asked in
     let found w =
       Views.refuse w c;
-      (Store.id w.Catalog.txn, List.map (fun doc -> (Observer.nowhere, doc)) (Reader.find ?most:t.most w c q ~give:Raw.decode))
+      (Store.id w.Catalog.txn, List.map (fun doc -> (Observer.nowhere, doc)) (Reader.find ?most:t.most w c q ~give:Reader.(with_score ?only:None)))
     in
     fun () -> within t ~using:(fun f -> catch_up t; Commits.read t.commits f) found
   in

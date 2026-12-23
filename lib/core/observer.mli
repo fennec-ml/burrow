@@ -10,7 +10,7 @@ type query = {
   projection : Query.Projection.t;
   collation : Query.Collation.t option;
   scored : bool;  (** the order or the projection asks how well a document answers the [$text], see {!Query.Scored} *)
-  score : (Bson.t -> float option) option;  (** then, if a look at the document can tell, see {!val-query} *)
+  score : (Bson.t -> float option) option;  (** then, for documents that come without it, see {!val-query} *)
 }
 
 val query :
@@ -21,6 +21,9 @@ val query :
 
 val said : Query.Collation.t option -> Backend.query -> Backend.query
 (** The same, and it says its collation itself if that is the default one of the collection. *)
+
+val matching : ?limit:int -> Query.Matcher.t -> query
+(** All that match, or so many of them, in whatever order they come. *)
 
 val wanted : query -> int
 (** How many of the documents in order it needs to know at most, [max_int] for all. *)

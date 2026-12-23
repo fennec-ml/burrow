@@ -28,6 +28,7 @@ let keys cmd =
   (min, max)
 
 let within ?tx c hint selector =
+  if Option.is_some hint && Text_index.is_asked_in selector then Refused.refuse 2 "text and hint not allowed in same query";
   match index ?tx c hint with Some { kind = Wildcard; partial = Some (only, _); _ } -> both selector only | Some _ | None -> selector
 
 let backwards what (v : Bson.t) =

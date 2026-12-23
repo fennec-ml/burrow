@@ -91,7 +91,10 @@ val reads : spec -> string list option
 
 val text_document : spec -> Text_index.t -> id:string -> Bson.t -> Text_index.document option
 (** What a text index is given of one, if it speaks of it.
-    @raise Refused.Refused for an array in an ordinary field *)
+    @raise Refused.Refused for an array in an ordinary field, and as {!Text_index.type-t.size} *)
+
+val text_change : spec -> Text_index.t -> id:string -> ?before:Bson.t -> ?after:Bson.t -> unit -> Text_index.document option option
+(** What it has to have of a document from now on, if that is something else than before. *)
 
 val untouched : spec -> Bson.t -> Bson.t -> bool
 (** Whether an update left alone all that the index looks at. Says no when in doubt. *)

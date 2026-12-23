@@ -23,5 +23,9 @@ val iter : t -> Bson.t -> (string -> weight:int -> Language.t -> unit) -> unit
 (** In the order of the document. [weight] is a place in [counts].
     @raise Query.Refused.Refused for a language that there is not *)
 
+val size : t -> Bson.t -> int
+(** The bytes of all these strings.
+    @raise Query.Refused.Refused as {!iter} *)
+
 val same : t -> Bson.t -> Bson.t -> bool
 (** Whether two documents have the same strings to it. *)

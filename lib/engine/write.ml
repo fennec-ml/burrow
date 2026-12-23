@@ -54,12 +54,12 @@ let with_id make_id doc =
     let id = make_id () in
     (id, Bson.Document (("_id", id) :: Bson.fields doc))
 
-(* a document that is there: the key it lies under, and its bytes *)
-type found = { key : string; doc : Bson.t; size : int }
+(* a document that is there: the key it lies under, its bytes, and how well it answers a [$text] if somebody asks for that *)
+type found = { key : string; doc : Bson.t; size : int; score : float option }
 
-let found (raw : Raw.t) = { key = Raw.key raw; doc = Raw.decode raw; size = raw.size }
+let found ?score (raw : Raw.t) = { key = Raw.key raw; doc = Raw.decode raw; size = raw.size; score }
 
-let replace t (w : work) c ~before:({ key; doc = before; size } : found) ?delta doc =
+let replace t (w : work) c ~before:({ key; doc = before; size; _ } : found) ?delta doc =
   let encoded = Limits.encode Update doc in
   validate w c ~before doc;
   let entries = Entries.of_change w c ~check:true ~id:key ~before ~after:doc () in
@@ -69,7 +69,7 @@ let replace t (w : work) c ~before:({ key; doc = before; size } : found) ?delta 
   log t w c ~id:(id_of before) ~was:before (match delta with Some delta -> Changed delta | None -> Replaced encoded);
   Catalog.changed w c ~before ~after:doc ()
 
-let delete t (w : work) c { key; doc; size } =
+let delete t (w : work) c { key; doc; size; _ } =
   Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
   Entries.write t.catalog w c ~id:key (Entries.of_change w c ~check:false ~id:key ~before:doc ());
   Capped.grown t.catalog w c (-size);
@@ -106,8 +106,8 @@ let within (c : Catalog.collection) vars = Vars.within c.collation (Option.value
 
 let query ?(sort = nothing) ~(vars : Vars.t) ~multi selector : Observer.query =
   let scored = Option.is_some (Matcher.text selector) in
-  { selector; order = Sorter.compile ~vars:{ vars with scored } sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none;
-    collation = vars.collation; scored = scored && Scored.is_asked sort; score = None; far = None }
+  { (Observer.matching ~limit:(if multi then 0 else 1) selector) with
+    order = Sorter.compile ~vars:{ vars with scored } sort; collation = vars.collation; scored = scored && Scored.is_asked sort }
 
 (* One that is asked for by its id is found without an index. *)
 let settle (w : work) c (q : Observer.query) =
@@ -161,14 +161,15 @@ let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?ma
   let found = target w c q in
   match (what, found) with
   | `Remove, None -> (None, None, { matched = 0; modified = 0; upserted = None })
-  | `Remove, Some it -> delete t w c it; (Some it.doc, None, { matched = 1; modified = 1; upserted = None })
+  | `Remove, Some it -> delete t w c it; (Some (Scored.put it.score it.doc), None, { matched = 1; modified = 1; upserted = None })
   | `Update change, _ -> (
     let change = Modifier.compile ~vars:(within c vars) ?filters ~verbatim:w.Catalog.verbatim change in
     if wanted then Modifier.check_upsert q.selector;
     match found with
     | Some before ->
       let after = modify t w c q.selector change before in
-      (Some before.doc, Some after, { matched = 1; modified = (if after == before.doc then 0 else 1); upserted = None })
+      let shown = Scored.put before.score in
+      (Some (shown before.doc), Some (shown after), { matched = 1; modified = (if after == before.doc then 0 else 1); upserted = None })
     | None when wanted -> let doc, updated = upsert t w c ?make_id q.selector change in (None, Some doc, updated)
     | None -> (None, None, { matched = 0; modified = 0; upserted = None }))
 

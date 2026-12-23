@@ -13,7 +13,10 @@ let order =
 
 let is_near : Bson.t -> bool = function Document [ (_, Document ((("$near" | "$nearSphere"), _) :: _)) ] -> true | _ -> false
 
+let is_text : Bson.t -> bool = function Document [ ("$text", _) ] -> true | _ -> false
+
 let place : Bson.t -> int * string = function
+  | condition when is_text condition -> (max_int, "")
   | Document [ (field, Document ((operator, _) :: _)) ] when Bson.is_operator_key operator ->
     (Option.value ~default:(List.length order) (List.find_index (String.equal operator) order), field)
   | Document [ (name, _) ] -> (Option.value ~default:(List.length order) (List.find_index (String.equal name) order), "")
@@ -138,3 +141,17 @@ and operator_of by field operators (operator, v) : Bson.t list =
 
 let conditions ?collation v = conditions_by collation v
 let selector ?collation v = together (conditions ?collation v)
+
+(* ---- one that searches texts --------------------------------------------------------------------------------- *)
+
+let rec in_place_of_text condition : Bson.t -> Bson.t = function
+  | Document fields ->
+    let part = function
+      | "$text", _ -> condition
+      | (("$and" | "$or") as name), Bson.Array l -> (name, Bson.Array (List.map (in_place_of_text condition) l))
+      | field -> field
+    in
+    Document (List.map part fields)
+  | v -> v
+
+let without_text = in_place_of_text ("$alwaysFalse", Int 1)

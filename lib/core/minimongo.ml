@@ -78,7 +78,7 @@ let rec by_id s (node : Matcher.node) =
   | And l -> List.find_map (by_id s) l
   | _ -> None
 
-let look ?(reading = true) s selector order ~wanted : Indexes.found =
+let look ?(reading = true) ?scored s selector order ~wanted : Indexes.found =
   let backwards = Sorter.backwards order and node = Matcher.node selector in
   let of_places places : Indexes.found =
     { docs = List.to_seq (List.map (fun at -> (at, Docs.find s.docs at)) places);
@@ -87,8 +87,12 @@ let look ?(reading = true) s selector order ~wanted : Indexes.found =
       count = (fun () -> List.length places);
       stages = (fun () -> Bson.doc [ ("stage", Bson.str "IDHACK") ]) }
   in
-  let of_index () = Option.bind s.indexes (fun (i : Indexes.t) -> i.find ~collation:s.collation ~ids:s.ids ~docs:s.docs selector order ~reading ~wanted) in
-  match if backwards then None else match by_id s node with Some places -> Some (of_places places) | None -> of_index () with
+  let of_index () =
+    Option.bind s.indexes (fun (i : Indexes.t) -> i.find ~collation:s.collation ~ids:s.ids ~docs:s.docs ?scored selector order ~reading ~wanted)
+  in
+  let is_text = Option.is_some (Matcher.text selector) in
+  if is_text && s.indexes = None then Refused.refuse 27 "text index required for $text query";
+  match if backwards then None else match if is_text then None else by_id s node with Some places -> Some (of_places places) | None -> of_index () with
   | Some found -> found
   | None ->
     let docs = Docs.to_seq ~backwards (Matcher.matches selector) s.docs in
@@ -132,7 +136,7 @@ let placed s (q : Observer.query) =
   match Matcher.near q.selector with
   | Some near when Sorter.fields q.order = [] -> part_of (from_near_to_far s near ~limit:wanted)
   | _ ->
-    let found = look s q.selector q.order ~wanted in
+    let found = look s ~scored:q.scored q.selector q.order ~wanted in
     if found.sorted || Sorter.fields q.order = [] then matching q.selector found ~skip:q.skip ~limit:(wanted - q.skip)
     else part_of (Sorter.sort_by ~limit:wanted q.order snd (matching q.selector found ~skip:0 ~limit:max_int))
 
@@ -141,7 +145,7 @@ let listed s cur = List.map snd (List.of_seq (placed s cur.query))
 let query cur = cur.query
 let project cur doc = Observer.project cur.query doc
 let state cur = Atomic.get cur.coll.state
-let rows cur = List.of_seq (placed (state cur) cur.query)
+let rows cur = List.of_seq (placed (state cur) { cur.query with scored = false })
 let fetch cur = List.map (project cur) (listed (state cur) cur)
 
 (* all that match the selector, whatever the rest of the query says *)
@@ -224,9 +228,10 @@ let rewrite t ?insert (q : Observer.query) change =
         let doc = with_id t (insert ()) in
         (adding Upsert s doc, [ inserted (Docs.next s.docs) doc ], [ (None, doc) ])
       | found, _ ->
-        let one (s, events, changed) (at, old) =
+        let one (s, events, changed) (at, found) =
+          let old = Scored.bare found in
           let doc = change old in
-          let changed = (Some old, doc) :: changed in
+          let changed = (Some found, Scored.carry found doc) :: changed in
           if doc == old then (s, events, changed)
           else begin
             Limits.check Update doc;
@@ -250,6 +255,7 @@ let update t ?(multi = false) ?upsert ?filters ?collation selector change =
   List.length (modify t ?upsert ?filters (Backend.query ~selector ~limit:(if multi then 0 else 1) ?collation ()) change)
 
 let removing (s, events) (at, old) =
+  let old = Scored.bare old in
   ( { s with docs = Docs.remove at s.docs; ids = Entries.remove (key_of s (id_of old)) at s.ids; indexes = move s at ~before:old () },
     removed at old :: events )
 
@@ -374,10 +380,12 @@ let aggregate ?others ?collation t stages =
   let of_find coll asked = { coll; asked; query = Observer.query ~vars ?collation:(Atomic.get coll.state).collation asked } in
   let pipeline = Aggregate.compile ~vars ~indexes:(indexes t) stages in
   let first, rest = Aggregate.split pipeline in
-  let read = Option.map (fun other ?only:_ name selector () -> (let c = other name in window (Atomic.get c.state) (of_find c (Backend.query ~selector ()))) ()) others in
+  let scored cur scored = { cur with query = { cur.query with scored } } in
+  let look other name selector () = let c = other name in window (Atomic.get c.state) (scored (of_find c (Backend.query ~selector ())) true) () in
+  let read = Option.map (fun other ?only:_ -> look other) others in
   let of_other = Option.map (fun other name -> indexes (other name)) others in
   let cur = of_find t (Backend.query ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit ()) in
-  let docs = lazy (Aggregate.run ?read ?indexes:of_other rest (window (state cur) cur)) in
+  let docs = lazy (Aggregate.run ?read ?indexes:of_other rest (window (state cur) (scored cur (Aggregate.scored rest)))) in
   match Aggregate.output pipeline with
   | None -> Lazy.force docs
   | Some o ->

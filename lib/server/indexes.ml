@@ -117,8 +117,8 @@ let check_storage (v : Bson.t) =
   List.iter one (Bson.fields v)
 
 let check_strict cmd d =
-  let is_text (_, v) = v = Bson.String "text" in
-  if Stable.is_strict cmd && List.exists is_text (Bson.fields (Fields.object_ d "key")) then Refused.refuse 323 "text indexes cannot be created with apiStrict: true"
+  if Stable.is_strict cmd && Text_index.is_one (Bson.fields (Fields.object_ d "key")) then
+    Refused.refuse 323 "text indexes cannot be created with apiStrict: true"
 
 let spec cmd ~usual d =
   let field = Bson.get d in
@@ -311,7 +311,7 @@ let check_change d (spec : Key.spec) =
   if on_id && Fields.flag d "hidden" then Refused.refuse 2 "can't hide _id index";
   match Fields.number d "expireAfterSeconds" with
   | Some _ when on_id -> Refused.refuse 72 "the _id field does not support TTL indexes"
-  | Some _ when List.compare_length_with spec.fields 1 <> 0 -> Refused.refuse 72 "TTL indexes are single-field indexes, compound indexes do not support TTL"
+  | Some _ when spec.expire_after = None && List.compare_length_with (Bson.fields spec.keys) 1 <> 0 -> Refused.refuse 72 "TTL indexes are single-field indexes, compound indexes do not support TTL"
   | _ -> ()
 
 let longest = 0x7fffffff

@@ -54,6 +54,7 @@ type 'i nearest = {
 type 'i t = {
   scans : 'i scan list;  (** all of them count, and a document may come up in more than one *)
   nearest : 'i nearest option;  (** this and no scans, for a [$near] without another order *)
+  text : 'i searched option;  (** or this, for a [$text] *)
   merged : bool;  (** their runs are merged as if they were of one scan; otherwise one comes after the other *)
   sorted : bool;  (** they give the documents in the order that was asked for *)
   loose : bool;  (** those that are equal in it come by other fields of the index, even if they were to come [as_inserted] *)
@@ -61,6 +62,11 @@ type 'i t = {
   exact : bool;  (** and only documents that match *)
   whole : bool;  (** all there is is looked at, to find some of it *)
   instead : (int * 'i t) option;  (** what to do if the first documents, so many, were not enough *)
+}
+
+and 'i searched = {
+  words : 'i Text_way.t;
+  others : (Matcher.t * 'i t) option;  (** if it stands in an [$or], what the other branches are about, and how to find it *)
 }
 
 type about = {
@@ -94,7 +100,8 @@ type 'i collection = {
 
 val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
 (** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all. A [$near]
-    is one more condition here. *)
+    is one more condition here.
+    @raise Refused.Refused for a [$text], as {!Text_way.choose}, and with 291 if another branch of its [$or] has no index *)
 
 val choose_near : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
 (** The same for a collection that can go through an index from near to far, see {!nearest}.

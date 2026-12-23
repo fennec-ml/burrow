@@ -21,7 +21,7 @@ let duplicate into ((spec : Key.spec), key) : Answer.error =
   let is_key = function Bson.String _ -> Option.is_some spec.collation | _ -> false in
   let shown how =
     let one : Bson.t -> Bson.t = function String s as v when is_key v -> String (how s) | v -> v in
-    Bson.Document (List.map2 (fun (f : Key.field) v -> (f.name, one v)) spec.fields entry)
+    Bson.Document (List.map2 (fun (name, _) v -> (name, one v)) (Bson.fields spec.keys) entry)
   in
   let clustered = match Engine.kind into.collection with Clustered _ -> spec.name = "_id_" | _ -> false in
   let collation = Option.map Collation.to_bson spec.collation in
@@ -400,9 +400,9 @@ let changed (ask : Ask.t) into tx =
   let vars = vars ask into cmd tx in
   let flag = Fields.flag cmd and c = into.collection in
   let filters = match Fields.list cmd "arrayFilters" with [] -> None | l -> Some l in
-  let query = Fields.object_ cmd "query" in
-  let show = Observer.project_changed ~after:(flag "new") (Observer.query ~vars (Backend.query ~selector:query ~fields:(Fields.object_ cmd "fields") ())) in
-  let hint, selector, sort = hinted into tx (Bson.get cmd "hint") query (Fields.object_ cmd "sort") in
+  let query = Fields.object_ cmd "query" and sort = Fields.object_ cmd "sort" and fields = Fields.object_ cmd "fields" in
+  let show = Observer.project_changed ~after:(flag "new") (Observer.query ~vars (Backend.query ~selector:query ~sort ~fields ())) in
+  let hint, selector, sort = hinted into tx (Bson.get cmd "hint") query sort in
   let what = if flag "remove" then `Remove else `Update (changes_of "Update" (Bson.get cmd "update")) in
   let read () =
     match what with
@@ -411,7 +411,7 @@ let changed (ask : Ask.t) into tx =
   in
   doing "findAndModify" ~read @@ fun () ->
   let before, after, r =
-    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~upsert:(flag "upsert") ?filters ~vars
+    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~fields ~upsert:(flag "upsert") ?filters ~vars
       ~make_id:(made_id ask) c selector what
   in
   let value = Option.fold ~none:Bson.Null ~some:show (if flag "new" then after else before) in
