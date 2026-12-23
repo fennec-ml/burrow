@@ -509,9 +509,9 @@ let search t nodes sort ~reading ~wanted =
   in
   let best (to_end, until_enough) ways = (Option.get (least to_end ways), Option.get (least until_enough ways)) in
   let all = ways ~gaps:false (guessed t) in
-  (* No other way reads fewer documents. Only if many of them are wanted it can be faster to take them as they lie. *)
+  (* No other way reads fewer documents, and to count there is none to read. Only if many of them are wanted it can be faster to take them as they lie. *)
   let are_few w = cost t (guessed t) ~reading ~known:0 w <= t.documents * t.costs.lying in
-  let is_perfect w = is_certain w && w.narrow && (sort.by <> [] || wanted < max_int || are_few w) in
+  let is_perfect w = is_certain w && w.narrow && (sort.by <> [] || wanted < max_int || (not reading) || are_few w) in
   match match List.find_opt (fun w -> w.sure) all with None -> List.find_opt is_perfect all | sure -> sure with
   | Some w -> plan w
   | None ->
