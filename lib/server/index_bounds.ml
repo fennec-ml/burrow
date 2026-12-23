@@ -53,7 +53,7 @@ and of_test : Matcher.test -> Bson.t list = function
 let rec named : Matcher.node -> Bson.t list = function
   | Field (_, condition) -> of_condition condition
   | And nodes | Or nodes | Nor nodes -> List.concat_map named nodes
-  | Doc _ -> []
+  | Text _ | Doc _ -> []
 
 (* ---- where they lie --------------------------------------------------------------------------------------------- *)
 
