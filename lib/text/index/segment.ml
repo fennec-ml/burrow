@@ -1,8 +1,8 @@
 type t = { id : int; first : int; next : int; documents : int; removed : int }
 type entry = { word : string; documents : int; at : int; length : int }
 
-let words_of id = "w" ^ Table.number id
-let lists_of id = "l" ^ Table.number id
+let words_of id = Table.key "w" id
+let lists_of id = Table.key "l" id
 
 (* So that two pages of words fill one of LMDB's, and one of lists several of them, whatever size these have. *)
 let page_of_words = 1900 - Pairs.size
@@ -76,7 +76,7 @@ let starting table t prefix =
   List.of_seq (Seq.take_while (fun (entry : entry) -> String.starts_with ~prefix entry.word) (entries table t ~from:prefix))
 
 let list_page (table : Table.t) id number =
-  match table.find (lists_of id ^ Table.number number) with Some page -> page | None -> Varint.malformed ()
+  match table.find (Table.key (lists_of id) number) with Some page -> page | None -> Varint.malformed ()
 
 (* The lists of words that follow each other mostly lie in one page. *)
 let postings table (t : t) =
@@ -117,7 +117,7 @@ let put_words w =
   Pairs.clear w.pairs;
   w.last <- ""
 
-let put_list w = w.table.put (lists_of w.id ^ Table.number ((w.at - 1) / page_of_lists)) (Buffer.contents w.lists)
+let put_list w = w.table.put (Table.key (lists_of w.id) ((w.at - 1) / page_of_lists)) (Buffer.contents w.lists)
 
 let rec add_list w list from =
   let length = Int.min (Postings.length list - from) (page_of_lists - Buffer.length w.lists) in

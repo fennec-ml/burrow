@@ -16,8 +16,8 @@ val starting : t -> string -> (string * string) Seq.t
 val remove_some : t -> string -> most:int -> int
 (** Removes so many of these, and says how many there were. *)
 
-val number : int -> string
-(** Six bytes that sort as the numbers do. *)
+val key : string -> int -> string
+(** This and a number behind it, in six bytes that sort as the numbers do. *)
 
 val to_number : string -> at:int -> int
 (** The other way: the last six of a key. *)

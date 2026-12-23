@@ -12,10 +12,13 @@ let remove_some t prefix ~most =
   List.iter t.remove some;
   List.length some
 
-let number n =
-  let bytes = Bytes.create 8 in
-  Bytes.set_int64_be bytes 0 (Int64.of_int n);
-  Bytes.sub_string bytes 2 6
+let key before n =
+  let at = String.length before in
+  let bytes = Bytes.create (at + 6) in
+  Bytes.blit_string before 0 bytes 0 at;
+  Bytes.set_uint16_be bytes at (n lsr 32);
+  Bytes.set_int32_be bytes (at + 2) (Int32.of_int n);
+  Bytes.unsafe_to_string bytes
 
 let to_number text ~at =
   if String.length text <> at + 6 then Varint.malformed ();

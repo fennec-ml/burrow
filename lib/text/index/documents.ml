@@ -1,5 +1,5 @@
 let at_once = 64
-let record_key number = "d" ^ Table.number (number / at_once)
+let record_key number = Table.key "d" (number / at_once)
 let id_key id = "i" ^ id
 
 (* ---- one document ------------------------------------------------------------------------------------------------------------ *)
@@ -27,15 +27,9 @@ type t = { first : int; text : string }
 
 let table = 4 * at_once
 let nothing = String.make table '\000'
-let ends_in text slot = table + Int32.to_int (String.get_int32_le text (4 * slot))
-let ends t slot = ends_in t.text slot
+let ends t slot = table + Int32.to_int (String.get_int32_le t.text (4 * slot))
 let begins t slot = if slot = 0 then table else ends t (slot - 1)
-
-let is_right text =
-  let rec from slot last = if slot = at_once then last = String.length text else ends_in text slot >= last && from (slot + 1) (ends_in text slot) in
-  String.length text >= table && from 0 table
-
-let of_record first text = if is_right text then { first; text } else Varint.malformed ()
+let of_record first text = if String.length text < table then Varint.malformed () else { first; text }
 
 let around (table : Table.t) number =
   let first = number / at_once * at_once in
@@ -57,7 +51,13 @@ let is_there t number =
   let slot = number - t.first in
   ends t slot > begins t slot
 
-let reader t number = { Varint.text = t.text; at = begins t (number - t.first) }
+(* A damaged record can say anything. Of 64 documents only few may be asked for, so each is looked at by itself. *)
+let reader t number =
+  let slot = number - t.first in
+  let at = begins t slot and ends = ends t slot in
+  if at < table || ends < at || ends > String.length t.text then Varint.malformed ();
+  { Varint.text = t.text; at }
+
 let longest t number = read_string (reader t number)
 
 let id t number =
@@ -86,7 +86,8 @@ let strings t number =
 
 let change (table : Table.t) number edit =
   let t = around table number in
-  let documents = Array.init at_once (fun slot -> String.sub t.text (begins t slot) (ends t slot - begins t slot)) in
+  let document slot = let at = (reader t (t.first + slot)).at in String.sub t.text at (ends t slot - at) in
+  let documents = Array.init at_once document in
   edit t.first documents;
   if Array.for_all (String.equal "") documents then table.remove (record_key number)
   else begin
