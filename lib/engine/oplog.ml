@@ -238,7 +238,7 @@ let keep t txn reach ~empty =
   (added t txn, fun () -> t.reach <- was; t.begun <- begun)
 
 let open_ ?new_with store =
-  let txn = Store.begin_write store in
+  Store.write store @@ fun txn ->
   let t =
     { store; meta = Store.db txn "meta"; table = Store.db txn "_oplog"; reach = None; begun = start; at = -1; front = 0; last = start; old = 0;
       spare = 0; look_again = Clock.none; shrinks = false }
@@ -246,7 +246,6 @@ let open_ ?new_with store =
   reload t txn;
   let nothing_but_its_format = Store.entries txn t.meta <= 1 in
   if new_with <> None && nothing_but_its_format then ignore (keep t txn new_with ~empty:true);
-  ignore (Store.commit txn);
   t
 
 (* ---- dropping old ones -------------------------------------------------------------------------------- *)

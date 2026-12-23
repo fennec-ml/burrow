@@ -118,6 +118,9 @@ val commit : [ `W ] txn -> int
 val abort : [ `W ] txn -> unit
 (** As {!end_read}. *)
 
+val write : t -> ([ `W ] txn -> 'a) -> 'a
+(** One that is committed at the end, or aborted if [f] raises. *)
+
 (** {2 Tables} *)
 
 val db : [ `W ] txn -> string -> db

@@ -188,6 +188,10 @@ let commit txn =
   let commit () = guarded L.commit txn.raw in
   if txn.writes > 1000 then Waiting.aside commit else commit ()
 
+let write t f =
+  let txn = begin_write t in
+  match f txn with x -> ignore (commit txn); x | exception e -> abort txn; raise e
+
 (* ---- tables ------------------------------------------------------------------------- *)
 
 let existing txn name = L.dbi_open txn.raw name ~create:false

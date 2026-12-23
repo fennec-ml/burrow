@@ -41,12 +41,11 @@ let rec begin_ t =
   let txn = Store.begin_write t.store in
   if Store.id txn > t.seen + 1 then t.elsewhere <- Store.id txn - 1;
   match
-    let fresh = Store.id txn = t.seen + 1 || Catalog.fresh t.catalog txn in
-    if not fresh then begin Catalog.reload t.catalog txn; Oplog.reload t.log txn end;
-    fresh
+    if Store.id txn = t.seen + 1 || Catalog.fresh t.catalog txn then Some (Catalog.work ~log:(Oplog.added t.log txn) txn)
+    else begin Catalog.reload t.catalog txn; Oplog.reload t.log txn; None end
   with
-  | true -> Catalog.work ~log:(Oplog.added t.log txn) txn
-  | false -> ignore (Store.commit txn); begin_ t
+  | Some work -> work
+  | None -> ignore (Store.commit txn); begin_ t
   | exception e -> Store.abort txn; raise e
 
 let give_up (w : Write.work) =
@@ -82,7 +81,8 @@ let lock t =
   Atomic.incr t.waiting;
   Fun.protect (fun () -> Eio.Mutex.lock t.lock) ~finally:(fun () -> Atomic.decr t.waiting)
 
-let in_background ~sw f = Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw (fun () -> f (); `Stop_daemon))
+(* What goes wrong there does not end the switch, which is the application's: who needs the same finds out himself. *)
+let in_background ~sw f = Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw (fun () -> Hearer.contained f (); `Stop_daemon))
 
 (* In a fiber of their own, for an observer may write, and this one may have to do it. *)
 let tell t news =
@@ -290,13 +290,13 @@ let rec begin_reading t =
   if Atomic.get t.closed then raise Closed;
   let turn = Atomic.get t.turn in
   let txn = Store.begin_read t.store in
-  let fresh = turn land 1 = 0 && (Store.id txn = t.seen || Catalog.fresh t.catalog txn) in
-  if fresh && Atomic.get t.turn = turn then Reading { at = txn; turn }
-  else begin
+  match turn land 1 = 0 && (Store.id txn = t.seen || Catalog.fresh t.catalog txn) with
+  | true when Atomic.get t.turn = turn -> Reading { at = txn; turn }
+  | exception e -> Store.end_read t.store txn; raise e
+  | _ ->
     Store.end_read t.store txn;
     if Atomic.get t.turn = turn then submit t ~alone:true ignore else Domain.cpu_relax ();
     begin_reading t
-  end
 
 let begin_txn ?(snapshot = false) t = if snapshot then begin_reading t else begin_writing t
 
@@ -653,7 +653,7 @@ let expire t =
     go ()
   in
   t.passes <- t.passes + 1;
-  List.iter (fun c -> List.iter (expire_by c) (expiring c)) (Catalog.all t.catalog)
+  List.iter (fun c -> List.iter (Hearer.contained (expire_by c)) (expiring c)) (Catalog.all t.catalog)
 
 type expired = { passes : int; documents : int }
 
@@ -666,7 +666,7 @@ let watch_expiry t =
     in_background ~sw:t.sw (fun () ->
         while not (Atomic.get t.closed) do
           Eio_unix.sleep 60.;
-          try if not (Atomic.get t.closed) then expire t with Closed | Store.Full_disk | Store.Disk_failed _ | Query.Refused.Refused _ -> ()
+          if not (Atomic.get t.closed) then expire t
         done)
   end
 
@@ -844,10 +844,7 @@ let open_ ~sw ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir =
   match
     let catalog = Catalog.open_ ~bell store in
     let log = Oplog.open_ ?new_with:log store in
-    let txn = Store.begin_write store in
-    let notes = Store.db txn "_notes" in
-    ignore (Store.commit txn);
-    (catalog, log, notes)
+    (catalog, log, Store.write store (fun txn -> Store.db txn "_notes"))
   with
   | exception e -> Store.close store; raise e
   | catalog, log, notes ->
@@ -859,12 +856,11 @@ let open_ ~sw ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir =
         queue = Eio.Stream.create 4096; closed = Atomic.make false; ended; crowded = false; at_once = 0; seen = -1; elsewhere = 0; turn = Atomic.make 0; commits;
         others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; expiring = false; passes = 0; expired = 0 }
     in
-    heard := (fun () -> try catch_up t with Closed -> ());
+    heard := Hearer.contained (fun () -> catch_up t);
     in_background ~sw (fun () -> Fun.protect (fun () -> write_all t) ~finally:(Eio.Promise.resolve ending));
     watch_expiry t;
     (* indexes that were being built when the process ended *)
-    let go_on c i = try finish t c [ i ] ~logged:true with Closed | Query.Refused.Refused _ | Store.Full_disk | Store.Disk_failed _ -> () in
-    let look (c : collection) = List.iter (fun (i : Catalog.index) -> if not i.ready then in_background ~sw (fun () -> go_on c i)) c.indexes in
+    let look (c : collection) = List.iter (fun (i : Catalog.index) -> if not i.ready then in_background ~sw (fun () -> finish t c [ i ] ~logged:true)) c.indexes in
     List.iter look (Catalog.all catalog);
     (* a transaction that is still there then has nobody any more who would end it *)
     Eio.Switch.on_release sw (fun () -> if not (Atomic.exchange t.closed true) then begin Option.iter (fun (_, w) -> give_up w) t.held; Store.close t.store end);
