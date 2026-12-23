@@ -1,20 +1,20 @@
-(* JavaScript has tables. OCaml's own bring the generator of random numbers along, for their seed. Keys are strings here, and
-   with [Make] whatever has a hash. *)
+(* JavaScript has tables. OCaml's own bring the generator of random numbers along, for their seed. Keys are strings and numbers
+   here, and with [Make] whatever has a hash. *)
 
 external hash : 'a -> int = "burrow_hash"
 
 type ('k, 'v) t = ('k, 'v) Table.t
 
-let create (_ : int) : (string, 'v) t = Table.create ()
-let find_opt (t : (string, 'v) t) key = Table.find_opt t key
+let create (_ : int) = Table.create ()
+let find_opt = Table.find_opt
 let find t key = match find_opt t key with Some v -> v | None -> raise Not_found
-let mem (t : (string, 'v) t) key = Table.mem t key
-let replace (t : (string, 'v) t) key v = Table.replace t key v
+let mem = Table.mem
+let replace t key v = if Js.(is (any key) "object") then invalid_arg "Hashtbl" else Table.replace t key v
 let add = replace (* one for each key is all that is asked of it here *)
-let remove (t : (string, 'v) t) key = Table.remove t key
-let iter f (t : (string, 'v) t) = List.iter (fun (key, v) -> f key v) (Table.bindings t)
-let fold f (t : (string, 'v) t) acc = List.fold_left (fun acc (key, v) -> f key v acc) acc (Table.bindings t)
-let reset (t : (string, 'v) t) = Table.clear t
+let remove = Table.remove
+let iter f t = List.iter (fun (key, v) -> f key v) (Table.bindings t)
+let fold f t acc = List.fold_left (fun acc (key, v) -> f key v acc) acc (Table.bindings t)
+let reset = Table.clear
 
 module type HashedType = sig
   type t
