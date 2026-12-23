@@ -1,7 +1,6 @@
 (
  --Werror
  --opt=3
- --enable=es6
  --disable=inline
  --wrap-with-fun=burrow
  --no-runtime
