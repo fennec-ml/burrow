@@ -1,11 +1,11 @@
 let names =
-  [ (1, "InternalError"); (2, "BadValue"); (9, "FailedToParse"); (11, "UserNotFound"); (13, "Unauthorized"); (14, "TypeMismatch"); (16, "InvalidLength");
+  [ (1, "InternalError"); (2, "BadValue"); (4, "NoSuchKey"); (9, "FailedToParse"); (11, "UserNotFound"); (13, "Unauthorized"); (14, "TypeMismatch"); (15, "Overflow"); (16, "InvalidLength");
     (17, "ProtocolError"); (18, "AuthenticationFailed"); (20, "IllegalOperation"); (22, "InvalidBSON"); (23, "AlreadyInitialized"); (24, "LockTimeout");
-    (26, "NamespaceNotFound"); (27, "IndexNotFound"); (28, "PathNotViable"); (31, "RoleNotFound"); (40, "ConflictingUpdateOperators"); (43, "CursorNotFound");
-    (48, "NamespaceExists"); (50, "MaxTimeMSExpired"); (52, "DollarPrefixedFieldName"); (53, "InvalidIdField"); (54, "NotSingleValueField");
+    (26, "NamespaceNotFound"); (27, "IndexNotFound"); (28, "PathNotViable"); (31, "RoleNotFound"); (34, "CannotBackfillArray"); (40, "ConflictingUpdateOperators"); (43, "CursorNotFound");
+    (47, "NoMatchingDocument"); (48, "NamespaceExists"); (50, "MaxTimeMSExpired"); (52, "DollarPrefixedFieldName"); (53, "InvalidIdField"); (54, "NotSingleValueField");
     (55, "InvalidDBRef"); (56, "EmptyFieldName"); (57, "DottedFieldName"); (59, "CommandNotFound"); (66, "ImmutableField"); (67, "CannotCreateIndex");
     (68, "IndexAlreadyExists"); (72, "InvalidOptions"); (73, "InvalidNamespace"); (76, "NoReplicationEnabled"); (79, "UnknownReplWriteConcern");
-    (85, "IndexOptionsConflict"); (86, "IndexKeySpecsConflict"); (91, "ShutdownInProgress"); (96, "OperationFailed"); (100, "UnsatisfiableWriteConcern");
+    (85, "IndexOptionsConflict"); (86, "IndexKeySpecsConflict"); (91, "ShutdownInProgress"); (93, "InvalidReplicaSetConfig"); (95, "NotSecondary"); (96, "OperationFailed"); (100, "UnsatisfiableWriteConcern");
     (112, "WriteConflict"); (115, "CommandNotSupported"); (117, "ConflictingOperationInProgress"); (121, "DocumentValidationFailure");
     (123, "NotAReplicaSet"); (125, "CommandFailed"); (136, "CappedPositionLost"); (143, "CursorInUse"); (146, "ExceededMemoryLimit");
     (165, "ViewDepthLimitExceeded"); (166, "CommandNotSupportedOnView"); (167, "OptionNotSupportedOnView"); (168, "InvalidPipelineOperator");

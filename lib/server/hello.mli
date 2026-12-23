@@ -3,8 +3,8 @@
 val fields : (string * Fields.kind) list
 val run : Ask.t -> Answer.t
 
-val times : Server.t -> Answer.t
-(** What a member of a replica set adds to every answer. Nothing without one. *)
+val times : Server.t -> Burrow.Clock.time -> Answer.t
+(** What a member of a replica set adds to every answer, with the time that it is of. Nothing without one. *)
 
 (** {1 [replSet…]} *)
 

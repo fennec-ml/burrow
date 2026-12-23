@@ -52,6 +52,33 @@ let between ~before ~after =
   let t = documents (Bson.fields before) (Bson.fields after) in
   if size t + 15 < size after then Some t else None
 
+(* ---- done again ----------------------------------------------------------------------------------- *)
+
+let rest name = String.sub name 1 (String.length name - 1)
+
+let rec apply t (before : Bson.t) : Bson.t =
+  match (Bson.fields t, before) with
+  | ("a", Bool true) :: changes, Array elements -> Array (List.fold_left in_elements elements changes)
+  | sections, Document fields -> Document (List.fold_left in_fields fields sections)
+  | _ -> invalid_arg "Delta.apply: this is not the document that was changed"
+
+and in_fields fields (section, changes) =
+  let without names = List.filter (fun (name, _) -> not (List.mem_assoc name names)) fields in
+  match (section, Bson.fields changes) with
+  | "d", gone -> without gone
+  | "u", changed -> List.map (fun (name, v) -> (name, Option.value ~default:v (Bson.field name changed))) fields
+  | "i", added -> without added @ added
+  | _ -> List.map (fun (name, v) -> (name, if String.equal name (rest section) then apply changes v else v)) fields
+
+and in_elements elements (name, v) =
+  match (name, v) with
+  | "l", Bson.Int n -> List.filteri (fun i _ -> i < n) elements
+  | _ ->
+    let place = int_of_string (rest name) and n = List.length elements in
+    let change old = if name.[0] = 's' then apply v old else v in
+    if place < n then List.mapi (fun i old -> if i = place then change old else old) elements
+    else elements @ List.init (place - n) (fun _ -> Bson.Null) @ [ v ]
+
 (* ---- for change streams -------------------------------------------------------------------------- *)
 
 type step = Name of string | Index of int
@@ -71,7 +98,6 @@ let describe ?(expanded = false) t =
     if is_ambiguous path && not (List.mem path !ambiguous) then ambiguous := path :: !ambiguous;
     list := (show path, v) :: !list
   in
-  let rest name = String.sub name 1 (String.length name - 1) in
   let rec go path t =
     let each list l = List.iter (fun (name, v) -> say list (Name name :: path) v) (Bson.fields l) in
     let field = function "d", l -> each removed l | ("u" | "i"), l -> each updated l | name, t -> go (Name (rest name) :: path) t in

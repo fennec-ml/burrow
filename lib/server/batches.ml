@@ -5,7 +5,7 @@ open Query
 let most_bytes = 16 * 1024 * 1024
 
 let reply ~id ~ns ~first ?(more = []) docs : Answer.t =
-  [ ("cursor", Parts ([ ((if first then "firstBatch" else "nextBatch"), Codec.Raws docs); Answer.value "id" (Int64 id); Answer.value "ns" (String ns) ] @ more)) ]
+  [ ("cursor", Parts ((((if first then "firstBatch" else "nextBatch"), Codec.Raws docs) :: more) @ [ Answer.value "id" (Int64 id); Answer.value "ns" (String ns) ])) ]
 
 (* as many as fit, but one at least *)
 let cut ~docs rest =
@@ -33,7 +33,7 @@ let through ask from stages ~docs over =
 (* what comes next, and whether that was the last of it *)
 let next ask (source : Cursors.source) ~docs ~wait =
   match source with
-  | _ when docs = 0 -> ([], false, [])
+  | Found _ | Piped _ | Ready _ when docs = 0 -> ([], false, [])
   | Found cursor ->
     let some = Engine.next_encoded ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) cursor ~docs ~bytes:most_bytes in
     (some, Engine.at_end cursor, [])
@@ -46,8 +46,9 @@ let next ask (source : Cursors.source) ~docs ~wait =
     r.rest <- rest;
     (some, rest = [], [])
   | Changes c ->
-    let events = Changes.next c ~docs ~wait in
-    (encode events, Changes.at_end c, [ Answer.value "postBatchResumeToken" (Changes.resume_token c) ])
+    let events = Running.waiting ask.running (Changes.next c ~pace:(Ask.pace ask) ~docs ~wait) in
+    let over = Changes.at_end c in
+    (events, over, Answer.values (("postBatchResumeToken", Changes.resume_token c) :: if over then [ ("invalidated", Bool true) ] else []))
 
 (* ---- the first ---------------------------------------------------------------------------------------- *)
 

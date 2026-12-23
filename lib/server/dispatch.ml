@@ -93,7 +93,8 @@ let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
 (* With these a driver does by itself what is to be done: the transaction again, or the write. *)
 let labels cmd (e : Answer.error) =
   let ends = match cmd with Bson.Document ((("commitTransaction" | "abortTransaction"), _) :: _) -> true | _ -> false in
-  if not (Fields.there cmd "txnNumber") then []
+  if e.code = 280 || e.code = 286 then [ "NonResumableChangeStreamError" ]
+  else if not (Fields.there cmd "txnNumber") then []
   else if e.code = 91 && (ends || not (Fields.there cmd "autocommit")) then [ "RetryableWriteError" ]
   else if Answer.passes e && Fields.there cmd "autocommit" then [ Answer.transient ]
   else []

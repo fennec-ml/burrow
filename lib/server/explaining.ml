@@ -12,7 +12,10 @@ let head name cmd =
   | "find" -> find (doc "filter") ~sort:(Hint.order (Bson.get cmd "hint") (doc "sort")) ?limit:(Fields.number cmd "limit")
   | "update" -> find (Fields.object_ (first "updates") "q")
   | "delete" -> find (Fields.object_ (first "deletes") "q")
-  | "aggregate" -> Aggregate.split (Fields.list cmd "pipeline")
+  | "aggregate" -> (
+    match Fields.list cmd "pipeline" with
+    | Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 20 "Cannot explain a change stream"
+    | stages -> Aggregate.split stages)
   | _ -> find (doc "query") ~sort:(doc "sort")
 
 (* how much a command would give, without what it would write *)

@@ -26,6 +26,10 @@ val between : before:Bson.t -> after:Bson.t -> t option
 (** Of a document and the one it became, by the fewest changes that MongoDB finds. [None] if they are not much shorter than
     the new document: it is a replacement then. *)
 
+val apply : t -> Bson.t -> Bson.t
+(** Changes the document as it was changed then.
+    @raise Invalid_argument if that was another one *)
+
 val describe : ?expanded:bool -> t -> Bson.t
 (** The [updateDescription] of a change stream.
     @param expanded with [disambiguatedPaths], as [showExpandedEvents] asks for it *)
