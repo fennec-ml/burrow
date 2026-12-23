@@ -57,6 +57,24 @@ let%test_unit "a profiler records each statement of a command, and what a getMor
   let refused = last run [ ("op", s "update") ] in
   List.iter (fun (path, v) -> is "a clash" path v refused) [ ("ok", Bson.float 0.); ("errCode", i 11000); ("errName", s "DuplicateKey"); ("nMatched", Null) ]
 
+let%test_unit "a statement is recorded as MongoDB writes it, whatever the order of its options was" =
+  with_client @@ fun server run ->
+  let admin = server.connect () in
+  hundred run;
+  ok "on" (run [ ("profile", i 2) ]);
+  let ci = d [ ("locale", s "en"); ("strength", i 2) ] and set = d [ ("$set", d [ ("x", i 1) ]) ] and a = d [ ("a", i 9) ] in
+  let by_a = d [ ("a", i 1) ] and by_name = d [ ("$hint", s "a_1") ] in
+  let is_shown op fields = is op "command" (d fields) (last run [ ("op", s op) ]) in
+  ok "an update" (run [ ("update", s "c"); ("updates", l [ d [ ("collation", ci); ("hint", s "a_1"); ("sort", by_a); ("u", set); ("q", a) ] ]) ]);
+  is_shown "update" [ ("q", a); ("u", set); ("sort", by_a); ("hint", by_name); ("multi", no); ("upsert", no); ("collation", ci) ];
+  ok "a delete" (run [ ("delete", s "c"); ("deletes", l [ d [ ("collation", ci); ("hint", by_a); ("limit", i 1); ("q", a) ] ]) ]);
+  is_shown "remove" [ ("q", a); ("limit", i 1); ("hint", by_a); ("collation", ci) ];
+  let bulk op = ok "in bulk" (Client.run admin ~db:"admin" [ ("bulkWrite", i 1); ("ops", l [ d op ]); ("nsInfo", l [ d [ ("ns", s "t.c") ] ]) ]) in
+  bulk [ ("update", i 0); ("updateMods", set); ("collation", ci); ("filter", a) ];
+  is_shown "bulkWrite" [ ("update", i 0); ("filter", a); ("multi", no); ("updateMods", set); ("upsert", no); ("collation", ci) ];
+  bulk [ ("delete", i 0); ("hint", s "a_1"); ("collation", ci); ("filter", a) ];
+  is_shown "bulkWrite" [ ("delete", i 0); ("filter", a); ("multi", no); ("hint", by_name); ("collation", ci) ]
+
 let%test_unit "a profiler wants what is slow, or what its filter says, or a part of it" =
   with_client @@ fun _ run ->
   hundred run;
