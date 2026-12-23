@@ -95,7 +95,7 @@ val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:in
     @raise Refused.Refused with 291, see [by_distance] *)
 
 val parts : 'i scan -> 'i scan list
-(** One for what is inside of an area, where nobody has to ask, and one for the rest. *)
+(** One for what is inside of an area, where nobody has to ask, and one for the rest, each with all the runs of the scan. *)
 
 val all_ranges : run -> range list
 

@@ -24,6 +24,9 @@ val make : ?stages:bool -> unit -> t
 val looks : t -> look list
 (** In the order in which they began: what a command itself looks for is the first. *)
 
+val places : _ Query.Plan.t -> int
+(** How many numbers {!passed} has for this plan. *)
+
 val keys_of : look -> int
 (** How many entries of indexes were read, that of the [_id] among them. *)
 

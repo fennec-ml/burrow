@@ -55,10 +55,11 @@ let all_ranges run = run.inside @ run.ranges
 let parts scan =
   let rec without = function { within = []; place = Some _; _ } as v :: rest -> { v with place = None } :: rest | v :: rest -> v :: without rest | [] -> [] in
   let asks v = v.within <> [] || v.place <> None in
-  let inside = List.filter_map (fun r -> if r.inside = [] then None else Some { r with ranges = r.inside; inside = [] }) scan.runs in
-  let values = without scan.values in
   let border = { scan with runs = List.map (fun r -> { r with inside = [] }) scan.runs } in
-  if inside = [] then [ border ] else [ { scan with runs = inside; values = (if List.exists asks values then values else []) }; border ]
+  if List.for_all (fun r -> r.inside = []) scan.runs then [ border ]
+  else
+    let values = without scan.values in
+    [ { scan with runs = List.map (fun r -> { r with ranges = r.inside; inside = [] }) scan.runs; values = (if List.exists asks values then values else []) }; border ]
 
 (* ---- the fields of an index --------------------------------------------------------------------------- *)
 

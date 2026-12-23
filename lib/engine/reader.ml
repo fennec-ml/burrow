@@ -15,6 +15,14 @@ type way = { plan : plan; look : Effort.look option }
 
 let matched { look; _ } n = Option.iter (fun look -> Effort.match_ look n) look
 
+(* what was read of each run, in both of its parts if there are two *)
+let by_run (plan : plan) passed =
+  let sum at (s : _ Plan.scan) =
+    let runs = List.length s.runs and parts = if plan.merged then 1 else List.length (Plan.parts s) in
+    (at + (parts * runs), Array.init runs (fun i -> passed.(at + i) + if parts = 2 then passed.(at + runs + i) else 0))
+  in
+  Array.concat (snd (List.fold_left_map sum 0 plan.scans))
+
 let open_ txn records ?at_once { plan; look } =
   let run (s : _ Plan.scan) (r : Plan.run) : Scan.run =
     let index = match s.source with Records -> false | Entries _ -> true in
@@ -28,7 +36,7 @@ let open_ txn records ?at_once { plan; look } =
   in
   let once = List.exists (fun (s : _ Plan.scan) -> s.once) plan.scans in
   let whole = if plan.exact then max_int else Index.whole (Entries ()) in
-  let ending = Option.map (fun look scan -> Effort.read look ~passed:(Scan.passed scan) ~documents:(Scan.documents scan)) look in
+  let ending = Option.map (fun look scan -> Effort.read look ~passed:(by_run plan (Scan.passed scan)) ~documents:(Scan.documents scan)) look in
   let parts = if plan.merged then [ part plan.scans ] else List.map (fun s -> part [ s ]) (List.concat_map Plan.parts plan.scans) in
   Store.scan txn ~records ~how:{ once; each = 0; whole } ?at_once ?ending parts
 

@@ -51,12 +51,13 @@ let alike (a : _ Plan.t) (b : _ Plan.t) =
   let same_index (a : Plan.about Plan.nearest) (b : Plan.about Plan.nearest) = a.index.spec == b.index.spec in
   List.equal same a.scans b.scans && Option.equal same_index a.nearest b.nearest
 
+let places (plan : _ Plan.t) = List.fold_left (fun n (s : _ Plan.scan) -> n + List.length s.runs) (if plan.nearest = None then 0 else 1) plan.scans
+
 let look t collection plan =
   match List.find_opt (fun look -> String.equal look.collection collection && alike look.plan plan) t.looks with
   | Some look -> look.times <- look.times + 1; look
   | None ->
-    let runs = List.fold_left (fun n (s : _ Plan.scan) -> n + List.length s.runs) (if plan.nearest = None then 0 else 1) plan.scans in
-    let look = { collection; plan; times = 1; passed = Array.make runs 0; documents = 0; matched = 0 } in
+    let look = { collection; plan; times = 1; passed = Array.make (places plan) 0; documents = 0; matched = 0 } in
     t.looks <- look :: t.looks;
     look
 

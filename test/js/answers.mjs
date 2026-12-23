@@ -23,6 +23,9 @@ const typed = (v) => {
 
 const topics = new Set(readdirSync(recorded).filter((file) => file.endsWith(".txt")).map((file) => file.slice(0, -4)));
 
+// in memory every collection is there, and what is near needs no index
+const onlyOnDisk = (answer) => /"error":\{"\$numberInt":"(26|291)"\}/.test(answer);
+
 const questions = (topic) => {
   topics.delete(topic);
   const lines = read(`${topic}.txt`).split("\n").filter((line) => line && !line.startsWith("#"));
@@ -54,7 +57,7 @@ const beyondLite = ({ q, u, fields = {} }) =>
 let asked = 0;
 const wrong = [];
 const ask = (what, topic, answer, part = (v) => v) => {
-  for (const [question, answered] of questions(topic)) {
+  for (const [question, answered] of questions(topic).filter(([, answer]) => topic !== "nearby" || !onlyOnDisk(answer))) {
     asked++;
     const parsed = JSON.parse(question), burrow = said(() => answer(typed(parsed))), mongod = expected(answered, part);
     const missing = lite && burrow === "refused with 224" && beyondLite(parsed);
@@ -139,6 +142,11 @@ if (!lite) {
   ask("pipelines", "aggregate", (stages) => db.collection("docs").aggregate(stages).fetch());
   ask("pipelines, plain objects", "aggregate", (stages) => aggregate(documents.docs, stages, { collections: documents, useBigInt64: true }));
 
+  const places = db.collection("places");
+  places.createIndex({ at: "2dsphere" });
+  places.createIndex({ p: "2d" });
+  ask("from near to far", "nearby", (stages) => places.aggregate(stages).fetch());
+
   const target = db.collection("target");
   target.createIndex({ k: 1 }, { unique: true, sparse: true });
   ask("$out and $merge", "output", (stages) => {
@@ -151,7 +159,7 @@ if (!lite) {
 
 // a selector and an update alone say nothing of what a change stream would tell
 topics.delete("changes");
-if (lite) for (const topic of ["expr", "aggregate", "output"]) topics.delete(topic);
+if (lite) for (const topic of ["expr", "aggregate", "nearby", "output"]) topics.delete(topic);
 if (topics.size) wrong.push(`nobody asks what is in ${[...topics]}`);
 
 if (wrong.length) {

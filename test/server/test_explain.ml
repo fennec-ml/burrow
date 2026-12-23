@@ -105,6 +105,53 @@ let%test_unit "pipelines, and views" =
       is "and is that" "queryPlanner.namespace" (s "t.c") answer;
       is "both conditions in one search" "executionStats.totalKeysExamined" (i 2) answer)
 
+let%test_unit "places" =
+  with_client (fun _ run ->
+      let pair n = l [ Bson.float (float n /. 100.); Bson.float (float n /. 200.) ] in
+      let point n = d [ ("type", s "Point"); ("coordinates", pair n) ] in
+      let place n = d [ ("_id", i n); ("c", i (n mod 5)); ("r", i (n mod 7)); ("p", point n); ("flat", pair n) ] in
+      ignore (run [ ("insert", s "c"); ("documents", l (List.init 200 place)) ]);
+      let sphere = s "2dsphere" and plane = s "2d" in
+      let indexes = [ index "p" [ ("p", sphere) ]; index "c_p" [ ("c", i 1); ("p", sphere) ]; index "flat" [ ("flat", plane) ] ] in
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l indexes) ]);
+      let near ?(from = []) n = ("p", d [ ("$near", d (("$geometry", point n) :: from)) ]) and circle = ("p", d [ ("$geoWithin", d [ ("$centerSphere", l [ pair 50; Bson.float 0.001 ]) ]) ]) in
+      let find ?(skip = 0) ?(limit = 0) q = [ ("find", s "c"); ("filter", d q); ("skip", i skip); ("limit", i limit) ] in
+      (* the cells and what is read of them are not those of MongoDB *)
+      let rec stages stage =
+        let inputs = match (Bson.get stage "inputStage", Bson.get_list stage "inputStages") with Some one, _ -> [ one ] | None, Some l -> l | None, None -> [] in
+        let says name = match Bson.get stage name with Some v -> [ (match v with String s -> s | v -> Bson.to_string v) ] | None -> [] in
+        String.concat " " (says "stage" @ says "indexName" @ says "filter") ^ if inputs = [] then "" else Printf.sprintf " (%s)" (String.concat ", " (List.map stages inputs))
+      in
+      let number answer path = match get path answer with Int n -> n | v -> failwith (path ^ ": " ^ Bson.to_string v) in
+      let shows what expected ~keys command =
+        let answer = explained run command in
+        check_eq what ~show:Fun.id ~expected ~got:(stages (get "executionStats.executionStages" answer));
+        List.iter
+          (fun counted -> if number answer ("executionStats." ^ counted) > keys then failwith (Printf.sprintf "%s: %d of %s" what (number answer ("executionStats." ^ counted)) counted))
+          [ "totalKeysExamined"; "totalDocsExamined" ];
+        answer
+      in
+      let answer = shows "the nearest" "LIMIT (GEO_NEAR_2DSPHERE p (FETCH (IXSCAN p)))" ~keys:40 (find [ near 20 ] ~limit:3) in
+      is "of all there are" "executionStats.nReturned" (i 3) answer;
+      ignore (shows "of one category" "LIMIT (SKIP (GEO_NEAR_2DSPHERE c_p (FETCH (IXSCAN c_p))))" ~keys:40 (find [ ("c", i 2); near 20 ] ~skip:1 ~limit:3));
+      ignore
+        (shows "and what no index knows" "LIMIT (FETCH {r: {$eq: 2}} (GEO_NEAR_2DSPHERE p (FETCH (IXSCAN p))))" ~keys:60
+           (find [ ("r", i 2); near 20 ~from:[ ("$minDistance", i 1000); ("$maxDistance", i 500_000) ] ] ~limit:3));
+      ignore (shows "on a plane" "LIMIT (GEO_NEAR_2D flat (FETCH (IXSCAN flat)))" ~keys:40 (find [ ("flat", d [ ("$near", pair 20) ]) ] ~limit:3));
+      let answer = shows "in a circle" {|FETCH {p: {$geoWithin: {$centerSphere: [[0.5, 0.25], 0.001]}}} (IXSCAN p)|} ~keys:20 (find [ circle ]) in
+      is "as many as there are" "executionStats.nReturned" (i 11) answer;
+      let answer = shows "of one category there" {|FETCH {p: {$geoWithin: {$centerSphere: [[0.5, 0.25], 0.001]}}} (IXSCAN c_p)|} ~keys:6 (find [ ("c", i 0); circle ]) in
+      is "from where to where" "executionStats.executionStages.inputStage.indexBounds.c" (l [ s "[0, 0]" ]) answer;
+      let counted = explained run [ ("count", s "c"); ("query", d [ circle ]) ] in
+      is "how many" "executionStats.executionStages.nCounted" (i 11) counted;
+      is "through the index" "executionStats.executionStages.inputStage.inputStage.indexName" (s "p") counted;
+      let stage name v = d [ (name, v) ] in
+      let search = stage "$geoNear" (d [ ("near", point 20); ("key", s "p"); ("distanceField", s "far"); ("query", d [ ("c", i 1) ]) ]) in
+      let answer = explained run [ ("aggregate", s "c"); ("pipeline", l [ search; stage "$limit" (i 3); stage "$project" (d [ ("far", i 1) ]) ]); ("cursor", d []) ] in
+      is "a stage" "stages.0.$geoNearCursor.executionStats.executionStages.inputStage.indexName" (s "c_p") answer;
+      is "and what comes from it" "stages.0.nReturned" (i 3) answer;
+      is "to the next" "stages.1.nReturned" (i 3) answer)
+
 let%test_unit "a clustered collection" =
   with_client (fun _ run ->
       ignore (run [ ("create", s "c"); ("clusteredIndex", d [ ("key", d [ ("_id", i 1) ]); ("unique", yes) ]) ]);
