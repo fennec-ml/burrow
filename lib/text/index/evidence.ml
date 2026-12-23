@@ -1,6 +1,9 @@
 (* What one of the forms of a document has to do. *)
 type need = Has of string | Begins of string | Ends of string | Is of string
 
+let text (Has text | Begins text | Ends text | Is text) = text
+let byte_order_mark = "\u{feff}"
+
 let meets form = function
   | Has part -> One.contains form part
   | Begins part -> String.starts_with ~prefix:part form
@@ -60,12 +63,14 @@ let read table part ~prefix ~languages phrases =
   let odd = set part in
   List.iter (fun entry -> add_all odd (postings entry)) (Segment.starting table part (prefix ^ Term.odd));
   let left_out = List.concat_map (fun (l : Language.t) -> List.map Letters.fold (Array.to_list l.stop_words)) languages in
+  (* U+FEFF can be in any of them *)
+  let is_told need = not (List.exists (fun word -> meets word need) left_out || One.contains (text need) byte_order_mark) in
   let phrase = function
     | None -> ([], { one_word = None; met = []; odd })
     | Some phrase ->
         let needs = List.map (fun need -> (need, set part)) (needs phrase) in
         let one_word = match needs with [ (Has word, set) ] when word = phrase -> Some set | _ -> None in
-        let met = List.filter_map (fun (need, set) -> if List.exists (fun word -> meets word need) left_out then None else Some set) needs in
+        let met = List.filter_map (fun (need, set) -> if is_told need then Some set else None) needs in
         (needs, { one_word; met; odd })
   in
   let needs, evidence = List.split (List.map phrase phrases) in

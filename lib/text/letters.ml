@@ -57,13 +57,28 @@ let () =
 let separates code = entry code land separator <> 0
 
 let fold ?(turkish = false) ?(case = false) ?(diacritics = false) text =
-  let result = Buffer.create (String.length text) in
-  let add code =
+  let folded code =
     let code =
       if case then code else if turkish && code = Char.code 'I' then 0x131 else if turkish && code = 0x130 then Char.code 'i' else small (entry code) code
     in
-    let code = if diacritics then code else plain (entry code) code in
-    if code <> nothing then Buffer.add_utf_8_uchar result (Uchar.unsafe_of_int code)
+    if diacritics then code else plain (entry code) code
   in
-  each_letter add text;
-  Buffer.contents result
+  (* a byte that is no letter becomes U+FFFD, of three bytes *)
+  let result = Bytes.create (3 * String.length text) in
+  let rec go at upto =
+    if at = String.length text then Bytes.sub_string result 0 upto
+    else
+      let c = String.unsafe_get text at in
+      (* most letters are of ASCII, and of these only two can vanish *)
+      if c < '\128' && c <> '^' && c <> '`' && not (turkish && c = 'I') then begin
+        Bytes.unsafe_set result upto (if case then c else Char.lowercase_ascii c);
+        go (at + 1) (upto + 1)
+      end
+      else begin
+        let letter = String.get_utf_8_uchar text at in
+        let code = folded (Uchar.to_int (Uchar.utf_decode_uchar letter)) in
+        let length = if code = nothing then 0 else Bytes.set_utf_8_uchar result upto (Uchar.unsafe_of_int code) in
+        go (at + Uchar.utf_decode_length letter) (upto + length)
+      end
+  in
+  go 0 0

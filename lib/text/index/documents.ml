@@ -7,7 +7,11 @@ let id_key id = "i" ^ id
 let encode (id, strings) =
   let bytes = Buffer.create 32 in
   Varint.add_string bytes id;
-  List.iter (fun { Score.weight; length; whole } -> Varint.add bytes (length lsl 1 lor Bool.to_int whole); Varint.add bytes weight) strings;
+  let string { Score.weight; length; whole } =
+    Varint.add bytes ((length lsl 1) lor Bool.to_int whole);
+    Varint.add bytes weight
+  in
+  Array.iter string strings;
   Buffer.contents bytes
 
 type t = { first : int; text : string; places : int array  (* where each begins, and at the end where the next would *) }

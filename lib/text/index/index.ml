@@ -1,44 +1,62 @@
 type document = { id : string; prefix : string; value : Bson.t }
 
-(* all words of some documents with the numbers from [first] on, in order *)
-let lists fields ~first documents =
-  let all = Hashtbl.create 1024 in
-  let list word =
-    match Hashtbl.find_opt all word with
-    | Some list -> list
-    | None ->
-        let list = Postings.writer () in
-        Postings.restart list ~base:first;
-        Hashtbl.add all word list;
-        list
+(* Those with the same prefix come one after the other: their numbers are close together then, and all their words before those of the next. *)
+let by_prefix documents =
+  let add document groups =
+    match groups with
+    | (prefix, those) :: others when String.equal prefix document.prefix -> (prefix, document :: those) :: others
+    | _ -> (document.prefix, [ document ]) :: groups
   in
-  let next = ref first in
-  let add cache { id; prefix; value } =
-    let { Analysis.strings; words; odd } = Analysis.of_document cache fields value in
-    let own word = if prefix = "" then word else prefix ^ word in
-    if words = [] then None
+  List.fold_right add (List.stable_sort (fun a b -> String.compare a.prefix b.prefix) documents) []
+
+(* What is known of the documents so far, the last one first. *)
+type known = { next : int; documents : (string * Score.string_ array) list; languages : Language.t list }
+
+(* Writes the words of the documents with one prefix. *)
+let write fields vocabulary writer ~base known (prefix, documents) =
+  let words = ref [] and odd = ref Postings.Nothing in
+  let analyse known { id; value; _ } =
+    let number = known.next in
+    let gather (word : Vocabulary.word) places =
+      (match word.postings with Nothing -> words := word :: !words | Document _ -> ());
+      Vocabulary.set_postings word (Document { number; places; before = word.postings })
+    in
+    let { Analysis.strings; odd = is_odd; languages } = Analysis.document vocabulary fields value gather in
+    if strings = [||] then known
     else begin
-      let once = [ (Score.longest (Array.of_list strings), 1) ] in
-      List.iter (fun ((word : Analysis.word), places) -> Postings.add (list (own word.key)) !next (if places = once then [] else places)) words;
-      if odd then Postings.add (list (own Term.odd)) !next [];
-      incr next;
-      Some (id, strings)
+      if is_odd then odd := Document { number; places = []; before = !odd };
+      let others = List.filter (fun language -> not (List.memq language known.languages)) languages in
+      { next = number + 1; documents = (id, strings) :: known.documents; languages = others @ known.languages }
     end
   in
-  let documents = Analysis.with_cache (fun cache -> List.filter_map (add cache) documents) in
-  (documents, List.sort (fun (a, _) (b, _) -> String.compare a b) (List.of_seq (Hashtbl.to_seq all)))
+  let known = List.fold_left analyse known documents in
+  let list = Postings.writer () in
+  let add key postings =
+    Postings.restart list ~base;
+    Postings.add_all list postings;
+    if Postings.documents list > 0 then Segment.add writer (prefix ^ key) list
+  in
+  let word (word : Vocabulary.word) =
+    add word.key word.postings;
+    Vocabulary.set_postings word Nothing
+  in
+  List.iter word (List.sort Vocabulary.order !words);
+  add Term.odd !odd;
+  known
 
 (* The joining of parts keeps up with the documents that come, for each is joined a few times only. *)
-let work words = List.fold_left (fun n (word, list) -> n + String.length word + Buffer.length (Postings.bytes list)) 8192 words * 8
+let work written = 65_536 + (8 * written)
 
 let add fields table documents =
-  let shelf = Shelf.read table in
-  let languages = ref [] in
-  let note { value; _ } = Fields.iter fields value (fun _ ~weight:_ (l : Language.t) -> if not (List.mem l.name !languages) then languages := l.name :: !languages) in
-  List.iter note documents;
-  match lists fields ~first:(Shelf.next shelf) documents with
-  | [], _ -> ()
-  | documents, words -> Shelf.save table (Shelf.settle table (Shelf.add table shelf documents ~languages:!languages words) ~work:(work words))
+  let shelf = Shelf.read table and written = ref 0 in
+  let write writer ~first =
+    let nothing = { next = first; documents = []; languages = [] } in
+    let known = Vocabulary.use (fun vocabulary -> List.fold_left (write fields vocabulary writer ~base:first) nothing (by_prefix documents)) in
+    written := Segment.written writer;
+    (List.rev known.documents, known.languages)
+  in
+  let shelf = Shelf.add table shelf write in
+  if !written > 0 then Shelf.save table (Shelf.settle table shelf ~work:(work !written))
 
 let remove table id = Shelf.save table (Shelf.remove table (Shelf.read table) id)
 let at_a_time = 16 * 1024 * 1024

@@ -18,5 +18,5 @@ val longest : int
 (** The bytes that are kept of a stem and of a form. A longer stem is known by its beginning and a hash; of a longer form the end is lost. *)
 
 val odd : string
-(** Stands for the documents with a phrase that none of their forms shows: ["ab^cd"] has the two words ["ab"] and ["cd"], and the phrase ["abcd"], for
-    nothing is left of [^] in one. *)
+(** Stands for the documents with a phrase of one word that none of their forms shows: ["ab^cd"] has the two words ["ab"] and ["cd"], and the phrase
+    ["abcd"], for nothing is left of [^] in one. *)

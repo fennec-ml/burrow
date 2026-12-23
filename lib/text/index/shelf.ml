@@ -8,7 +8,6 @@ type join = {
 
 type t = { next : int; next_part : int; parts : Segment.t list; joins : join list; languages : string list }
 
-let next t = t.next
 let parts t = t.parts
 let languages t = t.languages
 
@@ -64,18 +63,22 @@ let read (table : Table.t) =
 
 (* ---- documents come and go -------------------------------------------------------------------------------------------- *)
 
-let add table t documents ~languages words =
+let add table t write =
   let writer = Segment.writer table ~id:t.next_part ~at:0 in
-  List.iter (fun (word, postings) -> Segment.add writer word postings) words;
+  let documents, languages = write writer ~first:t.next in
   ignore (Segment.pause writer);
-  Documents.add table ~first:t.next documents;
-  let count = List.length documents in
-  let part = { Segment.id = t.next_part; first = t.next; next = t.next + count; documents = count; removed = 0 } in
-  { t with
-    next = part.next;
-    next_part = t.next_part + 1;
-    parts = t.parts @ [ part ];
-    languages = List.sort_uniq String.compare (languages @ t.languages) }
+  if documents = [] then t
+  else begin
+    Documents.add table ~first:t.next documents;
+    let count = List.length documents in
+    let part = { Segment.id = t.next_part; first = t.next; next = t.next + count; documents = count; removed = 0 } in
+    let names = List.map (fun (l : Language.t) -> l.name) languages in
+    { t with
+      next = part.next;
+      next_part = t.next_part + 1;
+      parts = t.parts @ [ part ];
+      languages = List.sort_uniq String.compare (names @ t.languages) }
+  end
 
 let is_joined t (part : Segment.t) = List.exists (fun join -> List.mem part.id join.of_) t.joins
 

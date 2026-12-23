@@ -62,7 +62,7 @@ val romance_region : set -> string -> int
 type +'a table
 
 val table : (string * 'a) list -> 'a table
-(** Endings and what to do about them; those of a kind stand in one string, separated by blanks. *)
+(** Endings and what to do about them. Those of a kind stand in one string, separated by blanks. *)
 
 val ending : ?from:int -> 'a table -> string -> (int * 'a) option
 (** The longest ending of the word in the table that lies behind [from], 0 by default: the place where it begins, and its entry. *)

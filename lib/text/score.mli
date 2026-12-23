@@ -18,3 +18,6 @@ val of_places : float array -> string_ array -> Postings.places -> float
 
 val longest : string_ array -> int
 (** The place of the longest string, or of the first of the longest. *)
+
+val places : string_ array -> Postings.places -> Postings.places
+(** Those of a posting, written out. *)

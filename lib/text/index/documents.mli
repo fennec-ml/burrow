@@ -1,7 +1,7 @@
 (** What an index knows of the documents themselves. Each has a number, given in the order in which they come; one that changes gets a new one. They lie 256 to
     a record, so that whoever goes through many of them reads few. *)
 
-val add : Table.t -> first:int -> (string * Score.string_ list) list -> unit
+val add : Table.t -> first:int -> (string * Score.string_ array) list -> unit
 (** Those with the numbers from [first] on, by the ids of the documents, with their strings in order. *)
 
 val number : Table.t -> string -> int option

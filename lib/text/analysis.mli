@@ -1,29 +1,16 @@
 (** The words of a document, as an index has them.
     {[
-      Analysis.with_cache (fun cache ->
-          let { Analysis.words; _ } = Analysis.of_document cache fields (Bson.doc [ ("subject", Bson.str "Houses, and a house") ]) in
-          (* both of the stem "hous", with the forms "houses" and "house" *))
+      Vocabulary.use (fun vocabulary ->
+          Analysis.document vocabulary fields (Bson.doc [ ("subject", Bson.str "Houses, and a house") ]) (fun word places ->
+              (* called for two words, both of the stem "hous", with the forms "houses" and "house" *) ()))
     ]} *)
 
-type word = private {
-  key : string;  (** {!Term.key} of its stem and its form *)
-  stem : string;
-  mutable last_string : int;
-  mutable times : int;
-  mutable places : Postings.places;
-}
-
 type t = {
-  strings : Score.string_ list;  (** those with words that count, in the order of the document *)
-  words : (word * Postings.places) list;  (** each of them, and where it is *)
-  odd : bool;  (** the document may have a phrase of one word that none of these shows, see {!Term.odd} *)
+  strings : Score.string_ array;  (** those with words that count, in the order of the document *)
+  odd : bool;  (** a phrase may be in the document that none of the words shows, see {!Term.odd} *)
+  languages : Language.t list;  (** the ones its strings are in *)
 }
 
-type cache
-(** What became of the words met before: most of a text is made of a few of them. *)
-
-val with_cache : (cache -> 'a) -> 'a
-(** One that nobody else uses meanwhile. *)
-
-val of_document : cache -> Fields.t -> Bson.t -> t
-(** @raise Query.Refused.Refused for a language that there is not *)
+val document : Vocabulary.t -> Fields.t -> Bson.t -> (Vocabulary.word -> Postings.places -> unit) -> t
+(** Calls the function for each word and where it is, at the end.
+    @raise Query.Refused.Refused for a language that there is not, before any of the calls *)

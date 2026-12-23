@@ -61,12 +61,13 @@ type writer = {
   mutable last : string;  (* the word that was written last *)
   lists : Buffer.t;  (* the page that is being filled *)
   mutable at : int;
+  mutable written : int;
 }
 
 let writer table ~id ~at =
   let lists = Buffer.create page_of_lists in
   if at mod page_of_lists > 0 then Buffer.add_string lists (list_page table id (at / page_of_lists));
-  { table; id; words = Buffer.create page_of_words; last = ""; lists; at }
+  { table; id; words = Buffer.create page_of_words; last = ""; lists; at; written = 0 }
 
 let put_words w =
   if Buffer.length w.words > 0 then w.table.put (words_of w.id ^ w.last) (Buffer.contents w.words);
@@ -85,7 +86,8 @@ let rec add_list w bytes from =
   end;
   if from + length < Buffer.length bytes then add_list w bytes (from + length)
 
-let rec shared a b n = if n < String.length a && n < String.length b && a.[n] = b.[n] then shared a b (n + 1) else n
+let rec shared a b n =
+  if n < String.length a && n < String.length b && String.unsafe_get a n = String.unsafe_get b n then shared a b (n + 1) else n
 
 let add w word postings =
   let bytes = Postings.bytes postings in
@@ -97,7 +99,10 @@ let add w word postings =
   Varint.add w.words (Postings.documents postings);
   Varint.add w.words (Buffer.length bytes);
   w.last <- word;
+  w.written <- w.written + String.length word + Buffer.length bytes;
   add_list w bytes 0
+
+let written w = w.written
 
 let pause w =
   put_words w;

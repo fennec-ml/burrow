@@ -5,8 +5,23 @@ open Word
 let vowels = set "aeiouy"
 let vowels_wxy = set "aeiouywxY"
 let before_li = set "cdeghkmnrt"
-let whole = [ ("skis", "ski"); ("skies", "sky"); ("dying", "die"); ("lying", "lie"); ("tying", "tie"); ("idly", "idl"); ("gently", "gentl"); ("ugly", "ugli"); ("early", "earli"); ("only", "onli"); ("singly", "singl"); ("sky", "sky"); ("news", "news"); ("howe", "howe"); ("atlas", "atlas"); ("cosmos", "cosmos"); ("bias", "bias"); ("andes", "andes") ]
-let done_after_plural = [ "inning"; "outing"; "canning"; "herring"; "earring"; "proceed"; "exceed"; "succeed" ]
+
+let irregular = function
+  | "skis" -> Some "ski"
+  | "skies" -> Some "sky"
+  | "dying" -> Some "die"
+  | "lying" -> Some "lie"
+  | "tying" -> Some "tie"
+  | "idly" -> Some "idl"
+  | "gently" -> Some "gentl"
+  | "ugly" -> Some "ugli"
+  | "early" -> Some "earli"
+  | "only" -> Some "onli"
+  | "singly" -> Some "singl"
+  | ("sky" | "news" | "howe" | "atlas" | "cosmos" | "bias" | "andes") as word -> Some word
+  | _ -> None
+
+let is_done_after_plural = function "inning" | "outing" | "canning" | "herring" | "earring" | "proceed" | "exceed" | "succeed" -> true | _ -> false
 
 let regions word =
   match List.find_opt (fun start -> String.starts_with ~prefix:start word) [ "gener"; "commun"; "arsen" ] with
@@ -91,7 +106,7 @@ let step_5 r1 r2 word =
   else word
 
 let stem word =
-  match List.assoc_opt word whole with
+  match irregular word with
   | Some stem -> stem
   | None when letters word < 3 -> word
   | None ->
@@ -100,6 +115,6 @@ let stem word =
       let r1, r2 = regions marked in
       let stem = step_1a marked in
       let stem =
-        if List.mem stem done_after_plural then stem else step_1b r1 stem |> step_1c |> step_2 r1 |> step_3 r1 r2 |> step_4 r2 |> step_5 r1 r2
+        if is_done_after_plural stem then stem else step_1b r1 stem |> step_1c |> step_2 r1 |> step_3 r1 r2 |> step_4 r2 |> step_5 r1 r2
       in
       if marked = word then stem else vowels_again "Y" stem

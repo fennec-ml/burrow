@@ -5,6 +5,7 @@ let rec join (a : places) (b : places) =
   | [], places | places, [] -> places
   | ((s, n) as first) :: a', ((s', n') as second) :: b' -> if s < s' then first :: join a' b else if s > s' then second :: join a b' else (s, n + n') :: join a' b'
 
+type t = Nothing | Document of { number : int; places : places; before : t }
 type writer = { bytes : Buffer.t; mutable last : int; mutable documents : int }
 
 let writer () = { bytes = Buffer.create 64; last = 0; documents = 0 }
@@ -28,6 +29,12 @@ let add w document places =
   add_places w.bytes places;
   w.last <- document;
   w.documents <- w.documents + 1
+
+let rec add_all w = function
+  | Nothing -> ()
+  | Document { number; places; before } ->
+      add_all w before;
+      add w number places
 
 let documents w = w.documents
 let bytes w = w.bytes

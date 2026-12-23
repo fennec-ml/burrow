@@ -34,11 +34,12 @@ let holds fields (search : Search.t) doc =
   && has_phrases search texts
 
 let score (fields : Fields.t) (search : Search.t) doc =
-  let { Analysis.strings; words; _ } = Analysis.with_cache (fun cache -> Analysis.of_document cache fields doc) in
-  let strings = Array.of_list strings in
+  let found = ref [] in
+  let word (word : Vocabulary.word) places = if List.mem word.stem search.terms then found := (word.stem, places) :: !found in
+  let { Analysis.strings; _ } = Vocabulary.use (fun vocabulary -> Analysis.document vocabulary fields doc word) in
   let of_term term =
-    let places = List.filter_map (fun ((word : Analysis.word), places) -> if word.stem = term then Some places else None) words in
-    Score.of_places fields.counts strings (List.fold_left Postings.join [] places)
+    let join all (stem, places) = if stem = term then Postings.join all (Score.places strings places) else all in
+    Score.of_places fields.counts strings (List.fold_left join [] !found)
   in
   let score = List.fold_left (fun score term -> score +. of_term term) 0. search.terms in
   if score > 0. && holds fields search doc then Some score else None

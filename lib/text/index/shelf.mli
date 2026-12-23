@@ -14,11 +14,9 @@ val parts : t -> Segment.t list
 val languages : t -> string list
 (** Those that some document is or was in. *)
 
-val add : Table.t -> t -> (string * Score.string_ list) list -> languages:string list -> (string * Postings.writer) list -> t
-(** Documents, by their ids and with their strings, and all their words in order, with lists of the numbers from {!next} on. *)
-
-val next : t -> int
-(** The number of the next document. *)
+val add : Table.t -> t -> (Segment.writer -> first:int -> (string * Score.string_ array) list * Language.t list) -> t
+(** The function writes all the words of some documents, whose numbers go up from [first], and gives the ids of these with their strings, and their
+    languages. *)
 
 val remove : Table.t -> t -> string -> t
 (** A document, by its id, if it is there. *)

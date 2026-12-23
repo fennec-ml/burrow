@@ -15,3 +15,5 @@ let longest strings =
   let best = ref 0 in
   Array.iteri (fun place { length; _ } -> if length > strings.(!best).length then best := place) strings;
   !best
+
+let places strings = function [] -> [ (longest strings, 1) ] | places -> places

@@ -35,6 +35,9 @@ val writer : Table.t -> id:int -> at:int -> writer
 val add : writer -> string -> Postings.writer -> unit
 (** The next word. *)
 
+val written : writer -> int
+(** How many bytes. *)
+
 val pause : writer -> int
 (** Everything is in the table. If it is the end nothing else has to be done. *)
 
