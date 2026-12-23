@@ -1,26 +1,33 @@
 (** The logs of several databases, read as one in the order of their times.
 
     {[
-      let logs = Logs.read ~docs:100 (Logs.joined [] (Databases.all databases) ~at:(fun engine -> Engine.oplog_last engine)) in
+      let logs = Logs.read ~docs:100 (Logs.joined [] (Databases.all databases) (Logs.whole ~at:Engine.oplog_last)) in
       let rec tell () = match Logs.next logs with Some ({ db; _ }, entry) -> print db entry; tell () | None -> () in
       tell ()
     ]} *)
 
 open Burrow
 
-type source = { db : string; engine : Engine.t; mutable at : Oplog.place  (** up to where its log is done with *) }
+(** How a log is read: all of it, or what is for one {!Listeners.listener}. *)
+type way = {
+  last : after:int -> until:Clock.time -> Oplog.place;
+      (** How far whoever has got this far can read by now. All that is there until this time is before it, for another log has something later. *)
+  read : after:int -> upto:Oplog.place -> bytes:int -> int -> (Oplog.entry list * Oplog.place) option;  (** as {!Engine.oplog_read} *)
+}
 
-val joined : source list -> (string * Engine.t) list -> at:(Engine.t -> Oplog.place) -> source list
-(** These, and those of the databases that are not among them, which begin [at] a place. *)
+type source = { db : string; engine : Engine.t; way : way; mutable at : Oplog.place  (** up to where its log is done with *) }
+
+val whole : at:(Engine.t -> Oplog.place) -> string -> Engine.t -> source
+(** The log of the database with this name, all of it from a place on. *)
+
+val joined : source list -> (string * Engine.t) list -> (string -> Engine.t -> source) -> source list
+(** These, and those of the databases that are not among them. *)
 
 type t
 (** What there is at one moment. *)
 
-val read : ?now:Clock.time -> ?of_:(source -> Engine.collection option) -> ?durable:bool -> docs:int -> source list -> t
-(** @param of_ gives only what is of this collection, and all that is of the catalog
-    @param durable waits until the entries are on the disk, as {!Engine.oplog_last} does. Change streams in MongoDB do, and who follows the
-    log itself does not
-    @param docs so many are read at first, and more later *)
+val read : ?now:Clock.time -> docs:int -> source list -> t
+(** @param docs so many are read at first, and more later *)
 
 val settled : t -> Clock.time
 (** What is later than this is not told yet, for another log may still get something that is earlier. *)

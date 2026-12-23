@@ -1,17 +1,25 @@
 open Burrow
 open Query
 
-type source = { db : string; engine : Engine.t; mutable at : Oplog.place }
+type way = {
+  last : after:int -> until:Clock.time -> Oplog.place;
+  read : after:int -> upto:Oplog.place -> bytes:int -> int -> (Oplog.entry list * Oplog.place) option;
+}
 
-let joined known databases ~at =
+type source = { db : string; engine : Engine.t; way : way; mutable at : Oplog.place }
+
+let whole ~at db engine =
+  let last ~after:_ ~until:_ = Engine.oplog_last engine and read ~after ~upto ~bytes most = Engine.oplog_read engine ~after ~upto ~bytes most in
+  { db; engine; way = { last; read }; at = at engine }
+
+let joined known databases source =
   let is_new (db, _) = not (List.exists (fun source -> source.db = db) known) in
-  known @ List.map (fun (db, engine) -> { db; engine; at = at engine }) (List.filter is_new databases)
+  known @ List.map (fun (db, engine) -> source db engine) (List.filter is_new databases)
 
 (* What was read of a log and is not told yet. At first no more than was asked for, and then more, for it was not what is looked for.
    What others write meanwhile is for the next time: they can be faster than this is. *)
 type reading = {
   source : source;
-  only : Engine.collection option;
   bytes : int;
   last : Oplog.place;
   mutable at_once : int;
@@ -30,13 +38,13 @@ let settled_of sources ~now =
   | [] | [ _ ] -> max_int
   | several -> List.fold_left (fun time source -> min time (Engine.oplog_settled source.engine ~now)) max_int several
 
-let read ?(now = Clock.now ()) ?(of_ = fun _ -> None) ?durable ~docs sources =
-  let among = max 1 (List.length sources) in
+let read ?(now = Clock.now ()) ~docs sources =
+  let among = max 1 (List.length sources) and settled = settled_of sources ~now in
+  let until = if among = 1 then Clock.none else settled in
   let begin_ source =
-    { source; only = of_ source; bytes = max least_bytes (most_bytes / among); last = Engine.oplog_last ?durable source.engine;
+    { source; bytes = max least_bytes (most_bytes / among); last = source.way.last ~after:source.at.lsn ~until;
       at_once = 1 + (min docs most_at_once / among); entries = []; upto = source.at }
   in
-  let settled = settled_of sources ~now in
   { readings = List.map begin_ sources; settled }
 
 let settled t = t.settled
@@ -52,9 +60,9 @@ let rec first ~pace r =
   | [] -> (
     pace ();
     r.source.at <- r.upto;
-    match Engine.oplog_read r.source.engine ~after:r.upto.lsn ~upto:r.last ?of_:r.only ~bytes:r.bytes r.at_once with
+    match r.source.way.read ~after:r.upto.lsn ~upto:r.last ~bytes:r.bytes r.at_once with
     | None -> left_behind r.upto
-    | Some (_, upto) when upto.lsn = r.upto.lsn -> None
+    | Some (_, upto) when upto.lsn <= r.upto.lsn -> None
     | Some (entries, upto) ->
       r.at_once <- min most_at_once (4 * r.at_once);
       r.entries <- entries;

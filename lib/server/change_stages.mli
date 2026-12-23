@@ -10,6 +10,9 @@ type t
 val compile : ?vars:Query.Expr.vars -> Bson.t list -> t
 (** @raise Query.Refused.Refused also for a stage that may not stand there *)
 
+val selector : t -> Query.Matcher.t
+(** What the first of them asks of an event as it comes: those that do not match leave nothing. *)
+
 val split : t -> bool
 (** Whether the last one is [$changeStreamSplitLargeEvent]. *)
 

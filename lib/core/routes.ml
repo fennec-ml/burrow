@@ -91,6 +91,13 @@ let remove t { number; keys } =
   t.others <- Numbers.remove number t.others;
   List.iter (leave t number) keys
 
+let is_empty t = Numbers.is_empty t.others && Hashtbl.fold (fun _ _ _ -> false) t.columns true
+
+let iter f t =
+  let all members = Numbers.iter (fun _ x -> f x) members in
+  all t.others;
+  Hashtbl.iter (fun _ column -> Values.iter (fun _ group -> all group.members) column.values) t.columns
+
 (* walked as the matcher does it, which offers each value that a condition could be about *)
 let find t docs f =
   let all members = Numbers.iter (fun _ x -> f x) members in

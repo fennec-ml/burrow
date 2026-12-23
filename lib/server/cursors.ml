@@ -48,10 +48,13 @@ let rec new_id t =
   let id = Int64.logand (String.get_int64_le (Mirage_crypto_rng.generate 8) 0) Int64.max_int in
   if id = 0L || Hashtbl.mem t.table id then new_id t else id
 
+let close = function Changes changes -> Changes.close changes | Found _ | Piped _ | Tail _ | Ready _ | Listed _ -> ()
+
 let remove t c =
   if Hashtbl.mem t.table c.id then begin
     Hashtbl.remove t.table c.id;
-    t.bytes <- t.bytes - c.bytes
+    t.bytes <- t.bytes - c.bytes;
+    close c.source
   end
 
 (* one that is under way ends as soon as it can *)

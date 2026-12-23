@@ -159,7 +159,7 @@ let run (ask : Ask.t) only stages =
   match (stages, only) with
   | Bson.Document [ ("$changeStream", spec) ] :: rest, _ ->
     let asked, stages = stream ask only ?vars spec rest in
-    Batches.first ask ~ns ~docs (Changes (Changes.open_ ask.server.databases asked stages))
+    Batches.first ask ~ns ~docs (Changes (Changes.open_ ask.server.databases ask.server.listeners asked stages))
   | _ -> (
     match (Sources.of_ ask ?vars only stages, only) with
     | Some (docs, rest), _ -> over ask ~ns ?vars docs rest

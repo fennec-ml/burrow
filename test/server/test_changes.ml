@@ -155,14 +155,15 @@ let%test_unit "it hears at once, also of what another process writes" =
         (fun () -> Eio_unix.sleep 0.1; took := Unix.gettimeofday (); ignore (other (insert (i 1))));
       check (Printf.sprintf "it took %.3f s" !took) (!took < 5.))
 
-(* streams of the database t without a server, and the writing of the documents that have these numbers *)
+(* streams of the database t without a server, and the writing of documents that have these numbers *)
 let with_streams f =
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
   let dbs = Burrow.Databases.at ~sw ~durability:No_sync (directory ()) in
   let e = Burrow.Databases.get dbs "t" in
   let c = Burrow.Engine.collection e "c" in
-  let open_ more = Changes.open_ dbs (Change_options.read ~db:"t" ~collection:None (d more)) (Change_stages.compile []) in
+  let listeners = Listeners.make ~sw in
+  let open_ more = Changes.open_ dbs listeners (Change_options.read ~db:"t" ~collection:None (d more)) (Change_stages.compile []) in
   f e c ~open_ ~write:(List.iter (fun n -> ignore (Burrow.Engine.insert e c (d [ ("_id", i n) ]))))
 
 let%test_unit "what the log does not have any more" =

@@ -2,16 +2,17 @@
 
     {[
       let asked = Change_options.read ~db:"shop" ~collection:(Some "orders") spec in
-      let changes = Changes.open_ databases asked (Change_stages.compile stages) in
-      Changes.next changes ~docs:100
+      let changes = Changes.open_ databases listeners asked (Change_stages.compile stages) in
+      Changes.next changes ~docs:100;
+      Changes.close changes
     ]}
 
-    Between two questions it is a place in each log and nothing else, so one that nobody reads costs nothing, and one that is slow
-    holds up no one. *)
+    It is a place in each log, and the numbers of the entries behind it that are for it, see {!Listeners}: so one that nobody reads costs
+    next to nothing, and one that is slow holds up no one. *)
 
 type t
 
-val open_ : Burrow.Databases.t -> Change_options.t -> Change_stages.t -> t
+val open_ : Burrow.Databases.t -> Listeners.t -> Change_options.t -> Change_stages.t -> t
 (** What does not say where to begin does so now. A database that has no log keeps one from now on. *)
 
 val next : t -> ?pace:(unit -> unit) -> docs:int -> unit -> string list
@@ -28,3 +29,6 @@ val token : t -> Bson.t
 
 val at_end : t -> bool
 (** What it was about is gone, and it has said so. *)
+
+val close : t -> unit
+(** Has to be called by whoever has opened it. *)

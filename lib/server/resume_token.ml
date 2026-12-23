@@ -4,6 +4,8 @@ open Query
 type event = { index : int; uuid : string; ends : bool; fragment : int option }
 type t = { time : Clock.time; event : event option }
 
+let of_entry ?fragment (e : Oplog.entry) ~ends = { time = e.time; event = Some { index = e.index; uuid = e.uuid; ends; fragment } }
+
 (* ---- in the way that MongoDB writes the keys of an index ------------------------------------------- *)
 
 (* The byte before a value says of which kind it is, in the order in which they sort. *)
@@ -47,7 +49,13 @@ let encode t =
   Buffer.contents b
 
 let digits = "0123456789ABCDEF"
-let hex s = String.init (2 * String.length s) (fun i -> let c = Char.code s.[i / 2] in digits.[if i mod 2 = 0 then c lsr 4 else c land 15])
+
+(* every event has one *)
+let hex s =
+  let written = Bytes.create (2 * String.length s) in
+  String.iteri (fun i c -> Bytes.set written (2 * i) digits.[Char.code c lsr 4]; Bytes.set written ((2 * i) + 1) digits.[Char.code c land 15]) s;
+  Bytes.unsafe_to_string written
+
 let to_bson t = Bson.doc [ ("_data", String (hex (encode t))) ]
 
 (* ---- and back ----------------------------------------------------------------------------------------- *)
