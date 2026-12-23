@@ -148,7 +148,7 @@ static answer holds(raw v, value c) {
     case Mod: return leaves(v, Int64_val(x), Int64_val(Field(c, 1)));
     case Bits: return has_bits(v, Bool_val(x), Bool_val(Field(c, 1)), Field(c, 2));
     case Not: return opposite(holds_all(v, x));
-    case Place: return place_in(Field(x, 0), v);
+    case Place: return place_in(x, v);
     case Element: {
       if (v.type != ARRAY) return NO;
       rest r = inside(v);

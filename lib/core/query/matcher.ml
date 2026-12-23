@@ -405,6 +405,18 @@ let with_text t node =
   let node = put t.node in
   { t with node; test = prepare node; text = None }
 
+(* what an [$elemMatch] asks is not looked for *)
+let vouched names t =
+  let rec go = function
+    | At ({ path; condition = Place p; _ } as at) when List.mem (Path.to_string path) names -> At { at with condition = Place { p with vouched = true } }
+    | All l -> All (List.map go l)
+    | Any l -> Any (List.map go l)
+    | Not_all l -> Not_all (List.map go l)
+    | None_of l -> None_of (List.map go l)
+    | test -> test
+  in
+  if names = [] then t else { t with test = go t.test }
+
 let matches t doc = passes t.test doc
 let node t = t.node
 let simplified t = simplify t.node

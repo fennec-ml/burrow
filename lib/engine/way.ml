@@ -145,5 +145,17 @@ let nearest txn records ~at_once ?behind { look; _ } (n : Catalog.index Plan.nea
   let tell look near = Effort.read look [| Near.keys near |] ~documents:(Near.documents near) in
   Store.nearest txn ~records ~at_once ?ending:(Option.map tell look) way centre
 
+(* A 2dsphere index has read every shape in its fields. *)
+let read_by (s : Catalog.index Plan.scan) =
+  match s.source with
+  | Entries { spec = { kind = Sphere; fields; _ }; _ } -> List.filter_map (fun (f : Key.field) -> if f.is_place then Some f.name else None) fields
+  | _ -> []
+
+let test { plan; _ } selector =
+  if plan.exact then None
+  else
+    let names = match List.map read_by plan.scans with [] -> [] | first :: others -> List.filter (fun name -> List.for_all (List.mem name) others) first in
+    Some (Matcher.test (Matcher.vouched names selector))
+
 let by_key { look; _ } ~found = if found then Option.iter (fun look -> Effort.read look [| 1 |] ~documents:1) look
 let matched { look; _ } n = Option.iter (fun look -> Effort.matched look n) look

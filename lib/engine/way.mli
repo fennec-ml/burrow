@@ -35,6 +35,9 @@ val one_id : t -> string option
 val scan : _ Store.txn -> Store.db -> ?at_once:int -> t -> Burrow_raw.Scan.t * (unit -> unit)
 (** What it leads to, see {!Store.scan}. *)
 
+val test : t -> Query.Matcher.t -> Query.Matcher.test option
+(** What is to be asked of the documents that a scan leads to, or nothing if they are those that match. *)
+
 val nearest :
   _ Store.txn -> Store.db -> at_once:int -> ?behind:float * string -> t -> Catalog.index Query.Plan.nearest -> Query.Geo.centre ->
   Burrow_raw.Near.t * (unit -> unit)
