@@ -7,6 +7,9 @@ val parse : ?digits:bool -> string -> t
 (** [digits] makes a number of whatever consists of them: then [01] does not name a field where there is an array, but an element
     that none has. *)
 
+val of_name : string -> t
+(** The field with this very name, dots and all. *)
+
 val to_string : t -> string
 
 val unnumbered : t -> t

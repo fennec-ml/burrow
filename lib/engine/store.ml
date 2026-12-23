@@ -184,6 +184,13 @@ let writing txn f x = txn.writes <- txn.writes + 1; guarded f x
 let put txn db key data = writing txn (L.put txn.raw db key) data
 let add txn db key data = writing txn (L.add txn.raw db key) data || (txn.writes <- txn.writes - 1; false)
 let del txn db key = writing txn (L.del txn.raw db) key || (txn.writes <- txn.writes - 1; false)
+let fill txn db filling ~unique = writing txn (fun unique -> Filling.put filling txn.raw db ~unique) unique
+let put_aside t filling = Waiting.aside (fun () -> guarded (fun dir -> Filling.put_aside filling ~dir) t.dir)
+
+let arrange t filling =
+  let work () = guarded (fun dir -> Filling.arrange filling ~dir) t.dir in
+  if Filling.bytes filling < 1 lsl 20 (* sooner done than another thread is there *) then work () else Waiting.aside work
+
 let clear txn db = writing txn (L.clear txn.raw) db
 
 type range = Scan.range = { lo : string; hi : string option }
@@ -211,8 +218,8 @@ let nearest txn ~records ~at_once ?(ending = ignore) way centre =
   let near = Near.open_ txn.raw ~records way centre ~at_once in
   (near, hold txn (fun () -> ending near; Near.close near))
 
-let walk txn db ?at_once ?(rev = false) range =
-  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ]; certain = true } ]
+let walk txn db ?at_once ?(rev = false) ?(certain = true) range =
+  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ]; certain } ]
 
 let first ?(rev = false) txn db =
   let scan, close = walk txn db ~at_once:1 ~rev everything in
