@@ -40,7 +40,7 @@ let str s = Bson.String s
 (* Without what no observer looks at, the list of changed fields above all. A collection can also get the name of another. *)
 let stages names : Bson.t list =
   let concerns field = Bson.Document [ (field, Document [ ("$in", Array (List.map str names)) ]) ] in
-  let fields = [ "operationType"; "ns"; "to"; "documentKey"; "fullDocument"; "clusterTime" ] in
+  let fields = [ "operationType"; "ns"; "to"; "documentKey"; "fullDocument"; "clusterTime"; "txnNumber" ] in
   [ Document [ ("$match", Document [ ("$or", Array [ concerns "ns.coll"; concerns "to.coll" ]) ]) ];
     Document [ ("$project", Document (List.map (fun f -> (f, Bson.Int 1)) fields)) ] ]
 
@@ -49,6 +49,8 @@ let open_stream t names ~after =
   Client.ask_there (Client.any t.client) News ~db:t.db
     [ ("aggregate", Int 1); ("pipeline", Array (Document [ ("$changeStream", Document options) ] :: stages names)); ("cursor", Document []);
       ("readConcern", Document [ ("level", str "majority") ]) ]
+
+let time_of event = Client.stamp event "clusterTime"
 
 (* What it means for the collection, if anything: when a document is gone by the time it is looked up, that is what comes next. *)
 let news event ~at =
@@ -73,7 +75,7 @@ let enqueue feed (news : Live.news) =
 (* One collection with a slow query does not hold up the others. *)
 let pump ~sw feeds = List.iter (fun feed -> Eio.Fiber.fork ~sw (fun () -> Fanout.pump (Live.fan feed.live))) feeds
 
-(* The changes of a transaction have one time. As far as one answer has them they are told at once, and nobody sees half of it. *)
+(* The changes of a transaction have one time, and are told at once: nobody sees half of it. *)
 let deliver t ~sw events =
   let all = ref [] in
   let add news feed =
@@ -82,7 +84,7 @@ let deliver t ~sw events =
     | Some told, _ -> told := news :: !told
     | None, _ -> all := (feed, ref [ news ]) :: !all
   in
-  let find event = Option.iter (fun news -> List.iter (add news) (feeds_of t event)) (news event ~at:(Client.stamp event "clusterTime")) in
+  let find event = Option.iter (fun news -> List.iter (add news) (feeds_of t event)) (news event ~at:(time_of event)) in
   let in_order : Live.news -> Live.news = function Written (at, writes) -> Written (at, List.rev writes) | Again _ as news -> news in
   let tell (feed, told) = List.iter (enqueue feed) (List.rev_map in_order !told); feed in
   pump ~sw (locked t (fun () -> List.iter find events; List.map tell !all))
@@ -130,26 +132,39 @@ let move place token =
 
 let rec last = function [] -> None | [ event ] -> Some event | _ :: events -> last events
 
+(* All changes of a transaction have one time, as those of one command can have, and need not come in one answer. These are the ones that have to wait
+   for the next one, and the others. A change that is alone does not wait: that would make it three times as late. *)
+let apart events =
+  let latest = Option.fold ~none:Client.never ~some:time_of (last events) in
+  match List.partition (fun event -> time_of event < latest) events with
+  | _, [ one ] when Bson.get one "txnNumber" = None -> (events, [])
+  | parts -> parts
+
 (* Reads until there are more collections to watch, or fewer. What was before [begins] nobody has told, but it was read. *)
 let follow t ~sw place ?begins first =
-  let rec go ?begins name (answer, rest) =
+  let rec go ?begins ?(held = []) name (answer, rest) =
     let id, events, coll = Client.cursor answer name in
-    deliver t ~sw events;
     let token = Option.bind (Bson.get answer "cursor") (fun c -> Bson.get c "postBatchResumeToken") in
-    if token <> None then move place token;
-    (* All changes of a transaction have one time, and need not come in one answer. If this one ends with an event and not behind it,
-       it is asked at once whether that was all. *)
+    (* If it ends with an event and not behind it, it is asked at once whether that was all. *)
     let is_all = match last events with Some event -> Bson.get event "_id" <> token | None -> true in
+    let whole, held = if is_all then (held @ events, []) else apart (held @ events) in
+    deliver t ~sw whole;
+    (* there is no room for so many, and what they lead to can be read as well *)
+    let too_many = List.compare_length_with held most > 0 in
+    if too_many then all_again t ~sw ~at:(time_of (List.hd held));
+    let held = if too_many then [] else held in
+    let told = if List.is_empty held then token else Option.bind (last whole) (fun event -> Bson.get event "_id") in
+    if told <> None then move place told;
     let at = match begins with Some at -> at | None -> Client.time_of_token token in
     come_to t ~sw (if is_all then at else at - 1);
-    Option.iter (more id coll ~patience:(if is_all then patience else 1)) rest
-  and more id coll ~patience rest =
+    Option.iter (more id coll ~held ~patience:(if is_all then patience else 1)) rest
+  and more id coll ~held ~patience rest =
     let command = [ ("getMore", Bson.Int64 id); ("collection", str coll); ("maxTimeMS", Int patience) ] in
     if is_wanted t || forget_unused t then Client.leave rest
     else
       (* an answer that comes at the same moment counts: its cursor is ours *)
       let combine one other = if Option.is_some one then one else other in
-      Option.iter (go "nextBatch")
+      Option.iter (go ~held "nextBatch")
         (Eio.Fiber.first ~combine (fun () -> Some (Client.ask_there rest News ~db:t.db command)) (fun () -> until_wanted t; None))
   in
   go ?begins "firstBatch" first
