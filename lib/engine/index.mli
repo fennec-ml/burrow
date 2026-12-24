@@ -4,8 +4,8 @@ val longest : int
 (** The bytes of an encoded key that an index keeps; {!shorten} makes a longer one fit. *)
 
 val id : ?collation:Query.Collation.t -> Bson.t -> string
-(** The key of a document in the table of its collection, whose [collation] this is.
-    @raise Query.Refused.Refused for an array or a regular expression *)
+(** The key of a document in the table of its collection, whose [collation] this is. Any value has one, also those that no document can have as its [_id]:
+    there is nothing then. *)
 
 val longest_id : int
 val hash : int

@@ -13,7 +13,7 @@ let shown key : Bson.t = if key.[0] = '\000' then Int64 (Int64.of_int (Store.num
 
 let next t w (c : Catalog.collection) id =
   match Catalog.kind w c with
-  | Ordinary | Clustered _ | Series _ -> Index.id ?collation:c.collation id
+  | Ordinary | Clustered _ | Series _ -> Id.check id; Index.id ?collation:c.collation id
   | Capped _ -> Id.check id; Store.numbered (Catalog.tally t w c).next
   | View _ -> Refused.refuse 166 "%s is a view, not a collection" c.name
 

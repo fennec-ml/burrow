@@ -312,6 +312,42 @@ let%test_unit "whose value is no key asks by itself" =
       in
       List.iter (fun foreign -> List.iter (each foreign) [ []; [ d [ ("$match", d [ ("b", i 1) ]) ] ] ]) [ "_id"; "a" ])
 
+(* No _id is an array or a pattern, or has a name with a dollar in it. Who looks for one finds nothing, and what is beside it in an array is found. The answers
+   are those of a mongod 8.3.3. *)
+let%test_unit "a value that no _id can be" =
+  with_db (fun db ->
+      let ours = Engine.collection db "ours" and its = Engine.collection db "its" in
+      let above_2 = d [ ("$gt", i 2) ] and reference = d [ ("$ref", s "r"); ("$id", i 1) ] and pattern : Bson.t = Regex { pattern = "a"; options = "" } in
+      let inserted id fields = ignore (Engine.insert db its (d (("_id", id) :: fields))) in
+      List.iteri
+        (fun n a -> inserted (i (n + 1)) [ ("a", a) ])
+        [ i 1; above_2; pattern; l [ i 1 ]; s "a"; l [ above_2; i 5 ]; d [ ("b", above_2) ] ];
+      inserted reference [ ("a", reference) ];
+      let values =
+        [ above_2; d [ ("b", above_2) ]; l [ i 1; above_2 ]; l [ above_2 ]; l [ above_2; d [ ("b", above_2) ]; s "a" ]; pattern; l [ i 1; pattern ];
+          l [ i 1; l [ i 1 ] ]; l [ l [ i 1 ] ]; l [ reference; i 1; d [ ("$in", l [ i 1 ]) ] ] ]
+      in
+      ignore (Engine.insert_many db ours (List.mapi (fun n v -> d [ ("_id", i n); ("x", v) ]) values));
+      index db its [ ("a", up) ];
+      let is what expected more =
+        let join = d [ ("$lookup", d (("from", s "its") :: ("as", s "found") :: more)) ] in
+        let number it = match Bson.get it "_id" with Some (Int n) -> n | _ -> 0 in
+        let of_ doc = List.sort compare (List.map number (Option.get (Bson.get_list doc "found"))) in
+        let show l = String.concat " " (List.map (fun ids -> Printf.sprintf "[%s]" (String.concat " " (List.map string_of_int ids))) l) in
+        check_eq what ~show ~expected ~got:(List.map of_ (Engine.aggregate db ours [ join ]));
+        check_eq (what ^ ", as bytes") ~show ~expected ~got:(List.map (fun doc -> of_ (Codec.decode doc)) (Engine.aggregate_encoded db ours [ join ]))
+      in
+      let by_field foreign = [ ("localField", s "x"); ("foreignField", s foreign) ] in
+      let by_variable foreign =
+        let same = d [ ("$expr", d [ ("$eq", l [ s ("$" ^ foreign); s "$$x" ]) ]) ] in
+        [ ("let", d [ ("x", s "$x") ]); ("pipeline", l [ d [ ("$match", same) ] ]) ]
+      in
+      is "by _id" [ []; []; [ 1 ]; []; []; []; [ 1 ]; [ 1 ]; []; [ 0; 1 ] ] (by_field "_id");
+      is "by _id and a variable" [ []; []; []; []; []; []; []; []; []; [] ] (by_variable "_id");
+      is "by another field" [ [ 2; 6 ]; [ 7 ]; [ 1; 2; 4; 6 ]; [ 2; 6 ]; [ 2; 5; 6; 7 ]; [ 3 ]; [ 1; 3; 4 ]; [ 1; 4 ]; [ 4 ]; [ 0; 1; 4 ] ] (by_field "a");
+      is "by another field and a variable" [ [ 2 ]; [ 7 ]; []; []; []; [ 3 ]; []; []; []; [] ] (by_variable "a");
+      check "and none is found by it" (Engine.get db its above_2 = None && Engine.get db its (l [ i 1 ]) = None && Engine.get db its pattern = None))
+
 (* What many ask together costs no more than what each asks alone would, also where there is much for some of them or another index is better. *)
 let%test_unit "who asks together, and who alone" =
   let look ~often ~name =
