@@ -123,11 +123,15 @@ const done = (f) => {
     return error.code;
   }
 };
-if (!lite)
-  ask("what an index refuses", "indexes", ({ indexes, docs = [] }) => {
+if (!lite) {
+  const refused = ({ indexes, docs = [] }) => {
     const c = new Collection("i");
     return { indexes: indexes.map(({ key, ...options }) => done(() => c.createIndex(key, options))), docs: docs.map((d, _id) => done(() => c.insert({ _id, ...d }))) };
-  });
+  };
+  // what means nothing here is no option of this package
+  const others = ["bucketSize", "coarsestIndexedLevel", "default_language", "finestIndexedLevel", "prepareUnique", "storageEngine", "v", "weights"];
+  ask("what an index refuses", "indexes", refused, (v) => v, ({ indexes }) => !indexes.some((index) => others.some((name) => name in index)));
+}
 
 // ---- changing
 

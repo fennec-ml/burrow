@@ -175,7 +175,9 @@ let memory_with others =
     aggregate = (fun c stages -> Minimongo.aggregate ~others c stages);
     distinct = (fun c key selector -> Minimongo.distinct c ~key ~selector ());
     index =
-      (fun c s -> Minimongo.ensure_index c ~name:s.name ~keys:s.keys ~unique:s.unique ~sparse:s.sparse ?partial:(Option.map fst s.partial) ?expire_after:s.expire_after ~options:s.options);
+      (fun c s ->
+        Minimongo.ensure_index c ~name:s.name ~keys:s.keys ~unique:s.unique ~sparse:s.sparse ?partial:(Option.map fst s.partial) ?expire_after:s.expire_after
+          ~options:(s.options @ s.listed));
     clear = (fun c -> ignore (Minimongo.remove c (B.doc []))) }
 
 let memory = memory_with bare

@@ -334,7 +334,7 @@ let with_words asked ({ index; search; met; _ } : Plan.about Text_way.t) conditi
   let given = if rest = [] then matched else found in
   let about =
     [ ("nss", Bson.String asked.ns); ("indexPrefix", Document met); ("indexName", String index.spec.name); ("parsedTextQuery", search.explained ());
-      ("textIndexVersion", Int 3) ]
+      ("textIndexVersion", List.assoc "textIndexVersion" index.spec.options) ]
   in
   stage "TEXT_MATCH" about ~given ~steps:input.steps ~keys:read.entries.(search.words) ~counts:[ ("docsRejected", number (found - given)) ] ~inputs:[ input ]
   |> asked_again asked rest ~given:matched

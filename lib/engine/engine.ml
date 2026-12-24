@@ -1232,6 +1232,7 @@ let new_ones (c : collection) wanted =
   let there = specs c in
   let add more (spec : Query.Key.spec) = if Query.Key.known spec (more @ there) then more else spec :: more in
   let missing = List.rev (List.fold_left add [] wanted) in
+  List.iter Query.Key.check_build missing;
   Query.Key.check_number ~of_:c.name ~before:(with_the_first c (List.filter (fun (s : Query.Key.spec) -> s.name <> Query.Key.id.name) there)) missing;
   missing
 

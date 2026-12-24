@@ -55,6 +55,9 @@ val whole : Bson.t -> int option
 (** Any number, cut to a whole one and then to the nearest [int] there is, as [Float 1e300] to [max_int]. NaN is 0, for MongoDB
     has it so. *)
 
+val nearest_int32 : Bson.t -> int option
+(** Any number as {!to_long} has it, or the nearest that has 32 bits. NaN is 0. *)
+
 val sum : int -> int -> int
 (** Of two that are not negative; [max_int] if it is more than that. *)
 

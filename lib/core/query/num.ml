@@ -102,6 +102,10 @@ let whole v =
   in
   match v with Int n -> Some n | Int64 n -> Some (clamp n) | v -> Option.map cut (as_float v)
 
+let nearest_int32 v =
+  let v : Bson.t = match (v, to_long v) with Decimal128 _, Some n -> Int64 n | _ -> v in
+  Option.map (fun n -> max (-0x80000000) (min 0x7fffffff n)) (whole v)
+
 let sum a b = if a > max_int - b then max_int else a + b
 
 let exactly name (v : Bson.t) =

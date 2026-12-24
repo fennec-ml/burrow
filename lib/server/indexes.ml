@@ -157,7 +157,7 @@ let check_buckets c (spec : Key.spec) =
   match Engine.kind c with
   | Series series when spec.kind = Wildcard ->
     let name = ("name", Bson.String spec.name) in
-    let shown = Bson.doc [ name; ("key", Bucket_query.keys series spec); ("originalSpec", Bson.doc [ ("key", spec.keys); name ]) ] in
+    let shown = Bson.doc [ name; ("key", Bucket_query.keys series spec.keys); ("originalSpec", Bson.doc [ ("key", spec.keys); name ]) ] in
     explained shown (fun _ -> ignore (Bucket_query.index series spec))
   | _ -> ()
 

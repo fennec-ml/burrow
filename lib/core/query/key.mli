@@ -7,7 +7,7 @@
 
 type field = { name : string; path : Path.t; down : bool; is_place : bool }
 
-type kind =
+type kind = Key_pattern.kind =
   | Ordered
   | Hashed  (** ordered like the others here, but it takes no arrays, as in MongoDB *)
   | Sphere  (** [2dsphere]: it has the cells in which the places of a document are, as {!Placed} says *)
@@ -36,7 +36,7 @@ type spec = private {
   text : Text_index.t option;  (** if it is a [Text] *)
   options : (string * Bson.t) list;  (** what was said of its places or texts, or of the fields that a wildcard stands for *)
   hidden : bool;  (** no query uses it, but it is kept, and what is [unique] stays so *)
-  listed : (string * bool) list;  (** what means nothing and is listed as it was given: [background], and that it is not [sparse] *)
+  listed : (string * Bson.t) list;  (** what means nothing and is listed as it was given, as [background], [storageEngine], or that it is not [sparse] *)
   collation : Collation.t option;  (** its keys have the sort keys of texts, and its [partial] compares by it *)
   wildcard : wildcard option;  (** if it is one, or a part of one *)
 }
@@ -56,14 +56,46 @@ and part = private {
 
 val spec :
   ?unique:bool -> ?prepare_unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?hidden:bool ->
-  ?listed:(string * bool) list -> ?collation:Collation.t -> ?stored:bool -> ?of_series:bool -> name:string -> Bson.t -> spec
-(** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max]; those of texts: [weights], [default_language], [language_override]; and the
-    [wildcardProjection].
-    @param stored see {!Text_index.make}
+  ?collation:Collation.t -> ?stored:bool -> ?of_series:bool -> name:string -> Bson.t -> spec
+(** [options] are the {!option_names}: those of places, [2dsphereIndexVersion], [bits], [min] and [max]; those of texts, [weights], [default_language] and
+    [language_override]; the [wildcardProjection]; and what is only listed.
+    @param stored it is one that was made before, and is not looked at for mistakes. See also {!Text_index.make}
     @param of_series of a time series, which has none on the [_id] from the beginning: there it is one as any other
-    @raise Refused.Refused for all that MongoDB does not take *)
+    @raise Refused.Refused for all that MongoDB does not take, but for what {!check_build} finds *)
 
 val option_names : string list
+
+val filter : ?collation:Collation.t -> Bson.t -> Bson.t * Matcher.t
+(** A [partialFilterExpression].
+    @raise Refused.Refused if it is no selector, or asks something that no index can be asked, as [$expr] *)
+
+val can_be_partial : Bson.t * Matcher.t -> bool
+(** Whether an index can go by it: nothing in it says no. *)
+
+val check_name : ?of_series:bool -> name:string -> Bson.t -> unit
+(** The name of an index with these keys.
+    @raise Refused.Refused for [*], say, which means all of them, or for [_id_] if they are not [{_id: 1}] *)
+
+val is_on_id : ?of_series:bool -> Bson.t -> bool
+(** Whether these are the keys of {!val-id}. *)
+
+val says_nothing : string * Bson.t -> bool
+(** Whether this field may stand in the description of that one: its keys, a name, a version or a collation. *)
+
+val seconds : Bson.t -> float option
+(** What [expireAfterSeconds] says. *)
+
+(** {3 Refusals to which a server adds what the client has said} *)
+
+val no_filter : string
+(** That no index {!can_be_partial} so. *)
+
+val one_date : string
+(** That one that expires can have only one field. *)
+
+val check_build : spec -> unit
+(** What MongoDB finds only when it begins to build one: it tells of all other mistakes first.
+    @raise Refused.Refused for a [hashed] one that is unique, say, or for levels of a sphere that there are not *)
 
 val description : spec -> (string * Bson.t) list
 (** As [listIndexes] gives it, and [createIndexes] takes it. *)
@@ -73,9 +105,14 @@ val usual_name : Bson.t -> string
 
 val of_description : ?stored:bool -> ?of_series:bool -> Bson.t -> spec
 
-val known : spec -> spec list -> bool
+val known : ?told:(spec -> Bson.t) -> ?filter:(Bson.t -> Bson.t) -> spec -> spec list -> bool
 (** Whether this very index is among them, or the one that every collection has on its [_id].
+    @param told how a refusal has them, if not as {!val-told}
+    @param filter what a [partialFilterExpression] is compared by, for the same can be said in many ways: itself if nothing is said
     @raise Refused.Refused if another has its name, or its keys *)
+
+val told : spec -> Bson.t
+(** As a refusal has it: the {!description}, but with what is said of the index in another order. *)
 
 val most : int
 (** As many can a collection of MongoDB have, with the one on its [_id]. *)

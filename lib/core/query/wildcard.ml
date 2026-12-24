@@ -20,29 +20,37 @@ let are_kept paths = List.exists snd (match List.filter (fun (path, _) -> path <
 (* An ordinary field has a place of its own in the index, and is not among those of the wildcard. *)
 let check_apart ordinary paths =
   let keeps = are_kept paths in
-  let one name =
-    match List.find_opt (fun (path, keep) -> keep = keeps && is_in path (String.split_on_char '.' name)) paths with
-    | Some (path, _) when keeps ->
+  let said = List.filter_map (fun (path, keep) -> if keep = keeps then Some path else None) paths in
+  let one field =
+    let name = String.concat "." field in
+    match List.find_opt (fun path -> is_in path field) said with
+    | Some path when keeps ->
       let both = "Index Key and Wildcard Projection cannot contain overlapping fields" in
       Refused.refuse 7246208 "%s, however '%s' index field is overlapping with '%s' wildcardProjection path" both name (String.concat "." path)
-    | None when not keeps -> Refused.refuse 7246210 "wildcardProjection paths must exclude all regular index fields, however '%s' is not excluded" name
+    | None when not keeps ->
+      (* the number says whether MongoDB has come to the last one that is excluded *)
+      let code = if List.exists (fun path -> compare path field > 0) said then 7246209 else 7246210 in
+      Refused.refuse code "wildcardProjection paths must exclude all regular index fields, however '%s'is not excluded" name
     | _ -> ()
   in
-  List.iter one ordinary
+  List.iter one (List.sort compare (List.map (String.split_on_char '.') ordinary))
 
 let check keys options =
-  let ordinary, wildcards = List.partition (fun (name, _) -> not (snd (split name))) keys in
-  match (List.assoc_opt projection options : Bson.t option) with
-  | None -> []
-  | Some (Document (_ :: _) as v) ->
+  let is_one (name, v) = snd (split name) && match (v : Bson.t) with String _ -> false | _ -> true in
+  let wildcards, ordinary = List.partition is_one keys in
+  let one (v : Bson.t) =
     if wildcards = [] then Refused.refuse 2 "The field '%s' is only allowed in 'wildcard' indexes" projection;
-    if not (List.mem_assoc "$**" wildcards) then Refused.refuse 9 "The field '%s' is only allowed when 'key' is {\"$**\": 1}" projection;
-    (try ignore (Projection.choose v)
-     with Refused.Refused (code, why) -> Refused.refuse code "Failed to parse projection: %s :: caused by :: %s" projection why);
-    check_apart (List.map fst ordinary) (named [] v);
-    [ (projection, v) ]
-  | Some (Document []) -> Refused.refuse 9 "The '%s' field can't be an empty object" projection
-  | Some v -> Refused.refuse 14 "The field '%s' must be a non-empty object, but got %s" projection (Schema.type_name v)
+    match v with
+    | Document (_ :: _) ->
+      if not (List.mem_assoc "$**" wildcards) then Refused.refuse 9 "The field '%s' is only allowed when 'key' is {\"$**\": ±1}" projection;
+      (try ignore (Projection.choose v)
+       with Refused.Refused (code, why) -> Refused.refuse code "Failed to parse projection: %s :: caused by :: %s" projection why);
+      check_apart (List.map fst ordinary) (named [] v);
+      [ (projection, v) ]
+    | Document [] -> Refused.refuse 9 "The '%s' field can't be an empty object" projection
+    | v -> Refused.refuse 14 "The field '%s' must be a non-empty object, but got %s" projection (Schema.type_name v)
+  in
+  Option.fold ~none:[] ~some:one (List.assoc_opt projection options)
 
 type t = { paths : (string list * bool) list; keeps : bool; shape : Projection.t }
 

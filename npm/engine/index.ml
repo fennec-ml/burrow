@@ -11,7 +11,7 @@ let create c keys options =
   let given = Choices.shape options in
   let spec = Query.Key.of_description (Document (("key", keys) :: Bson.fields given)) in
   Minimongo.ensure_index (Lists.data c) ~name:spec.name ~keys:spec.keys ~unique:spec.unique ~sparse:spec.sparse
-    ?partial:(Option.map fst spec.partial) ?expire_after:spec.expire_after ~options:spec.options;
+    ?partial:(Option.map fst spec.partial) ?expire_after:spec.expire_after ~options:(spec.options @ spec.listed);
   (* a driver answers what it has asked for, although the one on the _id keeps its name *)
   match Bson.get_string given "name" with Some name -> name | None -> Query.Key.usual_name keys
 

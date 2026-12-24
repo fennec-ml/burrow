@@ -37,7 +37,7 @@ val told : Bson.t -> Bson.t
 val past : Kind.series -> int64 -> Matcher.t option -> Matcher.t
 (** Those of which all measurements are before this time, and match. *)
 
-val keys : Kind.series -> Key.spec -> Bson.t
+val keys : Kind.series -> Bson.t -> Bson.t
 (** Those of an index as a mongod has them for the buckets: of a field the least and the greatest. *)
 
 val index : Kind.series -> Key.spec -> Key.spec

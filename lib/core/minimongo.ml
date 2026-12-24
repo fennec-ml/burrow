@@ -58,6 +58,7 @@ let ensure_index ?partial ?expire_after ?options ?collation t ~name ~keys ~uniqu
       let spec = Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options ?collation keys in
       if Key.known spec (specs s) then s
       else begin
+        Key.check_build spec;
         Key.check_number ~of_:"a collection in memory" ~before:(1 + List.length (specs s)) [ spec ];
         { s with indexes = Some (Indexes.add s.indexes spec (Docs.to_seq (Fun.const true) s.docs)) }
       end)

@@ -19,6 +19,14 @@ let%test_unit "any number becomes the nearest int" =
   is (Decimal128 "1E+6000") (Some max_int);
   is (Decimal128 "NaN") (Some 0);
   is (String "1") None;
+  let near v expected = check_eq (Bson.to_string v) ~expected:(Some expected) ~got:(Num.nearest_int32 v) in
+  near (Float 2.9) 2;
+  near (Float (-1e300)) (-2147483648);
+  near (Int64 9000000000L) 2147483647;
+  near (Decimal128 "2.9") 3;
+  near (Decimal128 "2.5") 2;
+  near (Decimal128 "1E+300") 2147483647;
+  near (Float nan) 0;
   check_eq "a sum" ~expected:7 ~got:(Num.sum 3 4);
   check_eq "one that is too large" ~expected:max_int ~got:(Num.sum max_int 1)
 
