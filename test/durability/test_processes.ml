@@ -195,15 +195,21 @@ let%test_unit "nobody waits for a transaction of the dead" =
 (* An image is a disk that a test can pull out and put in again. Only macOS lets everybody do that. *)
 let hdiutil = "/usr/bin/hdiutil"
 
-(* The system can still be busy with another disk. *)
-let rec call ?(times = 3) program args =
-  let pid = Unix.create_process program (Array.of_list (program :: args)) Unix.stdin Unix.stdout Unix.stderr in
-  if ended pid <> WEXITED 0 then
-    if times > 1 then begin Unix.sleep 1; call ~times:(times - 1) program args end else fail (String.concat " " (program :: args))
+(* The system can still be busy with a disk. *)
+let rec said ?(times = 5) program args =
+  let from = Unix.open_process_args_in program (Array.of_list (program :: args)) in
+  let all = In_channel.input_all from in
+  if Unix.close_process_in from = WEXITED 0 then all
+  else if times = 1 then fail (String.concat " " (program :: args))
+  else begin Unix.sleep 1; said ~times:(times - 1) program args end
 
+let call program args = ignore (said program args)
+
+(* It is called by its device, which comes first in what is said of it: one that is too busy to go has left its place already. *)
 let with_disk image place f =
-  call hdiutil [ "attach"; "-quiet"; "-nobrowse"; "-noautoopen"; "-mountpoint"; place; image ];
-  Fun.protect ~finally:(fun () -> call hdiutil [ "detach"; "-quiet"; "-force"; place ]) f
+  let all = said hdiutil [ "attach"; "-nobrowse"; "-noautoopen"; "-mountpoint"; place; image ] in
+  let device = String.trim (List.hd (String.split_on_char '\t' all)) in
+  Fun.protect ~finally:(fun () -> call hdiutil [ "detach"; "-quiet"; "-force"; device ]) f
 
 (* The disk has the first two pages now, which lead to all others, and nobody has asked for those yet. *)
 let give_the_first_pages dir =
