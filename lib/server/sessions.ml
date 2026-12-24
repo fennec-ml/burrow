@@ -47,8 +47,7 @@ let ends (ask : Ask.t) ~verb f =
   | Some key, Some number when Fields.there ask.cmd "autocommit" ->
     if Fields.there ask.cmd "startTransaction" then Refused.refuse 263 "Cannot start a transaction with %s" verb;
     let s = Session.get ask.server.sessions key in
-    Eio.Mutex.use_ro s.lock (fun () -> f key s number);
-    []
+    Eio.Mutex.use_ro s.lock (fun () -> f key s number)
   | _ -> Refused.refuse 125 "%s must be run within a transaction" ask.name
 
 (* The answer to a commit can be lost, and then it comes again; also after this process was started anew. *)
@@ -64,15 +63,23 @@ let shown key = Bson.doc [ ("id", Session.id key); ("uid", Binary { subtype = 0;
 
 let commit (ask : Ask.t) =
   ends ask ~verb:"a commit" (fun key s number ->
+      let is_there name =
+        match Option.map (fun engine -> Retries.look engine ~session:key ()) (Server.find ask.server name) with
+        | Some (Some (n, Transaction)) -> n = number
+        | _ -> false
+      in
       let commit () =
         let by = Bson.doc [ ("txnNumber", Int64 number); ("lsid", shown key) ] and note e tx = Retries.remember e tx ~session:key number Transaction in
         let t = Session.open_transaction s number ask.cmd in
         let dbs = Transaction.safe_by t in
         Frozen.wait ask.server.frozen ask.running;
-        Transaction.commit t ask.running ~by ~note;
-        dbs
+        match Transaction.commit t ask.running ~by ~note with
+        | () -> (dbs, true)
+        | exception Burrow.Store.Disk_failed _ when List.exists is_there dbs -> (dbs, false)
       in
-      Session.ended s number (Committed (match committed_before ask key s number with Some dbs -> dbs | None -> commit ())))
+      let dbs, is_safe = match committed_before ask key s number with Some dbs -> (dbs, false) | None -> commit () in
+      Session.ended s number (Committed dbs);
+      if is_safe then [] else Answer.values (Concerns.waited_in_vain ask.server dbs))
 
 let committed (ask : Ask.t) =
   match Option.bind ask.session (Session.find ask.server.sessions) with Some { last = Committed dbs; _ } -> dbs | _ -> []
@@ -80,7 +87,8 @@ let committed (ask : Ask.t) =
 let abort (ask : Ask.t) =
   ends ask ~verb:"an abort" (fun _ s number ->
       Transaction.abort (Session.open_transaction s number ask.cmd) "the transaction has been aborted";
-      Session.ended s number Aborted)
+      Session.ended s number Aborted;
+      [])
 
 (* ---- those of others -------------------------------------------------------------------------------------- *)
 

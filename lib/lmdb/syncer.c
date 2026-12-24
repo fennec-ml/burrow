@@ -87,7 +87,7 @@ static int forget(burrow_env *b, int data) {
   const int first = read_record(b, 0, &r[0]), second = read_record(b, 1, &r[1]);
   const int newer = second && (!first || r[1].state.id > r[0].state.id);
   if (first || second || atomic_load(&s->recorded[0]) || atomic_load(&s->recorded[1])) {
-    rc = burrow_disk_sync(data);
+    rc = burrow_to_disk(b, data, burrow_disk_sync);
     if (!rc && (first || second)) rc = make_certain(b, &r[newer], newer);
     if (!rc) rc = burrow_disk_put(b->file, &none, sizeof none, place(!newer));
     if (!rc) rc = burrow_disk_order(b->file);
@@ -118,7 +118,7 @@ static int save(burrow_env *b) {
   memset(&r, 0, sizeof r);
   burrow_state_of(b->next, &r.state);
   if (r.state.id > synced(b)) {
-    rc = burrow_disk_order(data_file(b));
+    rc = burrow_to_disk(b, data_file(b), burrow_disk_order);
     burrow_lock_take(&b->recorder, 1);
     if (!rc) rc = failed(b);
     if (!rc) rc = record_state(b, &r);
@@ -137,6 +137,16 @@ static int save(burrow_env *b) {
 /* When the disk has failed, nobody knows which pages it has, and the system may say the next time that it has them all. So no
    more is written, and who opens the file next goes back to the last state that was saved. */
 void burrow_syncer_fail(burrow_env *b, int rc) { atomic_store(&b->shared->error, (uint32_t)rc); }
+
+/* The system says only once that something was lost, and of two who ask at the same time only one may hear of it. So they go one after the other. */
+int burrow_to_disk(burrow_env *b, int file, int (*trip)(int)) {
+  burrow_lock_take(&b->trips, 1);
+  int rc = failed(b);
+  if (rc == EINPROGRESS) rc = 0; /* it is being opened, and nobody else is there */
+  if (!rc && (rc = trip(file))) burrow_syncer_fail(b, rc);
+  burrow_lock_give(&b->trips);
+  return rc;
+}
 
 static int64_t milliseconds(void) {
   struct timespec t;
@@ -286,8 +296,11 @@ void burrow_syncer_adopt(burrow_env *b, uint64_t id) {
 int burrow_syncer_wait(burrow_env *b, uint64_t id) {
   int rc = failed(b);
   if (!atomic_load(&b->shared->syncs)) {
-    if (!rc && (rc = burrow_disk_sync(data_file(b)))) burrow_syncer_fail(b, rc);
-    return rc ? rc : burrow_disk_sync_names(b->dir);
+    int names;
+    if (rc || (rc = burrow_disk_open_names(b->dir, &names))) return rc;
+    rc = burrow_to_disk(b, names, burrow_disk_send_names);
+    burrow_disk_close_names(names);
+    return rc ? rc : burrow_to_disk(b, data_file(b), burrow_disk_sync);
   }
   pthread_mutex_lock(&b->mutex);
   rc = start(b);
@@ -400,6 +413,7 @@ static int first_of_all(burrow_env *b) {
   memset(&s->readers, 0, sizeof s->readers);
   memset(&s->writer, 0, sizeof s->writer);
   memset(&s->recorder, 0, sizeof s->recorder);
+  memset(&s->trips, 0, sizeof s->trips);
   atomic_store(&s->syncs, 0);
   atomic_store(&s->waits, 0);
   atomic_store(&s->giving, 0);
@@ -460,9 +474,10 @@ int burrow_syncer_open(burrow_env *b, int locks, uint32_t me, int first) {
   static const char part[PART];
   struct stat st;
   if (fstat(b->file, &st)) return errno;
-  /* that there is room for it on the disk is found out now, and not when something has to be saved */
-  for (off_t at = st.st_size / PART * PART; first && at < place(2); at += PART) {
-    const int rc = burrow_disk_put(b->file, part, PART, at);
+  /* That there is room for it on the disk is found out now, and not when something has to be saved. After a power failure the file can end with a record. */
+  for (off_t at = st.st_size, end; first && at < place(2); at = end) {
+    end = (at / PART + 1) * PART;
+    const int rc = burrow_disk_put(b->file, part, (size_t)(end - at), at);
     if (rc) return rc;
   }
   void *map = mmap(NULL, sizeof *b->shared, PROT_READ | PROT_WRITE, MAP_SHARED, b->file, 0);
@@ -472,6 +487,7 @@ int burrow_syncer_open(burrow_env *b, int locks, uint32_t me, int first) {
   b->readers = (burrow_lock){ &b->shared->readers, locks, me };
   b->writer = (burrow_lock){ &b->shared->writer, locks, me };
   b->recorder = (burrow_lock){ &b->shared->recorder, locks, me };
+  b->trips = (burrow_lock){ &b->shared->trips, locks, me };
   int rc = first ? first_of_all(b) : 0;
   /* As long as nothing was saved, the names of the files are not certain either. That takes an open directory, and there may be no
      room for that among the files of the process when somebody waits for the disk. */

@@ -57,6 +57,7 @@ static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static char watched[PATH_MAX], run[BURROW_RUN];
 static unsigned slow; /* microseconds that the disk may take */
 static int broken, saving, changes; /* how often another directory was watched */
+static int fails;                   /* so many times until the disk fails once, or 0 */
 
 static int number_of(const char *name) {
   for (int k = all->names - 1; k >= 0; k--) if (strcmp(all->name[k], name) == 0) return k;
@@ -217,6 +218,8 @@ int burrow_disk_publish(burrow_disk *d, const void *meta, size_t size, off_t at)
   return rc ? rc : burrow_disk_put(d->fd, from + rest, sizeof none, at + (off_t)rest);
 }
 
+static int has_failed(file file) { return broken || (file.kind != OTHER && fails && --fails == 0); }
+
 /* Several may be at it at the same time, and each end says which beginning is its own. */
 static int take_time(int fd, int begun, int done) {
   enter();
@@ -228,7 +231,7 @@ static int take_time(int fd, int begun, int done) {
   leave();
   usleep(time);
   enter();
-  const int rc = broken ? EIO : 0;
+  const int rc = has_failed(file) ? EIO : 0;
   if (change == changes) note(rc ? FAILED : done, file, (off_t)from, NULL, 0);
   if (change == changes) saving = 0;
   leave();
@@ -240,38 +243,69 @@ int burrow_disk_sync(int fd) { return take_time(fd, SYNC_BEGUN, SYNC_DONE); }
 
 int burrow_disk_send(int fd) {
   enter();
-  const size_t now = atomic_load(&all->number);
-  note(SENT, file_of(fd), (off_t)now, NULL, 0);
-  if (broken) note(FAILED, file_of(fd), (off_t)now, NULL, 0);
-  leave();
-  return broken ? EIO : 0;
-}
-
-/* It is known by its data file. The names are only sent. */
-int burrow_disk_sync_names(const char *dir) {
-  enter();
-  note(NAMES_DONE, file_in(dir, "data.mdb"), 0, NULL, 0);
-  leave();
-  return 0;
-}
-
-int burrow_disk_create(const char *path, int *file) {
-  enter();
-  *file = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-  const int rc = *file < 0 ? errno : 0;
-  if (!rc) note(WRITTEN, file_of(*file), 0, NULL, 0);
+  const file file = file_of(fd);
+  const int rc = has_failed(file) ? EIO : 0;
+  note(rc ? FAILED : SENT, file, (off_t)atomic_load(&all->number), NULL, 0);
   leave();
   return rc;
 }
 
-void burrow_disk_remove(const char *path) {
+/* It is known by its data file. The names are only sent. */
+int burrow_disk_open_names(const char *dir, int *names) {
+  enter();
+  const file file = file_in(dir, "data.mdb");
+  *names = file.kind == OTHER ? NAMES : file.name;
+  leave();
+  return 0;
+}
+
+int burrow_disk_send_names(int names) {
+  if (names == NAMES) return 0;
+  enter();
+  const file data = { DATA, names };
+  const int rc = has_failed(data) ? EIO : 0;
+  if (!rc) note(NAMES_DONE, data, 0, NULL, 0);
+  else {
+    char all_of_them[A_NAME];
+    snprintf(all_of_them, sizeof all_of_them, "%.*snames", (int)(strrchr(all->name[names], '/') + 1 - all->name[names]), all->name[names]);
+    note(FAILED, (file){ DECISION, number_of(all_of_them) }, (off_t)atomic_load(&all->number), NULL, 0);
+  }
+  leave();
+  return rc;
+}
+
+void burrow_disk_close_names(int names) { (void)names; }
+
+int burrow_disk_sync_names(const char *dir) {
+  int names;
+  const int rc = burrow_disk_open_names(dir, &names);
+  return rc ? rc : burrow_disk_send_names(names);
+}
+
+static file file_that_may_be(const char *path) {
   char dir[PATH_MAX];
   const char *name = strrchr(path, '/') + 1;
   snprintf(dir, sizeof dir, "%.*s", (int)(name - path), path);
+  return file_in(dir, name);
+}
+
+int burrow_disk_create(const char *path, int *fd) {
   enter();
-  unlink(path);
-  note(REMOVED, file_in(dir, name), 0, NULL, 0);
+  const file file = file_that_may_be(path);
+  int rc = has_failed(file) ? EIO : 0;
+  *fd = rc ? -1 : open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  if (!rc && *fd < 0) rc = errno;
+  note(rc ? FAILED : WRITTEN, file, rc ? (off_t)atomic_load(&all->number) : 0, NULL, 0);
   leave();
+  return rc;
+}
+
+int burrow_disk_remove(const char *path) {
+  enter();
+  const int rc = unlink(path) ? errno : 0;
+  note(REMOVED, file_that_may_be(path), 0, NULL, 0);
+  leave();
+  return rc;
 }
 
 /* What the disk is asked for is noted, and nothing else of the file is in memory if it is FAR. Except for a QUICK one, each look at the clock says that it took
@@ -342,6 +376,7 @@ value power_asked(value unit) {
 }
 
 value power_broken(value yes) { broken = Bool_val(yes); return Val_unit; }
+value power_fail_after(value n) { fails = Int_val(n); return Val_unit; }
 value power_slow(value most) { slow = (unsigned)Int_val(most); return Val_unit; }
 
 value power_watch(value dir) {

@@ -1,9 +1,15 @@
 (* What was done to the files of one database, or of several, and what a power failure may leave of it. *)
 
 type what =
-  | Written | Order_begun | Order_done | Sync_begun | Sync_done | Sent
-  | Failed (* one of these *)
-  | Names_done | Removed
+  | Written
+  | Order_begun
+  | Order_done
+  | Sync_begun
+  | Sync_done
+  | Sent
+  | Failed (* one of these that began at [at], or a file could not be made *)
+  | Names_done
+  | Removed
   | Safe (* somebody was told that this change is *)
 
 type file = Data | New (* what will be the data file, under another name *) | Sync | Decision (* of a commit of several *)
@@ -61,6 +67,10 @@ external broken : bool -> unit = "power_broken"
 
 external break_after : int -> unit = "power_break_after"
 (** the same for whoever does the event that is so many behind the last one, right then; for nobody if it is 0 *)
+
+external fail_after : int -> unit = "power_fail_after"
+(** Of the times that this process tells the disk something from now on, this one fails, and no other. What the file had not brought to the disk by then may be
+    lost, and nobody says so again. *)
 
 type reading =
   | Quick
@@ -120,6 +130,48 @@ let explained f =
 (* The same without a power failure. *)
 let explained_by events f = last := (fun () -> explain events []); explained f
 
+(* ---- what comes before what ------------------------------------------------------------------------------------------------- *)
+
+let from_the_start = -1
+let never = max_int
+
+(* The name that a file has in the end. *)
+let name_of e = if e.file = New then String.sub e.name 0 (String.length e.name - String.length "new.mdb") ^ "data.mdb" else e.name
+
+(* For each event the number of another one: whatever comes behind that one gets to the disk later. What was not even sent when its file has failed never is
+   certain, for the system may take it for done then, and say the next time that all is well. *)
+let certain_after (events : event array) =
+  let n = Array.length events in
+  let all = List.init n Fun.id in
+  let is_done k = match events.(k).what with Order_done | Sync_done -> true | _ -> false in
+  (* for each place in the record the first of these that has begun behind it *)
+  let first_of begun ks =
+    let found = Array.make (n + 1) never in
+    List.iter (fun k -> found.(begun k) <- min k found.(begun k)) ks;
+    for k = n - 1 downto 0 do found.(k) <- min found.(k) found.(k + 1) done;
+    found
+  in
+  let of_each_file is begun =
+    let known = Hashtbl.create 8 in
+    let make name = let it = first_of begun (List.filter (fun k -> is k && name_of events.(k) = name) all) in Hashtbl.replace known name it; it in
+    fun name -> match Hashtbl.find_opt known name with Some it -> it | None -> make name
+  in
+  let begun k = events.(k).at in
+  let of_any = first_of begun (List.filter is_done all) in
+  let of_file = of_each_file is_done begun in
+  let next what = of_each_file (fun k -> events.(k).what = what) Fun.id in
+  let sent = next Sent and failed = next Failed in
+  let one k (e : event) =
+    match e.what with
+    | Written ->
+      let name = name_of e in
+      let sent = (sent name).(k) and by_itself = (of_file name).(k) in
+      if min sent by_itself > (failed name).(k) then never else min by_itself (if sent = never then never else of_any.(sent))
+    | Names_done -> of_any.(k)
+    | _ -> never
+  in
+  Array.mapi one events
+
 (* ---- what is left of it ------------------------------------------------------------------------------------------------- *)
 
 let sector = 512
@@ -142,9 +194,8 @@ let left_of how (before : (string * string) list) (events : event array) =
   let say format = Printf.ksprintf (fun s -> choices := ("  " ^ s) :: !choices) format in
   last := (fun () -> explain events !choices);
   let n = Array.length events in
-  let name e = if e.file = New then String.sub e.name 0 (String.length e.name - String.length "new.mdb") ^ "data.mdb" else e.name in
   (* where something begins and where it is done *)
-  let spans done_ = List.filter_map (fun k -> let e = events.(k) in if e.what = done_ then Some (name e, e.at, k) else None) (List.init n Fun.id) in
+  let spans done_ = List.filter_map (fun k -> let e = events.(k) in if e.what = done_ then Some (name_of e, e.at, k) else None) (List.init n Fun.id) in
   let orders = spans Order_done and syncs = spans Sync_done and sent = spans Sent in
   let told = List.fold_left (fun m (_, from, _) -> max m from) (-1) syncs in
   let sure, open_ = List.partition (fun (_, _, over) -> over < told) orders in
@@ -155,6 +206,14 @@ let left_of how (before : (string * string) list) (events : event array) =
   let in_order = List.fold_left (fun m (_, from, _) -> max m from) told kept in
   let certain = kept @ syncs @ List.filter (fun (_, _, over) -> over < in_order) sent in
   let least which = List.fold_left (fun m (file, from, _) -> if file = which then max m from else m) 0 certain in
+  let is_lost =
+    let fails = List.filter (fun k -> events.(k).what = Failed) (List.init n Fun.id) in
+    let certain = if fails = [] then [||] else certain_after events in
+    let has_failed k = List.exists (fun f -> f > k && name_of events.(f) = name_of events.(k)) fails in
+    let one k e = e.what = Written && certain.(k) = never && has_failed k && match how with `Best -> false | `Worst | `Gone -> true | `Any -> Random.bool () in
+    let all = if fails = [] then [||] else Array.mapi one events in
+    fun k -> all <> [||] && all.(k)
+  in
   let remembered f =
     let known = Hashtbl.create 64 in
     fun k -> match Hashtbl.find_opt known k with Some u -> u | None -> let u = f k in Hashtbl.replace known k u; u
@@ -173,7 +232,7 @@ let left_of how (before : (string * string) list) (events : event array) =
     | `First -> ("the first pages", fun k -> if k < 16 then most else least)
   in
   let seen = Array.sub events 0 most in
-  let touches what which e = e.what = what && name e = which in
+  let touches what which e = e.what = what && name_of e = which in
   (* The names of a directory are certain when they were sent, and after that something else was synced, or put in order and that is kept. A new data file
      has another one until it is whole. *)
   let has_name which =
@@ -184,10 +243,10 @@ let left_of how (before : (string * string) list) (events : event array) =
     | None, since ->
       List.mem_assoc which before || Option.fold ~none:false ~some:is_certain since || (Array.exists (fun e -> e.name = which) seen && pick [ false; true ])
   in
-  let written = List.filter_map (fun e -> if e.what = Written then Some (name e) else None) (Array.to_list seen) in
+  let written = List.filter_map (fun e -> if e.what = Written then Some (name_of e) else None) (Array.to_list seen) in
   let known = List.sort_uniq String.compare (List.map fst before @ written) in
   let start which = Option.value ~default:"" (List.assoc_opt which before) in
-  let writes which = List.filter (fun k -> touches Written which seen.(k)) (List.init most Fun.id) in
+  let writes which = List.filter (fun k -> touches Written which seen.(k) && not (is_lost k)) (List.init most Fun.id) in
   let ends which writes below =
     List.fold_left (fun m k -> if k < below then max m (seen.(k).at + String.length seen.(k).data) else m) (String.length (start which)) writes
   in

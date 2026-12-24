@@ -37,7 +37,8 @@ and leaves it as it was, and the changes of a version say when the format is a n
 old version serves the directory for a [mongodump], and that of the new one for the [mongorestore].
 
 A disk that is full refuses writes with {!Burrow.Store.Full_disk}. Reading and deleting go on. If a disk fails to save something, nobody knows what it has of
-it, and all writing ends with {!Burrow.Store.Disk_failed}. Reading goes on. Opened anew, the database is as it was when it was last saved.
+it, and all writing ends with {!Burrow.Store.Disk_failed}. Reading goes on. Opened anew, the database is as it was when it was last saved. What was only waiting
+for the disk when it failed can be there then or not, and a transaction over several databases is there in all of them or in none.
 
 {1 A damaged file}
 

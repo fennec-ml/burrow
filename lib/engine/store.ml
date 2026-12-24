@@ -31,7 +31,9 @@ let () =
     | Full_disk -> Some "the disk is full"
     | Damaged -> Some "the file of the database is damaged: a disk or another program has changed it"
     | Other_format why -> Some why
-    | Disk_failed why -> Some (Printf.sprintf "the disk did not take what was written (%s), and nothing more is written until the database is opened anew" why)
+    | Disk_failed why ->
+      let so = "so nobody knows what it has of it, and nothing more is written until the database is opened anew" in
+      Some (Printf.sprintf "the disk did not take what was written (%s), %s" why so)
     | _ -> None)
 
 let guarded f x =

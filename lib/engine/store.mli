@@ -28,7 +28,10 @@ exception Full_disk
 
 exception Disk_failed of string
 (** The disk did not take what was written, and nobody knows what it has of it. Reading goes on, but no more is written until the
-    database is opened anew, by all who have it open. It goes back to the last state then that is on the disk. *)
+    database is opened anew, by all who have it open. It goes back to the last state then that is on the disk.
+
+    So of a write that raises this it is not said that it has not happened: if it was only waiting for the disk, it can be read, and may
+    be there or not when the database is opened anew. What comes after it is refused, and never happens. *)
 
 exception Damaged
 (** A part of the file that was needed is not as it was written: a disk or another program has changed it. Nothing of a write remains then, and

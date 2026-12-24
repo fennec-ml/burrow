@@ -60,14 +60,24 @@ let of_write (server : Server.t) cmd =
   | Some d -> Some (Write_concern.read ~alone:(server.replica_set = None) d)
   | None -> Defaults.write server.defaults
 
-(* With [Full] each write has waited already, and what is not to be on a disk is not waited for. *)
-let wait e = if Engine.durability e = Relaxed then Engine.sync e
+(* It is there all the same if the disk has failed, and to wait once more is of no use. So the number is that of a concern which cannot be satisfied: with most
+   others a driver says that the end of the transaction is unknown (UnknownTransactionCommitResult), asks for the commit again and again for two minutes, and
+   gets the same answer each time. *)
+let unsafe (server : Server.t) dbs level =
+  let wait e =
+    if Engine.durability e <> level then None
+    else match Engine.sync e with () -> None | exception (Store.Disk_failed _ as e) -> Some (100, Printexc.to_string e)
+  in
+  List.find_map Fun.id (Eio.Fiber.List.map wait (List.filter_map (Server.find server) dbs))
 
+let error (t : Write_concern.t) (code, why) =
+  let asked = Bson.doc [ ("w", Option.value ~default:(Bson.Int 1) t.w); ("wtimeout", Int t.wtimeout); ("provenance", String "clientSupplied") ] in
+  [ ("writeConcernError",
+     Bson.doc [ ("code", Int code); ("codeName", String (Codes.name code)); ("errmsg", String why); ("errInfo", Bson.doc [ ("writeConcern", asked) ]) ]) ]
+
+(* With [Full] each write has waited already, and what is not to be on a disk is not waited for. *)
 let satisfy (t : Write_concern.t) (server : Server.t) dbs =
-  if t.durable then Eio.Fiber.List.iter wait (List.filter_map (Server.find server) dbs);
-  match (Write_concern.unsatisfied t, t.w) with
-  | Some (code, why), Some w ->
-    let asked = Bson.doc [ ("w", w); ("wtimeout", Int t.wtimeout); ("provenance", String "clientSupplied") ] in
-    [ ("writeConcernError",
-       Bson.doc [ ("code", Int code); ("codeName", String (Codes.name code)); ("errmsg", String why); ("errInfo", Bson.doc [ ("writeConcern", asked) ]) ]) ]
-  | _ -> []
+  let unsafe = if t.durable then unsafe server dbs Relaxed else None in
+  Option.fold ~none:[] ~some:(error t) (if unsafe = None then Write_concern.unsatisfied t else unsafe)
+
+let waited_in_vain server dbs = Option.fold ~none:[] ~some:(error { w = None; wtimeout = 0; durable = true }) (unsafe server dbs Full)

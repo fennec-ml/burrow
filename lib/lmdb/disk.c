@@ -228,11 +228,19 @@ int burrow_disk_order(int fd) {
   return burrow_disk_sync(fd);
 }
 
+int burrow_disk_open_names(const char *dir, int *names) {
+  *names = open(dir, O_RDONLY | O_CLOEXEC);
+  return *names < 0 ? errno : 0;
+}
+
+int burrow_disk_send_names(int names) { return fsync(names) == 0 || unknown(errno) ? 0 : errno; }
+void burrow_disk_close_names(int names) { close(names); }
+
 int burrow_disk_sync_names(const char *dir) {
-  int fd = open(dir, O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return errno;
-  int rc = fsync(fd) == 0 || unknown(errno) ? 0 : errno;
-  close(fd);
+  int names, rc = burrow_disk_open_names(dir, &names);
+  if (rc) return rc;
+  rc = burrow_disk_send_names(names);
+  burrow_disk_close_names(names);
   return rc;
 }
 
@@ -241,7 +249,7 @@ int burrow_disk_create(const char *path, int *file) {
   return *file < 0 ? errno : 0;
 }
 
-void burrow_disk_remove(const char *path) { unlink(path); }
+int burrow_disk_remove(const char *path) { return unlink(path) ? errno : 0; }
 
 /* ---- reading -------------------------------------------------------------------------------------------------------- */
 

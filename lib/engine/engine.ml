@@ -429,15 +429,19 @@ let shares works =
   let share ahead ((t, _) as it) = (ahead + entries it, (t, { Oplog.ahead; all })) in
   snd (List.fold_left_map share 0 (List.sort (fun (a, _) (b, _) -> String.compare a.name b.name) works))
 
-(* All of these are over then. Of one that is decided and could not be put in place, that is done by whoever writes there next. What a client has done in
-   one transaction has one time. Otherwise the times are in the order of these, for who follows several logs. *)
+(* [read]: the states of those in which nothing was written. [lost]: why one that is decided could not be put in place. Whoever writes there next does that. *)
+type outcome = { there : (t * committed) list; read : (t * int) list; lost : exn option }
+
+(* All of these are over then. What a client has done in one transaction has one time. Otherwise the times are in the order of these, for who follows
+   several logs. *)
 let commit_all ?by works =
   let has_written ((_, (w : Write.work)) as it) = Store.writes w.txn > 0 || entries it > 0 in
   let written, others = List.partition has_written works in
+  let read = List.map (fun (t, (w : Write.work)) -> (t, Store.id w.txn - 1)) others in
   List.iter (fun (_, w) -> give_up w) others;
   match written with
-  | [] -> []
-  | [ (t, w) ] -> [ (t, commit t ?by w) ]
+  | [] -> { there = []; read; lost = None }
+  | [ (t, w) ] -> { there = [ (t, commit t ?by w) ]; read; lost = None }
   | _ -> (
     let decided () =
       let latest = List.fold_left (fun time (t, _) -> max time (Oplog.latest t.log)) Clock.none written in
@@ -450,15 +454,16 @@ let commit_all ?by works =
       Store.decide (List.map (fun (t, (w : Write.work)) -> (t.store, w.txn)) written);
       List.combine written places
     in
+    let lost = ref None in
     let put_in_place ((t, (w : Write.work)), place) =
-      match Store.commit w.txn with id -> Some (t, seen t w place id) | exception _ -> give_up w; None
+      match Store.commit w.txn with id -> Some (t, seen t w place id) | exception e -> give_up w; lost := Some e; None
     in
     match decided () with
     | exception e -> List.iter (fun (_, w) -> give_up w) written; raise e
     | all ->
-      Mutex.protect one_passes (fun () ->
-          Atomic.incr passing;
-          Fun.protect (fun () -> List.filter_map put_in_place all) ~finally:(fun () -> Atomic.incr passing)))
+      let put_all () = Fun.protect (fun () -> List.filter_map put_in_place all) ~finally:(fun () -> Atomic.incr passing) in
+      let there = Mutex.protect one_passes (fun () -> Atomic.incr passing; put_all ()) in
+      { there; read; lost = !lost })
 
 let in_order ts = List.sort_uniq (fun a b -> String.compare (Store.dir a.store) (Store.dir b.store)) ts
 
@@ -474,26 +479,24 @@ let write_into ts ?by ?(pace = ignore) ?(seen = ignore) f =
   locking (fun () ->
       match body () with
       | exception e -> List.iter (fun (_, w) -> give_up w) !works; raise e
-      | v ->
-        let states = List.map (fun (t, (w : Write.work)) -> (t, Store.id w.txn - 1)) !works in
-        let committed = Eio.Cancel.protect (fun () -> commit_all ?by (as_given ())) in
-        seen ();
-        (v, committed, List.filter (fun (t, _) -> not (List.mem_assq t committed)) states)) each
+      | v -> let outcome = Eio.Cancel.protect (fun () -> commit_all ?by (as_given ())) in seen (); (v, outcome)) each
 
 (* Of those that were written, one that wants to wait for the disk does it for all. What was only read can be from somebody who is still waiting for the disk,
-   and is not to be lost if what was made of it is not. *)
-let told committed ~read =
-  let waits, others = List.partition (fun (t, _) -> Store.durability t.store = Full) committed in
-  let tell (t, it) = after t it in
-  let is_there (t, it) = Store.is_there t.store it.id in
+   and is not to be lost if what was made of it is not. If the disk fails in one of them, the news of the others are told all the same. *)
+let told { there; read; lost } =
+  let waits, others = List.partition (fun (t, _) -> Store.durability t.store = Full) there in
+  let failed = ref (Option.map (fun e -> Store.Disk_failed (Printexc.to_string e)) lost) in
+  let or_failed f = try f () with e -> failed := Some e in
+  let tell (t, it) = or_failed (fun () -> after t it) in
+  let for_all (t, it) others = after t it; List.iter (fun (t, it) -> Store.is_there t.store it.id) others in
   Eio.Cancel.protect (fun () ->
-      (match waits with
-       | first :: rest -> tell first; List.iter is_there rest; List.iter tell (rest @ others)
-       | [] -> List.iter tell others);
-      if committed <> [] then List.iter (fun (t, id) -> Store.confirm t.store id) read);
-  List.iter (fun (_, it) -> at it.time) committed
+      (match waits with first :: rest -> or_failed (fun () -> for_all first rest); List.iter tell rest | [] -> ());
+      List.iter tell others;
+      if there <> [] then List.iter (fun (t, id) -> or_failed (fun () -> Store.confirm t.store id)) read);
+  Option.iter raise !failed;
+  List.iter (fun (_, it) -> at it.time) there
 
-let in_all ts ?by f = let v, committed, read = write_into ts ?by f in told committed ~read; v
+let in_all ts ?by f = let v, outcome = write_into ts ?by f in told outcome; v
 
 (* ---- many at a time *)
 
@@ -1150,8 +1153,9 @@ let commit_drafts ts ?by ?pace ?(note = fun _ _ -> ()) () =
   in
   let let_go () = List.iter (fun (draft, _) -> Draft.let_go draft) written in
   let all () = write_into (List.map snd written) ?by ?pace ~seen:let_go (fun session -> List.iter (bring session) written) in
-  let (), committed, unchanged = Fun.protect (fun () -> if written = [] then ((), [], []) else all ()) ~finally:(fun () -> List.iter end_draft ts) in
-  told committed ~read:(unchanged @ read);
+  let nothing = { there = []; read = []; lost = None } in
+  let (), outcome = Fun.protect (fun () -> if written = [] then ((), nothing) else all ()) ~finally:(fun () -> List.iter end_draft ts) in
+  told { outcome with read = outcome.read @ read };
   List.iter (fun (_, real) -> watch_expiry real) written
 
 let commit_draft t = commit_drafts [ t ]

@@ -6,44 +6,6 @@ open Recorder
 let u16 = String.get_uint16_le
 let u64 s at = Int64.to_int (String.get_int64_le s at)
 
-(* ---- what comes before what ------------------------------------------------------------------------------------------------- *)
-
-let from_the_start = -1
-let never = max_int
-
-(* For each event the number of another one: whatever comes behind that one gets to the disk later. When a disk has failed, a system may forget what it had
-   not written by then: it says that the next sync is good, and what was written before is not there. So that is never certain, unless it is written again. *)
-let certain_after (events : event array) =
-  let n = Array.length events in
-  let all = List.init n Fun.id in
-  let is_done k = match events.(k).what with Order_done | Sync_done -> true | _ -> false in
-  (* for each place in the record the first of these that has begun behind it *)
-  let first_of begun ks =
-    let found = Array.make (n + 1) never in
-    List.iter (fun k -> found.(begun k) <- min k found.(begun k)) ks;
-    for k = n - 1 downto 0 do found.(k) <- min found.(k) found.(k + 1) done;
-    found
-  in
-  let of_each_file is begun =
-    let known = Hashtbl.create 8 in
-    let make name = let it = first_of begun (List.filter (fun k -> is k && events.(k).name = name) all) in Hashtbl.replace known name it; it in
-    fun name -> match Hashtbl.find_opt known name with Some it -> it | None -> make name
-  in
-  let begun k = events.(k).at in
-  let of_any = first_of begun (List.filter is_done all) in
-  let is what k = events.(k).what = what in
-  let of_file = of_each_file is_done begun and sent = of_each_file (is Sent) Fun.id and failed = of_each_file (is Failed) Fun.id in
-  let one k (e : event) =
-    match e.what with
-    | Written ->
-      let sent = (sent e.name).(k) in
-      let it = min (of_file e.name).(k) (if sent = never then never else of_any.(sent)) in
-      if (failed e.name).(k) < it then never else it
-    | Names_done -> of_any.(k)
-    | _ -> never
-  in
-  Array.mapi one events
-
 (* ---- what is written -------------------------------------------------------------------------------------------------------- *)
 
 let page = 4096
@@ -75,7 +37,7 @@ type record = { of_ : state option; bytes : string; at : int; recorded : int }
 (* The file of a decision, which is there before it says anything. *)
 type decision = {
   dir : string;
-  mutable decided : int;
+  mutable decided : int list; (* each time that it was written: whoever finds it does that again *)
   mutable named : int; (* when its name was sent *)
   mutable marks : (int * int) list; (* which, and when *)
   mutable gone : int; (* when it was sent that it is *)
@@ -115,6 +77,7 @@ type database = {
 type t = {
   is_before : int -> int -> bool; (* whether what was done at the first is on the disk if what was done at the second is *)
   refuse : 'a. int -> string -> 'a;
+  has_failed : bool; (* then the file of a decision may stay *)
   databases : (string, database) Hashtbl.t;
   decisions : (string, decision) Hashtbl.t;
 }
@@ -149,8 +112,9 @@ let may_come_back t db k =
   List.fold_left (fun found l -> List.concat_map (fun a -> List.map (fun b -> if later a b then b else a) l) found) [ None ] of_
 
 let is_certain t at k = at <> never && t.is_before at k
-let was_decided t note = match Hashtbl.find_opt t.decisions note.commit with Some d -> d.decided <> never | None -> false
-let is_decided t note k = match Hashtbl.find_opt t.decisions note.commit with Some d -> is_certain t d.decided k && is_certain t d.named k | None -> false
+let was_decided t note = match Hashtbl.find_opt t.decisions note.commit with Some d -> d.decided <> [] | None -> false
+let is_decided t note k =
+  match Hashtbl.find_opt t.decisions note.commit with Some d -> List.exists (fun at -> is_certain t at k) d.decided && is_certain t d.named k | None -> false
 
 (* This database would have that commit without this note, by a record or because a later commit is there. *)
 let has_without t db note k =
@@ -172,7 +136,7 @@ let leaves_no_file t k (name, note) =
     is_certain t d.gone k || (has_mark && List.length (part_of t note.commit) > 1)
   in
   match Hashtbl.find_opt t.decisions note.commit with
-  | Some d when not (is_known d) -> refuse t k "the note of %s is written over, and %s may stay for ever" name note.commit
+  | Some d when not (t.has_failed || is_known d) -> refuse t k "the note of %s is gone, and %s may stay for ever" name note.commit
   | _ -> ()
 
 (* all pages of a state are on the disk *)
@@ -243,7 +207,7 @@ let made t dir commit =
   match Hashtbl.find_opt t.decisions commit with
   | Some d -> d
   | None ->
-    let d = { dir; decided = never; named = never; marks = []; gone = never; is_there = true } in
+    let d = { dir; decided = []; named = never; marks = []; gone = never; is_there = true } in
     Hashtbl.replace t.decisions commit d;
     d
 
@@ -257,8 +221,8 @@ let into_decision t dir commit k at data =
     d.marks <- (which, k) :: d.marks
   end
   else begin
-    List.iter (fun (name, db, note) -> needs_pages t k name db note.state "it is decided") part;
-    d.decided <- k
+    if d.decided = [] then List.iter (fun (name, db, note) -> needs_pages t k name db note.state "it is decided") part;
+    d.decided <- k :: d.decided
   end
 
 (* The names in this directory are sent, or those in the one around it if this one is gone. *)
@@ -282,9 +246,10 @@ let step t k (e : event) =
   | Written, Decision -> into_decision t name last k e.at e.data
   | Names_done, _ -> names_done t name k
   | Removed, Decision -> removed t name last k
+  | Removed, Data -> List.iter (fun note -> leaves_no_file t k (name, note)) (database t name).notes
   | _ -> ()
 
-(* What the disk has at first. Of an older record only the number counts, for its pages may have been used again. *)
+(* What the disk has at first. Of an older record or note only the number counts, for its pages may have been used again. *)
 let begin_with t before =
   let part s at = if String.length s >= at + note_size then String.sub s at note_size else "" in
   let each f = List.iter (fun (name, s) -> f (Filename.dirname name) (Filename.basename name) s) before in
@@ -303,24 +268,30 @@ let begin_with t before =
   let notes db s ~saved =
     let one at =
       let n = part s at in
-      if not (is_note n && u64 n 8 > saved && Hashtbl.mem t.decisions (commit_in n)) then None
-      else Some { state = state_in n ~file:(Bytes.unsafe_to_string db.file); which = u64 n 168; commit = commit_in n; place = at; noted = from_the_start }
+      if not (is_note n && Hashtbl.mem t.decisions (commit_in n)) then None
+      else begin
+        let id = u64 n 8 in
+        let state = if id > saved then state_in n ~file:(Bytes.unsafe_to_string db.file) else { id; pages = Hashtbl.create 1 } in
+        Some { state; which = u64 n 168; commit = commit_in n; place = at; noted = from_the_start }
+      end
     in
     db.notes <- List.filter_map one places_of_notes
   in
   let was_there dir name s =
-    let decided = if is_decision name s then from_the_start else never in
+    let decided = if is_decision name s then [ from_the_start ] else [] in
     Hashtbl.replace t.decisions name { dir; decided; named = from_the_start; marks = []; gone = never; is_there = true }
   in
   each (fun dir name s -> if kind_of name = "commit" then was_there dir name s);
   each (fun dir name s -> if name = "data.mdb" then write (database t dir) 0 s);
   each (fun dir name s -> if name = "sync.mdb" then let db = database t dir in notes db (Bytes.to_string db.file) ~saved:(records db s))
 
-(* [before]: the files that the disk has at first
+(* [before]: the files that the disk has at first. [without]: the databases that are never to be safe, and so nothing has to be in order there.
    @raise Failure if there is an order in which a power failure would part the databases of a commit, or leave one of them without its pages *)
-let check before (events : event array) =
+let check ?(without = []) before (events : event array) =
+  let counts name = not (List.mem (Filename.dirname name) without) in
   let certain = certain_after events in
   let refuse k why = explained_by (Array.sub events 0 (k + 1)) (fun () -> failwith (Printf.sprintf "%d may come to the disk too early: %s" k why)) in
-  let t = { is_before = (fun j k -> j = from_the_start || certain.(j) < k); refuse; databases = Hashtbl.create 8; decisions = Hashtbl.create 8 } in
-  begin_with t before;
-  Array.iteri (step t) events
+  let has_failed = Array.exists (fun e -> e.what = Failed) events in
+  let t = { is_before = (fun j k -> j = from_the_start || certain.(j) < k); refuse; has_failed; databases = Hashtbl.create 8; decisions = Hashtbl.create 8 } in
+  begin_with t (List.filter (fun (name, _) -> counts name) before);
+  Array.iteri (fun k e -> if counts e.name then step t k e) events

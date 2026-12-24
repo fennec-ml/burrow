@@ -23,4 +23,8 @@ val of_write : Server.t -> Bson.t -> Write_concern.t option
     @raise Query.Refused.Refused before anything is written, for what this server can never do *)
 
 val satisfy : Write_concern.t -> Server.t -> string list -> (string * Bson.t) list
-(** After a write to these databases. A [writeConcernError] if there would have to be more members. *)
+(** After a write to these databases. A [writeConcernError] if there would have to be more members, or if the disk did not take it: it has happened then, and
+    nobody knows whether it outlives a power failure. *)
+
+val waited_in_vain : Server.t -> string list -> (string * Bson.t) list
+(** That error, after a write that has waited by itself, as with [Full], and has raised [Store.Disk_failed] or may have. *)

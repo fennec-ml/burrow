@@ -41,11 +41,16 @@ int burrow_disk_send(int fd);
 /* All that was written to the file is on the disk now, and there after a power failure. */
 int burrow_disk_sync(int fd);
 
-/* The same for the names of the files in a directory, but for macOS: there they are only sent. */
+/* The same for the names of the files in a directory, but for macOS: there they are only sent, and on the disk when any file on it is synced after that. */
 int burrow_disk_sync_names(const char *dir);
 
+/* That in three steps, for whoever cannot go back any more when he comes to the second one: only the first one needs another open file. */
+int burrow_disk_open_names(const char *dir, int *names);
+int burrow_disk_send_names(int names);
+void burrow_disk_close_names(int names);
+
 /* Deletes a file. Until the names are synced it can be there again after a power failure. */
-void burrow_disk_remove(const char *path);
+int burrow_disk_remove(const char *path);
 
 /* The file is read where it is mapped, and who comes to a part that is not in memory waits for it. This one is needed soon: the disk is told, and
    nobody waits here. */

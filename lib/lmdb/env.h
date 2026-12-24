@@ -27,7 +27,7 @@ typedef struct {
 enum { BURROW_NOTES = 4 };
 typedef struct {
   char run[BURROW_RUN]; /* when the rest was written; see [burrow_disk_run] */
-  burrow_lock_word readers, writer, recorder;
+  burrow_lock_word readers, writer, recorder, trips;
   _Atomic uint32_t syncs;       /* whether somebody wants to be safe from a power failure, and is */
   _Atomic uint32_t error;       /* what the disk said when it failed; nothing is written any more until the file is opened anew */
   _Atomic uint64_t synced;      /* the last state that is on the disk, and recorded there */
@@ -85,7 +85,7 @@ typedef struct {
 
   /* syncer.c */
   int file; /* sync.mdb */
-  burrow_lock recorder;
+  burrow_lock recorder, trips; /* [trips] of the data file to the disk: one at a time */
   pthread_mutex_t mutex; /* over all that follows */
   pthread_cond_t wake, done;
   pthread_t thread;
@@ -185,7 +185,8 @@ int burrow_state_look(int data, size_t most);
 
 /* What these transactions of several databases have written is there from now on, in all of them, or it is in none. Each only has to be committed, and if
    this process cannot do that any more, another one does. After a power failure it is in all of them or in none, too. No other commit has this name. If
-   something comes back, all of them are over, and nothing has happened. The list may have another order afterwards. */
+   something comes back, all of them are over, and nothing has happened. If nobody can say whether the disk has it, nothing comes back, but those that are to
+   be safe have failed then: see [burrow_syncer_wait]. The list may have another order afterwards. */
 int burrow_prepare(MDB_txn **, int n, const char *name);
 
 /* Before somebody reads: what a process that was killed has left to do is done. */
@@ -229,6 +230,11 @@ int burrow_syncer_wait(burrow_env *, uint64_t id);
 
 /* The disk has failed: nothing is written any more before the file is opened anew. */
 void burrow_syncer_fail(burrow_env *, int rc);
+
+/* [trip] is one of disk.h, for the data file or its name. As long as that is open, it goes to the disk in no other way: for the thread that saves, for commits
+   of several, for who closes or drops the database. If the disk fails, that is the last time that it is asked, for it may say of what is lost that all is
+   well. */
+int burrow_to_disk(burrow_env *, int file, int (*trip)(int));
 
 /* Ends the thread, after it has saved what this process has written if that is still wanted. */
 int burrow_syncer_stop(burrow_env *, int wanted);
