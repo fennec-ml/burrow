@@ -168,6 +168,7 @@ let some_place run events =
 
 let failures run ~images =
   let events = Recorder.events () in
+  Order.check run.before events;
   for _ = 1 to images do ignore (fail_at run events (some_place run events)) done;
   Array.length events
 

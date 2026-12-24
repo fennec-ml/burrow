@@ -43,6 +43,12 @@ external kill_after : int -> unit = "power_kill_after"
 (** whoever does the event that is so many behind the last one, right then; nobody if it is 0 *)
 
 external killed : unit -> bool = "power_killed"
+external number : int -> unit = "power_number"
+(** this process is the first or the second of two that take turns *)
+
+external take_turns : int -> int -> unit = "power_take_turns"
+(** The first one does so many steps, then the second one, and after that both go on as they like. If one waits for the other his turn is over. *)
+
 external safe : int -> unit = "power_safe"
 
 external broken : bool -> unit = "power_broken"
@@ -84,7 +90,10 @@ let explain (events : event array) choices =
     | Safe -> Printf.sprintf "somebody was told that %d is safe" e.at
   in
   let line k (e : event) = Printf.sprintf "%5d  process %d  %-36s %s" k (number_of e.by) e.name (what e) in
-  String.concat "\n" (("This was done:" :: Array.to_list (Array.mapi line events)) @ ("Then the power failed, and this is left:" :: List.rev choices) @ [ "" ])
+  let lines = Array.to_list (Array.mapi line events) in
+  let lines = List.filteri (fun k _ -> k >= Array.length events - 500) lines in
+  let left = if choices = [] then [] else "Then the power failed, and this is left:" :: List.rev choices in
+  String.concat "\n" (("This was done:" :: lines) @ left @ [ "" ])
 
 let last = ref (fun () -> "")
 
@@ -97,6 +106,9 @@ let explained f =
     prerr_string (!last ());
     flush stderr;
     Printexc.raise_with_backtrace e from
+
+(* The same without a power failure. *)
+let explained_by events f = last := (fun () -> explain events []); explained f
 
 (* ---- what is left of it ------------------------------------------------------------------------------------------------- *)
 
@@ -131,7 +143,10 @@ let left_of how (before : (string * string) list) (events : event array) =
   let most = match not_kept with (_, _, over) :: _ -> over | [] -> n in
   if most < n then say "nothing from %d on" most;
   let least which = List.fold_left (fun m (file, from, _) -> if file = which then max m from else m) 0 (kept @ syncs) in
-  let remembered f = let known = Hashtbl.create 64 in fun k -> match Hashtbl.find_opt known k with Some u -> u | None -> let u = f k in Hashtbl.replace known k u; u in
+  let remembered f =
+    let known = Hashtbl.create 64 in
+    fun k -> match Hashtbl.find_opt known k with Some u -> u | None -> let u = f k in Hashtbl.replace known k u; u
+  in
   let share = Random.int 101 in
   let some least _ = if Random.int 100 < share then most else least in
   (* up to where a sector has what was written to it *)

@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 #define CAML_NAME_SPACE
@@ -40,6 +41,9 @@ typedef struct {
   _Atomic int killer; /* who comes to this moment next is killed then */
   _Atomic size_t last; /* and who does the one with this number, if it is not 0 */
   _Atomic size_t number;
+  int turn, steps, then; /* whose turn it is, or 0 if nobody waits for one; how much is left of it, and what the second one is to do */
+  size_t seen;           /* how many events there were when somebody who waits has looked, */
+  int64_t since;         /* and since when */
   size_t used;
   int names;
   char name[NAMES][A_NAME];
@@ -98,9 +102,41 @@ static void begin(void) {
   if (all == MAP_FAILED) { perror("the record"); abort(); }
 }
 
+/* Two processes can take turns: the first one does so many steps, then the second one, and after that both go on as they like. Whoever waits for the other
+   does none, so the turn goes on without him after a while. */
+enum { A_WHILE = 10000 };
+static int which; /* of the two this process is, or 0 */
+
+static int64_t microseconds(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
+
+static void look_again(void) { all->seen = atomic_load(&all->number); all->since = microseconds(); }
+
+static void next_turn(void) {
+  all->turn = all->turn == 1 && all->then ? 2 : 0;
+  all->steps = all->then;
+  look_again();
+}
+
+static int has_to_wait(void) {
+  if (!which || !all->turn || all->turn == which) return 0;
+  if (all->seen != atomic_load(&all->number)) look_again();
+  if (microseconds() - all->since < A_WHILE) return 1;
+  next_turn();
+  return all->turn && all->turn != which;
+}
+
 static void enter(void) {
   pthread_mutex_lock(&mutex);
-  for (int nobody = 0; !atomic_compare_exchange_strong(&all->busy, &nobody, 1); nobody = 0) usleep(5);
+  for (;;) {
+    for (int nobody = 0; !atomic_compare_exchange_strong(&all->busy, &nobody, 1); nobody = 0) usleep(5);
+    if (!has_to_wait()) return;
+    atomic_store(&all->busy, 0);
+    usleep(20);
+  }
 }
 
 static void leave(void) {
@@ -126,6 +162,7 @@ static size_t note(int what, file file, off_t at, const void *data, size_t size)
   if (size) memcpy(all->data + all->used, data, size);
   all->used += size;
   atomic_store(&all->number, number + 1);
+  if (which && all->turn == which && --all->steps == 0) next_turn();
   int killer = moment(what, file.kind);
   size_t last = number + 1;
   if (atomic_compare_exchange_strong(&all->killer, &killer, 0) || atomic_compare_exchange_strong(&all->last, &last, 0)) die();
@@ -299,6 +336,16 @@ value power_saving(value unit) { (void)unit; return Val_bool(saving); }
 value power_position(value unit) { (void)unit; return Val_long(atomic_load(&all->number)); }
 value power_kill(value what, value file) { atomic_store(&all->killer, moment(Int_val(what), Int_val(file))); return Val_unit; }
 value power_kill_after(value n) { atomic_store(&all->last, n == Val_int(0) ? 0 : atomic_load(&all->number) + (size_t)Long_val(n)); return Val_unit; }
+value power_number(value n) { which = Int_val(n); return Val_unit; }
+value power_take_turns(value first, value second) {
+  enter();
+  all->turn = 1;
+  all->steps = Int_val(first);
+  all->then = Int_val(second);
+  look_again();
+  leave();
+  return Val_unit;
+}
 value power_killed(value unit) { (void)unit; return Val_bool(!atomic_load(&all->killer)); }
 value power_safe(value change) {
   enter();

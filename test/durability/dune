@@ -10,7 +10,7 @@
 
 (library
  (name recorder)
- (modules children recorder)
+ (modules children order recorder)
  (wrapped false)
  (foreign_stubs
   (language c)

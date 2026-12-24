@@ -106,12 +106,19 @@ let kept_open dir f =
   let pid = fork (fun () -> ignore (Store.open_ ~durability:Relaxed dir); Recorder.safe 0; Unix.sleep 1000) in
   Fun.protect ~finally:(fun () -> kill pid) (fun () -> wait_for "to open it" (fun () -> Array.exists is_safe (Recorder.events ())); f ())
 
+(* What was done to these files. Whatever the disk had of that at any moment, it was enough. *)
+let recorded files =
+  Recorder.slow 0;
+  Recorder.watch "";
+  let events = Recorder.events () in
+  Order.check files events;
+  events
+
 let session state ~number ~times ~images =
   let dir = begin_record state ~number in
   Recorder.slow (pick [ 0; 1000; 30000 ]);
   kept_open dir (fun () -> some_die dir ~times);
-  Recorder.watch "";
-  let events = Recorder.events () in
+  let events = recorded (fst state) in
   ignore (look dir ~least:(safe events ~before:(snd state)) "all were killed");
   for _ = 1 to images do ignore (power_fails dir state events) done;
   power_fails dir state events
@@ -149,9 +156,8 @@ let one_leaves_a_record () =
           Recorder.kill Written Sync;
           wait_for "the moment" Recorder.killed;
           wait_for "another record" (fun () -> Unix.sleepf 0.02; another () <> None)));
-  Recorder.slow 0;
-  Recorder.watch "";
-  let from, until = Option.get (another ()) and events = Recorder.events () in
+  let events = recorded [] in
+  let from, until = Option.get (another ()) in
   for _ = 1 to 20 do ignore (power_fails dir ~from ~until nothing events) done
 
 let%test_unit "one was killed before its record was on the disk" =
@@ -174,8 +180,7 @@ let someone_cares state ~images =
       wait_for "the moment" Recorder.killed;
       Unix.sleepf (Random.float 0.02);
       kept_open dir (fun () -> Unix.sleepf (Random.float 0.03)));
-  Recorder.watch "";
-  let events = Recorder.events () in
+  let events = recorded (fst state) in
   let from = Option.get (Array.find_index is_safe events) in
   for _ = 1 to images do ignore (power_fails dir ~from state events) done
 
@@ -214,7 +219,7 @@ let%test_unit "what a dead one has left is saved by the next one" =
   Recorder.run "start 0";
   let open_ () = Eio_main.run @@ fun _ -> Eio.Switch.run @@ fun sw -> Engine.close (Engine.open_ ~sw ~durability:Relaxed dir) in
   check "the next one opens it" (not (is_killed (snd (Unix.waitpid [] (fork open_)))));
-  Recorder.watch "";
+  ignore (recorded []);
   check_eq "and then it is" ~show:string_of_int ~expected:least ~got:(left ())
 
 (* ---- ids ------------------------------------------------------------------------------------------------------------------------- *)

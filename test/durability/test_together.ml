@@ -111,6 +111,13 @@ let fails_while_it_is_decided dir levels state events ~images =
   let at = List.filter (fun k -> (events.(k) : Recorder.event).file = Decision) (List.init (Array.length events) Fun.id) in
   if at <> [] then for _ = 1 to images do ignore (power_fails ~go_on:false dir levels state events ~at:(1 + pick at)) done
 
+(* What was done to these files. Whatever the disk had of that at any moment, it was enough. *)
+let recorded files =
+  Recorder.watch "";
+  let events = Recorder.events () in
+  Order.check files events;
+  events
+
 (* ---- every step ---------------------------------------------------------------------------------------------------------------- *)
 
 (* What all of them begin with. Commit 1 is done with. *)
@@ -155,8 +162,7 @@ let every_step levels ~images =
   let rec go step =
     let dir = watched files in
     let killed = Children.is_killed (snd (Unix.waitpid [] (commit_until step dir levels))) in
-    Recorder.watch "";
-    let events = Recorder.events () in
+    let events = recorded files in
     let n = Array.length events and what = Printf.sprintf "killed at step %d" step in
     let left = elsewhere (Recorder.read_all dir) levels ~safe:(safe events ~before:[ 1 ]) what in
     check "nobody needs a decision any more" (not (List.exists is_decision left));
@@ -182,8 +188,7 @@ let%test_unit "the power fails while it is decided" =
   let dir = watched files in
   let one_after_the_other dbs = for n = 2 to 5 do commit n dbs; List.iter (fun (_, db) -> Engine.sync db) dbs done in
   check "it ended well" (not (Children.is_killed (snd (Unix.waitpid [] (Children.fork (fun () -> with_all dir a_and_b one_after_the_other))))));
-  Recorder.watch "";
-  fails_while_it_is_decided dir a_and_b (files, [ 1 ]) (Recorder.events ()) ~images:500
+  fails_while_it_is_decided dir a_and_b (files, [ 1 ]) (recorded files) ~images:500
 
 (* As long as its databases have not saved it each by itself, its pages are needed, and those that write next free most of them. *)
 let%test_unit "others write at once, and then the power fails" =
@@ -201,8 +206,7 @@ let%test_unit "others write at once, and then the power fails" =
     for _ = 1 to 40 do all_write () done
   in
   check "it ended well" (not (Children.is_killed (snd (Unix.waitpid [] (Children.fork (fun () -> with_all dir levels work))))));
-  Recorder.watch "";
-  let events = Recorder.events () in
+  let events = recorded files in
   let returned = Option.get (List.find_index is_safe (Array.to_list events)) in
   let rec go at = if at <= Array.length events then begin ignore (power_fails dir levels (files, [ 1 ]) events ~at); go (at + 5) end in
   go returned
@@ -219,8 +223,7 @@ let only_decided () =
   let dir = watched files in
   Recorder.kill Sync_done Decision;
   check "it was cut short" (Children.is_killed (snd (Unix.waitpid [] (Children.fork (fun () -> with_all dir a_and_b (commit 2))))));
-  Recorder.watch "";
-  (dir, Recorder.left_of `Worst files (Recorder.events ()))
+  (dir, Recorder.left_of `Worst files (recorded files))
 
 let has_decision dir = List.exists is_decision (Recorder.names dir)
 let with_one dir name f =
@@ -267,8 +270,7 @@ let%test_unit "one is empty after the commit, and goes at once" =
       Unix.kill (Unix.getpid ()) Sys.sigkill
     in
     ignore (Unix.waitpid [] (Children.fork (fun () -> with_all dir a_and_b move)));
-    Recorder.watch "";
-    let events = Recorder.events () in
+    let events = recorded files in
     check "it was done" (safe events ~before:[] = [ 2 ]);
     let dir = if power then Children.directory "elsewhere" else dir in
     if power then begin Recorder.write_all dir (Recorder.left_of `Worst files events); start_anew () end;
@@ -321,8 +323,7 @@ let%test_unit "killed while they come back" =
     let open_ step = Children.is_killed (snd (Unix.waitpid [] (Children.fork (fun () -> Recorder.kill_after step; with_all dir levels ignore)))) in
     let killed = open_ step in
     check "the next one opens them" (not (open_ 0));
-    Recorder.watch "";
-    let events = Recorder.events () in
+    let events = recorded files in
     let n = Array.length events in
     let fails ?how at = ignore (power_fails ?how dir levels (files, [ 1; 2 ]) events ~at) in
     fails ~how:`Gone n;
@@ -346,11 +347,13 @@ let go_on dbs n =
   if Random.bool () then commit (n + 1) dbs;
   looks dbs "who has gone on"
 
+let wait file = ignore (Unix.read file (Bytes.create 1) 0 1)
+let tell file = ignore (Unix.write_substring file "x" 0 1)
+
 let while_another levels =
   let files = begun levels in
   let rec go step =
     let dir = watched files and is_open, opened = Unix.pipe () and is_over, over = Unix.pipe () in
-    let wait file = ignore (Unix.read file (Bytes.create 1) 0 1) and tell file = ignore (Unix.write_substring file "x" 0 1) in
     let other = Children.fork (fun () -> with_all dir levels (fun dbs -> tell opened; wait is_over; go_on dbs 3)) in
     wait is_open;
     let killed = Children.is_killed (snd (Unix.waitpid [] (commit_until step dir levels))) in
@@ -358,8 +361,7 @@ let while_another levels =
     tell over;
     check "the other one goes on" (not (Children.is_killed (snd (Unix.waitpid [] other))));
     List.iter Unix.close [ is_open; opened; is_over; over ];
-    Recorder.watch "";
-    let events = Recorder.events () in
+    let events = recorded files in
     let left = elsewhere (Recorder.read_all dir) levels ~safe:(safe events ~before:[ 1 ]) "another one went on" in
     check "nobody needs a decision any more" (not (List.exists is_decision left));
     for _ = 1 to 2 do ignore (power_fails dir levels (files, [ 1 ]) events ~at:(Random.int (Array.length events + 1))) done;
@@ -371,6 +373,38 @@ let while_another levels =
 let%test_unit "another process goes on" =
   Random.init 3;
   while_another [ ("a", some_level ()); ("b", some_level ()) ]
+
+(* The first of two has done so many steps when the second one comes, which does so many until the first one goes on. In the middle of a commit nobody else can
+   write, but whoever wants something to be safe saves what is there. *)
+let two_meet levels (files, before) (first, second) =
+  let dir = watched files and are_open, opened = Unix.pipe () and begins, begin_ = Unix.pipe () in
+  let if_it_can f = try f () with Query.Refused.Refused (112, _) -> () in
+  let one number work =
+    Children.fork (fun () -> Recorder.number number; with_all dir levels (fun dbs -> tell opened; wait begins; if_it_can (fun () -> work dbs)))
+  in
+  let commits dbs = List.iter (fun (_, db) -> write_alone db) dbs; commit 2 dbs; Recorder.safe 2 in
+  let saves dbs = List.iter (fun (_, db) -> Engine.sync db) (shuffled dbs); go_on dbs 3 in
+  let both = [ one 1 commits; one 2 saves ] in
+  List.iter (fun _ -> wait are_open) both;
+  Recorder.take_turns first second;
+  List.iter (fun _ -> tell begin_) both;
+  List.iter (fun pid -> check "it ended well" (not (Children.is_killed (snd (Unix.waitpid [] pid))))) both;
+  List.iter Unix.close [ are_open; opened; begins; begin_ ];
+  let events = recorded files in
+  let what = Printf.sprintf "%d steps, and then %d of the other one" first second in
+  Recorder.explained_by events (fun () ->
+      let left = look_elsewhere (Recorder.read_all dir) levels ~safe:(safe events ~before) what in
+      check "nobody needs a decision any more" (not (List.exists is_decision left)));
+  for _ = 1 to 4 do ignore (power_fails ~go_on:false dir levels (files, before) events ~at:(Random.int (Array.length events + 1))) done;
+  fails_while_it_is_decided dir levels (files, before) events ~images:8
+
+let most_steps = (70, 30)
+
+let%test_unit "two processes meet somewhere" =
+  Random.init 11;
+  let levels = [ ("a", some_level ()); ("b", some_level ()) ] in
+  let state = (begun levels, [ 1 ]) in
+  for _ = 1 to 40 do two_meet levels state (1 + Random.int (fst most_steps), 1 + Random.int (snd most_steps)) done
 
 (* ---- many at the same time --------------------------------------------------------------------------------------------------------- *)
 
@@ -401,9 +435,8 @@ let session levels (files, before) ~times ~images =
   let dir = watched files in
   Recorder.slow (pick [ 0; 1000; 10_000 ]);
   Children.some_die (works dir) [ levels; levels; levels ] ~moments ~times;
-  Recorder.watch "";
   Recorder.slow 0;
-  let events = Recorder.events () in
+  let events = recorded files in
   ignore (elsewhere (Recorder.read_all dir) levels ~safe:(safe events ~before) "all were killed");
   let failure () =
     let at = Random.int (Array.length events + 1) in
@@ -422,9 +455,18 @@ let simulate seed ~sessions ~times ~images =
 
 let%test_unit "some are killed, then the power fails" = List.iter (fun seed -> simulate seed ~sessions:2 ~times:6 ~images:10) [ 1; 2 ]
 
-(* "test_together.exe soak 1 100" is a long run, with these seeds *)
+(* "test_together.exe soak 1 100" is a long run, with these seeds, and "test_together.exe meet 1" one where two processes meet everywhere *)
 let () =
   match Sys.argv with
+  | [| _; "meet"; seed |] ->
+    Random.init (int_of_string seed);
+    let levels = [ ("a", some_level ()); ("b", some_level ()) ] in
+    let state = (begun levels, [ 1 ]) in
+    for first = 1 to fst most_steps do
+      for second = 1 to snd most_steps do two_meet levels state (first, second) done;
+      Printf.printf "%d %!" first
+    done;
+    print_newline ()
   | [| _; "soak"; from; seeds |] ->
     let from = int_of_string from in
     for seed = from to from + int_of_string seeds - 1 do
