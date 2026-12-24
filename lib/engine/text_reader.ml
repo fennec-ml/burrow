@@ -135,8 +135,7 @@ let find w records (way : Way.t) (q : Observer.query) ~others () =
 
 let go_on w (c : Catalog.collection) records { plan; scored; at } =
   let index = (searched plan).words.index in
-  if not (Catalog.usable w index && List.exists (fun (i : Catalog.index) -> i.table = index.table) c.indexes) then
-    Refused.refuse 175 "the index %s was dropped while a cursor was reading it" index.spec.name;
+  if not (Catalog.has w c index) then Refused.refuse 175 "the index %s was dropped while a cursor was reading it" index.spec.name;
   let t = start w records (Way.again w c plan) ~scored in
   match at with Reading { reading; left } -> read t reading ~skip:0 ~left | Known all -> known t ~again:true all
 

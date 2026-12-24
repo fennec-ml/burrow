@@ -6,6 +6,7 @@ type index = {
   of_rows : bool;
   table : table;
   number : int;
+  made : int;
   mutable arrays : int list;
   mutable cut : bool;
   mutable ready : bool;
@@ -158,6 +159,7 @@ let to_read w index =
   index.table
 
 let index_named c name = List.find_opt (fun i -> String.equal i.spec.name name) c.indexes
+let has w c (index : index) = List.exists (fun (i : index) -> i.number = index.number && i.made = index.made && usable w i) c.indexes
 
 (* what it is in memory is still what it was before this transaction, which has to be so for the readers *)
 let refuse_gone w c =
@@ -189,10 +191,12 @@ let number_in doc = Option.value ~default:0 (Bson.get_int doc "table")
 let generation meta txn = Option.value ~default:"" (Store.get txn meta "generation")
 let fresh t txn = String.equal (generation t.meta txn) t.generation
 
+let next t w = 1 + Option.value ~default:0 (int_of_string_opt (generation t.meta w.txn))
+
 (* Any change here: other processes compare the number, and so do readers in other domains, for whom it must not be ahead of
    what is in memory. *)
 let announce t w =
-  let next = string_of_int (1 + Option.value ~default:0 (int_of_string_opt (generation t.meta w.txn))) in
+  let next = string_of_int (next t w) in
   Store.put w.txn t.meta "generation" next;
   w.after <- (fun () -> t.generation <- next) :: w.after
 
@@ -204,7 +208,7 @@ let save_collection t w ?name c =
   announce t w
 
 let save_index t w c index ~ready =
-  let flags = [ ("arrays", Bson.Array (List.map Bson.int index.arrays)); ("cut", Bool index.cut); ("ready", Bool ready) ] in
+  let flags = [ ("arrays", Bson.Array (List.map Bson.int index.arrays)); ("cut", Bool index.cut); ("ready", Bool ready); ("made", Int index.made) ] in
   let doc = Bson.doc [ ("spec", Bson.doc (Query.Key.description index.shown)); ("table", Int index.number); ("flags", Bson.doc flags) ] in
   Store.put w.txn t.meta (index_key c.name index.shown.name) (Codec.encode doc);
   announce t w
@@ -264,7 +268,8 @@ let read_index txn kind data =
   let table = there (Store.existing txn (entries_table number)) and spec, of_rows = laid_out kind shown in
   let arrays = List.map (function Bson.Int n -> n | _ -> -1) (there (Bson.get_list flags "arrays")) and ready = flag flags "ready" in
   if List.compare_lengths arrays spec.fields <> 0 then raise Store.Damaged;
-  { spec; shown; of_rows; table; number; arrays; cut = flag flags "cut"; ready; building = filling ~ready }
+  let made = Option.value ~default:0 (Bson.get_int flags "made") in
+  { spec; shown; of_rows; table; number; made; arrays; cut = flag flags "cut"; ready; building = filling ~ready }
 
 (* [c] as it is in the file, which says this of it *)
 let read t txn c data =
@@ -494,7 +499,9 @@ let add_index t w c shown ~ready =
   ignore (create t w c);
   let number = another t w (fun c -> List.map (fun (i : index) -> i.number) c.indexes) in
   let table = Store.db w.txn (entries_table number) and spec, of_rows = laid_out (kind w c) shown in
-  let index = { spec; shown; of_rows; table; number; arrays = empty_arrays spec ~of_rows; cut = false; ready = false; building = filling ~ready } in
+  let index =
+    { spec; shown; of_rows; table; number; made = next t w; arrays = empty_arrays spec ~of_rows; cut = false; ready = false; building = filling ~ready }
+  in
   save_index t w c index ~ready;
   set_indexes w c (c.indexes @ [ index ]);
   if ready then usable_here w index;
@@ -503,7 +510,7 @@ let add_index t w c shown ~ready =
 let empty_index t w c index =
   settle w;
   clear_index w index;
-  let empty = { index with arrays = empty_arrays index.spec ~of_rows:index.of_rows; cut = false; ready = false } in
+  let empty = { index with made = next t w; arrays = empty_arrays index.spec ~of_rows:index.of_rows; cut = false; ready = false } in
   save_index t w c empty ~ready:true;
   set_indexes w c (List.map (fun i -> if i == index then empty else i) c.indexes);
   usable_here w empty;
@@ -514,9 +521,7 @@ let drop_index t w c index =
   clear_index w index;
   ignore (Store.del w.txn t.meta (index_key c.name index.spec.name));
   announce t w;
-  set_indexes w c (List.filter (fun i -> i != index) c.indexes);
-  (* for a cursor that goes on with it *)
-  w.after <- (fun () -> index.ready <- false) :: w.after
+  set_indexes w c (List.filter (fun i -> i != index) c.indexes)
 
 (* Its entries stay: this is for what they do not depend on. *)
 let set_spec t w c index shown =

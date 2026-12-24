@@ -8,6 +8,7 @@ type index = {
   of_rows : bool;  (** in a time series: not of the buckets as they are but of the measurements in them, see {!Measured} *)
   table : table;  (** the encoded key and the document's id, to that id; see {!to_read} *)
   number : int;  (** of the table *)
+  made : int;  (** another number each time it is made or emptied, for what is only so in this one, as the numbers that texts give to documents *)
   mutable arrays : int list;
       (** of each field, where on the way there are arrays in some documents, as {!Query.Path.arrays} says it. Such a document has
           several entries. *)
@@ -240,6 +241,9 @@ val add_index : t -> [ `W ] work -> collection -> Query.Key.spec -> ready:bool -
 
 val empty_index : t -> [ `W ] work -> collection -> index -> index
 (** The same one with nothing in it, to be filled again before the transaction ends. *)
+
+val has : _ work -> collection -> index -> bool
+(** Whether it is still there as it was made, for who comes back to it. Another one can have its table and its name by now. *)
 
 val drop_index : t -> [ `W ] work -> collection -> index -> unit
 val set_ready : t -> [ `W ] work -> collection -> index -> unit

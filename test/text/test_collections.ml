@@ -272,6 +272,47 @@ let%test_unit "made for documents that are there" =
       index c {|{"subject": "text"}|};
       finds c "after all" [ 2; 5 ] tea)
 
+(* ---- another process, which is this program once more and does nothing else *)
+
+let texts = {|{"subject": "text", "body": "text"}|}
+
+let change engine what =
+  let mails = Engine.collection engine "mails" and c = collection (embedded engine) "mails" in
+  let drop () = Engine.drop_index engine mails ~name:"words" in
+  match what with
+  | "other fields" -> drop (); index c {|{"subject": "text"}|}
+  | "the same again" -> drop (); index c texts
+  | "rebuilt" -> Engine.rebuild_indexes engine mails (Fun.const true)
+  | _ -> index c ~name:"box" {|{"box": 1}|}
+
+let () =
+  match String.split_on_char ':' (Option.value ~default:"" (Sys.getenv_opt "BURROW_CHANGE")) with
+  | [ dir; what ] -> Eio_main.run (fun _ -> Eio.Switch.run (fun sw -> change (Engine.open_ ~sw ~durability:No_sync dir) what)); exit 0
+  | _ -> ()
+
+let elsewhere dir what =
+  let env = Array.append (Unix.environment ()) [| Printf.sprintf "BURROW_CHANGE=%s:%s" dir what |] in
+  let rec ended pid = match Unix.waitpid [] pid with _, status -> status | exception Unix.Unix_error (EINTR, _, _) -> ended pid in
+  let run () = ended (Unix.create_process_env Sys.executable_name [| Sys.executable_name |] env Unix.stdin Unix.stdout Unix.stderr) in
+  check_eq "it ended well" ~expected:(Unix.WEXITED 0) ~got:(Eio_unix.run_in_systhread run)
+
+(* the texts of a document have another number in each index that is made of them *)
+let%test_unit "a cursor ends with the index that it reads, whoever makes it anew" =
+  let after what ~is_here =
+    with_engines (fun place open_ ->
+        let engine = open_ "one" in
+        index (filled (embedded engine)) texts;
+        let cursor = Engine.cursor engine (Engine.collection engine "mails") (of_json {|{"$text": {"$search": "tea"}}|}) in
+        let first = Engine.next cursor 1 in
+        if is_here then change engine what else elsewhere (place "one") what;
+        first @ Engine.next cursor 10)
+  in
+  List.iter
+    (fun is_here ->
+      List.iter (fun what -> refused 175 what (fun () -> after what ~is_here)) [ "other fields"; "the same again"; "rebuilt" ];
+      check_eq "nothing is wrong with another index" ~expected:[ 1; 2; 3 ] ~got:(List.sort compare (ids (after "another" ~is_here))))
+    [ true; false ]
+
 let%test_unit "a copy of one moment, and another that follows the log from the start" =
   with_engines (fun place open_ ->
       let engine = open_ "one" in
