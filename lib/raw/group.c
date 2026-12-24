@@ -44,6 +44,7 @@ struct groups {
   record **of, *one; /* the group of each row, or that of all */
   int is_found;      /* the groups are, and then this fold is the next one, from this row on */
   uint32_t fold, row;
+  size_t looked_at;  /* so many bytes, or copied, since this call has begun: for all of its folds together */
   unwritten unwritten, *asking; /* values to be compared; and of these or those of a set it has asked last */
   set *sets;         /* one for each fold, if one of them needs it, or NULL */
   uint64_t *begun;   /* somebody wants a bit here for each row with which a group begins, or NULL */
@@ -405,7 +406,6 @@ static enum outcome take(groups *g, const batch *b, const uint64_t *rows, const 
   const vector *v = f->field == WHOLE ? NULL : &b->fields[f->field];
   const int is_end = f->kind == LEAST || f->kind == GREATEST, passing = v ? goes_by(b, v) : b->passing;
   uint8_t *const one = g->one ? (uint8_t *)g->one + at : NULL;
-  size_t looked_at = 0;
   uint64_t left[WORDS];
   for (uint32_t w = 0; w < words(b->rows); w++) {
     left[w] = 64 * w + 64 <= g->row ? 0 : rows[w];
@@ -413,7 +413,7 @@ static enum outcome take(groups *g, const batch *b, const uint64_t *rows, const 
   }
   left[g->row / 64] &= ~0ull << g->row % 64;
   for_each_row(row, left, b->rows) {
-    if (looked_at > BYTES) { g->row = row; return PAUSE; }
+    if (g->looked_at > BYTES) { g->row = row; return PAUSE; }
     fold_state *s = (fold_state *)(one ? one : (uint8_t *)g->of[row] + at);
     if (f->kind == FIRST && s->value.type != ABSENT) continue;
     slot x = v ? slot_at(v, row) : whole_document(b, row);
@@ -421,7 +421,7 @@ static enum outcome take(groups *g, const batch *b, const uint64_t *rows, const 
     if (x.type == ODD) {
       /* it is the document, and that can stay where the values computed of it do not */
       g->is_waiting = 1;
-      if (b->passing) looked_at += x.size;
+      if (b->passing) g->looked_at += x.size;
       if (!keep_value(g, s, x, b->passing)) return NO_MEMORY;
       continue;
     }
@@ -431,7 +431,7 @@ static enum outcome take(groups *g, const batch *b, const uint64_t *rows, const 
       if (s->value.type != ABSENT) {
         if (are_numbers(&x, &s->value)) c = compare_numbers(&x, &s->value);
         else {
-          looked_at += (size_t)x.size + s->value.size;
+          g->looked_at += (size_t)x.size + s->value.size;
           if (!compare_others(&x, &s->value, letters, &g->compared, &c)) {
             g->asking = &g->unwritten;
             if (!g->unwritten.answered) { g->row = row; return ask(&g->unwritten, &x) && ask(&g->unwritten, &s->value) ? ASKS : NO_MEMORY; }
@@ -442,7 +442,7 @@ static enum outcome take(groups *g, const batch *b, const uint64_t *rows, const 
         if (f->kind == LEAST ? c >= 0 : c <= 0) continue;
       }
     }
-    if (passing) looked_at += x.size;
+    if (passing) g->looked_at += x.size;
     if (!keep_value(g, s, x, passing)) return NO_MEMORY;
   }
   g->row = 0;
@@ -455,15 +455,14 @@ enum { MOST_ELEMENTS = 100 << 20 };
 /* One more for the group of each of these rows, from g->row on. */
 static enum outcome add_elements(groups *g, const batch *b, const vector *v, const uint64_t *rows, size_t at) {
   const int passing = v ? goes_by(b, v) : b->passing;
-  size_t copied = 0;
   for_each_row(row, rows, b->rows) {
     const slot x = v ? slot_at(v, row) : whole_document(b, row);
     if (x.type == ABSENT || row < g->row) continue;
-    if (copied > BYTES) { g->row = row; return PAUSE; }
+    if (g->looked_at > BYTES) { g->row = row; return PAUSE; }
     elements *e = (elements *)((uint8_t *)(g->one ? g->one : g->of[row]) + at);
     if (!add_element(e, &x, passing, g->kept)) return NO_MEMORY;
     if (e->size > MOST_ELEMENTS) return TOO_LARGE;
-    if (passing) copied += x.size;
+    if (passing) g->looked_at += x.size;
   }
   g->row = 0;
   return DONE;
@@ -533,6 +532,7 @@ static enum outcome fold_rows(groups *g, const batch *b, const fold *f, const ui
 }
 
 enum outcome group_rows(groups *g, const batch *b, const keys *made, const uint64_t *rows, int64_t times, value letters) {
+  g->looked_at = 0;
   if (!g->is_found) {
     const uint32_t n = count_bits(rows, b->rows);
     if (!find_groups(g, b, made, rows, n)) return NO_MEMORY;

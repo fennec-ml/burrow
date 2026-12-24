@@ -317,10 +317,11 @@ let%test_unit "large values" =
           [ given (all txn table ()); passing txn encoded; scanned txn table ]
       in
       let docs n size = List.init n (fun k -> d [ ("k", Bson.int (k mod 2)); ("t", Bson.str (text size)); ("c", Bson.int k) ]) in
-      let names n = List.init n (Printf.sprintf "k%d") in
+      let names n = List.init n (Printf.sprintf "k%d") and before = Raw.held () in
       same_groups (docs 30 100_000) [ by (names 9) [ "max" ]; ends ];
       (* their keys are twice as long as they are *)
-      same_groups ~collation:(d [ ("locale", Bson.str "de") ]) (docs 4 300_000) [ by (names 3) []; ends ])
+      same_groups ~collation:(d [ ("locale", Bson.str "de") ]) (docs 4 300_000) [ by (names 3) []; ends ];
+      check "nothing is left of that" (Raw.held () = before))
 
 (* Their names have from one digit to five, and of the values some are copied at once, and others are only found again at the end. *)
 let%test_unit "arrays that grow" =
@@ -343,14 +344,15 @@ let%test_unit "arrays that grow" =
   with_table (fun txn table ->
       let encoded = List.map Codec.encode docs in
       fill_encoded txn table encoded;
-      let raws = all txn table () in
+      let raws = all txn table () and before = Raw.held () in
       List.iter
         (fun id ->
           let pipeline, by = surely (compiled [ d [ ("$group", d (("_id", id) :: folds)) ] ]) in
           let expected = Query.Aggregate.run pipeline (List.to_seq docs) in
           List.iteri (fun n from -> check (Printf.sprintf "%s, %d" (show id) n) (List.equal Bson.same expected (grouped from by)))
             [ given raws; passing txn encoded; scanned txn table ])
-        [ Null; rest 3; rest 5000 ])
+        [ Null; rest 3; rest 5000 ];
+      check "nothing is left of that" (Raw.held () = before))
 
 (* As much as there is room for, and a byte more. Each element has its type, its name and a zero, and a text its length and another zero. *)
 let%test_unit "what one group gathers has an end" =
