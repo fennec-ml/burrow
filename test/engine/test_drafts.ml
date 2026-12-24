@@ -155,6 +155,28 @@ let%test_unit "what others do in the database itself is seen at the end at the l
         (fun () -> Eio.Fiber.yield (); check "he waits" !waits; shows "for its end" (Some 1) (v_of db c 1); commit draft);
       shows "and comes after it" (Some 12) (v_of db c 1))
 
+(* The log tells of the change and of the way back, and whoever follows that would lose what somebody else has made of it. *)
+let%test_unit "what is changed and changed back is a change, too" =
+  with_docs [ doc 1 [ ("v", i 1) ] ] (fun db c ->
+      index ~unique:true db c [ ("v", up) ];
+      let there_and_back others =
+        let draft, mine = begun db in
+        put draft mine 1 10;
+        ignore (Engine.insert draft mine (doc 2 [ ("v", i 20) ]));
+        others ();
+        check "taken away again" (Engine.remove draft mine (by_id 2) = 1);
+        put draft mine 1 1;
+        ignore (Engine.insert draft mine (doc 3 [ ("v", i 30) ]));
+        Fun.protect (fun () -> commit draft) ~finally:(fun () -> Engine.end_draft draft; List.iter (fun n -> ignore (Engine.remove db c (by_id n))) [ 2; 3; 4 ])
+      in
+      let is_told what others = is_refused what 112 (fun () -> there_and_back others) in
+      is_told "somebody has changed the document" (fun () -> put db c 1 5);
+      put db c 1 1;
+      is_told "or made one with the same _id" (fun () -> ignore (Engine.insert db c (doc 2 [ ("v", i 2) ])));
+      is_told "or with the same value of a unique index" (fun () -> ignore (Engine.insert db c (doc 4 [ ("v", i 20) ])));
+      there_and_back (fun () -> ignore (Engine.insert db c (doc 4 [ ("v", i 40) ])));
+      check_docs "nobody was in its way" [ doc 1 [ ("v", i 1) ] ] (Engine.find db c all))
+
 let%test_unit "collections and indexes that it makes" =
   with_docs ~log:logged [ doc 1 [] ] (fun db _ ->
       let make db name =

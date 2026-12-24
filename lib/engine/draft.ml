@@ -1,5 +1,10 @@
 open Query
 
+type claimed = Document of string | Value of Catalog.index * string
+
+(* by collection, and those of one that was claimed after one of another as another one *)
+type fresh = (Catalog.collection * claimed list) list
+
 type t = {
   name : string;
   real : Write.t;
@@ -10,6 +15,7 @@ type t = {
   txn : [ `W ] Store.txn;
   mutable log : Oplog.added;
   mutable touched : Catalog.collection list; (* those of its own catalog, the last one first *)
+  mutable claimed : fresh;
   is_over : bool Atomic.t;
 }
 
@@ -19,7 +25,7 @@ let begin_ ~name (real : Write.t) claims at =
     let catalog = Catalog.of_draft txn and log = Oplog.of_draft real.log txn and notes = lazy (Option.get (Store.existing txn "_notes")) in
     ({ real with catalog; log; notes }, Oplog.added log txn)
   with
-  | own, log -> { name; real; own; claims; owner = Claims.owner (); at; txn; log; touched = []; is_over = Atomic.make false }
+  | own, log -> { name; real; own; claims; owner = Claims.owner (); at; txn; log; touched = []; claimed = []; is_over = Atomic.make false }
   | exception e -> Store.abort txn; raise e
 
 let own d = d.own
@@ -78,17 +84,12 @@ let check_catalog d ~was ~now collections =
 
 (* ---- what a statement claims ----------------------------------------------------------------------------------- *)
 
-type claimed = Document of string | Value of Catalog.index * string
-
-(* by collection, and those of one that was claimed after one of another as another one *)
-type fresh = (Catalog.collection * claimed list) list
-
-let add fresh c what : fresh = match fresh with (last, all) :: rest when last == c -> (c, what :: all) :: rest | _ -> (c, [ what ]) :: fresh
+let add_all fresh (c, what) : fresh = match fresh with (last, all) :: rest when last == c -> (c, List.rev_append what all) :: rest | _ -> (c, what) :: fresh
 
 (* what it has made is its own *)
 let guard d fresh : Catalog.guard =
   let claim c name what =
-    match Claims.claim d.claims d.owner name with `Own -> () | `New -> fresh := add !fresh c what | `Taken -> conflict ()
+    match Claims.claim d.claims d.owner name with `Own -> () | `New -> fresh := add_all !fresh (c, [ what ]) | `Taken -> conflict ()
   in
   { document = (fun c key -> if not (Catalog.is_own c) then claim c (Claims.document c key) (Document key));
     value = (fun c index key -> if not (Catalog.is_own c) then claim c (Claims.value c index key) (Value (index, key))) }
@@ -107,10 +108,8 @@ let rec in_parts f = function
 (* the ids of those that have this key in the index of a state *)
 let with_key txn table key = List.of_seq (Seq.map Place.of_entry (Store.entries_of txn table (Plan.point key)))
 
-(* Claimed first and looked for then: who commits in between has seen the claim, or is seen here. *)
-let look d fresh =
-  let store = d.real.store in
-  let of_one now ((c : Catalog.collection), claimed) =
+let compare_claimed d ~now fresh =
+  let of_one ((c : Catalog.collection), claimed) =
     let documents = table d c and real = (Catalog.collection d.real.catalog c.name).indexes in
     let entries was (index : Catalog.index) =
       match List.find_opt (fun (i : Catalog.index) -> i.number = index.number) real with
@@ -130,7 +129,12 @@ let look d fresh =
     in
     in_parts (fun some -> Snapshot.read d.at (fun was -> List.iter (one was) some)) claimed
   in
-  if fresh <> [] && Store.newest store <> Snapshot.id d.at then Store.read store (fun now -> List.iter (of_one now) fresh)
+  List.iter of_one fresh
+
+(* Claimed first and looked for then: who commits in between has seen the claim, or is seen here. *)
+let look d fresh =
+  let store = d.real.store in
+  if fresh <> [] && Store.newest store <> Snapshot.id d.at then Store.read store (fun now -> compare_claimed d ~now fresh)
 
 (* ---- statements ---------------------------------------------------------------------------------------------------- *)
 
@@ -148,6 +152,7 @@ let write d body =
   with
   | v ->
     look d !fresh;
+    d.claimed <- List.fold_left add_all d.claimed !fresh;
     d.log <- w.log;
     List.iter (fun after -> after ()) (List.rev w.after);
     List.iter (fun (c, _) -> if not (List.memq c d.touched) then d.touched <- c :: d.touched) w.touched;
@@ -196,6 +201,8 @@ let bring d (w : Write.work) =
   if Oplog.kept d.real.log <> Oplog.kept d.own.log then conflict ();
   let made, there = List.partition Catalog.is_own (List.rev d.touched) in
   Snapshot.read d.at (fun was -> check_catalog d ~was ~now:w.txn there);
+  (* What was changed and changed back is in the log, too, and whoever follows that would lose what somebody else has made of it. *)
+  compare_claimed d ~now:w.txn d.claimed;
   List.iter (make d w) made;
   List.iter (bring_documents d w) (made @ there);
   w.log <- Oplog.bring d.real.log w.txn w.log ~from:(d.own.log, d.txn, d.log)
