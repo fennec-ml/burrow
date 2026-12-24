@@ -12,7 +12,9 @@ val close : t -> unit
 
 (** {2 What comes to it}
 
-    Each of these can come after the other, but nothing after a {!follow} with helpers. *)
+    Each of these can come after the other, but nothing after a {!follow} with helpers. If several documents have what a condition or an expression refuses, or
+    cannot be read, they raise what is wrong with the first one, however many are looked at together. Only what groups begin with is asked for at the end, if
+    nobody but OCaml knows it. *)
 
 val follow : ?helpers:int -> t -> Scan.t -> unit
 (** All documents that this scan leads to, and that pass the test if there is one. If they are many, {!Helpers.most} threads help, unless most of the work

@@ -147,6 +147,31 @@ let%test_unit "very many groups" =
               List.iter as_expected [ Test_calculate.scanned txn table; shared ])
             all))
 
+(* Many groups are looked at together, but nobody comes to one that is behind the last one wanted. So what is wrong with that is nobody's mistake. *)
+let%test_unit "a mistake behind what is wanted" =
+  let vars = vars None and s = Bson.str and docs = List.init 3000 (fun n -> d [ ("a", Bson.int n) ]) in
+  let stage name n = d [ (name, Bson.int n) ] and sort dir = d [ ("$sort", d [ ("_id", Bson.int dir) ]) ] in
+  let limit = stage "$limit" and skip = stage "$skip" and first = d [ ("$group", d [ ("_id", s "$a") ]) ] in
+  let fails n =
+    let quotient = d [ ("$divide", Bson.array [ Int 1; d [ ("$subtract", Bson.array [ s "$_id"; Bson.int n ]) ] ]) ] in
+    d [ ("$match", d [ ("$expr", d [ ("$gte", Bson.array [ quotient; Int (-1) ]) ]) ]) ]
+  in
+  (* so many groups are looked at with these stages *)
+  let all n =
+    [ (3000, [ fails n ]); (3000, [ fails n; d [ ("$count", s "n") ] ]); (3000, [ fails n; sort 1; limit 10 ]); (10, [ fails n; limit 10 ]);
+      (13, [ fails n; skip 3; limit 10 ]); (300, [ fails n; limit 300; sort (-1); limit 10 ]); (10, [ limit 10; fails n; sort (-1) ]) ]
+  in
+  with_table (fun txn table ->
+      Test_calculate.fill txn table docs;
+      List.iter (fun n ->
+          List.iter (fun (seen, stages) ->
+              let what = show (Array stages) and stages = first :: stages in
+              let answer = chained ~vars (Test_calculate.scanned txn table) stages in
+              check what (Result.is_error answer = (n < seen));
+              same_answer what (run ~vars stages docs) answer)
+            (all n))
+        [ 0; 2; 9; 10; 12; 13; 199; 299; 300; 2999 ])
+
 (* An undefined value, which nobody writes any more, is null, and a number of documents does not end with 32 bits. *)
 let%test_unit "what a group has can be another type than what it is of" =
   let undefined name = By_hand.element 0x06 name "" and of_ v name = By_hand.of_value v name in

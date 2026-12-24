@@ -74,6 +74,7 @@ typedef struct {
   batch now;
   uint32_t done, at_once, together; /* so many rows are decided at once at most, and grouped */
   uint64_t chosen[WORDS], doubted[WORDS];
+  int is_wrong;   /* and it is the last one, for OCaml has come to a mistake in it */
   size_t arrived; /* so many have counted, in all batches */
   int is_known;   /* OCaml has said all of the batch that only it knows */
   odd_ones *odd;  /* that of each column that has some, */
@@ -98,7 +99,7 @@ void read_from(portion *p, source *from);
 
 /* For whoever drives it: all is done, there is more to do, or OCaml is to say which of the doubted documents count, what the odd rows have, what the keys
    of some values are, or what rows go by in an order. The keys of one row can be larger than any document. A mistake that OCaml has come to before counts
-   now, see many.h. Or it is to be grouped, and then go on. */
+   now, see [end_before]. Or it is to be grouped, and then go on. */
 enum next { AT_END, MORE, IN_DOUBT, ODD_VALUES, UNWRITTEN, UNSORTED, TOO_MUCH_FOR_ONE, WRONG, TO_GROUP };
 
 /* It goes on until somebody has to do something, or [*steps] are STEPS. What went wrong is in [rc]. */
@@ -119,5 +120,9 @@ void let_in(portion *p, value counts);
    those are the same as in the next one. What they have there comes back one after the other, as the fields of these documents. One that has a name is no value. */
 value list_odd(portion *p);
 int take_known(portion *p, value written);
+
+/* Of these documents, or of those in doubt, the one with this number has a mistake. All that comes before it is still to be done, for there can be another one in
+   that, which counts then. When that is over the answer is WRONG. So it is the mistake of the first document that has one, however many are looked at together. */
+void end_before(portion *p, uint32_t number);
 
 #endif

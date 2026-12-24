@@ -81,12 +81,10 @@ struct many {
   uint64_t cut, begun, ready, last; /* so many are cut, begun, and ready without a gap; and there are so many, once that is known */
   uint64_t expected;       /* the leaves of so many are on their way, if they are far */
   uint32_t left, asking;   /* so many are LEFT, and ASKING */
-  int is_wrong;            /* OCaml has come to a mistake in the piece after the last one, which counts when all before it are read */
   part parts[PARTS];
   int rc;
   int64_t held;            /* bytes that others have taken, see held.h */
   question question;
-  int is_mistake;          /* that is the answer */
 };
 
 static piece *piece_at(const many *m, uint64_t number) { return &m->pieces[number % m->n_pieces]; }
@@ -260,12 +258,15 @@ static int is_done(const many *m) {
   return 1;
 }
 
+/* What is told and not asked. */
+static int is_mistake(const piece *p) { return p->rc != MDB_SUCCESS || p->todo == TOO_MUCH_FOR_ONE || p->todo == WRONG; }
+
 /* The first one that asks. A mistake is told only when all before it is read, for one thread alone would have come to that first. */
 static piece *asking_piece(const many *m) {
   if (m->asking == 0) return NULL;
   for (uint64_t n = m->ready; n < m->cut; n++) {
     piece *p = piece_at(m, n);
-    if (p->state == ASKING && (n == m->ready || (p->rc == MDB_SUCCESS && p->todo != TOO_MUCH_FOR_ONE))) return p;
+    if (p->state == ASKING && (n == m->ready || !is_mistake(p))) return p;
   }
   return NULL;
 }
@@ -278,7 +279,6 @@ static part *asking_part(many *m) {
 /* MORE if there is none */
 static question question_for_ocaml(many *m) {
   if (m->rc) return (question){ .todo = MORE, .rc = m->rc };
-  if (m->is_wrong && m->ready == m->last) return (question){ .todo = WRONG };
   if (is_done(m)) return (question){ .todo = AT_END };
   piece *p = asking_piece(m);
   if (p) return (question){ .todo = p->todo, .rc = p->rc, .piece = p };
@@ -453,19 +453,16 @@ static void wait_until(many *m, uint64_t until) {
   m->is_caller_asleep = 0;
 }
 
-/* Nobody looks any more at what comes after a mistake, and so there is one at most, the first of all that OCaml has come to. */
+/* Nobody looks any more at what comes after a mistake. So there is one at most, and that is the first of all that OCaml has come to. */
 static void is_answered(many *m) {
   piece *p = m->question.piece;
-  if (p && m->is_mistake) {
-    m->is_wrong = 1;
-    m->last = p->number;
+  if (p) set_state(m, p, LEFT);
+  if (p && p->reader->portion.is_wrong) {
+    m->last = p->number + 1;
     for (uint64_t n = m->last; n < m->begun; n++) if (piece_at(m, n)->state != READING) set_state(m, piece_at(m, n), VACANT);
-  } else if (p) set_state(m, p, LEFT);
+  }
   if (m->question.part) m->question.part->asks = 0;
-  m->is_mistake = 0;
 }
-
-int answer_is_mistake(many *m) { return m->question.piece ? (m->is_mistake = 1) : 0; }
 
 enum next go_on_with_many(many *m, int *rc) {
   const uint64_t until = burrow_disk_clock() + A_WHILE;

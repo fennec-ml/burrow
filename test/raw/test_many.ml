@@ -195,18 +195,51 @@ let%test_unit "documents that only OCaml can tell of" =
 
 let one_group = Option.get (compiled (d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", d [ ("$sum", Bson.str "$b") ]) ]) ]))
 
+(* Each is found at another time: when it is decided whether the document counts, when a field is read, when something is computed, and when it gets a key. They are
+   close together, often in the same batch, and with others the later ones are found first: before the others there are more documents with so many fields that it
+   takes long to go through them. *)
 let%test_unit "of several mistakes the first one is told" =
   Random.init 15;
-  let good n = [ of_value (Bson.int (n mod 7)) "a"; of_value (Bson.int n) "b" ] in
-  let broken n = element 0x02 "b" (int32 (50_000 + n) ^ "text\000") in
-  for _ = 1 to 30 do
-    let bad = List.init (1 + Random.int 4) (fun _ -> Random.int 1500) in
-    let one n = if List.mem n bad then large [ of_value (Bson.int 1) "a"; broken n ] else large (good n) in
-    with_tables (fill (List.init 1500 one)) (fun txn records _ ->
-        let calculated = calculated txn records [ Support.records ~backwards:(Random.bool ()) records [ everything ] ] one_group in
-        let alone, _ = calculated ~helpers:0 in
-        check "there is one" (match alone with Raised _ -> true | Groups _ -> false);
-        ignore (same_both "the same" calculated))
+  let year = d [ ("$cond", Bson.array [ d [ ("$isNumber", Bson.str "$b") ]; Bson.str "$b"; d [ ("$year", Bson.str "$b") ] ]) ] in
+  let id = d (("a", Bson.str "$a") :: List.init 100 (fun k -> (Printf.sprintf "t%d" k, Bson.str "$t"))) in
+  let by = Option.get (compiled (d [ ("$group", d [ ("_id", id); ("sum", d [ ("$sum", year) ]) ]) ])) in
+  let a_is op v = d [ ("a", d [ (op, v) ]) ] in
+  let test = Raw.test (Query.Matcher.compile (d [ ("$or", Bson.array [ a_is "$lt" (Bson.int 7); a_is "$regex" (Bson.str "a.*l") ]) ])) in
+  let huge = of_value (Bson.str (String.make 1_350_000 '.')) "t" and fields = String.concat "" (List.init 20_000 (fun n -> of_value (Bson.int n) "c")) in
+  let with_mistake a = function
+    | 0 -> [ of_value (Bson.str "in doubt") "a" ]
+    | 1 -> [ a; element 0x02 "b" (int32 50_000 ^ "text\000") ]
+    | 2 -> [ a; of_value (Bson.str "text") "b" ]
+    | 3 -> [ a; of_value (Bson.bool true) "b" ]
+    | _ -> [ a; huge ]
+  in
+  let kind_of : exn -> int = function
+    | Exit -> 0
+    | Codec.Malformed _ -> 1
+    | Query.Refused.Refused (16006, why) -> if String.ends_with ~suffix:"string" why then 2 else 3
+    | Query.Refused.Refused (13548, _) -> 4
+    | _ -> -1
+  in
+  for _ = 1 to 60 do
+    let backwards = Random.bool () and at = Random.int 500 in
+    let place n = if backwards then 999 - n else n in
+    let bad = List.sort_uniq (fun (n, _) (m, _) -> Int.compare m n) (List.init (2 + Random.int 4) (fun _ -> (at + Random.int 400, Random.int 5))) in
+    let first = snd (List.nth bad (List.length bad - 1)) in
+    let is_slow n = List.exists Fun.id (List.mapi (fun later (at, _) -> n < at && at - n <= 8 * later) bad) in
+    let one n =
+      let n = place n in
+      let a = of_value (Bson.int (n mod 7)) "a" in
+      match List.assoc_opt n bad with
+      | Some kind -> large (with_mistake a kind)
+      | None -> if is_slow n then document [ a; fields ] else large [ a; of_value (Bson.int n) "b" ]
+    in
+    with_tables (fill (List.init 1000 one)) (fun txn records _ ->
+        let calculated = calculated ~test ~matches:(fun _ -> raise Exit) txn records [ Support.records ~backwards records [ everything ] ] by in
+        List.iter (fun helpers ->
+            match calculated ~helpers with
+            | Raised e, _ -> check (Printf.sprintf "%d with %d helpers, and not %s" first helpers (Printexc.to_string e)) (kind_of e = first)
+            | Groups _, _ -> fail "there is one")
+          [ 0; helpers ])
   done
 
 let%test_unit "whoever gives up leaves nobody behind" =

@@ -130,7 +130,6 @@
 #define call_others burrow_call_others
 #define portion_in_question burrow_portion_in_question
 #define unwritten_in_question burrow_unwritten_in_question
-#define answer_is_mistake burrow_answer_is_mistake
 /* ordered.h */
 #define forget_ordered burrow_forget_ordered
 #define has_enough burrow_has_enough
@@ -181,6 +180,7 @@
 #define begin_portion burrow_begin_portion
 #define forget_portion burrow_forget_portion
 #define bring_on burrow_bring_on
+#define end_before burrow_end_before
 #define rows_are_grouped burrow_rows_are_grouped
 #define let_in burrow_let_in
 #define list_documents burrow_list_documents

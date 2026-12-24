@@ -36,7 +36,7 @@ external unwritten : nativeint -> place list = "burrow_calculate_unwritten"
 external write : nativeint -> string list -> unit = "burrow_calculate_write"
 external unsorted : nativeint -> Raw.t list = "burrow_calculate_unsorted"
 external sort : nativeint -> string list -> unit = "burrow_calculate_sort"
-external comes_later : nativeint -> bool = "burrow_calculate_comes_later" [@@noalloc]
+external ends_before : nativeint -> int -> bool = "burrow_calculate_ends_before" [@@noalloc]
 external arrived : nativeint -> int = "burrow_calculate_arrived" [@@noalloc]
 external count : nativeint -> int = "burrow_calculate_count" [@@noalloc]
 external documents_of : nativeint -> Raw.t list = "burrow_calculate_documents"
@@ -69,10 +69,22 @@ let as_told (v : Bson.t) =
   | String s when String.length s < 1 lsl 20 -> Simple v
   | _ -> Written (Codec.encode (Document [ ("", v) ]))
 
+(* What [f] adds for one document after the other. Where it raises, what comes before that document is still to be done, and can have a mistake as well: so it is
+   kept until C says that it counts. *)
+let of_each t f documents =
+  let rec go number told = function
+    | [] -> told
+    | one :: others -> (
+      match f told one with
+      | told -> go (number + 1) told others
+      | exception e when ends_before t.handle number -> t.wrong <- Some (e, Printexc.get_raw_backtrace ()); told)
+  in
+  List.rev (go 0 [] documents)
+
 (* What each of them has in its columns, one behind the other. Mostly they are all asked for the same ones. *)
 let of_odd t (raws, columns) =
   let last = ref ([], [], Fun.const Bson.Null) in
-  let of_one told raw numbers =
+  let of_one told (raw, numbers) =
     let known, _, _ = !last in
     if known != numbers then begin
       let columns = List.map (fun n -> Lazy.force t.columns.(n)) numbers in
@@ -83,11 +95,11 @@ let of_odd t (raws, columns) =
     t.odd <- t.odd + List.length columns;
     List.fold_left (fun told (c : Calculation.column) -> as_told (c.value doc) :: told) told columns
   in
-  List.rev (List.fold_left2 of_one [] raws columns)
+  of_each t of_one (List.combine raws columns)
 
 let answer t = function
   | At_end | More | Wrong -> ()
-  | In_doubt -> let_in t.handle (List.map t.matches (doubted t.handle))
+  | In_doubt -> let_in t.handle (of_each t (fun counts raw -> t.matches raw :: counts) (doubted t.handle))
   | Odd_values -> known t.handle (of_odd t (odd_values t.handle))
   | Unwritten ->
     let all = unwritten t.handle in
@@ -99,15 +111,12 @@ let answer t = function
     sort t.handle (List.map t.key all)
   | Too_much_for_one -> Refused.refuse 13548 "a document has more than 125 MB in the fields that it is grouped by"
 
-(* Where several help, the documents that OCaml is asked about do not come in their order. The first mistake is that which one alone would have come to. *)
 let rec go t =
   t.pace ();
   match (go_on t.handle t.collation, t.wrong) with
   | At_end, _ -> ()
   | Wrong, Some (e, trace) -> Printexc.raise_with_backtrace e trace
-  | next, _ ->
-    (try answer t next with e when comes_later t.handle -> t.wrong <- Some (e, Printexc.get_raw_backtrace ()));
-    go t
+  | next, _ -> answer t next; go t
 
 let follow ?helpers t scan =
   follow t.handle scan (match helpers with Some n -> n | None -> Helpers.most ()) (Option.is_some helpers);

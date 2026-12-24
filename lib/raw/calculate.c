@@ -340,10 +340,11 @@ value burrow_calculate_sort(value v, value texts) {
   return Val_unit;
 }
 
-/* OCaml keeps a mistake if this says so, until it is told WRONG. */
-value burrow_calculate_comes_later(value v) {
+/* One of the documents that OCaml is asked about has a mistake. If something comes before that, OCaml keeps it until it is told WRONG. */
+value burrow_calculate_ends_before(value v, value number) {
   const calculation *c = Calculation_val(v);
-  return Val_bool(c->many && !c->is_at_end && answer_is_mistake(c->many));
+  if (!c->is_at_end) end_before(portion_of(v), (uint32_t)Long_val(number));
+  return Val_bool(!c->is_at_end);
 }
 
 value burrow_calculate_arrived(value v) {

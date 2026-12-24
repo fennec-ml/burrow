@@ -314,6 +314,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
   source *from = p->from;
   while (*steps < STEPS) switch (p->stage) {
     case READ:
+      if (p->is_wrong) return WRONG;
       if (p->kept) hand_over(&p->made, p->kept);
       forget(p->made);
       p->made = NULL;
@@ -432,6 +433,7 @@ void forget_portion(portion *p) {
 void read_from(portion *p, source *from) {
   p->from = from;
   p->stage = READ;
+  p->is_wrong = 0;
 }
 
 /* ---- what only OCaml says ---------------------------------------------------------------------------------------------- */
@@ -471,4 +473,18 @@ int take_known(portion *p, value written) {
   for_each_row(row, p->asking, p->now.rows)
     for (uint32_t i = 0; i < p->n_odd; i++) if (has_bit(p->odd[i].rows, row) && !next_told(&t, &p->odd[i].to[row])) return 0;
   return 1;
+}
+
+/* the row that has the bit with this number */
+static uint32_t nth_row(const uint64_t *rows, uint32_t n, uint32_t number) {
+  for_each_row(row, rows, n) if (number-- == 0) return row;
+  return n;
+}
+
+void end_before(portion *p, uint32_t number) {
+  uint64_t *asked = p->stage == FILL ? p->doubted : p->asking;
+  const uint32_t n = p->now.rows, row = nth_row(asked, n, number);
+  window(0, row, n, p->chosen, p->chosen);
+  window(0, row, n, asked, asked);
+  p->is_wrong = 1;
 }

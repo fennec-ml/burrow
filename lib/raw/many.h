@@ -21,13 +21,11 @@ void call_others(many *m);
 void forget_many(many *m);
 
 /* The caller helps for a while, and then OCaml can let others go on; the threads do so meanwhile. The answer is that of bring_on, but for TO_GROUP, and who is
-   to be asked is in these. When it goes on, the answer has to be there.
-   OCaml is not asked in the order of the documents. So if a mistake is the answer it says so and keeps it, unless that is 0, and goes on: it may come to one in
-   an earlier document, which counts instead. WRONG: all before the last one that it has kept is read, and so that is the first. */
+   to be asked is in these. When it goes on, the answer has to be there. OCaml is not asked in the order of the documents, but it is WRONG only when all that
+   comes before the last mistake that it has come to is read. */
 enum next go_on_with_many(many *m, int *rc);
 portion *portion_in_question(many *m);
 unwritten *unwritten_in_question(many *m);
-int answer_is_mistake(many *m);
 
 /* Nobody reads any more: after AT_END it is so, and if OCaml has given up it has to be before the scan is closed. */
 void end_reading(many *m);
