@@ -45,6 +45,7 @@ typedef struct {
   grouped *from;        /* and this has them; or neither */
   many *many;           /* these have done it instead, or NULL */
   unwritten *unwritten; /* what OCaml was asked for last */
+  uint32_t sifted;      /* there is room to say of so many whether they count */
   int is_at_end;
   tour tour;            /* through the groups, first for those that wait because only OCaml knows what they begin with */
   uint32_t n_by;        /* so many keys has each group that comes of it, */
@@ -190,6 +191,27 @@ value burrow_calculate_give(value v, value times, value passing, value raws) {
   d->count = n;
   d->passing = Bool_val(passing);
   return begin_with(c, &d->source, Long_val(times));
+}
+
+/* The same for a number, and nothing that came before matters any more: there is a byte for each of them, which is 1 once that one counts. */
+value burrow_calculate_sift(value v, value raws) {
+  calculation *c = Calculation_val(v);
+  portion *p = &c->portion;
+  const uint32_t n = length(raws);
+  if (n > c->sifted) {
+    c->sifted = 0;
+    if (!(p->counting = allot(&c->all, 2 * (size_t)n))) caml_raise_out_of_memory();
+    c->sifted = 2 * n;
+  }
+  memset(p->counting, 0, n);
+  p->own.first = 0;
+  return burrow_calculate_give(v, Val_long(1), Val_false, raws);
+}
+
+/* What it says of these. */
+value burrow_calculate_sifted(value v) {
+  const portion *p = &Calculation_val(v)->portion;
+  return caml_alloc_initialized_string(p->own.count, (const char *)p->counting);
 }
 
 static groups *const *groups_of_all(const calculation *c, uint32_t *n) {

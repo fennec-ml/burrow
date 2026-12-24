@@ -67,6 +67,43 @@ let%test_unit "random selectors, in front of a group, of single values and of a 
        !came !odd !failed !same_failure !computed (!computed + !unknown))
     (!came > 30_000 && !odd > 2000 && !failed > 300 && !same_failure > !failed * 9 / 10 && !computed > 3 * !unknown)
 
+(* The documents themselves, again and again of others, and of some it is known already that they count. *)
+let%test_unit "who gets through" =
+  Random.init 97;
+  odd := 0;
+  let asked = ref 0 and through = ref 0 and failed = ref 0 in
+  with_table (fun txn table ->
+      for _ = 1 to 1500 do
+        let vars = vars (Random_bson.pick (None :: None :: None :: collations)) in
+        let selector = Random_expressions.selector [] 2 in
+        match Query.Matcher.compile ~vars selector with
+        | exception Query.Refused.Refused _ -> ()
+        | matcher when not (Query.Selector.computes (Raw.test matcher)) -> ()
+        | matcher ->
+          let matches (raw : Raw.t) = raw.sure || Query.Matcher.matches matcher (Raw.decode raw) in
+          let t = Calculate.begin_ ?collation:vars.collation ~matches (Query.Calculation.of_test ?collation:vars.collation (Raw.test matcher)) in
+          let sift n =
+            L.clear txn table;
+            fill txn table (Random_expressions.documents n);
+            let some = Random.bool () in
+            let known (raw : Raw.t) = { raw with sure = some && Random.bool () && Result.is_ok (answer (fun () -> matches raw)) } in
+            let raws = List.map known (all txn table ()) in
+            asked := !asked + n;
+            match (answer (fun () -> List.filter matches raws), answer (fun () -> Calculate.sift t raws)) with
+            | Ok expected, Ok got -> through := !through + List.length got; List.equal ( == ) expected got || fail ("others get through " ^ show selector)
+            | Error _, Error _ -> incr failed; false
+            | Ok _, Error code -> fail (Printf.sprintf "%s: refused with %d" (show selector) code)
+            | Error code, Ok _ -> fail (Printf.sprintf "%s: not refused with %d" (show selector) code)
+          in
+          (* nobody asks it for more after a mistake *)
+          let rec go = function n :: rest -> if sift n then go rest | [] -> () in
+          Fun.protect ~finally:(fun () -> odd := !odd + Calculate.odd t; Calculate.close t) (fun () ->
+              go (List.init (1 + Random.int 4) (fun _ -> Random_bson.pick [ 0; 1; 5; 40; 100; 300 ])))
+      done);
+  check
+    (Printf.sprintf "%d of %d get through, %d values that C does not know, %d mistakes" !through !asked !odd !failed)
+    (!asked > 20_000 && !through > !asked / 10 && !through < !asked * 9 / 10 && !odd < !asked && !failed > 20)
+
 (* It asks OCaml for nothing, neither for a document as a whole nor for what one has. *)
 let%test_unit "selectors that C knows" =
   let _, documents, _ = Test_formulas.usual in

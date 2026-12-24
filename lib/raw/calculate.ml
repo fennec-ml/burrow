@@ -26,6 +26,8 @@ external read : nativeint -> Source.t -> unit = "burrow_calculate_read" [@@noall
 external columns : nativeint -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> Burrow_lmdb.dbi -> int array -> unit = "burrow_calculate_columns"
 external give : nativeint -> int -> bool -> Raw.t list -> unit = "burrow_calculate_give"
 external take : nativeint -> nativeint -> unit = "burrow_calculate_take"
+external sift : nativeint -> Raw.t list -> unit = "burrow_calculate_sift"
+external sifted : nativeint -> string = "burrow_calculate_sifted"
 external rest : nativeint -> unit = "burrow_calculate_rest"
 external was_shared : nativeint -> bool = "burrow_calculate_was_shared" [@@noalloc]
 external go_on : nativeint -> Collation.t option -> stage = "burrow_calculate_go_on"
@@ -127,6 +129,15 @@ let read t source = read t.handle source; go t
 let columns t txn ~index ~documents numbers = columns t.handle txn index documents numbers; go t
 let give ?(times = 1) ?(passing = false) t raws = give t.handle times passing raws; go t
 let take t before = take t.handle before.handle; go t
+
+let sift t raws =
+  match List.filter (fun (raw : Raw.t) -> not raw.sure) raws with
+  | [] -> raws
+  | asked ->
+    sift t.handle asked;
+    go t;
+    let counts = sifted t.handle and n = ref 0 in
+    List.filter (fun (raw : Raw.t) -> raw.sure || (incr n; counts.[!n - 1] = '\001')) raws
 
 (* ---- what comes of it ----------------------------------------------------------------------------------- *)
 

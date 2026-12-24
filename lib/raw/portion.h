@@ -79,7 +79,8 @@ typedef struct {
   uint32_t done, at_once, together; /* so many rows are decided at once at most, and grouped */
   uint64_t chosen[WORDS], doubted[WORDS];
   int is_wrong;   /* and it is the last one, for OCaml has come to a mistake in it */
-  size_t arrived; /* so many have counted, in all batches */
+  size_t arrived; /* so many have counted, in all batches, */
+  uint8_t *counting; /* and for a number this says 1 of each that has, by its place among all that have come; or NULL */
   int is_known;   /* OCaml has said all of the batch that only it knows, */
   int is_computed; /* and all of it is computed */
   odd_ones *odd;  /* that of each column that has some, */

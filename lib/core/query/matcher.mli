@@ -31,7 +31,10 @@ val both : t -> t -> t
 (** What the first one asks, from near to far if it has a [$near], and the other one as well. *)
 
 val source : t -> Bson.t
-(** What it was compiled from. *)
+(** What it was compiled from, *)
+
+val collation : t -> Collation.t option
+(** and by which one its texts are compared. *)
 
 val paths : t -> string list option
 (** The paths the answer depends on, see {!Expr.paths}; [None] when that is the whole document. *)
@@ -80,8 +83,8 @@ val id : ?collation:Collation.t -> t -> Bson.t option
 val simplified : t -> Selector.node
 (** See {!Selector.simplify}. *)
 
-val of_nodes : Bson.t -> Selector.node list -> t
-(** What meets all of these, of this selector. *)
+val of_nodes : t -> Selector.node list -> t
+(** What meets all of these, which are parts of that selector. *)
 
 type text = {
   asked : Text_index.asked;

@@ -26,7 +26,7 @@ let check_place name =
 (* all of which have to hold *)
 let conditions_of selector =
   let condition node =
-    let alone = Matcher.of_nodes (Matcher.source selector) [ node ] in
+    let alone = Matcher.of_nodes selector [ node ] in
     { holds = Matcher.matches alone; reads = Matcher.fields alone }
   in
   List.map condition (match Matcher.simplified selector with And nodes -> nodes | node -> [ node ])

@@ -55,7 +55,7 @@ let own_maybe name c =
   | _ -> anything
 
 let taken_apart path conditions = Nor [ And (List.map (fun c -> Field (path, c)) conditions) ]
-let no_source = Bson.Document []
+let no_source = Matcher.compile (Bson.Document [])
 
 (* What is asked of the measurements' own fields, all of it of one measurement. An index on such a field has an entry for each of them, so the planner hears of it as
    of an element of an array. For the test of a bucket it says nothing. *)
@@ -97,7 +97,7 @@ and surely series = function
     | Time, _ -> time_surely series c
     | Own _, _ -> nothing)
 
-let of_node of_ series selector = Matcher.of_nodes (Matcher.source selector) [ of_ series (Matcher.simplified selector) ]
+let of_node of_ series selector = Matcher.of_nodes selector [ of_ series (Matcher.simplified selector) ]
 let maybe = of_node (fun series node -> all_maybe series ~own:[] (conjuncts node))
 let surely = of_node surely
 

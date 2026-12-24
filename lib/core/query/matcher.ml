@@ -243,21 +243,33 @@ and passes test doc =
 and passes_all l doc = match l with [] -> true | t :: rest -> passes t doc && passes_all rest doc
 and passes_any l doc = match l with [] -> false | t :: rest -> passes t doc || passes_any rest doc
 
-type t = { node : node; simple : node; test : test; selector : Bson.t; near : near option; text : text option; has_text : bool }
+type t = {
+  node : node;
+  simple : node;
+  test : test;
+  selector : Bson.t;
+  collation : Collation.t option;
+  near : near option;
+  text : text option;
+  has_text : bool;
+}
+
 and near = { field : string; centre : Geo.centre; others : t }
 and text = { asked : Text_index.asked; beside : node list; around : node list option }
 
-let of_node selector node = { node; simple = simplify node; test = prepare node; selector; near = None; text = None; has_text = false }
-let of_nodes selector nodes = of_node selector (And nodes)
-let with_node t node = { (of_node t.selector node) with near = t.near; text = t.text; has_text = t.has_text }
+let of_node collation selector node =
+  { node; simple = simplify node; test = prepare node; selector; collation; near = None; text = None; has_text = false }
 
-let near_of selector node =
+let of_nodes t nodes = of_node t.collation t.selector (And nodes)
+let with_node t node = { (of_node t.collation t.selector node) with near = t.near; text = t.text; has_text = t.has_text }
+
+let near_of collation selector node =
   let rec all = function And l -> List.concat_map all l | node -> [ node ] in
   (* where no document can match, it is still said from where they are to come *)
   let conjuncts = match simplify node with Or [] -> all node | And l -> l | node -> [ node ] in
   let near, others = List.partition_map (function Field (name, Near centre) -> Left (name, centre) | n -> if has_near n then misplaced () else Right n) conjuncts in
   match near with
-  | [ (field, centre) ] -> Some { field; centre; others = of_nodes selector others }
+  | [ (field, centre) ] -> Some { field; centre; others = of_node collation selector (And others) }
   | _ -> refuse 2 "Too many geoNear expressions"
 
 (* the [$text], and what stands around it *)
@@ -276,7 +288,8 @@ let with_text t node =
 let compile ?(vars = Vars.none) selector =
   Limits.check_asked selector;
   let node = read ~nested:false vars selector in
-  let t = { (of_node selector node) with near = (if has_near node then near_of selector node else None) } in
+  let near = if has_near node then near_of vars.collation selector node else None in
+  let t = { (of_node vars.collation selector node) with near } in
   match texts node with
   | [] -> t
   | _ when has_near node -> refuse 2 "text and geoNear not allowed in same query"
@@ -316,6 +329,7 @@ let is_long test =
 
 let test t = if is_long t.test then Whole (passes t.test) else t.test
 let source t = t.selector
+let collation t = t.collation
 let near t = t.near
 
 let unordered t =

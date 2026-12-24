@@ -309,6 +309,11 @@ static int begin_computing(portion *p) {
 
 /* ---- from one stage to the next ------------------------------------------------------------------------------------- */
 
+/* Of these nobody asks for more than whether they count. */
+static void rows_count(portion *p, const uint64_t *rows) {
+  if (p->counting) for_each_row(row, rows, p->now.rows) p->counting[p->now.first + row] = 1;
+}
+
 static enum stage after_rows(const portion *p) {
   return p->grouped < p->until ? KEYS : p->until < p->ready->rows ? COMPUTE : p->done < p->now.rows ? UNWIND : READ;
 }
@@ -365,7 +370,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
       p->now.chosen = p->chosen;
       p->arrived += count_bits(p->chosen, p->now.rows);
       p->is_computed = !p->desk;
-      if (p->asked->is_number && p->is_computed) { p->stage = READ; break; }
+      if (p->asked->is_number && p->is_computed) { rows_count(p, p->chosen); p->stage = READ; break; }
       if (from->fill && (*rc = from->fill(from, &p->now)) != MDB_SUCCESS) return MORE;
       p->came = p->now.fields;
       p->is_known = p->now.plain;
@@ -404,6 +409,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
       }
       if ((*rc = leave_documents(p, p->rows)) != MDB_SUCCESS) return MORE;
       p->is_computed = p->until == p->now.rows;
+      if (p->asked->is_number) rows_count(p, p->rows);
       /* nothing else is done with them, or not before that is known of all */
       if (p->asked->is_number || p->each) p->grouped = p->until;
       p->stage = p->each && p->is_computed ? begin_known(p) : after_rows(p);

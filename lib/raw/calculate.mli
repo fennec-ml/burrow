@@ -41,6 +41,10 @@ val take : t -> t -> unit
 (** [take t before] is the same with the documents that the groups of [before] become, without making more of them than somebody asks for. If [t] makes
     groups these have all that is theirs then, and [before] can be closed; but [Rows], which can come from nowhere else, are where [before] has them. *)
 
+val sift : t -> Raw.t list -> Raw.t list
+(** Those of these documents that count: the ones that are [sure], and whichever a {!Burrow_core.Query.Calculation.of_test} lets through. It can be asked
+    again and again. *)
+
 val arrived : t -> int
 (** How many documents have counted. *)
 

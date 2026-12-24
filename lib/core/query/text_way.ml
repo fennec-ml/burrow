@@ -28,4 +28,4 @@ let choose spec_of indexes selector ({ asked; beside; around } : Matcher.text) =
   if List.exists is_left_out met || not has_all then refuse ();
   let prefix, is_whole = Text_index.prefix (List.map snd met) in
   let is_left node = not (is_whole && List.memq node said) in
-  { index; search; met; prefix; beside = Matcher.of_nodes (Matcher.source selector) (List.filter is_left beside @ around) }
+  { index; search; met; prefix; beside = Matcher.of_nodes selector (List.filter is_left beside @ around) }
