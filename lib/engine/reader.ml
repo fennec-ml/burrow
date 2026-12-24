@@ -7,6 +7,11 @@ let matches w selector =
   let decode = Raw.decode ?only:(Matcher.fields selector) in
   fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (decode raw) end
 
+(* the same for one that C has not been asked about *)
+let meets w selector =
+  let test = Raw.test selector and matches = matches w selector in
+  fun raw -> match Raw.ask test raw with Some meets -> meets | None -> matches { raw with sure = false }
+
 (* ---- the documents bit by bit ---------------------------------------------------------------------- *)
 
 (* [next] gives those that match, no more than so many, and can give none before the end, as after so many [steps]. [pass] is there if nobody has to look at them, and
@@ -69,7 +74,7 @@ let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int
     let found = Store.find w.txn records id in
     Way.by_key way ~found:(found <> None);
     match found with
-    | Some raw when way.plan.exact || matches w selector { raw with sure = false } ->
+    | Some raw when way.plan.exact || meets w selector raw ->
       Way.matched way 1;
       if skip = 0 then Seq.return [ raw ] else Seq.empty
     | _ -> Seq.empty)
@@ -190,15 +195,22 @@ let with_score ?only =
   let decode = Raw.decode ?only in
   fun ?score raw -> Scored.put score (decode raw)
 
-let project ?(scored = false) (q : Observer.query) =
-  let decode = Raw.decode ?only:(if Projection.positional q.projection then None else Projection.fields q.projection) and show = Observer.project q in
-  if q.scored then fun ?score raw -> let doc = Scored.put score (decode raw) in if scored then Scored.carry doc (show doc) else show doc
-  else if Projection.positional q.projection then fun ?score:_ raw -> show (decode raw)
-  else match Projection.copied q.projection with
-    | Some (Only _) -> fun ?score:_ raw -> decode raw
-    | _ -> fun ?score:_ raw -> Projection.apply q.projection (decode raw)
+let is_whole (q : Observer.query) = q.projection == Projection.none
 
-let copied (q : Observer.query) = if q.scored then None else Projection.copied q.projection
+let project ?(scored = false) (q : Observer.query) =
+  match Shown.of_query q with
+  | _ when is_whole q && not q.scored -> let decode = Raw.decode ?only:None in fun ?score:_ raw -> decode raw
+  | Some shown -> fun ?score:_ raw -> Shown.decode shown raw
+  | None ->
+    let decode = Raw.decode ?only:(if Projection.positional q.projection then None else Projection.fields q.projection) and show = Observer.project q in
+    if q.scored then fun ?score raw -> let doc = Scored.put score (decode raw) in if scored then Scored.carry doc (show doc) else show doc
+    else fun ?score:_ raw -> show (decode raw)
+
+let encode (q : Observer.query) =
+  match Shown.of_query q with
+  | _ when is_whole q -> fun ?score:_ raw -> Raw.document raw
+  | Some shown -> fun ?score:_ raw -> Shown.encode shown raw
+  | None -> let project = project q in fun ?score raw -> Limits.encode_made (project ?score raw)
 
 (* ---- in parts --------------------------------------------------------------------------------------------- *)
 
@@ -352,8 +364,8 @@ let next_into ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q
   let keys = function [] -> None | keys -> Some (Keys keys) in
   (* without those that are gone, or do not match any more *)
   let these records all =
-    let matches = matches w q.selector in
-    let still key = match Store.find w.txn records key with Some raw when matches { raw with sure = false } -> [ raw ] | _ -> [] in
+    let meets = meets w q.selector in
+    let still key = match Store.find w.txn records key with Some raw when meets raw -> [ raw ] | _ -> [] in
     let { count; last; more } = take (Seq.map still (List.to_seq all)) in
     Option.iter (fun effort -> Effort.fetched effort count) w.effort;
     keys (if more = None then [] else after (Raw.key (Option.get last)) all)
@@ -409,7 +421,8 @@ let next_measured ?most ?only w c series (q : Observer.query) ~from ~docs ~bytes
   let asked = ask_buckets c series q in
   let read place ~most give = next w c (Unpacked.of_buckets asked) ~from:place ~docs:most ~bytes:max_int ~give:(fun ?score:_ raw -> give raw) ~size:(fun _ -> 0) in
   let from = match from with Some (Measured rest) -> rest | _ -> Unpacked.beginning q in
-  let document = if q.projection == Projection.none then Raw.document else fun raw -> Limits.encode_made (project q raw) in
+  let encode = encode q in
+  let document raw = encode raw in
   let only = match only with None -> Projection.fields q.projection | only -> only in
   let found, rest = Unpacked.next w asked ?most ?only ~source:{ read } ~document ~from ~docs ~bytes () in
   (found, Option.map (fun rest -> Measured rest) rest)

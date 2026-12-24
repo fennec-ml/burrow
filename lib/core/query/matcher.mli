@@ -39,6 +39,9 @@ val fields : t -> string list option
 val position : t -> Bson.t -> int option
 (** The element that made a matching document match: what [$] stands for in an update or a projection. *)
 
+val places : t -> Selector.test list
+(** The conditions that tell it, each an {!Selector.At}: the first one of these that some element has met. *)
+
 val check_positional : t -> unit
 (** For a projection with [$], beside which no condition may be about more than one field.
     @raise Refused.Refused for [$expr], [$jsonSchema] and [$text] *)
@@ -96,5 +99,5 @@ val with_text : t -> Selector.node -> t
 val is_condition : Bson.t -> bool
 (** Whether it asks something of a value, as a pattern and [{$gt: 1}] do, and is no selector and no value to equal. *)
 
-val element : ?collation:Collation.t -> Bson.t -> Bson.t -> bool
-(** The test that [{$elemMatch: _}] puts to each element. *)
+val element : ?collation:Collation.t -> Bson.t -> Selector.inner * (Bson.t -> bool)
+(** What [{$elemMatch: _}] asks of each element, and whether one meets it. *)

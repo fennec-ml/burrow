@@ -19,4 +19,10 @@ enum answer passes(value test, raw doc, size_t *work);
 struct slot;
 enum answer passes_with(value test, const struct slot *found, size_t *work);
 
+/* The first element that meets what an [$elemMatch] asks, a Selector.inner. */
+enum answer first_that_meets(raw array, value inner, raw *element, size_t *work);
+
+/* Matcher.position, by the tests of Matcher.places: which element made the document match, or something below zero if it was none, or only OCaml knows. */
+intnat place_that_matched(value places, raw doc, size_t *work);
+
 #endif

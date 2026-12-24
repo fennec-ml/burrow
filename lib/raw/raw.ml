@@ -9,6 +9,7 @@ let key t = copy t.key t.key_size
 external held : unit -> int = "burrow_raw_held" [@@noalloc]
 external seed : int -> unit = "burrow_raw_seed" [@@noalloc]
 external decode_bytes : string array -> int -> int -> int -> string list option -> Bson.t = "burrow_raw_decode"
+external passes : Query.Selector.test -> t -> int = "burrow_raw_passes" [@@noalloc]
 
 (* the names of fields that came by last, so that each is made once; the length has to be a power of two *)
 let names = Array.make 2048 ""
@@ -64,9 +65,14 @@ and within : Query.Selector.condition -> int = function
 and levels : Bson.t -> int = function Document fields -> 1 + most (fun (_, v) -> levels v) fields | Array l -> 1 + most levels l | _ -> 0
 
 (* Each takes up to 350 bytes of the stack, and that of a thread can have 128 KB. *)
+let is_shallow : Query.Selector.inner -> bool = function Itself l -> most within l <= 100 | Within test -> calls test <= 100
+
 let test matcher =
   let test = Query.Matcher.test matcher in
-  if calls test > 100 then Query.Selector.Whole (Query.Matcher.matches matcher) else test
+  if is_shallow (Within test) then test else Whole (Query.Matcher.matches matcher)
+
+(* as C counts them *)
+let ask test raw = match passes test raw with 0 -> Some false | 1 -> Some true | _ -> None
 
 let value ~at ~size ~kind =
   match decode_bytes names at size kind None with

@@ -44,11 +44,20 @@ val paths : t -> string list option
 val fields : t -> string list option
 (** The top-level fields among them. *)
 
-(** @canonical Burrow_core.Query.Projection.copied *)
-type copied = Only of string list | Without of string list
+val only : string list -> t
+(** These top-level fields, each named once. *)
 
-val copied : t -> copied option
-(** The names of the top-level fields that the result consists of, or of those that are left out, if all others are there as they were. *)
+val names : t -> string list option
+(** The same if it is one of these. *)
+
+val to_bson : t -> Bson.t
+(** How to ask for it, if it {!copies} and has no [$elemMatch] and nothing that cuts an array. *)
+
+val copies : t -> bool
+(** Whether there is nothing in the result that was not in the document: who has its bytes need not decode it. *)
+
+val asked : t -> Selector.inner list
+(** What each [$elemMatch] in it asks. *)
 
 val shows : t -> string -> bool
 (** Whether a top-level field can appear in the result. *)

@@ -27,7 +27,7 @@ and kind =
   | Ordering  (** brings the documents into an order of its own, whatever the one before was *)
   | Skip of int
   | Limit of int
-  | Change of Projection.copied option  (** makes one document of each, and so does a [Join] *)
+  | Change of Projection.t option  (** makes one document of each, and so does a [Join] *)
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
       (** puts documents of another collection at a path, and is given which of their fields the stages behind it ask for *)
   | Union of (asked:string list option -> host -> Flow.stage)  (** lets others follow *)

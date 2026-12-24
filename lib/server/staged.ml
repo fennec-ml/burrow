@@ -37,10 +37,9 @@ let all (ask : Ask.t) e t =
 let results ask e t = Batches.during (Batches.command "aggregate" t.ns) ~understood:(fun () -> ignore (compile ask t)) (fun () -> all ask e t)
 
 let needed rest : Bson.t =
-  let shown shown = List.map (fun name -> (name, Bson.Int (if shown then 1 else 0))) in
   match (Aggregate.copied rest, Aggregate.fields rest) with
-  | Some (Without names), _ -> Document (shown false names)
-  | Some (Only names), _ | None, Some names -> Document (shown (List.mem "_id" names) [ "_id" ] @ shown true (List.filter (( <> ) "_id") names))
+  | Some projection, _ -> Projection.to_bson projection
+  | None, Some names -> Projection.to_bson (Projection.only names)
   | None, None -> Document []
 
 (* If the stages take one document after the other: what a query finds first, how it is read, and what is left to be done with it. *)

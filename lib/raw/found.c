@@ -49,4 +49,11 @@ value burrow_raw_find(value txn, value table, value key) {
   return block1(&h, Tag_some, raw_of(&h, &found));
 }
 
+/* what a selector says of it: enum answer */
+value burrow_raw_passes(value test, value v) {
+  const item i = item_of(v);
+  size_t work = 0;
+  return Val_int(passes(test, document(&i), &work));
+}
+
 value burrow_raw_copy(value at, value size) { return caml_alloc_initialized_string(Long_val(size), (const char *)Long_val(at)); }

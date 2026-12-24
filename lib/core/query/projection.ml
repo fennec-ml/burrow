@@ -6,11 +6,13 @@ module Names = Map.Make (struct
   let compare a b = match Int.compare (String.length a) (String.length b) with 0 -> String.compare a b | c -> c
 end)
 
+(* C reads all of this as well, in shown.c. *)
 type node =
   | Keep
   | Drop
   | Compute of (Bson.t -> Bson.t)  (* from the whole document *)
   | Tree of tree
+  | First of { inner : Selector.inner; found : Bson.t -> Bson.t }  (* the first element that meets this, likewise from the whole *)
 
 (* The [nodes] are as they came, with a [table] if they are many. [computes]: a field is made, and so can appear where there was none. *)
 and tree = { nodes : (string * node) list; size : int; table : (string, node) Hashtbl.t option; computes : bool }
@@ -26,7 +28,7 @@ type t = {
 }
 
 let missing = Expr.missing
-let computes = function Compute _ -> true | Tree t -> t.computes | Keep | Drop -> false
+let computes = function Compute _ | First _ -> true | Tree t -> t.computes | Keep | Drop -> false
 
 let of_nodes nodes =
   let size = List.length nodes in
@@ -114,11 +116,11 @@ let element r path (v : Bson.t) =
   (match v with Document _ -> () | _ -> refuse 31274 "elemMatch: Invalid argument, object required, but got %s" (Schema.type_name v));
   if has_matched r then refuse 31255 "Cannot specify positional operator and $elemMatch";
   let name = match path with [ name ] -> name | _ -> refuse 31275 "Cannot use $elemMatch projection on a nested field" in
-  let test = Matcher.element ?collation:r.collation v in
+  let inner, test = Matcher.element ?collation:r.collation v in
   let found doc =
     match Option.map (List.find_opt test) (Bson.get_list doc name) with Some (Some e) -> Bson.Array [ e ] | _ -> missing
   in
-  put r path (Leaf (Compute found));
+  put r path (Leaf (First { inner; found }));
   r.element <- true
 
 (* with nothing to compute from, only what does not exist can be refused like this *)
@@ -191,7 +193,7 @@ let rec paths_in tree =
   let paths = function
     | _, Drop -> []
     | name, Tree sub -> ( match paths_in sub with [] -> [ name ] | paths -> List.map (fun path -> name ^ "." ^ path) paths)
-    | name, (Keep | Compute _) -> [ name ]
+    | name, (Keep | Compute _ | First _) -> [ name ]
   in
   List.concat_map paths tree.nodes
 
@@ -201,7 +203,11 @@ let read ~stage ?collation compute fields =
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || r.meta || (r.element && r.cut = [])) in
   let chosen = grown r.chosen in
-  let tree = if others || find "_id" chosen <> None then chosen else of_nodes (("_id", Keep) :: chosen.nodes) in
+  let tree =
+    if others then chosen
+    else if find "_id" chosen = None then of_nodes (("_id", Keep) :: chosen.nodes)
+    else of_nodes (List.filter (function _, Drop -> false | _ -> true) chosen.nodes)
+  in
   let reads = if others then None else Option.map (List.append (paths_in tree)) (Expr.paths (Document fields)) in
   { others; tree; cuts = List.rev r.cut; reads }
 
@@ -277,7 +283,7 @@ let rec fields others tree root kvs =
       | None -> if others then field :: go left rest else go left rest
       | Some Keep -> field :: go (left - 1) rest
       | Some Drop -> go (left - 1) rest
-      | Some (Compute _) when not others -> go (left - 1) rest
+      | Some (Compute _ | First _) when not others -> go (left - 1) rest
       | Some node -> (
         match value others node root v with
         | w when w == missing -> go (left - 1) rest
@@ -290,7 +296,7 @@ and made others tree root kvs =
   let there = Wide.of_fields kvs in
   List.filter_map
     (fun (k, node) ->
-      let wanted = match node with Compute _ when not others -> true | _ -> computes node && (match Wide.find there k with Nowhere -> true | At _ -> false) in
+      let wanted = match node with (Compute _ | First _) when not others -> true | _ -> computes node && (match Wide.find there k with Nowhere -> true | At _ -> false) in
       if not wanted then None else match value others node root missing with v when v == missing -> None | v -> Some (k, v))
     tree.nodes
 
@@ -298,7 +304,7 @@ and value others node root v =
   match node with
   | Keep -> v
   | Drop -> missing
-  | Compute f -> f root
+  | Compute f | First { found = f; _ } -> f root
   | Tree tree -> inside others tree root v
 
 and inside others tree root (v : Bson.t) =
@@ -317,7 +323,13 @@ let rec drop n = function _ :: l when n > 0 -> drop (n - 1) l | l -> l
 let rec array_on path f (v : Bson.t) =
   match (path, v) with
   | _, Array l -> f path l
-  | name :: rest, Document kvs -> Bson.Document (List.map (fun ((k, v) as field) -> if String.equal k name then (k, array_on rest f v) else field) kvs)
+  | name :: rest, Document kvs ->
+    let[@tail_mod_cons] rec in_first = function
+      | (k, v) :: others when String.equal k name -> (k, array_on rest f v) :: others
+      | field :: others -> field :: in_first others
+      | [] -> []
+    in
+    Bson.Document (in_first kvs)
   | _ -> v
 
 let rec shorten skip most path l =
@@ -390,12 +402,22 @@ let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
 
 let paths t = t.reads
 let fields t = Option.map Path.tops t.reads
-type copied = Only of string list | Without of string list
+let only names = { none with others = false; tree = of_nodes (List.map (fun name -> (name, Keep)) names) }
 
-let copied t =
-  let named keep = List.filter_map (function name, Keep when keep -> Some name | name, Drop when not keep -> Some name | _ -> None) t.tree.nodes in
-  let is_copied = function _, (Keep | Drop) -> true | _, (Compute _ | Tree _) -> false in
-  if t.cuts <> [] || not (List.for_all is_copied t.tree.nodes) then None else Some (if t.others then Without (named false) else Only (named true))
+let to_bson t : Bson.t =
+  let rec fields tree = List.map field tree.nodes
+  and field (name, node) = (name, match node with Tree tree -> Bson.Document (fields tree) | Drop -> Int 0 | Keep | Compute _ | First _ -> Int 1) in
+  Document (if t.others || find "_id" t.tree <> None then fields t.tree else ("_id", Int 0) :: fields t.tree)
+
+let names t =
+  let is_kept (_, node) = match node with Keep -> true | Drop | Compute _ | Tree _ | First _ -> false in
+  if (not t.others) && List.is_empty t.cuts && List.for_all is_kept t.tree.nodes then Some (List.map fst t.tree.nodes) else None
+
+let asked t = List.filter_map (function _, First { inner; _ } -> Some inner | _ -> None) t.tree.nodes
+
+let copies t =
+  let rec all tree = List.for_all (function _, (Keep | Drop | First _) -> true | _, Compute _ -> false | _, Tree tree -> all tree) tree.nodes in
+  all t.tree
 
 let shows t name = match find name t.tree with None -> t.others | Some Drop -> false | Some _ -> true
 let keeps t name = match find name t.tree with None -> t.others | Some Keep -> true | Some _ -> false

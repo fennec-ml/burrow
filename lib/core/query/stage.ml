@@ -3,14 +3,14 @@ open Options
 
 (* ---- one document for each ------------------------------------------------------------------- *)
 
-type change = { apply : Bson.t -> Bson.t; keeps : string -> bool; reads : string list option; copied : Projection.copied option }
+type change = { apply : Bson.t -> Bson.t; keeps : string -> bool; reads : string list option; copied : Projection.t option }
 
 (* [spec] says what is computed. What changes something inside of a field needs that one. *)
 let fields ?(spec = Bson.Null) p ~changed =
   let reads =
     match Projection.paths p with None when Projection.keeps p "" -> Option.map (List.append (Path.tops changed)) (Expr.paths spec) | reads -> reads
   in
-  { apply = Projection.apply p; keeps = Projection.keeps p; reads; copied = Projection.copied p }
+  { apply = Projection.apply p; keeps = Projection.keeps p; reads; copied = (if Projection.copies p then Some p else None) }
 
 let inside = List.filter (fun path -> String.contains path '.')
 

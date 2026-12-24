@@ -61,7 +61,11 @@ val with_score : ?only:string list -> ?score:float -> Raw.t -> Bson.t
 val project : ?scored:bool -> Observer.query -> ?score:float -> Raw.t -> Bson.t
 (** @param scored the score stays with it, as with {!with_score} *)
 
-val copied : Observer.query -> Query.Projection.copied option
+val is_whole : Observer.query -> bool
+(** Whether the documents are shown as they are. *)
+
+val encode : Observer.query -> ?score:float -> Raw.t -> string
+(** What {!project} gives, as BSON. *)
 
 val count : _ Catalog.work -> Catalog.collection -> ?most:int -> Query.Matcher.t -> int
 (** @param most counts no further than that *)

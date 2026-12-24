@@ -324,7 +324,7 @@ let check_unordered t = if Option.is_some t.near then refuse 5626500 "$geoNear, 
 let has_text t = t.has_text
 let text t = t.text
 let distance { field; centre; _ } = let path = Path.parse field in fun doc -> fst (Geo.nearest centre path doc)
-let element ?collation v = inside (inner { Vars.none with collation } v)
+let element ?collation v = let inner = inner { Vars.none with collation } v in (inner, inside inner)
 let all = compile (Document [])
 let is_all t = match t.node with And [] -> true | _ -> false
 let both t other = let node = And [ t.node; other.node ] in { t with node; test = prepare node }
@@ -371,7 +371,14 @@ let rec turn = function
   | Place _ | Near _ | Not _ | Never | Beyond _ -> 17
   | Collated { condition; _ } -> turn condition
 
-(* What is asked last tells the place. *)
+(* What is asked last tells the place, and so comes first here. *)
+let telling t =
+  let asked = function Field (_, Not _) -> None | Field (path, c) -> Some ((turn c, path), c) | _ -> None in
+  let conditions = List.filter_map asked (match simplify t.node with And l -> l | node -> [ node ]) in
+  List.map (fun ((_, path), c) -> (path, c)) (List.stable_sort (fun (a, _) (b, _) -> Stdlib.compare b a) (List.rev conditions))
+
+let places t = List.map (fun (path, c) -> prepare (Field (path, c))) (telling t)
+
 let position t =
   let at_end c test =
     let itself v = if test v then Path.alone else Path.nowhere in
@@ -382,12 +389,10 @@ let position t =
       | _, Array l when opened -> ( match Path.first test l with i when i = Path.nowhere -> itself v | i -> i)
       | _ -> itself v
   in
-  let find ((_, path), c) =
+  let find (path, c) =
     let test = meets c and missing = missing c in
     let holds path = Path.exists path ~open_last:(opens c) ~missing test in
     Path.position (Path.parse path) ~holds ~missing:(if missing then Path.alone else Path.nowhere) ~at_end:(at_end c test)
   in
-  let asked = function Field (_, Not _) -> None | Field (path, c) -> Some ((turn c, path), c) | _ -> None in
-  let conditions = List.filter_map asked (match simplify t.node with And l -> l | node -> [ node ]) in
-  let finds = List.map find (List.stable_sort (fun (a, _) (b, _) -> Stdlib.compare b a) (List.rev conditions)) in
+  let finds = List.map find (telling t) in
   fun doc -> List.find_map (fun find -> match find doc with i when i >= 0 -> Some i | _ -> None) finds

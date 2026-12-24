@@ -705,25 +705,18 @@ let next ?tx ?pace ?effort cursor docs =
   let give = Reader.project ~scored:cursor.scored cursor.q in
   next_list ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give ~make:Fun.id ~unpack:Codec.decode ~size:(fun _ -> 0)
 
-let is_whole cursor = cursor.q.projection == Query.Projection.none
-
-let encoding cursor =
-  let project = Reader.project cursor.q in
-  if is_whole cursor then fun ?score:_ raw -> Raw.document raw else fun ?score raw -> Limits.encode_made (project ?score raw)
-
 let next_encoded ?tx ?pace ?effort cursor ~docs ~bytes =
-  next_list ?tx ?pace ?effort cursor ~docs ~bytes ~give:(encoding cursor) ~make:Limits.encode_made ~unpack:Fun.id ~size:String.length
+  next_list ?tx ?pace ?effort cursor ~docs ~bytes ~give:(Reader.encode cursor.q) ~make:Limits.encode_made ~unpack:Fun.id ~size:String.length
 
 let next_gathered ?tx ?pace ?effort cursor ~docs ~bytes =
   let all = Gathered.create () in
   (* one after the other, so that none waits for the others in the heap *)
   let one encode = fun batch ~most:_ -> match batch with it :: _ -> Bool.to_int (Gathered.put_text all (encode it) ~bytes) | [] -> 0 in
   let put =
-    let encode = encoding cursor in
-    match Reader.copied cursor.q with
-    | _ when is_whole cursor -> fun ?score:_ batch ~most -> Gathered.put all batch ~most ~bytes
-    | Some fields -> fun ?score:_ batch ~most -> Gathered.pick all fields batch ~encode ~most ~bytes
-    | None -> fun ?score -> one (fun raw -> encode ?score raw)
+    match Shown.of_query cursor.q with
+    | _ when Reader.is_whole cursor.q -> fun ?score:_ batch ~most -> Gathered.put all batch ~most ~bytes
+    | Some shown -> fun ?score:_ batch ~most -> Gathered.pick all shown batch ~most ~bytes
+    | None -> let encode = Reader.encode cursor.q in fun ?score -> one (fun raw -> encode ?score raw)
   in
   let encoded document = ignore (Gathered.put_text all document ~bytes:max_int) in
   match next_with ?tx ?pace ?effort cursor ~docs ~bytes ~put ~made:(one Limits.encode_made) ~encoded with

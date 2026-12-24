@@ -43,8 +43,10 @@
 #define cell_of burrow_cell_of
 #define geojson_of burrow_geojson_of
 #define pair_of burrow_pair_of
+#define first_that_meets burrow_first_that_meets
 #define passes burrow_passes
 #define passes_with burrow_passes_with
+#define place_that_matched burrow_place_that_matched
 #define point_of burrow_point_of
 /* polygon.h */
 #define polygon_has burrow_polygon_has
@@ -67,6 +69,9 @@
 /* order.h */
 #define compare_others burrow_compare_others
 #define compare_with_decimals burrow_compare_with_decimals
+/* shown.h */
+#define read_shown burrow_read_shown
+#define show burrow_show
 /* total.h */
 #define add_at_once burrow_add_at_once
 /* gather.h */

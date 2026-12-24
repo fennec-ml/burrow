@@ -182,6 +182,15 @@ static answer place(raw v, value asked, size_t *work) {
 static answer holds_all(raw v, value conditions, size_t *work);
 static answer collated(raw v, value letters, value keys, size_t *work);
 
+/* an element against Selector.inner; as a document, an array has numbers for names */
+static inline answer meets(raw v, value inner, size_t *work) {
+  if (Tag_val(inner) == Itself) return holds_all(v, Argument(inner), work);
+  if (v.type == POINTER) return MAYBE;
+  if (v.type != DOCUMENT && v.type != ARRAY) return NO;
+  v.type = DOCUMENT;
+  return passes(Argument(inner), v, work);
+}
+
 static answer holds(raw v, value c, size_t *work) {
   if (Is_long(c)) return yes(c == Exists);
   value x = Argument(c);
@@ -207,12 +216,7 @@ static answer holds(raw v, value c, size_t *work) {
       answer a = NO;
       while (a != YES && (found = next(&r, &f)) == FOUND) {
         if (is_too_much(work, 1)) return MAYBE;
-        if (Tag_val(x) == Itself) a = either(a, holds_all(f.value, Argument(x), work));
-        else if (f.value.type == DOCUMENT || f.value.type == ARRAY) {
-          /* as a document, an array has numbers for names */
-          f.value.type = DOCUMENT;
-          a = either(a, passes(Argument(x), f.value, work));
-        } else if (f.value.type == POINTER) a = MAYBE;
+        a = either(a, meets(f.value, x, work));
       }
       return a != YES && found == BROKEN ? MAYBE : a;
     }
@@ -390,4 +394,76 @@ answer passes_with(value test, const slot *found, size_t *work) {
     case POINTER: if (!is_at) return MAYBE;
   }
   return holds(v, Field(test, is_at ? CONDITION : OF_VALUE), work);
+}
+
+/* ---- which element it was ---------------------------------------------------------------------------------- */
+
+/* Path.position: beside the number of an element, that the condition holds without one, that it does not hold, and that only OCaml knows */
+enum { ALONE = -1, NOWHERE = -2, NOT_KNOWN = -3 };
+
+static inline intnat itself(answer a) { return a == YES ? ALONE : a == NO ? NOWHERE : NOT_KNOWN; }
+
+/* the first element that a condition holds for, or what an [$elemMatch] asks: the [inner] of one */
+static intnat first_of(raw array, value asked, int inner, raw *element, size_t *work) {
+  rest r = inside(array);
+  field f;
+  int found;
+  for (intnat i = 0; (found = next(&r, &f)) == FOUND; i++) {
+    if (is_too_much(work, 1)) return NOT_KNOWN;
+    const answer a = inner ? meets(f.value, asked, work) : holds(f.value, asked, work);
+    if (a == MAYBE) return NOT_KNOWN;
+    if (a == YES) { *element = f.value; return i; }
+  }
+  return found == BROKEN ? NOT_KNOWN : NOWHERE;
+}
+
+answer first_that_meets(raw array, value inner, raw *element, size_t *work) {
+  const intnat place = first_of(array, inner, 1, element, work);
+  return place >= 0 ? YES : place == NOWHERE ? NO : MAYBE;
+}
+
+static intnat place_at_end(raw v, value c, int opened, size_t *work) {
+  const int asks = Is_block(c) ? (int)Tag_val(c) : -1;
+  raw element;
+  if (v.type == ARRAY && asks == Element) return first_of(v, Argument(c), 1, &element, work);
+  if (v.type == ARRAY && opened && asks != Size) {
+    const intnat place = first_of(v, c, 0, &element, work);
+    if (place != NOWHERE) return place;
+  }
+  return itself(holds(v, c, work));
+}
+
+/* An element that a number in the path leads to was named, not found; the search goes on inside of it. */
+static intnat place_on(raw v, value path, value at, size_t *work) {
+  const value more = rest_of(path), c = Field(at, CONDITION);
+  const intnat missing = Bool_val(Field(at, MISSING)) ? ALONE : NOWHERE, index = number_in(path);
+  if (v.type == DOCUMENT) {
+    raw there;
+    const int found = lookup(inside(v), name_in(path), &there);
+    return found == BROKEN ? NOT_KNOWN : found == END ? missing : more ? place_on(there, more, at, work) : place_at_end(there, c, 1, work);
+  }
+  if (v.type != ARRAY) return v.type == POINTER ? NOT_KNOWN : missing;
+  if (!more && string_size(name_in(path)) == 0) return place_at_end(v, c, 1, work);
+  rest r = inside(v);
+  field f;
+  int found;
+  for (intnat i = 0; (found = next(&r, &f)) == FOUND; i++) {
+    const int type = f.value.type;
+    if (type == POINTER || is_too_much(work, 1)) return NOT_KNOWN;
+    const answer a = type == DOCUMENT ? in_document(f.value, path, at, 0, work) : NO;
+    if (a != NO) return a == YES ? i : NOT_KNOWN;
+    if (i != index) continue;
+    const intnat named = !more ? place_at_end(f.value, c, 0, work) : type == DOCUMENT || type == ARRAY ? place_on(f.value, more, at, work) : NOWHERE;
+    if (named != NOWHERE) return named;
+  }
+  return found == BROKEN ? NOT_KNOWN : NOWHERE;
+}
+
+intnat place_that_matched(value places, raw doc, size_t *work) {
+  intnat place = NOWHERE;
+  for (; places != Val_emptylist && (place == ALONE || place == NOWHERE); places = Field(places, 1)) {
+    const value test = Field(places, 0);
+    place = Tag_val(test) == At ? place_on(doc, Field(test, PATH), test, work) : NOT_KNOWN;
+  }
+  return place;
 }

@@ -152,8 +152,8 @@ path for each path that a query names, which goes through `Facts`, `Bounds` and 
 where a query wants something to be there, and not for `null`, for `$ne`, or for an order alone. Which paths lead into arrays or have values that are too long
 is noted among the entries (`Wildcard.note`), for the catalog would grow with each new path.
 
-`Reader` follows it. Documents are looked at in their encoded form as long as possible: a filter, a sort, a projection and a pipeline decode only the
-fields they name. Those that are equal in an order come as the index has them, for MongoDB promises nothing there; in memory they come as they were inserted.
+`Reader` follows it. Documents are looked at in their encoded form as long as possible: a filter, a sort and a pipeline decode only the fields they name, and
+of a projection that computes nothing C makes the result by copying (`Shown`), be it one line of an invoice that has a thousand. Those that are equal in an order come as the index has them, for MongoDB promises nothing there; in memory they come as they were inserted.
 
 A page that is not in memory has to come from the disk, and in the time that one takes there could come dozens. So whoever goes through a table asks for the
 next leaves before they are needed, and whoever looks up many documents asks for all of their pages before waiting for the first (`ahead.c`). Only the system
@@ -266,8 +266,8 @@ does not know where they come from.
 table of all commands, with their fields, whether they write, and what they are in a transaction; `Access` says what right each takes. The other files are
 called after what they are about. They only turn a question into one to the engine, and its answer into MongoDB's: what a query means is not decided here.
 
-- Documents go from the map of the file to the socket as the bytes that they are, with all their fields or without some of them, unless a projection or a
-  stage makes others of them. C copies those of an answer into the array that is sent (`Gathered`), and the socket reads them there. OCaml's collector knows
+- Documents go from the map of the file to the socket as the bytes that they are, or those that a projection leaves of them, unless a projection or a stage
+  computes something. C copies those of an answer into the array that is sent (`Gathered`), and the socket reads them there. OCaml's collector knows
   nothing of that memory, so whoever has such an answer gives it back.
 - A transaction of a client has a draft, and its statements are the ordinary commands, done there (`Transaction`). A write outside of transactions waits
   for those that have changed the same, and so does a command that changes a collection which they use (`Heed`). A client may never come back, so there is a

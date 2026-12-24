@@ -19,11 +19,20 @@ val find : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> string -> t option
 val decode : ?only:string list -> t -> Bson.t
 (** As {!Burrow_core.Codec.decode}, or with these of its fields only. For several documents it is given the names once. *)
 
+val names : string array
+(** The names of fields that came by last, which C makes only once. *)
+
 val value : at:int -> size:int -> kind:int -> Bson.t
 (** Some value inside of one, by its type in BSON; 0 for none is null. *)
 
 val test : Query.Matcher.t -> Query.Selector.test
 (** What {!Scan} and {!Near} are to ask: the selector's own test, unless it is nested so deeply that C has to leave it to OCaml. *)
+
+val is_shallow : Query.Selector.inner -> bool
+(** Whether C can ask this: it calls itself for each level of a condition, and a thread can have a small stack. *)
+
+val ask : Query.Selector.test -> t -> bool option
+(** What C says of a single document, if it knows. *)
 
 val document : t -> string
 (** The bytes of the document. *)

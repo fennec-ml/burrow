@@ -12,7 +12,7 @@ and kind =
   | Ordering
   | Skip of int
   | Limit of int
-  | Change of Projection.copied option
+  | Change of Projection.t option
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
   | Union of (asked:string list option -> host -> Flow.stage)
   | Unwind

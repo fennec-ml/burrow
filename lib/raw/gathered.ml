@@ -11,7 +11,7 @@ type t = {
 external piece : int -> Codec.memory = "burrow_gathered_piece"
 external free : Codec.memory -> unit = "burrow_gathered_free" [@@noalloc]
 external add : t -> Raw.t list -> int -> int -> int = "burrow_gathered_add" [@@noalloc]
-external add_fields : t -> Raw.t list -> Query.Projection.copied -> int -> int -> int = "burrow_gathered_pick" [@@noalloc]
+external add_shown : t -> Raw.t list -> Shown.t -> int -> int -> int = "burrow_gathered_pick" [@@noalloc]
 external add_text : t -> string -> bool = "burrow_gathered_add_text" [@@noalloc]
 external copy : Codec.memory -> Bytes.t -> int -> int -> unit = "burrow_gathered_copy" [@@noalloc]
 
@@ -46,10 +46,10 @@ let put_text t document ~bytes =
 let is_full = -1
 let not_here = -2
 
-let rec pick t fields raws ~encode ~most ~bytes =
-  match (add_fields t raws fields most bytes, raws) with
-  | n, (raw : Raw.t) :: _ when n = is_full -> grow t raw.size; pick t fields raws ~encode ~most ~bytes
-  | n, raw :: _ when n = not_here -> Bool.to_int (put_text t (encode raw) ~bytes)
+let rec pick t shown raws ~most ~bytes =
+  match (add_shown t raws shown most bytes, raws) with
+  | n, (raw : Raw.t) :: _ when n = is_full -> grow t raw.size; pick t shown raws ~most ~bytes
+  | n, raw :: _ when n = not_here -> Bool.to_int (put_text t (Shown.encode shown raw) ~bytes)
   | n, _ -> n
 
 let array t : Codec.apart =
