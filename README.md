@@ -68,7 +68,7 @@ starts. MongoDB's C driver is built in, so the machine where the program runs ne
 ## What it does
 
 - **MongoDB's language.** Every query operator, every update operator, every aggregation stage for documents and about 170
-  expressions, with its rules for arrays, for missing fields and for numbers of different kinds. More than 4000 answers of a real
+  expressions, with its rules for arrays, for missing fields and for numbers of different kinds. More than 7000 answers of a real
   server are recorded in this repository, and memory, disk and JavaScript are held to them.
 - **Writes that last.** A write that has returned survives a crash and a power failure. Those that wait at the same time share one
   trip to the disk.
@@ -90,6 +90,7 @@ starts. MongoDB's C driver is built in, so the machine where the program runs ne
   written it. With 10 000 of them on one collection, a write asks only those whose value it has.
 - **Transactions** as a plain function: `Burrow_db.transaction (fun () -> …)`.
 - **Files** of any size, as GridFS, streamed in and out.
+- **Functions in JavaScript**, as `$where`, `$function` and `$accumulator`, for whoever has them already. A program that needs them links `burrow.javascript`.
 - **`$jsonSchema`** validators.
 - **Operation:** copies while others write, a log to follow for replicas and for going to a moment in the past, logins, roles, TLS, and
   an event for each slow or refused command.
