@@ -39,7 +39,7 @@ function put(from, to,    at) {
 
   # It has a list of the tables that a transaction uses, and goes through that instead of through all that are open, see tables.h.
   put("MDB_dbi\t\tmt_numdbs;", "MDB_dbi\t\tmt_numdbs, mt_known, mt_used, mt_uses[128]; txnid_t mt_records;")
-  put("txn->mt_numdbs = env->me_numdbs;", "txn->mt_numdbs = env->me_numdbs; set_up_tables(txn); if (0)")
+  put("txn->mt_numdbs = env->me_numdbs;", "txn->mt_numdbs = __atomic_load_n(&env->me_numdbs, __ATOMIC_ACQUIRE); set_up_tables(txn); if (0)")
   put("memcpy(txn->mt_dbiseqs, env->me_dbiseqs, env->me_maxdbs * sizeof(unsigned int));", "")
   put("if (*mc->mc_dbflag & DB_STALE) {", "if (*mc->mc_dbflag & DB_STALE) { use_table(mc->mc_txn, mc->mc_dbi);")
   put("txn->mt_dbflags[slot] = dbflag;", "txn->mt_dbflags[slot] = dbflag; use_table(txn, slot);")
@@ -48,11 +48,19 @@ function put(from, to,    at) {
   put("for (i = src->mt_numdbs; --i >= 0; ) {", "for (int k = used_tables(src); --k >= 0; ) { i = used_table(src, k);")
   put("for (i = txn->mt_numdbs; --i >= 0; ) {", "for (int k = used_tables(txn); --k >= 0; ) { i = used_table(txn, k);")
   put("for (i = CORE_DBS; i < txn->mt_numdbs; i++) {", "for (int k = used_tables(txn); --k >= CORE_DBS; ) { i = used_table(txn, k);")
-  put("for (i = n; --i >= CORE_DBS;) {", "for (i = n; --i >= (int)env->me_numdbs;) {") # the new ones are behind the others
+  put("for (i = n; --i >= CORE_DBS;) {", "for (i = n; --i >= (int)__atomic_load_n(&env->me_numdbs, __ATOMIC_RELAXED);) {") # the new ones are behind the others
+
+  # Others read while tables are opened and the map grows. Who finds more tables, or room for more pages, finds all that belongs to them: how many there
+  # are is written last, and read first. For the pages that were there before any of the maps will do, and the first one always has the two meta pages.
+  put("env->me_numdbs = n;", "__atomic_store_n(&env->me_numdbs, n, __ATOMIC_RELEASE);")
+  put("env->me_maxpg < txn->mt_next_pgno", "__atomic_load_n(&env->me_maxpg, __ATOMIC_ACQUIRE) < txn->mt_next_pgno")
+  put("char\t\t*me_map;", "char\t\t*volatile me_map;")
+  put("mdb_size_t\tme_mapsize;", "volatile mdb_size_t\tme_mapsize;")
+  put("off += (char *)mp - env->me_map;", "off += toggle * env->me_psize + PAGEHDRSZ;")
 
   # There can be pages that nobody uses, and burrow_copy says how many the copy has.
   put("rc = MDB_INCOMPATIBLE;	/* page leak or corrupt DB */", "rc = MDB_SUCCESS;")
   print
 }
 
-END { exit changes != 33 }
+END { exit changes != 38 }

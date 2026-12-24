@@ -58,7 +58,7 @@ typedef struct {
   int outgrowns;
 
   /* sound.c */
-  _Atomic unsigned char *sound; /* two bits for each page of the map: whether it was looked at */
+  _Atomic unsigned char *_Atomic sound; /* two bits for each page of the map: whether it was looked at */
   size_t sound_size;
   _Atomic uint64_t pages;       /* that the file has had */
   jmp_buf way_out;

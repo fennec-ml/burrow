@@ -25,8 +25,7 @@ static void use_the_same(MDB_txn *txn, const MDB_txn *other) {
 }
 
 /* When it begins. The record of a table says where its tree begins, and is good as long as the state is the one that the transaction has read or
-   left. What was new to it then may have been given up, and its number stand for another table. What is new now may be just coming from another
-   domain. */
+   left. What was new to it then may have been given up, and its number stand for another table. */
 static void set_up_tables(MDB_txn *txn) {
   enum { THERE = DB_VALID | DB_USRVALID };
   const MDB_env *env = txn->mt_env;
@@ -46,10 +45,11 @@ static void set_up_tables(MDB_txn *txn) {
     else { *flags &= ~DB_DIRTY; txn->mt_uses[kept++] = table; }
   }
   txn->mt_used = kept;
-  for (MDB_dbi k = txn->mt_known; k < txn->mt_numdbs && env->me_dbflags[k] & MDB_VALID; txn->mt_known = ++k) {
+  for (MDB_dbi k = txn->mt_known; k < txn->mt_numdbs; k++) {
     if (!reads) txn->mt_dbiseqs[k] = env->me_dbiseqs[k];
     txn->mt_dbs[k].md_flags = env->me_dbflags[k] & PERSISTENT_FLAGS;
     txn->mt_dbflags[k] = THERE | DB_STALE;
   }
+  txn->mt_known = txn->mt_numdbs;
   txn->mt_records = reads ? state : none; /* until it is committed */
 }

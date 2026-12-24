@@ -45,6 +45,8 @@ static inline value object_id(heap *h, bytes p) {
   return (value)s;
 }
 
+/* Another domain may put another text there at the same moment. Each is whole before [caml_modify] says where it is. ThreadSanitizer does not know that, and
+   warns of this place without a reason. */
 static inline value name(task *t, const field *f, uint64_t last) {
   mlsize_t slot = hash_until(f->name, f->name_size, last) & (Wosize_val(*t->names) - 1);
   value s = Field(*t->names, slot);

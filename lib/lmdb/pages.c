@@ -74,7 +74,10 @@ enum { A_FEW = 100, A_LOT = 10000 /* pages, that one transaction freed */ };
 
 /* Notes who reads, and the states that a power failure may lead back to. There can be new readers any time, but only of the
    newest state. Who saves a state reads it until it is recorded, so the readers come first here: this process may be held up
-   between the two, and would find him in neither. */
+   between the two, and would find him in neither.
+
+   Readers write their places without a lock, and LMDB has them as volatile. If ThreadSanitizer warns of [mr_pid], here or where LMDB
+   itself looks for the oldest one, that is no mistake: OCaml's runtime tells it of a volatile write only if that is as large as a register. */
 static void who_reads(burrow_env *b, uint64_t newest) {
   const MDB_txninfo *info = b->lmdb->me_txns;
   const uint64_t synced = atomic_load(&b->shared->synced);
@@ -316,7 +319,7 @@ int burrow_commit_child(MDB_txn *txn) {
   return rc;
 }
 
-int burrow_knows_tables(const MDB_txn *txn) { return txn->mt_numdbs >= txn->mt_env->me_numdbs; }
+int burrow_knows_tables(const MDB_txn *txn) { return txn->mt_numdbs >= __atomic_load_n(&txn->mt_env->me_numdbs, __ATOMIC_RELAXED); }
 
 int burrow_open_table(MDB_txn *txn, const char *name, int create, MDB_dbi *table) {
   return burrow_knows_tables(txn) ? BURROW_WATCHED(txn, mdb_dbi_open(txn, name, create ? MDB_CREATE : 0, table)) : MDB_BAD_TXN;

@@ -16,13 +16,14 @@ enum { OF_TABLES = 1, OF_FREE = 2, PER_BYTE = 4 };
 /* Room for so many. Who comes to a page while there is another place for it may look at the page in vain, and that is all. */
 static int make_sound(burrow_env *b, pgno_t pages) {
   const size_t size = pages / PER_BYTE + 1;
-  void *more = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  _Atomic unsigned char *before = b->sound;
+  unsigned char *more = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   if (more == MAP_FAILED) return errno;
-  if (b->sound) {
-    memcpy(more, (void *)b->sound, b->sound_size);
-    outgrow(b, (void *)b->sound, b->sound_size);
+  if (before) {
+    for (size_t k = 0; k < b->sound_size; k++) more[k] = atomic_load_explicit(&before[k], memory_order_relaxed);
+    outgrow(b, (void *)before, b->sound_size);
   }
-  b->sound = more;
+  atomic_store_explicit(&b->sound, (_Atomic unsigned char *)more, memory_order_release);
   b->sound_size = size;
   return 0;
 }
@@ -30,13 +31,17 @@ static int make_sound(burrow_env *b, pgno_t pages) {
 /* mdb_env_cwalk copies the tables only, and does not say so */
 static int kind_of(const MDB_cursor *mc) { return mc->mc_dbi == FREE_DBI && mc->mc_db ? OF_FREE : OF_TABLES; }
 
+static inline _Atomic unsigned char *note_of(burrow_env *b, pgno_t pgno) {
+  return atomic_load_explicit(&b->sound, memory_order_acquire) + pgno / PER_BYTE;
+}
+
 static inline int is_known(burrow_env *b, pgno_t pgno, int kind) {
-  return atomic_load_explicit(&b->sound[pgno / PER_BYTE], memory_order_relaxed) >> pgno % PER_BYTE * 2 & kind;
+  return atomic_load_explicit(note_of(b, pgno), memory_order_relaxed) >> pgno % PER_BYTE * 2 & kind;
 }
 
 /* It is the same whether another one does that, too. */
 static void know(burrow_env *b, pgno_t pgno, int kind) {
-  atomic_fetch_or_explicit(&b->sound[pgno / PER_BYTE], (unsigned char)(kind << pgno % PER_BYTE * 2), memory_order_relaxed);
+  atomic_fetch_or_explicit(note_of(b, pgno), (unsigned char)(kind << pgno % PER_BYTE * 2), memory_order_relaxed);
 }
 
 /* These are written now. What LMDB writes is sound, and each page of a tree is one that a table can have. Only of the root of the free pages it is
@@ -46,7 +51,7 @@ static void know_anew(burrow_env *b, pgno_t pgno, size_t n, const MDB_page *p) {
   const int kind = IS_OVERFLOW(p) ? 0 : pgno == free_ones ? OF_TABLES | OF_FREE : OF_TABLES;
   for (const pgno_t end = pgno + n; pgno < end; pgno++) {
     if (is_known(b, pgno, OF_TABLES | OF_FREE) == kind) continue;
-    atomic_fetch_and_explicit(&b->sound[pgno / PER_BYTE], (unsigned char)~((OF_TABLES | OF_FREE) << pgno % PER_BYTE * 2), memory_order_relaxed);
+    atomic_fetch_and_explicit(note_of(b, pgno), (unsigned char)~((OF_TABLES | OF_FREE) << pgno % PER_BYTE * 2), memory_order_relaxed);
     if (kind) know(b, pgno, kind);
   }
 }
@@ -162,8 +167,9 @@ static int has_entries(burrow_env *b, const MDB_page *p, int kind, pgno_t end) {
 
 /* ---- pages ------------------------------------------------------------------------------------------------------------------------------- */
 
-/* Those that a transaction has written are in memory of its own. */
+/* Those that a transaction has written are in memory of its own. Who only reads has none, and must not ask: the map may be growing meanwhile. */
 static inline int is_in_file(const MDB_env *env, const MDB_page *p) { return (uintptr_t)p - (uintptr_t)env->me_map < env->me_mapsize; }
+static inline int is_its_own(const MDB_txn *txn, const MDB_page *p) { return !(txn->mt_flags & MDB_TXN_RDONLY) && !is_in_file(txn->mt_env, p); }
 
 /* A transaction that writes takes a page with its own number for one that it can write to. */
 static int is_older(const MDB_txn *txn, const MDB_page *p) { return p->mp_txnid < txn->mt_txnid + !!(txn->mt_flags & MDB_TXN_RDONLY); }
@@ -203,7 +209,7 @@ static inline int place_of_page(MDB_cursor *mc, pgno_t pgno, MDB_page **mp) {
   return is_known(env->me_userctx, pgno, kind_of(mc)) ? MDB_SUCCESS : look_at(mc, pgno, *mp);
 }
 
-static inline int is_still(const MDB_cursor *mc, const MDB_page *p, pgno_t pgno) { return is_page(p, pgno) || !is_in_file(mc->mc_txn->mt_env, p); }
+static inline int is_still(const MDB_cursor *mc, const MDB_page *p, pgno_t pgno) { return is_page(p, pgno) || is_its_own(mc->mc_txn, p); }
 
 static inline int page_of_tree(MDB_cursor *mc, pgno_t pgno, MDB_page **mp) {
   const int rc = place_of_page(mc, pgno, mp);
@@ -244,13 +250,12 @@ static int is_leaf_reached(const MDB_cursor *mc) {
 /* The entry of the value was looked at with its page, so its pages are there. This is what is in front of the value. */
 static int page_of_value(MDB_cursor *mc, const MDB_ovpage *at, MDB_page **mp) {
   MDB_txn *txn = mc->mc_txn;
-  MDB_env *env = txn->mt_env;
   const pgno_t pgno = at->op_pgno;
   const int rc = mdb_page_get(mc, pgno, (int)at->op_pages, mp);
   if (rc) return rc;
   const MDB_page *p = *mp;
   if (!IS_OVERFLOW(p) || p->mp_pgno != pgno || p->mp_pages != at->op_pages) return damaged(txn);
-  return !is_in_file(env, p) || is_older(txn, p) || is_spilled(txn, pgno) ? MDB_SUCCESS : damaged(txn);
+  return is_its_own(txn, p) || is_older(txn, p) || is_spilled(txn, pgno) ? MDB_SUCCESS : damaged(txn);
 }
 
 /* ---- what only LMDB can notice ----------------------------------------------------------------------------------------------------------- */

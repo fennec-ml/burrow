@@ -3,7 +3,7 @@
    LMDB maps a file once, with all the addresses that it may ever need. They cost no memory, but a process has only 128
    terabytes of them, and may have thousands of databases open. So the first map is a small one. Before it is full there is a
    larger one of the same file, through which everybody reads from then on. The smaller one stays until the file is closed,
-   for some have pointers into it. */
+   for some have pointers into it, and so does what was noted of its pages (sound.c). */
 
 enum { SMALLEST = 1 << 20, LARGER = 8 };
 
@@ -35,9 +35,7 @@ static void enlarge(burrow_env *b, size_t wanted) {
     outgrow(b, env->me_map, now);
     env->me_map = map;
     env->me_mapsize = size;
-    for (int k = 0; k < NUM_METAS; k++) env->me_metas[k] = METADATA((char *)map + (size_t)k * env->me_psize);
-    atomic_thread_fence(memory_order_release); /* who finds that there are more pages finds the map that has them, and [b->sound] */
-    env->me_maxpg = size / env->me_psize;
+    __atomic_store_n(&env->me_maxpg, size / env->me_psize, __ATOMIC_RELEASE); /* the last of them, see mdb.awk */
   }
   pthread_mutex_unlock(&b->enlarging);
 }
