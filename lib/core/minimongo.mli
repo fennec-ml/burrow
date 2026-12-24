@@ -101,8 +101,12 @@ val observe :
   cursor -> ?added:(doc -> unit) -> ?changed:(doc -> doc -> unit) -> ?removed:(doc -> unit) -> unit -> handle
 (** The same with whole documents, [changed now before]. *)
 
-val follow : cursor -> ?settled:(unit -> unit) -> (Observer.move -> unit) -> handle
-(** What both of these are made of. [settled] is called after all that was there, and after all that a write or a transaction has changed. *)
+val follow : cursor -> ?settled:(unit -> unit) -> ?alone:(unit -> Live.found) -> (Observer.move -> unit) -> handle
+(** What these are made of. [settled] is called after all that was there, and after all that a write or a transaction has changed. For [alone] see
+    {!Live.observe}. *)
+
+val observe_count : t -> ?collation:Bson.t -> Bson.t -> (int -> unit) -> handle
+(** Tells how many match, and from then on whenever it is another number. *)
 
 type change_op = Insert | Update | Remove
 type change = { op : change_op; id : string; place : int  (** see {!rows} *); new_doc : doc option; old_doc : doc option }

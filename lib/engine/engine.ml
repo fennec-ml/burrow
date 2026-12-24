@@ -914,20 +914,35 @@ let while_observed t (c : collection) begin_ =
   | stop -> fun () -> stop (); leave ()
   | exception e -> leave (); raise e
 
-let observe t c ?settled q tell =
+let observing t c ?settled ?count q tell =
   let c = Catalog.seen t.catalog c in
-  let read asked =
-    let q = Observer.query asked in
-    let give = Reader.with_score ?only:(Query.Projection.paths q.projection) in
+  let q = Observer.said (vars t c Query.Vars.none).collation q in
+  let reading f () =
     let found catalog txn =
       let w = Catalog.work catalog txn and c = Catalog.seen catalog c in
       Views.refuse_to_observe w c;
-      (Store.id txn, List.map (fun doc -> (Observer.nowhere, doc)) (Reader.find ?most:t.most w c q ~give))
+      (Store.id txn, f w c)
     in
-    fun () -> within t ~using:(fun f -> catch_up t; Commits.read t.commits f) found
+    within t ~using:(fun f -> catch_up t; Commits.read t.commits f) found
+  in
+  let read asked =
+    let q = Observer.query asked in
+    let give = Reader.with_score ?only:(Query.Projection.paths q.projection) in
+    reading (fun w c -> List.map (fun doc -> (Observer.nowhere, doc)) (Reader.find ?most:t.most w c q ~give))
+  in
+  let alone =
+    Option.bind count (fun count ->
+        let selector = (Observer.query q).selector in
+        if Option.is_some (Query.Matcher.near selector) then None else Some (reading (fun w c -> count (Reader.count w c selector); [])))
   in
   let text () = List.find_map (fun (i : Catalog.index) -> if i.ready then i.spec.text else None) c.indexes in
-  while_observed t c (fun () -> Live.observe c.live ~text ?settled ~read (Observer.said (vars t c Query.Vars.none).collation q) tell)
+  while_observed t c (fun () -> Live.observe c.live ~text ?settled ?alone ~read q tell)
+
+let observe t c ?settled q tell = observing t c ?settled q tell
+
+let observe_count t c ?collation selector tell =
+  let counter = Observer.counter ?collation selector tell in
+  observing t c ~settled:counter.settled ~count:counter.begin_with counter.asked counter.move
 
 let watch t c f =
   let c = Catalog.seen t.catalog c in

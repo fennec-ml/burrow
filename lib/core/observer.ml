@@ -89,6 +89,17 @@ let by_document ~added ~changed ~removed = function
   | Changed { was; now; _ } -> changed now was
   | Removed { was; _ } -> removed was
 
+type counter = { asked : Backend.query; begin_with : int -> unit; move : move -> unit; settled : unit -> unit }
+
+let counter ?collation selector tell =
+  let there = ref 0 and told = ref (-1) in
+  {
+    asked = Backend.query ~selector ~fields:(Document [ ("_id", Int 1) ]) ?collation ();
+    begin_with = ( := ) there;
+    move = (function Added _ -> incr there | Removed _ -> decr there | Changed _ -> ());
+    settled = (fun () -> if !there <> !told then begin told := !there; tell !there end);
+  }
+
 let come id doc = Added { id = Diff.id_to_string id; doc; fields = Diff.fields_without_id doc }
 let gone id was = Removed { id = Diff.id_to_string id; was }
 

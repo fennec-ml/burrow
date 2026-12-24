@@ -214,6 +214,12 @@ let follow t q ?settled tell =
 let observe_changes t q ~added ~changed ~removed = follow t q (Observer.by_fields ~added ~changed ~removed)
 let observe t q ~added ~changed ~removed = follow t q (Observer.by_document ~added ~changed ~removed)
 
+let observe_count ?collation t selector tell =
+  match t with
+  | Mem m -> Memory.observe_count ?collation m.it selector tell
+  | Emb (e, c) -> { stop = Engine.observe_count e c ?collation selector tell }
+  | Rem _ -> let counter = Observer.counter ?collation selector tell in follow t counter.asked ~settled:counter.settled counter.move
+
 (* Only [find] knows the order, that of documents that the sort finds equal too. A document can move by a field that is not shown, so all of them are observed. *)
 let subscribe t (q : Backend.query) tell =
   let latest = match t with Rem (_, c, _) -> c.latest | Mem _ | Emb _ -> found None t in
@@ -291,6 +297,7 @@ module Files = Gridfs.Make (struct
   let distinct = distinct
   let observe_changes = observe_changes
   let observe = observe
+  let observe_count = observe_count
   let watch = watch
   let fence = fence
   let ensure_index = ensure_index

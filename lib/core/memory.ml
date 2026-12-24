@@ -48,6 +48,8 @@ let handle (h : Minimongo.handle) = { Backend.stop = h.stop }
 let observe_changes c q ~added ~changed ~removed = handle Minimongo.(observe_changes (of_query c q) ~added ~changed ~removed ())
 let observe c q ~added ~changed ~removed = handle Minimongo.(observe (of_query c q) ~added ~changed ~removed ())
 
+let observe_count ?collation c selector tell = handle (Minimongo.observe_count c ?collation selector tell)
+
 let watch c f =
   let tell (change : Minimongo.change) =
     match (change.old_doc, change.new_doc) with

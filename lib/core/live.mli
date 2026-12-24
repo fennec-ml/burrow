@@ -49,8 +49,8 @@ type found = int * (int * Bson.t) list
 (** As of when, and the documents in the order of the query, each with its place. *)
 
 val observe :
-  t -> ?known:(int -> bool) -> ?text:(unit -> Query.Text_index.t option) -> ?settled:(unit -> unit) -> read:(Backend.query -> unit -> found) ->
-  Backend.query -> (Observer.move -> unit) -> unit -> unit
+  t -> ?known:(int -> bool) -> ?text:(unit -> Query.Text_index.t option) -> ?settled:(unit -> unit) -> ?alone:(unit -> found) ->
+  read:(Backend.query -> unit -> found) -> Backend.query -> (Observer.move -> unit) -> unit -> unit
 (** Tells what the query finds before it returns, and from then on what changes, until the function that it returns is called. After all that was found, and
     after all that a commit has changed, it calls [settled].
 
@@ -59,6 +59,9 @@ val observe :
     A query that others observe already need not be read, if they know all that this one has to see: what the caller has
     written, above all. [known at] says so, where they read at [at] and have heard of everything since that was told. Without
     it that is when nothing waits in the {!fan}. The collation of the collection has to be {!Observer.said} in the query.
+
+    [alone] reads instead if nothing is kept of what the query shows, so that nobody else needs that: for who does not want to be told of each document, but
+    only how many there are for example.
 
     [text] is the index of the texts, as the collection has it now: by it a [$text] is asked of each document that changes, and if there is another one
     the query is read again. Where nobody knows it that happens with every change.

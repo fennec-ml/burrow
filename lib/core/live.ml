@@ -267,7 +267,7 @@ let begin_with t g l ~at ~known own =
     t.tardy <- Numbers.add g.number g t.tardy;
     (own, false)
 
-let find t g l ~known =
+let find t g l ~known ~alone =
   let others_know =
     locked t (fun () ->
         match g.shown with
@@ -277,7 +277,7 @@ let find t g l ~known =
   match others_know with
   | Some shown -> Observer.rows g.query shown
   | None ->
-    let at, found = g.read () in
+    let at, found = (if g.kept then g.read else alone g.read) () in
     let rows = List.map (Observer.row g.query) found in
     if not g.kept then begin
       l.seen <- at;
@@ -290,7 +290,8 @@ let find t g l ~known =
       Observer.rows g.query shown
     end
 
-let observe t ?(known = fun _ -> Fanout.is_quiet t.fan) ?(text = Fun.const None) ?(settled = ignore) ~read asked tell =
+let observe t ?(known = fun _ -> Fanout.is_quiet t.fan) ?(text = Fun.const None) ?(settled = ignore) ?alone ~read asked tell =
+  let alone read = Option.value alone ~default:read in
   let hear l (told : told) =
     if told.at > l.seen then begin
       List.iter (Hearer.contained tell) told.moves;
@@ -304,7 +305,7 @@ let observe t ?(known = fun _ -> Fanout.is_quiet t.fan) ?(text = Fun.const None)
         (g, Lazy.force l))
   in
   let stop () = Hearer.leave l.hearer; locked t (fun () -> leave t g l) in
-  match List.iter (fun r -> tell (Observer.added r)) (find t g l ~known); settled () with
+  match List.iter (fun r -> tell (Observer.added r)) (find t g l ~known ~alone); settled () with
   | () -> Hearer.ready l.hearer; stop
   | exception e -> stop (); raise e
 

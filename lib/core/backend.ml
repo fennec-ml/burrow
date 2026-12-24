@@ -152,6 +152,9 @@ module type S = sig
     handle
   (** The same with whole documents, as the projection leaves them: [changed now before]. *)
 
+  val observe_count : ?collation:Bson.t -> collection -> Bson.t -> (int -> unit) -> handle
+  (** Tells how many match, before it returns, and from then on whenever it is another number: once for all that a write or a transaction has changed. *)
+
   val watch : collection -> (change -> unit) -> handle
   (** Tells of each change from now on, in their order, and of those in a transaction once it is committed. *)
 

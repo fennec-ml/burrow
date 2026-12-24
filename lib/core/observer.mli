@@ -56,6 +56,16 @@ val by_fields :
 
 val by_document : added:(Bson.t -> unit) -> changed:(Bson.t -> Bson.t -> unit) -> removed:(Bson.t -> unit) -> move -> unit
 
+(** How to observe how many match. *)
+type counter = {
+  asked : Backend.query;
+  begin_with : int -> unit;  (** if it was counted how many are there, instead of a move for each *)
+  move : move -> unit;
+  settled : unit -> unit;  (** to be called when all of a commit is told *)
+}
+
+val counter : ?collation:Bson.t -> Bson.t -> (int -> unit) -> counter
+
 (** {2 What it shows} *)
 
 type row

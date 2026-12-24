@@ -451,6 +451,9 @@ val observe : t -> collection -> ?settled:(unit -> unit) -> Backend.query -> (Ob
     {!Observer.by_document} make the function out of three. It may write.
     @param settled is called after all that was there, and after all that a commit has changed *)
 
+val observe_count : t -> collection -> ?collation:Bson.t -> Bson.t -> (int -> unit) -> unit -> unit
+(** How many match, counted once, and again each time when it is another number. *)
+
 val watch : t -> collection -> (Backend.change -> unit) -> unit -> unit
 (** Tells of each change from now on, until the result is called. *)
 

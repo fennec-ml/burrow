@@ -607,6 +607,34 @@ let lists c ~settle =
   ignore (remove c (id "own"));
   equal "nothing after stop" so_far (List.length !told)
 
+let how_many c ~settle =
+  let told = ref [] in
+  let sees what expected =
+    settle (fun () -> List.length !told >= List.length expected);
+    equal what expected (List.rev !told);
+    told := []
+  in
+  let age name n = ignore (update c ~multi:false ~upsert:true (id name) (set [ ("name", str name); ("age", int n) ])) in
+  let grown_up = doc [ ("age", doc [ ("$gte", int 18) ]) ] in
+  let h = observe_count c grown_up (fun n -> told := n :: !told) in
+  equal "that there is none is told as well, before it returns" [ 0 ] !told;
+  told := [];
+  transaction (fun () -> age "ada" 36; age "bob" 40; age "kid" 9; age "cy" 20; ignore (remove c (id "cy")));
+  sees "once for all that a transaction has changed" [ 2 ];
+  age "kid" 10;
+  age "ada" 37;
+  failing (fun () -> age "ghost" 50);
+  age "kid" 18;
+  sees "nothing as long as there are as many" [ 3 ];
+  age "bob" 4;
+  sees "one that leaves" [ 2 ];
+  let anybody = observe_count ~collation:in_any_case c (person "ADA") (fun n -> told := n :: !told) in
+  sees "by another collation" [ 1 ];
+  h.stop ();
+  ignore (remove c (doc []));
+  sees "one that is stopped hears nothing more" [ 0 ];
+  anybody.stop ()
+
 let each_change c ~settle =
   let told = ref [] in
   let name what d = (what, Option.value ~default:"" (Bson.get_string d "_id")) in
@@ -705,11 +733,13 @@ let any_queries c ~settle =
     let h = observe c q ~added:put ~changed:(fun now _ -> put now) ~removed:(fun d -> Hashtbl.remove seen (Bson.get d "_id")) in
     let list = ref [] in
     let all = subscribe c q (fun docs -> list := List.map Bson.to_string docs) in
-    (q, (seen, list), { Backend.stop = (fun () -> h.stop (); all.stop ()) })
+    let there = ref 0 in
+    let number = observe_count ?collation:q.collation c q.selector (( := ) there) in
+    (q, (seen, list, there), { Backend.stop = (fun () -> h.stop (); all.stop (); number.stop ()) })
   in
-  (* as a list, and as what the single changes have made *)
-  let shown (seen, list) = (!list, List.sort compare (List.of_seq (Hashtbl.to_seq_values seen))) in
-  let found q = let all = List.map Bson.to_string (find c q) in (all, List.sort compare all) in
+  (* as a list, as what the single changes have made, and how many there are without the window *)
+  let shown (seen, list, there) = (!list, List.sort compare (List.of_seq (Hashtbl.to_seq_values seen)), !there) in
+  let found q = let all = List.map Bson.to_string (find c q) in (all, List.sort compare all, List.length (find c { q with skip = 0; limit = 0 })) in
   let views = Array.init 10 (fun _ -> view (any_query ())) in
   for round = 1 to 60 do
     for _ = 0 to any 4 do write () done;
@@ -783,6 +813,7 @@ let run ?(settle = fun _ -> ()) db =
   on "refused_inside" refused_inside;
   on "live" (live ~settle);
   on "lists" (lists ~settle);
+  on "how_many" (how_many ~settle);
   on "own_collation" (own_collation ~settle);
   on "whole_documents" (whole_documents ~settle);
   on "any_queries" (any_queries ~settle);

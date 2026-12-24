@@ -156,10 +156,11 @@ let fetch cur = List.map (project cur) (listed (state cur) cur)
 (* all that match the selector, whatever the rest of the query says *)
 let selected cur = placed (state cur) { cur.query with order = Sorter.none; skip = 0; limit = 0 }
 
-let count cur =
-  let selector = cur.query.selector in
-  let found = look (state cur) selector Sorter.none ~reading:false ~wanted:max_int in
+let counted s selector =
+  let found = look s selector Sorter.none ~reading:false ~wanted:max_int in
   if found.exact then found.count () else Seq.length (matching selector found ~skip:0 ~limit:max_int)
+
+let count cur = counted (state cur) cur.query.selector
 
 let is_empty cur = Seq.is_empty (placed (state cur) { cur.query with order = Sorter.none; skip = 0; limit = 1 })
 let for_each cur f = List.iter f (fetch cur)
@@ -366,19 +367,25 @@ let watch t f =
 
 let on_drained t k = Fanout.on_drained (Live.fan t.live) k
 
-let follow cur ?settled tell =
+let follow cur ?settled ?alone tell =
   let read asked =
     let q = prepared (state cur) asked in
     fun () -> let s = state cur in (s.version, List.of_seq (placed s q))
   in
   let text () = Option.bind (state cur).indexes Indexes.text in
-  { stop = Live.observe cur.coll.live ~text ?settled ~read (Observer.said (state cur).collation cur.asked) tell }
+  { stop = Live.observe cur.coll.live ~text ?settled ?alone ~read (Observer.said (state cur).collation cur.asked) tell }
 
 let observe_changes cur ?(added = fun _ _ -> ()) ?(changed = fun _ _ _ -> ()) ?(removed = fun _ -> ()) () =
   follow cur (Observer.by_fields ~added ~changed ~removed)
 
 let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fun _ -> ()) () =
   follow cur (Observer.by_document ~added ~changed ~removed)
+
+let observe_count t ?collation selector tell =
+  let counter = Observer.counter ?collation selector tell in
+  let cur = of_query t counter.asked in
+  let alone () = let s = state cur in counter.begin_with (counted s cur.query.selector); (s.version, []) in
+  follow cur ~settled:counter.settled ~alone counter.move
 
 (* ---- pipelines ----------------------------------------------------------------------------- *)
 
