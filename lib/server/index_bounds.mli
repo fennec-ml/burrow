@@ -32,6 +32,10 @@ val hides : t -> string -> bool
 val same : string -> t -> t -> bool
 (** Whether they read the same values of this field. *)
 
+val is_plain : t -> bool
+(** Whether they say it all as they are shown: nothing is asked of the [_id], and no more than one field has several intervals, of which the others could
+    belong to some only. *)
+
 type end_ = Bson.t * bool
 (** A value, and whether it belongs to what is read. *)
 

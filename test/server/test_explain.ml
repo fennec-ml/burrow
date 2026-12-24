@@ -52,6 +52,12 @@ let%test_unit "a find" =
       shows "but not what is in there" {|FETCH {s: {$eq: "x3"}} 2 docs (IXSCAN n_1 "[3, 3]" {_id: {$lt: 20}} 2 keys)|} [ filter [ ("n", i 3); ("s", s "x3"); below 20 ] ];
       shows "of each branch" {|SUBPLAN (FETCH 3 docs (OR (IXSCAN n_1 "[3, 3]" {_id: {$lt: 20}} 2 keys, IXSCAN t_1 "[5, 5]" {_id: {$not: {$eq: 4}}} 1 keys)))|}
         [ filter [ ("$or", l [ d [ ("n", i 3); below 20 ]; d [ ("t", i 5); ("_id", d [ ("$ne", i 4) ]) ] ]) ] ];
+      (* one scan of an index for all of them, where a mongod has one for each if they are not of the same field alone *)
+      let either l' = filter [ ("$or", l (List.map d l')) ] and n op v = ("n", d [ (op, i v) ]) in
+      shows "two parts of an index" {|SUBPLAN (FETCH 20 docs (IXSCAN n_1 "[-inf, 3)" "(7, inf]" 20 keys))|} [ either [ [ n "$lt" 3 ]; [ n "$gt" 7 ] ] ];
+      let next_page = either [ [ n "$lt" 5 ]; [ ("n", i 5); below 20 ] ] and said = "{$or: [{$and: [{_id: {$lt: 20}}, {n: {$eq: 5}}]}, {n: {$lt: 5}}]}" in
+      shows "the next page of a list" ({|SUBPLAN (LIMIT 3 (FETCH 3 docs (IXSCAN n_1 "[5, 5]" "(5, -inf]" |} ^ said ^ " 3 keys)))")
+        [ next_page; ("sort", d [ ("n", i (-1)); ("_id", i (-1)) ]); ("limit", i 3) ];
       shows "by an index that has all of them" {|FETCH {n: {$eq: 3}} 40 docs (IXSCAN t_1 "[MinKey, MaxKey]" 80 keys)|} [ filter [ ("n", i 3) ]; ("hint", s "t_1") ];
       shows "from one key to another" {|FETCH {n: {$gte: 5}} 4 docs (IXSCAN n_1_m_-1 4 keys)|}
         [ filter [ ("n", d [ ("$gte", i 5) ]) ]; ("hint", s "n_1_m_-1"); ("min", d [ ("n", i 5); ("m", i 25) ]); ("max", d [ ("n", i 6); ("m", i 26) ]) ];
@@ -114,6 +120,9 @@ let%test_unit "other commands" =
       shows "counted in an index" "COUNT 4 counted (COUNT_SCAN n_1 4 keys)" [ ("count", s "c"); ("query", three) ];
       shows "no further than asked" "COUNT 2 counted (COUNT_SCAN n_1 2 keys)" [ ("count", s "c"); ("query", three); ("limit", i 2) ];
       shows "without a look at a document" {|COUNT 2 counted (IXSCAN n_1 "[3, 3]" {_id: {$lt: 20}} 2 keys)|} [ ("count", s "c"); ("query", d [ ("n", i 3); ("_id", d [ ("$lt", i 20) ]) ]) ];
+      let either l' = ("query", d [ ("$or", l (List.map (fun (op, v) -> d [ ("n", d [ (op, i v) ]) ]) l')) ]) in
+      shows "in two parts of it" {|COUNT 20 counted (SUBPLAN (IXSCAN n_1 "[-inf, 3)" "(7, inf]" 20 keys))|}
+        [ ("count", s "c"); either [ ("$lt", 3); ("$gt", 7) ] ];
       shows "different values" {|FETCH 4 docs (IXSCAN n_1 "[3, 3]" 4 keys)|} [ ("distinct", s "c"); ("key", s "s"); ("query", three) ];
       ignore (run [ ("insert", s "many"); ("documents", l (List.init 1000 (fun n -> d [ ("_id", i n); ("n", i (n mod 5)) ]))) ]);
       ignore (run [ ("createIndexes", s "many"); ("indexes", l [ index "n_1" [ ("n", i 1) ] ]) ]);

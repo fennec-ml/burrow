@@ -67,6 +67,20 @@ let check_docs what expected got = check_eq what ~show:show_docs ~equal:(List.eq
 let check_ids what expected got = check_eq what ~show:(String.concat ",") ~expected ~got:(ids got)
 let set fields = d [ ("$set", d fields) ]
 
+(* what it gives, and how many entries and documents were read for it *)
+let looking ask =
+  let effort = Effort.make () in
+  let found = ask effort in
+  let sum f = List.fold_left (fun n look -> n + f look) 0 (Effort.looks effort) in
+  (found, sum Effort.keys_of, sum (fun (look : Effort.look) -> look.documents))
+
+(* what a query gives, by looking at each document *)
+let expected ?sort ?limit docs q =
+  let matches = Query.Matcher.matches (Query.Matcher.compile (d q)) in
+  let sorted = Option.fold ~none:Fun.id ~some:(fun sort l -> Query.Sorter.sort_by (Query.Sorter.compile sort) Fun.id (List.to_seq l)) sort in
+  let found = sorted (List.filter matches docs) in
+  Option.fold ~none:found ~some:(fun most -> take most found) limit
+
 (* ---- other processes ----------------------------------------------------------------------------------- *)
 
 (* This program once more, which then does nothing but [child dir what]. It has a name, since all files here are one program. *)

@@ -2,24 +2,11 @@
    without the document, and the entries of one value are in its order. *)
 open Support
 
-(* what it gives, and how many entries and documents were read for it *)
-let looking ask =
-  let effort = Effort.make () in
-  let found = ask effort in
-  let sum f = List.fold_left (fun n look -> n + f look) 0 (Effort.looks effort) in
-  (found, sum Effort.keys_of, sum (fun (look : Effort.look) -> look.documents))
-
 let n = 6000
 let message id k = d [ ("_id", id); ("room", i (k mod 3)); ("kind", i (k mod 7)); ("at", i (k / 4)); ("tags", l [ i (k mod 3); i (k mod 5) ]); ("mail", s (string_of_int k)) ]
 let but v = d [ ("$ne", v) ]
 let in_any_order docs = List.sort (fun a b -> compare (ids [ a ]) (ids [ b ])) docs
 let check_all what expected got = check_docs what (in_any_order expected) (in_any_order got)
-
-let expected ?sort ?limit docs q =
-  let matches = Query.Matcher.matches (Query.Matcher.compile (d q)) in
-  let sorted = Option.fold ~none:Fun.id ~some:(fun sort l -> Query.Sorter.sort_by (Query.Sorter.compile sort) Fun.id (List.to_seq l)) sort in
-  let found = sorted (List.filter matches docs) in
-  Option.fold ~none:found ~some:(fun most -> take most found) limit
 
 let%test_unit "a page of one room reads a page" =
   let docs = List.init n (fun k -> message (i k) k) in

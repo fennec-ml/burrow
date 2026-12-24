@@ -57,6 +57,8 @@ let rec condition () : Bson.t =
 let rec selector depth =
   match if depth = 0 then 0 else Random.int 8 with
   | 6 -> d [ ("$or", l (List.init (1 + Random.int 3) (fun _ -> selector (depth - 1)))) ]
+  (* through one index *)
+  | 5 -> let field = pick paths in d [ ("$or", l (List.init (2 + Random.int 2) (fun _ -> fields_of condition (field :: some 1 (fun () -> pick paths))))) ]
   | 7 -> d [ ("$and", l [ selector (depth - 1); selector (depth - 1) ]) ]
   | _ -> fields_of condition (List.init (1 + Random.int 2) (fun _ -> pick paths))
 
@@ -180,6 +182,10 @@ let%test_unit "an index is used where it helps" =
   by [ ("status", d [ ("$gt", i 9) ]) ] feed;
   by [ ("tags", i 30) ] "{tags: 1}";
   by [ ("$or", l [ d [ ("tags", i 30) ]; d [ ("status", i 3); ("created", i 5) ] ]) ] ("OR of {status: 1, created: -1}, {tags: 1}");
+  by [ ("$or", l [ d [ ("status", i 1) ]; d [ ("status", i 3); ("created", i 5) ] ]) ] feed;
+  by
+    [ ("$or", l [ d [ ("created", d [ ("$lt", i 5) ]) ]; d [ ("created", i 5); ("_id", d [ ("$lt", i 5) ]) ] ]); ("status", i 1) ]
+    ~sort:[ ("created", down) ] ~limit:20 feed;
   by [ ("pinned", d [ ("$gt", i 5) ]) ] "{pinned: 1}";
   by [ ("_id", i 5); ("status", i 1) ] "IDHACK";
   (* not everything is in it *)

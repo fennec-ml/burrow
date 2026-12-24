@@ -115,15 +115,16 @@ let%test_unit "the next page of a list begins where the last one ended" =
       index db c [ ("a", up); ("b", down); ("_id", down) ];
       index db c [ ("b", down); ("_id", down) ];
       let less name n = (name, d [ ("$lt", i n) ]) and sort = d [ ("b", down); ("_id", down) ] in
-      let is what beside =
+      let is what beside ~by =
         let q = beside @ [ ("$or", l [ d [ less "b" 1000 ]; d [ ("b", i 1000); less "_id" 4000 ] ]) ] in
         check_docs what (List.filteri (fun n _ -> n < 20) (Engine.find db ~sort c (d q))) (Engine.find db ~sort ~limit:20 c (d q));
-        check (what ^ ": both parts from an index") (String.starts_with ~prefix:"OR " (stage ~sort ~limit:20 db c q))
+        check_eq what ~show:Fun.id ~expected:by ~got:(stage ~sort ~limit:20 db c q)
       in
-      is "of all" [];
-      is "of one" [ ("a", i 1) ];
-      is "of two" [ ("a", d [ ("$in", l [ i 0; i 2 ]) ]) ];
-      is "of some" [ ("c", d [ ("$ne", i 3) ]) ])
+      let by_b = "b_-1__id_-1" and by_a = "a_1_b_-1__id_-1" in
+      is "of all" [] ~by:by_b;
+      is "of one" [ ("a", i 1) ] ~by:by_a;
+      is "of two" [ ("a", d [ ("$in", l [ i 0; i 2 ]) ]) ] ~by:by_a;
+      is "of some" [ ("c", d [ ("$ne", i 3) ]) ] ~by:by_b)
 
 let%test_unit "what an index says of its later fields can be true of all" =
   let docs = List.init 6000 (fun n -> d [ ("_id", i n); ("a", i (n * 7 mod 6000)); ("b", i 1); ("c", i 1); ("e", i (n * 11 mod 6000)) ]) in

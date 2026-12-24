@@ -1,5 +1,5 @@
-(** How a query finds its documents: by [_id], through an index, through one for each branch of an [$or], or by looking at all
-    of them. This serves the collections in memory and those on disk, which keep their indexes ['i] in their own ways, but both
+(** How a query finds its documents: by [_id], through an index, for the branches of an [$or] through the same one at once or through one for each, or by
+    looking at all of them. This serves the collections in memory and those on disk, which keep their indexes ['i] in their own ways, but both
     as entries in the order of {!Key.val-entries}.
 
     {[

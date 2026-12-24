@@ -130,8 +130,9 @@ let first_value ~down places key =
 
 let interval places ~down (r : Plan.range) =
   let side = if down then places.down else places.up and all = everything down in
-  let upto = Option.bind r.hi (fun hi -> Keys.find_opt hi side.ends) in
-  { from = Option.value ~default:all.from (Keys.find_opt r.lo side.begins); upto = Option.value ~default:all.upto upto }
+  (* it can begin and end among the entries of one value *)
+  let at ends key = match Keys.find_opt key ends with None -> Option.map (fun (_, v) -> (v, true)) (first_value ~down places key) | found -> found in
+  { from = Option.value ~default:all.from (at side.begins r.lo); upto = Option.value ~default:all.upto (Option.bind r.hi (at side.ends)) }
 
 (* the cells of a place, by their numbers: they are eight bytes, of which a range can leave out the last ones *)
 let cells (r : Plan.range) =
@@ -187,6 +188,10 @@ let of_field t field = List.assoc_opt field (t.fields @ t.id)
 let narrows t field = match of_field t field with Some [ i ] -> not (is_everything i) | Some _ -> true | None -> false
 let hides t field = List.mem_assoc field t.id
 let same field a b = of_field a field = of_field b field
+
+let is_plain t =
+  let has_several (_, intervals) = List.compare_length_with intervals 1 > 0 in
+  List.for_all (fun (_, intervals) -> List.for_all is_everything intervals) t.id && List.compare_length_with (List.filter has_several t.fields) 1 <= 0
 
 let ends t =
   let of_field (field, intervals) =
