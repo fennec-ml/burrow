@@ -49,6 +49,12 @@ let rec in_parts most = function
   | [] -> []
   | l -> List.of_seq (Seq.take most (List.to_seq l)) :: in_parts most (List.of_seq (Seq.drop most (List.to_seq l)))
 
+(* Those that others have written since it was begun. Whoever writes notes them, so they are looked at only while nobody else can. *)
+let written (index : Catalog.index) = Option.fold ~none:[] ~some:Filling.left_out index.building
+
+(* From here on nobody notes any. *)
+let written_by_now { write; _ } (index : Catalog.index) = write (fun _ -> let ids = written index in index.building <- None; ids)
+
 (* they have their entries already, unless what was written has been undone *)
 let enter_again (t : Write.t) { write; pause; _ } c index ids =
   List.iter (fun ids -> write (fun w -> List.iter (Entries.enter_again t.catalog w c index) ids); pause ()) (in_parts 1000 ids)
@@ -66,8 +72,7 @@ let fill_sorted ~share (t : Write.t) ({ read; write; pause } as way) c (index : 
       gather_all "";
       Store.arrange t.store entries;
       while write (fun w -> put t w c index g) do pause () done);
-  index.building <- None;
-  enter_again t way c index (Filling.left_out entries)
+  enter_again t way c index (written_by_now way index)
 
 (* ---- of texts, whose words an index sorts itself ----------------------------------------------------------------------- *)
 
@@ -97,7 +102,6 @@ let next_texts (w : _ Catalog.work) c (spec : Key.spec) text ~from =
   Option.fold ~none:([], 0, None) ~some:read (Catalog.table w c)
 
 let fill_texts ~share t way c (index : Catalog.index) text =
-  let written () = Option.fold ~none:[] ~some:Filling.left_out index.building in
   let rec read ~left from =
     let documents, size, next = way.read (fun w -> next_texts w (Catalog.seen w.catalog c) index.spec text ~from) in
     way.pause ();
@@ -110,17 +114,16 @@ let fill_texts ~share t way c (index : Catalog.index) text =
   let rec go from =
     let documents, next = read ~left:share from in
     let put = gather documents in
-    let there = Hashtbl.create 16 in
-    List.iter (fun id -> Hashtbl.replace there id ()) (written ());
-    way.write (fun w -> put w index ~without:(Hashtbl.mem there));
+    way.write (fun w ->
+        let there = Hashtbl.create 16 in
+        List.iter (fun id -> Hashtbl.replace there id ()) (written index);
+        put w index ~without:(Hashtbl.mem there));
     way.pause ();
     tidy ~all:false;
     Option.iter go next
   in
   go "";
-  let ids = written () in
-  index.building <- None;
-  enter_again t way c index ids;
+  enter_again t way c index (written_by_now way index);
   tidy ~all:true
 
 (* Where no two documents may have the same word, each is looked at while it is written. *)
