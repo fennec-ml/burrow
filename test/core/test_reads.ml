@@ -104,3 +104,14 @@ let%test_unit "many fields, and one in the other" =
   (* here twice as many paths are asked for on each level *)
   let rec deep n = if n = 0 then {|"$$v"|} else Printf.sprintf {|{"$let": {"vars": {"v": {"$ifNull": ["$$v.a", "$$v.b"]}}, "in": %s}}|} (deep (n - 1)) in
   reads "a" (Printf.sprintf {|{"$let": {"vars": {"v": "$a"}, "in": %s}}|} (deep 60))
+
+let%test_unit "what several stages read" =
+  let reads expected stages =
+    let stages = List.map Ejson.of_string stages in
+    check_eq (String.concat " " (List.map Bson.to_string stages)) ~show:Fun.id ~expected ~got:(said (Aggregate.paths (Aggregate.compile stages)))
+  in
+  let by = {|{"$group": {"_id": "$a", "n": {"$sum": "$c"}}}|} in
+  reads "a c" [ by ];
+  (* what has been made does not matter, but whether there was something in its place *)
+  reads "a.? b c" [ {|{"$set": {"a": {"$abs": "$b"}}}|}; by ];
+  reads "a.? c" [ {|{"$unset": "a"}|}; by ]

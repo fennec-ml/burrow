@@ -53,7 +53,9 @@ let query ids =
       d (pick [ [ ("$gt", id ()) ]; [ ("$lte", id ()) ]; [ ("$gte", id ()); ("$lt", id ()) ]; [ ("$ne", id ()) ]; [ ("$nin", among ()) ]; [ ("$in", among ()) ]; [ ("$gt", id ()); ("$ne", id ()) ] ])
     | _ -> d [ pick [ ("$lt", i (pick [ 1; 10; 50; 90 ])); ("$mod", l [ i 7; i 3 ]) ] ]
   in
-  let some () = d (List.map (fun field -> (field, condition field)) (List.sort_uniq compare (List.init (Random.int 4) (fun _ -> pick [ "town"; "town"; "stars"; "word"; "at.day"; "tags"; "open"; "_id"; "_id" ])))) in
+  (* this is not asked where the entries lie *)
+  let computed () = if Random.int 6 = 0 then [ ("$expr", d [ ("$lt", l [ d [ ("$mod", l [ s "$open"; i 7 ]) ]; i 4 ]) ]) ] else [] in
+  let some () = d (computed () @ List.map (fun field -> (field, condition field)) (List.sort_uniq compare (List.init (Random.int 4) (fun _ -> pick [ "town"; "town"; "stars"; "word"; "at.day"; "tags"; "open"; "_id"; "_id" ])))) in
   if Random.int 6 = 0 then d [ ("$or", l [ some (); some () ]) ] else some ()
 
 let order () =

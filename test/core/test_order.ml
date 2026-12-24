@@ -40,6 +40,7 @@ let%test_unit "what goes before a stage, and what does not" =
   goes {|{"_id.t": 1}|} [ {|{"$project": {"o.t": 1}}|} ];
   let apart = [ {|{"$unwind": "$o.l"}|} ] and numbered = [ {|{"$unwind": {"path": "$o.l", "includeArrayIndex": "o.n"}}|} ] in
   goes {|{"o.t": 1}|} apart;
+  goes {|{"o.ll": 1}|} apart;
   waits {|{"o.l": 1}|} apart;
   waits {|{"o.l.t": 1}|} apart;
   waits {|{"o": {"$type": "object"}}|} apart;

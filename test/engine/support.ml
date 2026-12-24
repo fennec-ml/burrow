@@ -78,9 +78,9 @@ let looking ask =
   (found, sum Effort.keys_of, sum (fun (look : Effort.look) -> look.documents))
 
 (* what a query gives, by looking at each document *)
-let expected ?sort ?limit docs q =
-  let matches = Query.Matcher.matches (Query.Matcher.compile (d q)) in
-  let sorted = Option.fold ~none:Fun.id ~some:(fun sort l -> Query.Sorter.sort_by (Query.Sorter.compile sort) Fun.id (List.to_seq l)) sort in
+let expected ?vars ?sort ?limit docs q =
+  let matches = Query.Matcher.matches (Query.Matcher.compile ?vars (d q)) in
+  let sorted = Option.fold ~none:Fun.id ~some:(fun sort l -> Query.Sorter.sort_by (Query.Sorter.compile ?vars sort) Fun.id (List.to_seq l)) sort in
   let found = sorted (List.filter matches docs) in
   Option.fold ~none:found ~some:(fun most -> take most found) limit
 
