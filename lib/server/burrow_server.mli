@@ -14,8 +14,8 @@
     {v mongosh mongodb://ops:…@localhost:27017/main v}
 
     What a client writes goes through the same engine as what the program writes, so live queries see it. To a client this is a
-    MongoDB 8 without replication, which has change streams all the same. Transactions need a {!type-replica_set}, for drivers
-    ask for one; and there is no JavaScript. *)
+    MongoDB 8 that is alone, and has transactions and change streams all the same. Some libraries want to see a {!type-replica_set}
+    before they use them. {{!page-server}The page about the server} says what is different from a [mongod]. *)
 
 module Role = Role
 module Event = Event

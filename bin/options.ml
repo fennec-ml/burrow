@@ -15,7 +15,7 @@ let text = Text "TEXT"
 let general =
   [ used "storage.dbPath" [ "dbpath" ] directory "the directory of the databases, /data/db if not given";
     used "storage.engine" [ "storageEngine" ] name "inMemory keeps everything in memory, as --memory does; wiredTiger is taken for Burrow's own";
-    used "replication.replSet" [ "replSet" ] name "clients see a replica set of one with this name, and can use transactions";
+    used "replication.replSet" [ "replSet" ] name "clients see a replica set of one with this name, as many want before they use transactions";
     used "replication.replSetName" [ "replSetName" ] name "the same";
     used "replication.oplogSizeMB" [ "oplogSize" ] Whole "how large the log of all changes may become, which change streams read: 1024 if not given";
     used "storage.oplogMinRetentionHours" [ "oplogMinRetentionHours" ] Number "changes of the last hours stay in it, however large it becomes";
