@@ -10,6 +10,7 @@
  (name main)
  (package burrow)
  (deps
+  ../../doc/mongodb.mld
   (glob_files ../conformance/*.txt))
  (flags
   (:standard -open Burrow_core -open Burrow_server__))

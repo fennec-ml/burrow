@@ -1,0 +1,134 @@
+{0 What it has of MongoDB}
+
+Burrow is measured by a [mongod] 8.3. Every command, stage and operator of MongoDB's manual is on this page, so look for the name of what you need. What is not
+here is refused, with MongoDB's number for it, and so is an option that would make a difference: nothing is passed over in silence.
+
+Queries, updates and pipelines are the same everywhere: in a program, in memory, through the port, and in JavaScript, which has no texts and collations. Commands,
+change streams, views, capped collections and time series are for those who come through the port.
+
+{1 What is not here}
+
+{ul
+{- {b JavaScript}: [$where] [$function] [$accumulator] [mapReduce]. An [$expr] does most of what they are for.}
+{- {b Encrypted fields}: [$encStrContains] [$encStrEndsWith] [$encStrNormalizedEq] [$encStrStartsWith] [cleanupStructuredEncryptionData]
+   [compactStructuredEncryptionData]. Nor is the option [encryptedFields].}
+{- {b The search of Atlas}: [$listSearchIndexes] [$rankFusion] [$score] [$scoreFusion] [$search] [$searchMeta] [$vectorSearch] [createSearchIndexes]
+   [dropSearchIndex] [listSearchIndexes] [updateSearchIndex]. Indexes of texts with [$text] are here.}
+{- {b Shards and other members}: [$listClusterCatalog] [$listSampledQueries] [$shardedDataDistribution] [analyzeShardKey] [cleanupOrphaned]
+   [configureQueryAnalyzer] [flushRouterConfig] [getClusterParameter] [getShardMap] [getShardVersion] [setClusterParameter] [appendOplogNote]
+   [replSetAbortPrimaryCatchUp] [setIndexCommitQuorum]. Nor is anything that [sh] does in [mongosh].}
+{- {b Settings for the planner} that last: [planCacheClearFilters] [planCacheSetFilter] [removeQuerySettings] [setQuerySettings]. The [hint] of a query is
+   here.}
+{- {b What cares for the files of a mongod}: [autoCompact] [dbCheck] [validateDBMetadata].}
+{- {b Certificates in the place of a password}: [authenticate]. Nor can one log in by LDAP, Kerberos, OIDC or AWS.}
+{- {b And}: [dropConnections] [rotateCertificates] [setProfilingFilterGlobally] [setUserWriteBlockMode].}}
+
+{1 What is different}
+
+{ul
+{- It is one server. There are no other members, no elections and no shards.}
+{- A database lets one write happen at a time. They are short, and a read never waits for them. A unique index of a large collection takes long, and nobody
+   else writes to its database until it is there.}
+{- A transaction stays within one database: what it asks of a second one is refused (263).}
+{- What a transaction writes is in memory until it commits. One may have a gigabyte for that, in which each new document counts twice, and all together a
+   quarter of the memory that the server may have, which in a container is what that has been given. A write that goes beyond it is refused (388).}
+{- A command may take a gigabyte of memory, or half of what there is if that is less, and is refused then (146). A single stage has no limit of its own, and
+   [allowDiskUse] makes no difference, for nothing is sorted or grouped in files.}
+{- A database has at most 4096 collections and indexes.}
+{- [serverStatus] and its like tell what there is to tell, and that is nothing of WiredTiger.}
+{- A [collation] can name all languages that MongoDB has. Four rare orders are refused: Chinese by [big5han], [gb2312han] and [zhuyin], and Korean by [searchjl].}
+{- An [$in] in an [$expr] keeps to the collation. A [mongod] 8.3 forgets it there, unless it finds an index that has it.}
+{- Of the options of commands these are refused (72): [showRecordId], [authenticationRestrictions], and [partialOk] of [filemd5].}
+{- With TLS, a client that uses MongoDB's C driver has to name the server and not its address.}}
+
+{1 What is here}
+
+{2 In a query}
+
+[$all] [$alwaysFalse] [$alwaysTrue] [$and] [$bitsAllClear] [$bitsAllSet] [$bitsAnyClear] [$bitsAnySet] [$comment] [$elemMatch] [$eq] [$exists] [$expr]
+[$geoIntersects] [$geoWithin] [$gt] [$gte] [$in] [$jsonSchema] [$lt] [$lte] [$mod] [$ne] [$near] [$nearSphere] [$nin] [$nor] [$not] [$or] [$regex]
+[$sampleRate] [$size] [$text] [$type]
+
+{2 In an update}
+
+[$addToSet] [$bit] [$currentDate] [$inc] [$max] [$min] [$mul] [$pop] [$pull] [$pullAll] [$push] [$rename] [$set] [$setOnInsert] [$unset]
+
+A [$push] has [$each], [$position], [$slice] and [$sort]. The elements of an array are [$], [$[]], and [$[name]] with [arrayFilters]. An update can also be a
+pipeline.
+
+{2 Stages}
+
+{ul
+{- {b One document after the other}: [$addFields] [$match] [$project] [$redact] [$replaceRoot] [$replaceWith] [$set] [$unset] [$unwind]}
+{- {b Fewer and in an order}: [$limit] [$sample] [$skip] [$sort]}
+{- {b Several into one}: [$bucket] [$bucketAuto] [$count] [$facet] [$group] [$sortByCount]}
+{- {b Neighbours}: [$densify] [$fill] [$setWindowFields]}
+{- {b Other collections}: [$documents] [$geoNear] [$graphLookup] [$lookup] [$merge] [$out] [$unionWith]}
+{- {b Of a server}: [$changeStream] [$changeStreamSplitLargeEvent] [$collStats] [$currentOp] [$indexStats] [$listLocalSessions] [$listSessions]
+   [$planCacheStats] [$querySettings] [$queryStats]}}
+
+{2 Expressions}
+
+{ul
+{- {b Numbers}: [$abs] [$add] [$ceil] [$divide] [$exp] [$floor] [$ln] [$log] [$log10] [$mod] [$multiply] [$pow] [$rand] [$round] [$sigmoid] [$sqrt]
+   [$subtract] [$trunc]}
+{- {b Angles}: [$acos] [$acosh] [$asin] [$asinh] [$atan] [$atan2] [$atanh] [$cos] [$cosh] [$degreesToRadians] [$radiansToDegrees] [$sin] [$sinh] [$tan]
+   [$tanh]}
+{- {b Bits}: [$bitAnd] [$bitNot] [$bitOr] [$bitXor]}
+{- {b Several values}: [$avg] [$max] [$median] [$min] [$percentile] [$stdDevPop] [$stdDevSamp] [$sum]}
+{- {b What is true}: [$and] [$cmp] [$eq] [$gt] [$gte] [$lt] [$lte] [$ne] [$not] [$or]}
+{- {b What is chosen}: [$cond] [$ifNull] [$switch]}
+{- {b Arrays}: [$arrayElemAt] [$arrayToObject] [$bottom] [$bottomN] [$concatArrays] [$filter] [$first] [$firstN] [$in] [$indexOfArray] [$isArray] [$last]
+   [$lastN] [$map] [$maxN] [$minN] [$range] [$reduce] [$reverseArray] [$size] [$slice] [$sortArray] [$top] [$topN] [$zip]}
+{- {b Sets}: [$allElementsTrue] [$anyElementTrue] [$setDifference] [$setEquals] [$setIntersection] [$setIsSubset] [$setUnion]}
+{- {b Texts}: [$concat] [$indexOfBytes] [$indexOfCP] [$ltrim] [$regexFind] [$regexFindAll] [$regexMatch] [$replaceAll] [$replaceOne] [$rtrim] [$split]
+   [$strLenBytes] [$strLenCP] [$strcasecmp] [$substr] [$substrBytes] [$substrCP] [$toLower] [$toUpper] [$trim]}
+{- {b Dates}: [$currentDate] [$dateAdd] [$dateDiff] [$dateFromParts] [$dateFromString] [$dateSubtract] [$dateToParts] [$dateToString] [$dateTrunc]
+   [$dayOfMonth] [$dayOfWeek] [$dayOfYear] [$hour] [$isoDayOfWeek] [$isoWeek] [$isoWeekYear] [$millisecond] [$minute] [$month] [$second] [$tsIncrement]
+   [$tsSecond] [$week] [$year]}
+{- {b Types}: [$convert] [$createObjectId] [$createUUID] [$deserializeEJSON] [$isNumber] [$serializeEJSON] [$subtype] [$toArray] [$toBool] [$toDate]
+   [$toDecimal] [$toDouble] [$toInt] [$toLong] [$toObject] [$toObjectId] [$toString] [$toUUID] [$type]}
+{- {b Documents}: [$getField] [$mergeObjects] [$objectToArray] [$setField] [$unsetField]}
+{- {b Sizes and hashes}: [$binarySize] [$bsonSize] [$hash] [$hexHash] [$toHashedIndexKey]}
+{- {b Vectors}: [$similarityCosine] [$similarityDotProduct] [$similarityEuclidean]}
+{- {b Names and constants}: [$const] [$expr] [$let] [$literal] [$meta]}}
+
+{2 In [$group]}
+
+[$addToSet] [$avg] [$bottom] [$bottomN] [$concatArrays] [$count] [$first] [$firstN] [$last] [$lastN] [$max] [$maxN] [$median] [$mergeObjects] [$min] [$minN]
+[$percentile] [$push] [$setUnion] [$stdDevPop] [$stdDevSamp] [$sum] [$top] [$topN]
+
+{2 In [$setWindowFields]}
+
+[$addToSet] [$avg] [$bottom] [$bottomN] [$concatArrays] [$count] [$covariancePop] [$covarianceSamp] [$denseRank] [$derivative] [$documentNumber]
+[$expMovingAvg] [$first] [$firstN] [$integral] [$last] [$lastN] [$linearFill] [$locf] [$max] [$maxN] [$median] [$mergeObjects] [$min] [$minMaxScaler] [$minN]
+[$percentile] [$push] [$rank] [$setUnion] [$shift] [$stdDevPop] [$stdDevSamp] [$sum] [$top] [$topN]
+
+{2 Collections and indexes}
+
+{ul
+{- {b Collections} can be capped, clustered, or a time series, can be a view, and can have a validator, a collation, and images of a document before and after
+   a change.}
+{- {b Indexes} can be on several fields, into arrays, on all paths with [$**], ["2dsphere"], ["2d"], ["text"] and ["hashed"]. They can be unique, sparse, partial,
+   hidden, let documents expire, and have a collation.}}
+
+{2 Commands}
+
+What drivers and [mongosh] call otherwise, as [countDocuments], [watch] or [db.stats()], is made of these.
+
+{ul
+{- {b Documents}: [aggregate] [bulkWrite] [count] [delete] [distinct] [explain] [find] [findAndModify] [getMore] [insert] [killCursors] [update]}
+{- {b Collections and indexes}: [cloneCollectionAsCapped] [collMod] [compact] [convertToCapped] [create] [createIndexes] [drop] [dropDatabase] [dropIndexes]
+   [filemd5] [listCollections] [listDatabases] [listIndexes] [reIndex] [renameCollection] [validate]}
+{- {b Sessions and transactions}: [abortTransaction] [commitTransaction] [endSessions] [killAllSessions] [killAllSessionsByPattern] [killSessions]
+   [refreshSessions] [startSession]}
+{- {b Users and roles}: [createRole] [createUser] [dropAllRolesFromDatabase] [dropAllUsersFromDatabase] [dropRole] [dropUser] [grantPrivilegesToRole]
+   [grantRolesToRole] [grantRolesToUser] [invalidateUserCache] [logout] [revokePrivilegesFromRole] [revokeRolesFromRole] [revokeRolesFromUser] [rolesInfo]
+   [saslContinue] [saslStart] [updateRole] [updateUser] [usersInfo]}
+{- {b A replica set of one}: [applyOps] [getDefaultRWConcern] [replSetFreeze] [replSetGetConfig] [replSetGetRBID] [replSetGetStatus] [replSetInitiate]
+   [replSetMaintenance] [replSetReconfig] [replSetResizeOplog] [replSetStepDown] [replSetSyncFrom] [setDefaultRWConcern]}
+{- {b The server}: [configureFailPoint] [currentOp] [fsync] [fsyncUnlock] [getParameter] [killOp] [logRotate] [planCacheClear] [profile]
+   [setFeatureCompatibilityVersion] [setParameter] [shutdown]}
+{- {b What it says of itself}: [buildInfo] [collStats] [connPoolStats] [connectionStatus] [dataSize] [dbHash] [dbStats] [features] [getCmdLineOpts]
+   [getDiagnosticData] [getLog] [hello] [hostInfo] [isMaster] [listCommands] [lockInfo] [ping] [planCacheListFilters] [serverStatus] [shardingState] [top]
+   [whatsmyuri]}}

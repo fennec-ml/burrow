@@ -10,6 +10,7 @@ here begin with [open Burrow_core].
 - {!Burrow_core.Bson}: the values that everything is made of.
 - {!Burrow_core.Minimongo}: a collection in memory, for the browser and for tests.
 - {!Burrow_core.Query}: selectors, updates, projections and pipelines, to be used on any value.
+- {{!page-mongodb} What it has of MongoDB}: every command, stage and operator, what is not here, and what is different.
 - {{!page-operation} Operation}: what to know before it holds data that matters.
 - {{!page-server} The server}: the program [burrow], in the place of a [mongod].
 

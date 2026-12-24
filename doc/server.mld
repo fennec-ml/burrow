@@ -1,7 +1,7 @@
 {0 A server of its own}
 
 [burrow] is a program that takes the place of a [mongod]. It has the options, the configuration file, the log and the exit codes of one, so scripts, drivers and
-tools stay as they are.
+tools stay as they are. {{!page-mongodb} What it has of MongoDB} lists every command, stage and operator, and says what is different.
 
 {1 Start it}
 
@@ -21,13 +21,18 @@ mkdir data && burrow --dbpath data           keeps it in this directory
 v}
 
 and [mongosh] and every driver find it on [localhost:27017]. On a terminal it says in a few lines what is to know, and anywhere else its log is that of a [mongod].
-[burrow --help] has the options, and [burrow ping] says whether it answers.
+[burrow --help] has the options. With [--memory] the data is in files among the temporary ones of the system, for which no write waits, and which go with the
+server. If it was killed, a later one takes them away.
 
 In a container:
 
 {v
-docker run -d -p 27017:27017 -v data:/data/db ghcr.io/fennec-ml/burrow
+docker run -d -p 127.0.0.1:27017:27017 -v data:/data/db ghcr.io/fennec-ml/burrow
 v}
+
+There it listens on all addresses, and [-p 27017:27017] lets in whoever reaches the machine. So make a user first, as below. An image has its version for a tag,
+and [latest] is the newest one. For a health check there is [burrow ping], which needs no login and ends with 0 if the server answers. In Docker Compose that is
+[test: \["CMD", "burrow", "ping"\]].
 
 On a Linux with [systemd], [/etc/systemd/system/burrow.service] starts it with the machine:
 
@@ -47,16 +52,20 @@ Restart=on-failure
 WantedBy=multi-user.target
 v}
 
+It has a user of its own there, who cannot read the files of others. For TLS, [LoadCredential=server.pem:/etc/burrow/server.pem] in the unit gives it the
+certificate, and [--tlsCertificateKeyFile %d/server.pem] is where it finds it.
+
 {1 In the place of a mongod}
 
 {ul
 {- {b A script, a unit, a configuration file}: write [burrow] instead of [mongod].}
 {- {b Docker}: the image takes the environment, the volumes and the scripts in [/docker-entrypoint-initdb.d] that the image [mongo] takes, and
-   [MONGO_INITDB_ROOT_USERNAME] makes the first user. It has no shell. With the tag [mongosh] it has one, and [mongosh] as well, for scripts and health checks
-   that call them.}
+   [MONGO_INITDB_ROOT_USERNAME] with [MONGO_INITDB_ROOT_PASSWORD] makes the first user. It has no shell. With the tag [mongosh] it has one, and [mongosh] as
+   well, for scripts and health checks that call them.}
 {- {b Testcontainers}: that same tag, as in [new MongoDBContainer("ghcr.io/fennec-ml/burrow:mongosh")].}
 {- {b mongodb-memory-server}: [MONGOMS_SYSTEM_BINARY=/usr/local/bin/burrow].}
-{- {b Meteor}: [MONGO_URL], with [--replSet] for live queries. Those with a [limit] hear at once if [MONGO_OPLOG_URL] is there as well.}}
+{- {b Meteor}: [MONGO_URL], with [--replSet] for live queries. Those with a [limit] hear at once if [MONGO_OPLOG_URL] is there as well, for which the set has
+   to be begun, see below.}}
 
 Burrow does not read the files of a [mongod]. The data comes over with MongoDB's own tools, with its time series, indexes, views and users, and goes back in the same way:
 
@@ -66,7 +75,7 @@ mongorestore --uri mongodb://new dump
 v}
 
 From a replica set, [--oplog] and then [--oplogReplay] take along what others write meanwhile. If they write into a time series of a [mongod], the replay
-ends there, and what was written after it is missing.
+ends there, and what was written after it is missing. A new server that asks for a login needs its first user before.
 
 {1 Users and TLS}
 
@@ -91,36 +100,26 @@ v}
 
 {1 Transactions and change streams}
 
-They work as it is, where a [mongod] asks for a replica set. But many libraries use them only if they see one: that takes [--replSet main], and once
-[rs.initiate()] in [mongosh]. It has one member, and [local.oplog.rs] for programs that follow it.
+They work as it is, where a [mongod] asks for a replica set. But many libraries use them only if they see one, and with [--replSet main] they do. It has one
+member, and can be used at once. [rs.initiate()] in [mongosh] begins it for those who ask for [rs.status()], or follow [local.oplog.rs].
 
 For a change stream a database keeps a log of its own: in a replica set from the beginning, and else from the first change stream on. How far back one can begin is
 said by [--oplogSize] and [--oplogMinRetentionHours], or later by the command [replSetResizeOplog], for each database by itself. Without them it is three days, and
 no more than a gigabyte. Pre- and post-images are kept as long as that, and have no time of their own.
 
-{1 What is different}
+{1 What a returned write means}
 
-{ul
-{- It is one server. There are no other members, no elections and no shards.}
-{- It runs no JavaScript: [$where], [$function], [$accumulator] and [mapReduce] are refused.}
-{- Encrypted fields are not there, nor is what only Atlas has, such as [$search] and [$vectorSearch].}
-{- A database lets one write happen at a time. They are short, and a read never waits for them. A unique index of a large collection takes long, and nobody
-   else writes to its database until it is there.}
-{- A transaction stays within one database: what it asks of a second one is refused (263).}
-{- What a transaction writes is in memory until it commits. One may have a gigabyte for that, in which each new document counts twice, and all together a
-   quarter of the memory that the server may have, which in a container is what that has been given. A write that goes beyond it is refused (388).}
-{- A command may take a gigabyte of memory, or half of what there is if that is less, and is refused then (146). A single stage has no limit of its own, and
-   [allowDiskUse] makes no difference, for nothing is sorted or grouped in files.}
-{- A database has at most 4096 collections and indexes.}
-{- [serverStatus] and its like tell what there is to tell, and that is nothing of WiredTiger.}
-{- A [collation] can name all languages that MongoDB has. Four rare orders are refused: Chinese by [big5han], [gb2312han] and [zhuyin], and Korean by [searchjl].}
-{- An [$in] in an [$expr] keeps to the collation. A [mongod] 8.3 forgets it there, unless it finds an index that has it.}
-{- With TLS, a client that uses MongoDB's C driver has to name the server and not its address.}}
+The end of the server takes nothing of it, be it killed in the middle of everything, and there is nothing to repair afterwards. A power failure can take the last
+tenth of a second, as with a [mongod]. A write that asks for [j: true] or [w: "majority"] returns only when it is on the disk, and with [--replSet] every write
+does that, unless it says otherwise.
 
-What is not there is refused with MongoDB's number for it. An option that only tunes a [mongod] is taken, and the log says that it makes no difference.
+{1 Copies and new versions}
 
-What a power failure can take is the same: the last tenth of a second, unless a write asks for [j: true] or [w: "majority"], which is what clients of a
-replica set do if they say nothing.
+[mongodump] makes a copy while others write. A copy of one single moment is a snapshot of the volume, or a [mongodump --oplog] if there is a replica set that was
+begun. The files themselves can be copied while the server is not running.
+
+A new version takes the place of the old one, and goes on with its directory. If it has another format for the files, it says so and leaves them as they are, and
+[mongodump] and [mongorestore] bring the data over.
 
 {1 How large, how fast}
 
@@ -144,5 +143,5 @@ On an Apple M5 with other programs running, against [mongod] 8.3.3:
 
 The log has the lines of a [mongod], in JSON, with the same numbers for the same events: 23016 says that it waits for connections, 51803 that a command was slow.
 Only on a terminal it has plain words instead, and no more than what somebody wants to hear there; [burrow | cat] shows all of it.
-[SIGUSR1] begins a new file. [SIGTERM], [SIGINT] and the command [shutdown] end it as soon as all clients have their answers, and a second signal at once. After a
-crash it goes on where it was, with nothing to repair.
+[SIGUSR1] begins a new file. [SIGTERM], [SIGINT] and the command [shutdown] end it as soon as all clients have their answers, and a second signal at once. An option
+that only tunes a [mongod] is taken, and the log says that it makes no difference.

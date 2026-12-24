@@ -7,6 +7,9 @@ decides, the code stays the same.
 - **As a server** it is one file that takes the place of a `mongod`, for a laptop, a test run or a small machine: [below](#a-server-of-its-own).
 - **In JavaScript** it is a minimongo with all of MongoDB's queries, the npm package [`@fennec-ml/burrow`](npm/README.md).
 
+Does it have `$lookup`, `collMod`, change streams? [One page](https://ocaml.org/p/burrow/latest/doc/mongodb.html) has every command, stage and operator of MongoDB,
+says which are not here, and what is different.
+
 ```
 opam install burrow
 ```
@@ -95,9 +98,8 @@ starts. MongoDB's C driver is built in, so the machine where the program runs ne
 Through the port come change streams, views, capped collections and time series as well, whose measurements lie in columns, take a twentieth of the room, and
 are found one by one with an index of any of their fields.
 
-`$where` and everything else that runs JavaScript, encrypted fields, and the `$search` and `$vectorSearch` of Atlas are not there, and saying so is all that
-Burrow does with them: no option is passed over in silence. It is one node, without sharding and elections. What needs those needs a MongoDB server, which is
-why the address is all that changes.
+What it does not have is refused with MongoDB's number for it, and nothing is passed over in silence. It is one node, without sharding and elections: what needs
+those needs a MongoDB server, which is why the address is all that changes.
 
 ## A server of its own
 
@@ -107,11 +109,11 @@ burrow/burrow --memory                       # keeps nothing, for tests
 mkdir data && burrow/burrow --dbpath data    # keeps it in this directory
 ```
 
-Or `docker run -d -p 27017:27017 -v data:/data/db ghcr.io/fennec-ml/burrow`, where the tag `mongosh` has MongoDB's shell as well.
+Or `docker run -d -p 127.0.0.1:27017:27017 -v data:/data/db ghcr.io/fennec-ml/burrow`, where the tag `mongosh` has MongoDB's shell as well.
 
 The program `burrow` takes the place of a `mongod`. It has the options, the configuration file, the users, the log and the exit codes of one, so `mongosh`,
 drivers, `mongodump`, Docker Compose, Testcontainers, `mongodb-memory-server` and Meteor stay as they are. A page of the
-[documentation](https://ocaml.org/p/burrow/latest/doc/server.html) says how to change over, and what is different.
+[documentation](https://ocaml.org/p/burrow/latest/doc/server.html) says how to change over, and what to know of users, TLS and copies.
 
 ## How fast
 
