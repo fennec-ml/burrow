@@ -84,9 +84,14 @@ let%test_unit "a calculation does not go on in the child" =
 
 (* ---- a database that is open ------------------------------------------------------------------------------------------ *)
 
-let with_directory f =
-  let dir = Filename.temp_dir "burrow-forks" "" in
-  Fun.protect (fun () -> f dir) ~finally:(fun () -> Array.iter (fun name -> Sys.remove (Filename.concat dir name)) (Sys.readdir dir); Unix.rmdir dir)
+let rec remove path =
+  if Sys.is_directory path then begin
+    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
+    Unix.rmdir path
+  end
+  else Sys.remove path
+
+let with_directory f = let dir = Filename.temp_dir "burrow-forks" "" in Fun.protect (fun () -> f dir) ~finally:(fun () -> remove dir)
 
 let is_closed f = match f () with _ -> false | exception Store.Closed -> true
 let of_ who = d [ ("by", Bson.str who) ]
@@ -127,6 +132,71 @@ let%test_unit "a child opens the database of its parent anew" =
       check "all of the parent is there" (count db "parent" = !written);
       List.iter (fun n -> check "and all of the children" (count db (Printf.sprintf "child %d" n) = 20)) [ 0; 1; 2; 3 ];
       check "and nothing else" (count db "nobody" = 0))
+
+(* [f] while everybody who wants to open the database in this directory waits, as they do for a process that is just opening it. [f] can end that. *)
+let while_nobody_opens dir f =
+  let file = Unix.openfile (Filename.concat dir "sync.mdb") [ O_RDWR; O_CREAT ] 0o600 in
+  let read (from, _) = check "it hears" (Unix.read from (Bytes.create 1) 0 1 = 1) and tell (_, into) = ignore (Unix.write_substring into "." 0 1) in
+  let has_it = Unix.pipe () and is_over = Unix.pipe () in
+  let keeps () = Unix.lockf file F_LOCK 1; tell has_it; read is_over in
+  let other = fork keeps in
+  read has_it;
+  f (fun () -> tell is_over; ends_well other);
+  List.iter (fun (from, into) -> Unix.close from; Unix.close into) [ has_it; is_over ];
+  Unix.close file
+
+let%test_unit "a child opens what its parent was just opening" =
+  with_directory @@ fun dir ->
+  let shop = Filename.concat dir "shop" in
+  Unix.mkdir shop 0o700;
+  let begun = Atomic.make false and failed = Atomic.make None in
+  let write who =
+    Eio_main.run @@ fun _ ->
+    Eio.Switch.run @@ fun sw ->
+    let all = Databases.at ~sw ~durability:Relaxed dir in
+    Atomic.set begun true;
+    insert (Databases.get all "shop") who 1
+  in
+  while_nobody_opens shop (fun let_them ->
+      let other = Thread.create (fun () -> try write "parent" with e -> Atomic.set failed (Some e)) () in
+      while not (Atomic.get begun) do Unix.sleepf 0.001 done;
+      Unix.sleepf 0.05;
+      let child = fork (fun () -> write "child") in
+      let_them ();
+      ends_well child;
+      Thread.join other);
+  Option.iter raise (Atomic.get failed);
+  with_database shop (fun db -> check "both have written" (count db "parent" = 1 && count db "child" = 1))
+
+let%test_unit "a child can read what its parent was just writing into several databases" =
+  with_directory @@ fun dir ->
+  let with_both f =
+    Eio_main.run @@ fun _ ->
+    Eio.Switch.run @@ fun sw ->
+    let open_ name = Engine.open_ ~sw ~durability:Relaxed (Filename.concat dir name) in
+    f (open_ "one") (open_ "two")
+  in
+  let opened = Atomic.make None and is_over = Atomic.make false and failed = Atomic.make None in
+  let parent one two =
+    let write session db = ignore (Engine.insert db ~tx:(session db) (Engine.collection db "t") (of_ "parent")) in
+    while not (Atomic.get is_over) do
+      Engine.in_all [ one; two ] (fun session -> List.iter (write session) [ one; two ]);
+      Atomic.set opened (Some (one, two))
+    done
+  in
+  let child () =
+    with_both @@ fun one two ->
+    let there (db, state) = let draft = Engine.draft ~at:state db in let n = count draft "parent" in Engine.end_draft draft; n in
+    check "as much in one as in the other" (match List.map there (snd (Engine.now [ one; two ])) with [ n; m ] -> n = m && n > 0 | _ -> false)
+  in
+  let other = Thread.create (fun () -> try with_both parent with e -> Atomic.set failed (Some e)) () in
+  let rec fork_halfway () =
+    match Atomic.get opened with
+    | Some (one, two) when count one "parent" > count two "parent" -> fork child
+    | _ -> Option.iter raise (Atomic.get failed); Unix.sleepf 0.0001; fork_halfway ()
+  in
+  Fun.protect (fun () -> List.iter ends_well (List.init 5 (fun _ -> fork_halfway ()))) ~finally:(fun () -> Atomic.set is_over true; Thread.join other);
+  Option.iter raise (Atomic.get failed)
 
 let%test_unit "what its parent is in the middle of goes on" =
   with_directory @@ fun dir ->

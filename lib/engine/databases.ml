@@ -76,20 +76,20 @@ let check_new t name =
    be held meanwhile. Who comes then waits for a promise. *)
 type state = Open of Engine.t | Changing of unit Eio.Promise.t
 
-let lock = Mutex.create ()
-let states : (string, state) Hashtbl.t = Hashtbl.create 8
+let states = Process.once (fun () -> (Mutex.create (), Hashtbl.create 8))
+let with_states f = let lock, states = states () in Mutex.protect lock (fun () -> f states)
 
 (* [change] gets what is open there, and says what is open afterwards. *)
 let rec alone dir change =
   let changing, over = Eio.Promise.create () in
   let before =
-    Mutex.protect lock (fun () ->
+    with_states (fun states ->
         let before = Hashtbl.find_opt states dir in
         (match before with Some (Changing _) -> () | _ -> Hashtbl.replace states dir (Changing changing));
         before)
   in
   let settle engine =
-    Mutex.protect lock (fun () ->
+    with_states (fun states ->
         match engine with Some engine when not (Engine.is_closed engine) -> Hashtbl.replace states dir (Open engine) | _ -> Hashtbl.remove states dir);
     Eio.Promise.resolve over ()
   in

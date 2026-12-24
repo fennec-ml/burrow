@@ -67,12 +67,11 @@ let most_readers = 1024
 
 (* A process that was forked has all that its parent had in its memory, but none of the threads and locks that belong to it, and the parent goes on with it. So
    what was open is closed there, nothing that was going on is ended, and it can be opened anew. *)
-let forks () = !Query.Id.forks ()
-let is_of_parent t = t.forks <> forks ()
+let is_of_parent t = t.forks <> Process.forks ()
 
 (* LMDB's locks are lost if a process opens a file twice *)
-let opened : (string, int) Hashtbl.t = Hashtbl.create 8
-let opening = Mutex.create ()
+let opened = Process.once (fun () -> (Mutex.create (), Hashtbl.create 8))
+let with_opened f = let lock, opened = opened () in Mutex.protect lock (fun () -> f opened)
 
 let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
   let syncs = durability <> No_sync in
@@ -84,13 +83,12 @@ let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
     | exception L.Error (n, why) when n > 0 && not (no_file_to_open n) -> unusable dir why
   in
   let dir = directory ~sync:syncs dir in
-  Mutex.protect opening (fun () ->
-      let forks = forks () in
-      if Hashtbl.find_opt opened dir = Some forks then invalid_arg (dir ^ " is open in this process already");
+  with_opened (fun opened ->
+      if Hashtbl.mem opened dir then invalid_arg (dir ^ " is open in this process already");
       let env = open_env dir in
-      Hashtbl.replace opened dir forks;
+      Hashtbl.replace opened dir ();
       { env; dir; durability; idle = Atomic.make []; kept = Atomic.make []; saved = Atomic.make 0; saving = Atomic.make None;
-        inside = Atomic.make 0; closing = Atomic.make false; forks })
+        inside = Atomic.make 0; closing = Atomic.make false; forks = Process.forks () })
 
 let refuse_format t what = raise (Other_format (t.dir ^ " " ^ what))
 
@@ -116,7 +114,7 @@ let ended t env_close =
   let kept = take_all t.kept in
   List.iter L.abort (kept @ take_all t.idle);
   Fun.protect (fun () -> Waiting.aside (fun () -> not_failed env_close t.env))
-    ~finally:(fun () -> Mutex.protect opening (fun () -> Hashtbl.remove opened t.dir))
+    ~finally:(fun () -> with_opened (fun opened -> Hashtbl.remove opened t.dir))
 
 let close t = if not (is_of_parent t) then ended t L.env_close
 let destroy t ~next = ended t (L.env_destroy ~next)

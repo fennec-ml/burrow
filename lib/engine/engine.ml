@@ -419,8 +419,7 @@ let others_wait t = Atomic.get t.waiting > 0 || Eio.Stream.length t.queue > 0
 (* ---- several databases *)
 
 (* odd while a commit is there in some of them and not yet in others *)
-let passing = Atomic.make 0
-let one_passes = Mutex.create ()
+let passing = Process.once (fun () -> (Mutex.create (), Atomic.make 0))
 
 let entries (_, (w : Write.work)) = Oplog.count w.log
 
@@ -462,6 +461,7 @@ let commit_all ?by works =
     match decided () with
     | exception e -> List.iter (fun (_, w) -> give_up w) written; raise e
     | all ->
+      let one_passes, passing = passing () in
       let put_all () = Fun.protect (fun () -> List.filter_map put_in_place all) ~finally:(fun () -> Atomic.incr passing) in
       let there = Mutex.protect one_passes (fun () -> Atomic.incr passing; put_all ()) in
       { there; read; lost = !lost })
@@ -528,6 +528,7 @@ let whole_until time (t, state) =
 
 (* If each is still the newest after all were taken, nobody has written in between. One that is just being closed has none. *)
 let rec now ts =
+  let _, passing = passing () in
   let before = Atomic.get passing and time = Clock.now () in
   let states = List.filter_map (fun t -> match newest_state t with state -> Some (t, state) | exception _ -> None) ts in
   let is_newest (t, state) = match Store.newest t.store = Snapshot.id state && not (Store.is_coming t.store) with it -> it | exception _ -> true in
