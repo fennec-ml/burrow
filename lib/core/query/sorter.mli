@@ -30,7 +30,8 @@ val fields : t -> (string * int) list
 (** Each field with 1 or -1. *)
 
 val before : string -> t -> (t * int) option
-(** The order by the fields in front of this one, and the direction of that. If no two documents have the same there, nothing behind it says more. *)
+(** If this is the last field, the order by those in front of it, and its direction. Where no two documents have the same there, one behind it would say
+    nothing about the order, but one with an array can still be refused. *)
 
 val paths : t -> Path.t list
 (** Those of the fields. *)

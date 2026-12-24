@@ -214,4 +214,6 @@ let%test_unit "what is refused" =
       refused 292 (fun () -> find 0);
       ignore (Engine.insert_many db c arrays);
       refused 2 (fun () -> find 5);
+      (* also behind the ids, where nobody has to look at it for the order *)
+      List.iter (fun hint -> refused 2 (fun () -> Engine.find db ~hint ~sort:(d [ ("a", up); ("_id", up); ("b", up) ]) ~limit:5 c all)) [ "columns"; "_id_" ];
       check "but not if it is not among those that match" (ids (Engine.find db ~hint:"columns" ~sort:by_both ~limit:5 c (d [ ("a", i 5); ("_id", i 2) ])) = [ "2" ]))
