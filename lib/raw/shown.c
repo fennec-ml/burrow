@@ -5,6 +5,7 @@
 #include "decode.h"
 #include "filter.h"
 #include "found.h"
+#include "memory.h"
 #include "path.h"
 
 /* ---- reading it ------------------------------------------------------------------------------------------------ */

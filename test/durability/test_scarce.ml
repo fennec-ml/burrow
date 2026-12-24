@@ -83,10 +83,15 @@ let%test_unit "a read is refused, and the next one has its answer" =
             if f () <> expected then failwith "another answer after it";
             goes_on db c)
       in
-      let finds what ?sort ?skip ?limit q = reads what (fun () -> Engine.find db c ?sort:(Option.map d sort) ?skip ?limit (d q)) in
+      let finds what ?sort ?skip ?limit ?fields q =
+        reads what (fun () -> Engine.find db c ?sort:(Option.map d sort) ?skip ?limit ?fields:(Option.map d fields) (d q))
+      in
       let stages what l = reads what (fun () -> Engine.aggregate db c (List.map (fun stage -> d [ stage ]) l)) in
       let centre = d [ ("$centerSphere", l [ l [ i 10; i 10 ]; Bson.float 0.3 ]) ] in
       finds "by an index" [ ("n", d [ ("$lt", i 300) ]) ];
+      ignore (Engine.insert db c (d [ ("_id", i 5000); ("g", i 1); ("long", s (String.make 10_000 'l')) ]));
+      finds "some fields of a large document" ~fields:[ ("long", i 0) ] [ ("_id", i 5000) ];
+      ignore (Engine.remove db c (one 5000));
       finds "by values in arrays" [ ("m", d [ ("$in", l [ i 1; i 5; i 12 ]) ]) ];
       finds "by none" [ ("g", i 5); ("x", Bson.Null) ];
       finds "in order" ~sort:[ ("g", i 1); ("t", i (-1)) ] [];
