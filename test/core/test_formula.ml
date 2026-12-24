@@ -189,6 +189,22 @@ let%test_unit "with one stage that only OCaml knows there is no formula" =
   check "the parts of a date" (not (is_known {|{"$set": {"x": {"$dateToParts": {"date": "$a"}}}}|}));
   check "whoever asks for it" (not (is_known {|{"$set": {"y": {"$mergeObjects": ["$a", "$b"]}}}|}))
 
+(* Each name that leads to others takes room for a whole batch of documents, and a question can have twenty thousand. *)
+let%test_unit "with very many names in names there is no calculation" =
+  let paths n = List.init n (fun k -> String.concat "." (List.init 100 (Printf.sprintf "a%d_%d" k))) in
+  let is_grouped paths =
+    let fold k path = (Printf.sprintf "s%d" k, Bson.doc [ ("$sum", Bson.str ("$" ^ path)) ]) in
+    let stage = Bson.doc [ ("$group", Bson.doc (("_id", Bson.Null) :: List.mapi fold paths)) ] in
+    let front, by, _ = Option.get (Query.Aggregate.grouping (Query.Aggregate.compile [ stage ])) in
+    Option.is_some (Query.Calculation.of_grouping ~front by)
+  in
+  let is_tested paths =
+    let selector = Bson.doc (List.map (fun path -> (path, Bson.int 1)) paths) in
+    Array.length (Query.Calculation.of_test (Query.Matcher.test (Query.Matcher.compile selector))).fields > 0
+  in
+  check "a thousand" (is_grouped (paths 10) && is_tested (paths 10));
+  check "and more" (not (is_grouped (paths 11) || is_tested (paths 11)))
+
 let%test_unit "whether the fields are all that has to be known" =
   let of_group ?(test = "{}") stages =
     let front, by, _ = Option.get (Query.Aggregate.grouping (Query.Aggregate.compile (List.map Ejson.of_string stages))) in

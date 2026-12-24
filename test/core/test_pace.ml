@@ -97,4 +97,6 @@ let%test_unit "what has very many parts" =
   schema "no two items alike" ("l", d [ ("uniqueItems", Bson.bool true) ]);
   schema "patterns of a schema" ("o", d [ ("patternProperties", d [ ("^g", d []) ]) ]);
   let window = [ ("sortBy", d [ ("a", i 1) ]); ("output", fields (fun _ -> d [ ("$sum", i 1) ])) ] in
-  asks "the outputs of a window" (fun () -> ignore (Aggregate.compile [ d [ ("$setWindowFields", d window) ] ]))
+  asks "the outputs of a window" (fun () -> ignore (Aggregate.compile [ d [ ("$setWindowFields", d window) ] ]));
+  let sums = Aggregate.compile [ d [ ("$group", d (("_id", Bson.Null) :: List.init n (fun k -> (name k, d [ ("$sum", s ("$o." ^ name k)) ])))) ] ] in
+  asks "a document for the outputs of a group" (fun () -> ignore (List.length (Aggregate.run sums (Seq.return doc))))

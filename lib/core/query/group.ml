@@ -12,7 +12,8 @@ let start (outputs : outputs) key = { key; folds = Array.map (fun (_, (a : Accum
 
 let add (outputs : outputs) { folds; _ } doc =
   for i = 0 to Array.length outputs - 1 do
-    folds.(i).add ((snd outputs.(i)).take doc)
+    folds.(i).add ((snd outputs.(i)).take doc);
+    Pace.at i
   done
 
 let finish (outputs : outputs) { key; folds } : Bson.t =

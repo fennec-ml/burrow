@@ -53,6 +53,15 @@ module Fields = Numbered (Path)
 module Folds = Numbered (struct type t = fold let compare a b = match Int.compare a.field b.field with 0 -> compare a.kind b.kind | c -> c end)
 module Results = Numbered (Int)
 
+(* Each name that leads to others takes room for the documents of a whole batch. *)
+let most_deep = 1000
+
+let are_too_deep (fields : Fields.t) =
+  let rec deep n ({ rest; _ } : Path.t) = match rest with None -> n | Some rest -> deep (n + 1) rest in
+  List.fold_left deep 0 fields.all > most_deep
+
+let unless_too_deep fields make = function Some made when not (are_too_deep fields) -> Some (make made) | _ -> None
+
 (* ---- the test --------------------------------------------------------------------------------------- *)
 
 let rec of_test ?collation number : Selector.test -> test = function
@@ -203,7 +212,7 @@ let of_grouping ?collation ?test ?(front = []) (g : Grouping.t) =
     let result = Groups { by = Array.of_list (List.map place by); folds = Folds.all all; elements = None; outputs } in
     { fields = Fields.all fields; deciding; test; own = gates_of own; computed; result }
   in
-  Option.map make (formula_of ?collation number ~own ~front (Dynarray.to_array wanted))
+  unless_too_deep fields make (formula_of ?collation number ~own ~front (Dynarray.to_array wanted))
 
 (* for who asks for nothing that has to be computed, but in the test *)
 let of_fields ?collation test result =
@@ -211,7 +220,7 @@ let of_fields ?collation test result =
   let test, deciding, number, fields = beginning ?collation test in
   let result = result number in
   let made (_, computed) = { fields = Fields.all fields; deciding; test; own = gates_of own; computed; result } in
-  Option.map made (formula_of ?collation number ~own [||])
+  unless_too_deep fields made (formula_of ?collation number ~own [||])
 
 let of_order ?collation ?test ?(by_id = false) order ~skip ~most =
   let order, turned = match if by_id then Sorter.before "_id" order else None with Some (order, dir) -> (order, dir < 0) | None -> (order, false) in
@@ -219,7 +228,9 @@ let of_order ?collation ?test ?(by_id = false) order ~skip ~most =
   if List.exists Formula.is_long paths then None
   else of_fields ?collation test (fun number -> Rows { order; places = Array.of_list (List.map number paths); skip; most; turned })
 
-let of_test ?collation test = Option.get (of_fields ?collation (Some test) (Fun.const Number))
+let of_test ?collation test =
+  let unsure = { fields = [||]; deciding = 0; test = Some Unsure; own = 0; computed = None; result = Number } in
+  Option.value (of_fields ?collation (Some test) (Fun.const Number)) ~default:unsure
 
 (* ---- what it reads ---------------------------------------------------------------------------------------- *)
 
