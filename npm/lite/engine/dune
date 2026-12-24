@@ -10,7 +10,7 @@
  (modules :standard \ burrow_core calculation formula gridfs memory url)
  (modes js)
  (flags
-  (:standard -no-alias-deps -w -49))
+  (:standard -no-alias-deps -w -20-49))
  (js_of_ocaml
   (enabled_if %{bin-available:js_of_ocaml})
   (compilation_mode whole_program)

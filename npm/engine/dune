@@ -16,22 +16,21 @@
 (copy_files#
  (files stdlib/*.ml))
 
-; refused.ml here has more to say than this one
+; refused.ml here has more to say than this one. Its interface stays behind, for that has formats, which are texts here: see
+; stdlib/printf.ml.
 
 (rule
  (copy# ../../lib/core/query/refused.ml refusal.ml))
 
-(rule
- (copy# ../../lib/core/query/refused.mli refusal.mli))
-
-; What is left out is for a network, or has nothing to do in a browser.
+; What is left out is for a network, or has nothing to do in a browser. Without warning 20, for printf.ml here says nothing of what
+; follows a text.
 
 (executable
  (name engine)
  (modules :standard \ burrow_core calculation formula gridfs memory url)
  (modes js)
  (flags
-  (:standard -no-alias-deps -w -49))
+  (:standard -no-alias-deps -w -20-49))
  (js_of_ocaml
   (enabled_if %{bin-available:js_of_ocaml})
   (compilation_mode whole_program)

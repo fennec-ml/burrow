@@ -7,7 +7,7 @@ let unlinked code what library =
 let duplicate_key = 11000
 let failed_validation = 121
 
-let duplicate ~index ~keys:_ key =
+let duplicate ~index ~keys:(_ : Bson.t) key =
   let field (name, v) = name ^ ": " ^ Bson.to_string v in
   refuse duplicate_key "E11000 duplicate key error index: %s dup key: { %s }" index (String.concat ", " (List.map field key))
 
