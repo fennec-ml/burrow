@@ -72,7 +72,24 @@ val check_text : int -> unit
 type env = { root : Bson.t; slots : Bson.t array; mutable turns : int }
 (** The document, the values that variables have at the moment, and how many turns all loops have made. *)
 
-type t = Constant of Bson.t | Computed of (env -> Bson.t)
+type t = Constant of Bson.t | Computed of { form : form; run : env -> Bson.t }
+
+(** What it is made of, for who computes it in another way than by [run]: C does that for many documents at once, see {!Program}. *)
+and form =
+  | Other  (** nobody but [run] knows *)
+  | Always of Bson.t  (** a constant for who wants to be asked for it, see {!late} *)
+  | Root  (** the document *)
+  | Cell of Bson.t ref  (** what somebody sets before each time that it runs *)
+  | Slot of int  (** a variable *)
+  | Along of string list * t  (** these names in a value, as a path goes through it *)
+  | Operator of string * t list  (** and all that it depends on, in the order of its arguments *)
+  | Named of string * (string * t) list  (** the same for one whose arguments have names *)
+  | Object of (string * t) list
+  | Elements of t list  (** of an array, in which null stands for what is missing *)
+  | Let of (int * t) list * t  (** all of these variables are given a value first *)
+  | Loop of string * int * t list
+      (** [$map] over an array, with a body; [$filter] with a test, and how many there may be; [$reduce] with a body, and what it begins with. The
+          element is in this slot, its place in the next one; for a [$reduce] the value is in that, and the place behind it. *)
 
 type frame = { mutable size : int; mutable failed : exn option; mutable used : t list }
 (** What is found out about an expression while it is read: how many slots it needs, the first constant part that MongoDB refuses, and
@@ -80,6 +97,9 @@ type frame = { mutable size : int; mutable failed : exn option; mutable used : t
 
 type scope = { vars : Vars.t; locals : (string * t) list; depth : int; late : bool; frame : frame; build : scope -> Bson.t -> t }
 type call = { op : string; arg : Bson.t; scope : scope }
+
+val opaque : (env -> Bson.t) -> t
+(** One of which nobody knows more than how to run it. *)
 
 val value : env -> t -> Bson.t
 val is_constant : t -> bool
@@ -98,10 +118,13 @@ val turn : env -> unit
     MongoDB computes most of what is constant before it looks at a document, and refuses the whole query if that fails: also where the
     value would never be needed. *)
 
-val combine : call -> t list -> (env -> Bson.t) -> t
-(** What is computed from these terms; a constant if they are. *)
+val combine : ?form:form -> call -> t list -> (env -> Bson.t) -> t
+(** What is computed from these terms; a constant if they are. Its form is an [Operator] with them, unless it is told. *)
 
-val map : call -> (Bson.t -> Bson.t) -> t -> t
+val combine_parts : call -> (string * t) list -> (env -> Bson.t) -> t
+(** The same with names. *)
+
+val map : ?form:form -> call -> (Bson.t -> Bson.t) -> t -> t
 
 val in_turn : t -> t
 (** The same, which is a {!turn}. *)
@@ -210,6 +233,8 @@ type variable
 val bind : scope -> string -> scope * variable
 val assign : env -> variable -> Bson.t -> unit
 val current : env -> variable -> Bson.t
+
+val slot : variable -> int
 
 val is_used : call -> variable -> bool
 (** Once what may use it has been read. *)

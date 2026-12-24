@@ -243,7 +243,7 @@ let convert c =
   let input = need c 9 "input" parts and to_ = need c 9 "to" parts in
   let given name = part_or Null name parts in
   let base = given "base" and format = given "format" and order = given "byteOrder" and on_null = given "onNull" in
-  combine c (List.map snd parts) (fun env ->
+  combine_parts c parts (fun env ->
       let to_ = value env to_ in
       let v = value env input in
       let base = value env base in

@@ -7,7 +7,7 @@ open Term
 
 let given v = if nothing v then raise_notrace Exit else v
 let constants parts = List.for_all (fun (_, t) -> is_constant t) parts
-let computed c parts f = combine c (List.map snd parts) (fun env -> try f env with Exit -> Null)
+let computed c parts f = combine_parts c parts (fun env -> try f env with Exit -> Null)
 
 (* Some of them read what is constant one after the other, and look at nothing more if it is null. *)
 let unless_null parts name rest =
@@ -133,7 +133,7 @@ let to_string c =
       let local = Date_text.format "%Y-%m-%dT%H:%M:%S.%L" in
       fun _ -> Some (fun zone ms -> if zone == Calendar.utc then Date_text.iso ms else local zone ms)
   in
-  combine c (List.map snd parts) (fun env ->
+  combine_parts c parts (fun env ->
       let date = value env date in
       let format = format env in
       match (date, format, zone env) with
@@ -151,7 +151,7 @@ let from_string c =
     | None -> fun _ -> Some Date_text.read
   in
   let failed env v = match part "onError" parts with Some t -> value env t | None -> refuse 241 "this is no date: %s" (Bson.brief v) in
-  combine c (List.map snd parts) (fun env ->
+  combine_parts c parts (fun env ->
       let source = value env source in
       let read = read env in
       match (source, read, zone env) with

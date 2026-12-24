@@ -77,7 +77,7 @@ let similarity measure score c =
   in
   match List.map (build (late c)) vectors with
   | [ a; b ] ->
-    Computed
+    opaque
       (fun env ->
         let a = value env a in
         let b = value env b in

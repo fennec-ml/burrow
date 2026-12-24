@@ -16,10 +16,11 @@ let get c =
     | e -> (build c e, build c (String "$$CURRENT"))
   in
   let name_of = function Bson.String s -> s | v -> needs 3041704 c.op a_name v in
-  Computed
-    (fun env ->
-      let name = name_of (value env name) in
-      match value env input with Document d -> Option.value ~default:missing (Bson.field name d) | v -> if nothing v then v else missing)
+  let run env =
+    let name = name_of (value env name) in
+    match value env input with Document d -> Option.value ~default:missing (Bson.field name d) | v -> if nothing v then v else missing
+  in
+  Computed { form = Operator (c.op, [ name; input ]); run }
 
 (* The name is no path but itself, dots and all, and written there. *)
 let set c =
@@ -41,7 +42,7 @@ let set c =
     | (Document (_ :: _) | Array _) as v -> needs 4161106 c.op a_name v
     | v -> written v
   in
-  Computed
+  opaque
     (fun env ->
       match value env input with
       | Document d -> ( match value env v with v when v == missing -> Document (without name d) | v -> Document (Fold.put name v d))

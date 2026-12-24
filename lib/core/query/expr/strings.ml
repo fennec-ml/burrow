@@ -187,7 +187,7 @@ let replace ~all c =
   let by = need c 51747 "replacement" parts in
   let places = prepared [ what ] (fun env -> places c.op (value env what)) in
   let check code v = match v with Bson.String _ -> () | v -> if not (nothing v) then needs code c.op "strings" v in
-  Computed
+  opaque
     (fun env ->
       let input = value env input in
       let what = value env what in

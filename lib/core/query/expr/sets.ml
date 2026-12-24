@@ -61,7 +61,7 @@ let equal c =
   let set t = once c [ t ] (fun env -> sorted Bson.compare (elements (if is_constant t then 5887502 else 17044) c.op (value env t))) in
   let one = set one and others = List.map set (List.filter (fun t -> t != one) terms) in
   let same env = let one = one env in bool (List.for_all (fun set -> List.equal Bson.equal one (set env)) others) in
-  if List.for_all is_constant terms then combine c [] (fun _ -> same nowhere) else Computed same
+  if List.for_all is_constant terms then combine c [] (fun _ -> same nowhere) else opaque same
 
 let find : string -> (call -> t) option = function
   | "$setUnion" -> Some (fun c -> nary In_any_order (union (collation c)) c)

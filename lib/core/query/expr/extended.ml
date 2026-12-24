@@ -119,7 +119,7 @@ let serialize c =
 let deserialize c =
   let parts = named c ~not_object:9 ~unknown:9 [ "input"; "onError" ] in
   let input = need c 9 "input" parts in
-  combine c (List.map snd parts) (fun env ->
+  combine_parts c parts (fun env ->
       let v = or_null (value env input) in
       try read v with Unfit -> ( match part "onError" parts with Some e -> value env e | None -> needs 241 c.op "extended JSON" v))
 

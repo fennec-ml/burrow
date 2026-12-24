@@ -137,7 +137,7 @@ let hash answer c =
     | String "xxh64" -> answer (xxh64 bytes)
     | v -> needs (match v with String _ -> 10754002 | _ -> 10754001) c.op "'md5', 'sha256' or 'xxh64' as 'algorithm'" v
   in
-  Computed
+  opaque
     (fun env ->
       match value env input with
       | String s when Text.is_valid s -> hashed s env
@@ -146,7 +146,7 @@ let hash answer c =
       | v -> needs 10754000 c.op "a string in UTF-8 or binary data" v)
 
 let find : string -> (call -> t) option = function
-  | "$toHashedIndexKey" -> Some (fun c -> let e = build (late c) c.arg in Computed (fun env -> Int64 (index_key (value env e))))
+  | "$toHashedIndexKey" -> Some (fun c -> let e = build (late c) c.arg in opaque (fun env -> Int64 (index_key (value env e))))
   | "$hash" -> Some (hash (fun data -> Binary { subtype = 0; data }))
   | "$hexHash" -> Some (hash (fun data -> str (Notation.hex data)))
   | _ -> None

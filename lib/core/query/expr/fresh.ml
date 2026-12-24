@@ -15,11 +15,11 @@ let uuid _ =
 
 let object_id c =
   if c.arg <> Document [] then needs 9 c.op "{}" c.arg;
-  Computed (fun _ -> Object_id (Id.object_id ()))
+  opaque (fun _ -> Object_id (Id.object_id ()))
 
 let find : string -> (call -> t) option = function
-  | "$rand" -> Some (without_arguments 3040501 (fun _ -> Computed (fun _ -> Float (Id.random ()))))
-  | "$createUUID" -> Some (without_arguments 10081901 (fun _ -> Computed uuid))
+  | "$rand" -> Some (without_arguments 3040501 (fun _ -> opaque (fun _ -> Float (Id.random ()))))
+  | "$createUUID" -> Some (without_arguments 10081901 (fun _ -> opaque uuid))
   | "$createObjectId" -> Some object_id
   | "$currentDate" -> Some (without_arguments 9428201 (fun c -> build c (String "$$NOW")))
   | _ -> None

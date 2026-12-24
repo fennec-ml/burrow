@@ -13,7 +13,9 @@ let junction ~decides c =
   else
     match List.filter (fun t -> not (is_constant t)) terms with
     | [] -> Constant (Bool (not decides))
-    | terms -> let all = many terms in Computed (fun env -> bool (List.exists (fun t -> truthy (value env t) = decides) all = decides))
+    | terms ->
+      let all = many terms in
+      Computed { form = Operator (c.op, terms); run = (fun env -> bool (List.exists (fun t -> truthy (value env t) = decides) all = decides)) }
 
 let cond c =
   let part = apart c (build c) in
@@ -27,9 +29,9 @@ let cond c =
     | _ -> ( match List.map part (arguments c) with [ a; b; d ] -> (a, b, d) | l -> exactly c 3 l)
   in
   match keep c test with
-  | Computed test ->
+  | Computed { run; _ } as test ->
     let yes = keep c yes and no = keep c no in
-    Computed (fun env -> value env (if truthy (test env) then yes else no))
+    Computed { form = Operator (c.op, [ test; yes; no ]); run = (fun env -> value env (if truthy (run env) then yes else no)) }
   | Constant v ->
     keep_error c yes;
     keep_error c no;
@@ -49,7 +51,9 @@ let if_null c =
     | [ last ] -> value env last
     | t :: rest -> ( match value env t with v when nothing v -> first env rest | v -> v)
   in
-  match needed terms with [ t ] -> t | terms -> let all = many terms in Computed (fun env -> first env all)
+  match needed terms with
+  | [ t ] -> t
+  | terms -> let all = many terms in Computed { form = Operator (c.op, terms); run = (fun env -> first env all) }
 
 (* A constant case decides when the expression is read whether its branch is dropped, or the ones after it. *)
 let switch c =
@@ -86,6 +90,7 @@ let switch c =
   | [], Some default -> default
   | [], None -> combine c [] (fun _ -> none 40069)
   | branches, default ->
+    let form = Operator (c.op, List.concat_map (fun (case, result) -> [ case; result ]) branches @ Option.to_list default) in
     let branches = if Wide.few branches then branches else List.map (fun (case, result) -> (in_turn case, result)) branches in
     let rec choose env = function
       | (case, result) :: rest -> if truthy (value env case) then value env result else choose env rest
@@ -94,7 +99,7 @@ let switch c =
         | Some e -> value env e
         | None -> none 40066)
     in
-    Computed (fun env -> choose env branches)
+    Computed { form; run = (fun env -> choose env branches) }
 
 (* A variable that is a constant is replaced by it, and one that nothing uses is not computed. *)
 let let_ c =
@@ -112,7 +117,7 @@ let let_ c =
     | Constant _ ->
       keep_error c part;
       ({ inner with locals = (name, part.term) :: inner.locals }, vars)
-    | Computed f -> let inner, variable = bind inner name in (inner, (variable, part, f) :: vars)
+    | Computed { run; _ } -> let inner, variable = bind inner name in (inner, (variable, part, run) :: vars)
   in
   let inner, vars = List.fold_left add (c.scope, []) given in
   List.iter (fun (name, _) -> check_name name) given;
@@ -121,10 +126,11 @@ let let_ c =
   List.iter (fun (_, part, _) -> ignore (keep c part)) vars;
   if vars = [] then body
   else
-    Computed
-      (fun env ->
-        List.iter (fun (variable, _, f) -> assign env variable (f env)) vars;
-        value env body)
+    let run env =
+      List.iter (fun (variable, _, run) -> assign env variable (run env)) vars;
+      value env body
+    in
+    Computed { form = Let (List.map (fun (variable, part, _) -> (slot variable, part.term)) vars, body); run }
 
 let missing_at_times = [ "searchScoreDetails"; "searchHighlights"; "searchSequenceToken"; "indexKey"; "randVal"; "timeseriesBucketMinTime"; "timeseriesBucketMaxTime" ]
 let refused = [ "searchScore"; "vectorSearchScore"; "scoreDetails"; "geoNearDistance"; "geoNearPoint"; "recordId"; "sortKey" ]
@@ -134,7 +140,7 @@ let meta c =
   match (c.arg, c.scope.vars.meta) with
   | String name, _ when List.mem name missing_at_times -> Constant missing
   | String name, Missing when Scored.is_name name || List.mem name refused -> Constant missing
-  | String name, Scores when Scored.is_name name -> Computed (fun env -> Scored.find env.root)
+  | String name, Scores when Scored.is_name name -> opaque (fun env -> Scored.find env.root)
   | String name, _ when Scored.is_name name -> Scored.refuse name
   | String "sortKey", _ -> refuse 2 "%s: there is no 'sortKey' here" c.op
   | String name, _ when List.mem name refused -> refuse 40218 "%s: there is no '%s' here" c.op name

@@ -5,7 +5,23 @@ let nothing = Fold.nothing
 let or_null = Fold.or_null
 
 type env = { root : Bson.t; slots : Bson.t array; mutable turns : int }
-type t = Constant of Bson.t | Computed of (env -> Bson.t)
+
+type t = Constant of Bson.t | Computed of { form : form; run : env -> Bson.t }
+
+and form =
+  | Other
+  | Always of Bson.t
+  | Root
+  | Cell of Bson.t ref
+  | Slot of int
+  | Along of string list * t
+  | Operator of string * t list
+  | Named of string * (string * t) list
+  | Object of (string * t) list
+  | Elements of t list
+  | Let of (int * t) list * t
+  | Loop of string * int * t list
+
 type frame = { mutable size : int; mutable failed : exn option; mutable used : t list }
 type scope = { vars : Vars.t; locals : (string * t) list; depth : int; late : bool; frame : frame; build : scope -> Bson.t -> t }
 type call = { op : string; arg : Bson.t; scope : scope }
@@ -79,7 +95,8 @@ let check_text n = if n >= Limits.largest then refuse 10334 "text too large: %d 
 
 (* ---- constants --------------------------------------------------------------- *)
 
-let[@inline] value env = function Constant v -> v | Computed f -> f env
+let opaque run = Computed { form = Other; run }
+let[@inline] value env = function Constant v -> v | Computed { run; _ } -> run env
 let is_constant = function Constant _ -> true | Computed _ -> false
 
 let joined code op env =
@@ -92,7 +109,7 @@ let turn env =
   Pace.at env.turns
 
 (* If there are more than a few, others go on between them, for each can go through as much as there is in a document. *)
-let in_turn t = Computed (fun env -> turn env; value env t)
+let in_turn t = opaque (fun env -> turn env; value env t)
 let many terms = if Wide.few terms then terms else List.map in_turn terms
 
 (* [f], worked out once if it only needs constants. If it fails it does so whenever somebody asks. *)
@@ -116,11 +133,17 @@ let once c terms f =
     (match run nowhere with _ -> () | exception Exit -> () | exception (Refused _ as e) -> c.scope.frame.failed <- Some e);
   run
 
-let combine c terms f =
+let combine ?form c terms f =
   let run = once c terms f in
-  if fixed c terms then Constant (try run nowhere with Refused _ -> missing) else Computed run
+  if fixed c terms then Constant (try run nowhere with Refused _ -> missing)
+  else Computed { form = (match form with Some form -> form | None -> Operator (c.op, terms)); run }
 
-let map c f a = match a with Constant v -> combine c [] (fun _ -> f v) | Computed a -> Computed (fun env -> f (a env))
+let combine_parts c parts f = combine ~form:(Named (c.op, parts)) c (List.map snd parts) f
+
+let map ?form c f a =
+  match a with
+  | Constant v -> combine ~form:Other c [] (fun _ -> f v)
+  | Computed { run; _ } -> Computed { form = (match form with Some form -> form | None -> Operator (c.op, [ a ])); run = (fun env -> f (run env)) }
 
 (* ---- parts that may be dropped ------------------------------------------------- *)
 
@@ -174,16 +197,18 @@ let as_long (v : Bson.t) =
 let unary f c = map c (f c.op) (one c)
 let unary_or_null f = unary (fun op v -> if nothing v then Bson.Null else f op v)
 
-let of_two c f = function
-  | Computed a, Constant b -> Computed (fun env -> f (a env) b)
-  | a, b -> combine c [ a; b ] (fun env -> let a = value env a in f a (value env b))
+let of_two ?form c f (a, b) =
+  let form = match form with Some form -> form | None -> Operator (c.op, [ a; b ]) in
+  match (a, b) with
+  | Computed { run; _ }, Constant b -> Computed { form; run = (fun env -> f (run env) b) }
+  | _ -> combine ~form c [ a; b ] (fun env -> let a = value env a in f a (value env b))
 
 let binary f c = of_two c (f c.op) (two c)
 let binary_or_null f = binary (fun op a b -> if nothing a || nothing b then Bson.Null else f op a b)
 
 let collation c = c.scope.vars.collation
-let seen c a = if Option.is_none (collation c) then a else map c (Fold.seen (collation c)) a
-let compared f c = let a, b = two c in of_two c (f c.op) (seen c a, seen c b)
+let seen c a = if Option.is_none (collation c) then a else map ~form:Other c (Fold.seen (collation c)) a
+let compared f c = let a, b = two c in of_two ~form:(Operator (c.op, [ a; b ])) c (f c.op) (seen c a, seen c b)
 
 type order = As_written | From_the_left | In_order | In_any_order
 
@@ -209,7 +234,9 @@ let nary order f c =
       | From_the_left | In_order -> packed [] all
       | In_any_order -> let constants, others = List.partition is_constant all in packed [] (others @ constants)
   in
-  match terms c with [ (Constant _ as t) ] -> t | terms -> let all = many terms in Computed (fun env -> f c.op env all)
+  match terms c with
+  | [ (Constant _ as t) ] -> t
+  | terms -> let all = many terms in Computed { form = Operator (c.op, terms); run = (fun env -> f c.op env all) }
 
 let part = List.assoc_opt
 let get = List.assoc
@@ -250,9 +277,10 @@ type variable = { slot : int; term : t }
 let bind scope name =
   let slot = scope.depth in
   scope.frame.size <- max scope.frame.size (slot + 1);
-  let term = Computed (fun env -> env.slots.(slot)) in
+  let term = Computed { form = Slot slot; run = (fun env -> env.slots.(slot)) } in
   ({ scope with locals = (name, term) :: scope.locals; depth = slot + 1 }, { slot; term })
 
+let slot variable = variable.slot
 let is_used c variable = List.memq variable.term c.scope.frame.used
 let assign env variable v = env.slots.(variable.slot) <- v
 let current env variable = env.slots.(variable.slot)

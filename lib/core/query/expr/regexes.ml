@@ -51,7 +51,7 @@ let search answer c =
   let input = need c 31022 "input" parts in
   let regex = need c 31023 "regex" parts and options = part_or missing "options" parts in
   let pattern = once c [ regex; options ] (fun env -> let regex = value env regex in compile c.op regex (value env options)) in
-  Computed
+  opaque
     (fun env ->
       let input = value env input in
       match (input, pattern env) with

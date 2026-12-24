@@ -24,11 +24,14 @@ and[@tail_mod_cons] within env names = function
 
 let along names = function
   | Constant v -> Constant (at nowhere names v)
-  | Computed f -> (
-    match names with
-    | [] -> Computed f
-    | [ name ] -> Computed (fun env -> match f env with Document d -> field name d | v -> at env names v)
-    | _ -> Computed (fun env -> at env names (f env)))
+  | Computed { run; _ } as t ->
+    let along run = Computed { form = Along (names, t); run } in
+    (match names with
+     | [] -> t
+     | [ name ] -> along (fun env -> match run env with Document d -> field name d | v -> at env names v)
+     | _ -> along (fun env -> at env names (run env)))
+
+let root = Computed { form = Root; run = (fun env -> env.root) }
 
 (* The clock is asked once, when the time is first wanted. *)
 let at_one_time (vars : Vars.t) = if Option.is_some (Vars.find vars "NOW") then vars else Vars.and_ ~fixed:vars.fixed [ ("NOW", ref missing) ] vars
@@ -47,8 +50,8 @@ let variable scope name =
   | None -> (
     match (name, Vars.find scope.vars name) with
     | "NOW", _ -> Constant (Date (now scope))
-    | _, Some cell -> if scope.vars.fixed then Constant !cell else Computed (fun _ -> !cell)
-    | ("ROOT" | "CURRENT"), None -> if scope.vars.meta <> Unknown then Computed (fun env -> Scored.bare env.root) else Computed (fun env -> env.root)
+    | _, Some cell -> if scope.vars.fixed then Constant !cell else Computed { form = Cell cell; run = (fun _ -> !cell) }
+    | ("ROOT" | "CURRENT"), None -> if scope.vars.meta <> Unknown then Computed { form = Root; run = (fun env -> Scored.bare env.root) } else root
     | "REMOVE", None -> Constant missing
     | "CLUSTER_TIME", None -> Constant (Timestamp { t = Int64.to_int (Int64.div (now scope) 1000L); i = 1 })
     | "USER_ROLES", None -> Constant (Array [])
@@ -67,7 +70,7 @@ let path scope s =
     (* CURRENT is one of its names *)
     let is_another = List.mem_assoc "CURRENT" scope.locals || Option.is_some (Vars.find scope.vars "CURRENT") in
     match (Path.names ~most:(Path.most - 1) (String.sub s 1 (String.length s - 1)), is_another) with
-    | [ name ], false -> Computed (fun env -> match env.root with Document d -> field name d | _ -> missing)
+    | [ name ], false -> Computed { form = Along ([ name ], root); run = (fun env -> match env.root with Document d -> field name d | _ -> missing) }
     | names, _ -> along names (variable scope "CURRENT")
 
 (* ---- objects and arrays --------------------------------------------------------------- *)
@@ -80,12 +83,12 @@ let[@tail_mod_cons] rec present env = function
 
 let document fields =
   if List.for_all (fun (_, t) -> is_constant t) fields then Constant (Document (present nowhere fields))
-  else Computed (fun env -> Document (present env fields))
+  else Computed { form = Object fields; run = (fun env -> Document (present env fields)) }
 
 let array terms =
   let all = many terms in
   let values env = Bson.Array (List.map (fun t -> or_null (value env t)) all) in
-  if List.for_all is_constant terms then Constant (values nowhere) else Computed values
+  if List.for_all is_constant terms then Constant (values nowhere) else Computed { form = Elements terms; run = values }
 
 (* ---- operators -------------------------------------------------------------------------- *)
 
@@ -97,7 +100,7 @@ let operator op =
 
 let rec build scope e =
   Pace.step ();
-  match term scope e with Constant v when scope.late -> Computed (fun _ -> v) | t -> t
+  match term scope e with Constant v when scope.late -> Computed { form = Always v; run = (fun _ -> v) } | t -> t
 
 and term scope (e : Bson.t) =
   match e with

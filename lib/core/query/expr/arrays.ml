@@ -53,12 +53,13 @@ let concat op env terms = match joined 28664 op env terms with l -> Pace.after (
 
 let is_in c =
   let v, l = two c in
+  let form = Operator (c.op, [ v; l ]) in
   let v = seen c v and l = seen c l in
   let all env = elements 40081 c.op (value env l) in
   if is_constant l then
     let is_one = prepared [ l ] (fun env -> Fold.among (all env)) in
-    map c (fun v -> let is_one = is_one nowhere in bool (v != missing && is_one v)) v
-  else combine c [ v; l ] (fun env -> let v = value env v in bool (List.exists (fun x -> compare v x = 0) (all env)))
+    map ~form c (fun v -> let is_one = is_one nowhere in bool (v != missing && is_one v)) v
+  else combine ~form c [ v; l ] (fun env -> let v = value env v in bool (List.exists (fun x -> compare v x = 0) (all env)))
 
 (* the bytes that so many numbers take in MongoDB *)
 let of_numbers n = (16. *. n) +. 40.
@@ -113,7 +114,7 @@ let zip c =
       Bson.Array first :: rows env (List.map (function _ :: l -> l | [] -> []) lists)
   in
   let list env t = match value env t with v when nothing v -> raise_notrace Exit | v -> elements 34468 c.op v in
-  Computed (fun env -> match List.map (list env) inputs with lists -> Array (rows env lists) | exception Exit -> Null)
+  opaque (fun env -> match List.map (list env) inputs with lists -> Array (rows env lists) | exception Exit -> Null)
 
 (* ---- in order ------------------------------------------------------------------------------ *)
 
@@ -129,13 +130,13 @@ let sort c =
   let parts, order = ordered c ~not_object:2942500 ~unknown:2942501 [ "input" ] in
   let input = need c 2942502 "input" parts in
   ignore (need c 2942503 "sortBy" parts);
-  Computed (fun env -> match value env input with v when nothing v -> Null | v -> Array (Element_order.sort order (elements 2942504 c.op v)))
+  opaque (fun env -> match value env input with v when nothing v -> Null | v -> Array (Element_order.sort order (elements 2942504 c.op v)))
 
 (* the first element, also among those that are equal *)
 let foremost ~not_object ~unknown ~no_input ~no_list turn c =
   let parts, order = ordered c ~not_object ~unknown [ "input" ] in
   let input = need c no_input "input" parts and order = turn order in
-  Computed
+  opaque
     (fun env ->
       match value env input with
       | v when nothing v -> Null
@@ -145,7 +146,7 @@ let so_many ~not_object ~unknown ~no_n ~no_input ~no_list ~wrong_n ~negative_n w
   let parts, order = ordered c ~not_object ~unknown [ "input"; "n" ] in
   let n = need c no_n "n" parts in
   let input = need c no_input "input" parts in
-  Computed
+  opaque
     (fun env ->
       let v = value env input in
       let n = value env n in

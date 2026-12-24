@@ -24,7 +24,7 @@ let some_n ~not_object fold c =
     if long <= 0L then wrong 5787908;
     Int64.to_int (min long 0x3fffffffL)
   in
-  Computed
+  opaque
     (fun env ->
       let n = size env in
       let l = elements 5788200 c.op (value env input) in
@@ -59,7 +59,7 @@ let percentiles c =
   in
   if way <> "approximate" then refuse 2 "%s knows no method '%s'" c.op way;
   let make = if median then List.hd else fun l -> Bson.Array l in
-  Computed
+  opaque
     (fun env ->
       match value env input with
       | Array l -> result (Fold.percentiles ps make) (fun add -> List.iter add l)
