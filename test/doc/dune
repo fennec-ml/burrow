@@ -40,7 +40,9 @@
   (:within_collation
    (glob_files ../../lib/collation/*.mli))
   (:within_mongoc
-   (glob_files ../../mongoc/*.mli)))
+   (glob_files ../../mongoc/*.mli))
+  ; Nobody waits for the private modules of another library, for nobody should need them. These examples do.
+  (alias ../../mongoc/check))
  (action
   (with-stdout-to
    examples.ml
