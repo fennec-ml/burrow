@@ -1,0 +1,109 @@
+/* One batch on its way from its source to the groups, with all that is found out about it on the way: which rows count, what only OCaml knows of them, and
+   their keys. What is asked is the same for all batches and changed by none, so that several of them can be on their way at once. */
+
+#ifndef BURROW_PORTION_H
+#define BURROW_PORTION_H
+
+#include "arena.h"
+#include "condition.h"
+#include "gather.h"
+#include "keys.h"
+#include "scan.h"
+
+/* What the groups need to know of a field: its values, and also what it is where there is an array on the way. */
+enum { VALUES = 1, OF_ARRAYS = 2 };
+
+/* A Calculation.t, outside of the heap. */
+typedef struct {
+  value fields; /* an array of Path.t, and the first ones decide which rows count */
+  uint32_t n_fields, deciding;
+  uint8_t *needs; /* of each field */
+  const condition *condition; /* or NULL: every row counts */
+  int whole;      /* there are folds of the documents themselves */
+  int *by;        /* the rows that are grouped have their keys in these fields */
+  uint32_t n_by;
+  value elements; /* for a distinct, or 0: each value at this path is a row, with this one field, */
+  int element;    /* and here the documents have it */
+} inquiry;
+
+/* Documents that a scan finds, or that OCaml has found. */
+typedef struct {
+  source source;
+  gathering *gathering;
+  scan *scan;
+  item *given;
+  uint32_t at, count, room;
+  int passing;
+  uint64_t first, sure[WORDS];
+} documents;
+
+/* What is to be done next, with all rows of the batch or with those from [done] on. LOOK: for values that only OCaml knows. UNWIND: the next values of a distinct,
+   of which a row can have many. TAKE: the keys of some rows are made, and these can be grouped. */
+enum stage { READ, DECIDE, FILL, LOOK, UNWIND, KEYS, TAKE, OVER };
+
+/* The values at one path, one after the other. */
+typedef struct {
+  trail *trail; /* through the arrays of row [done] if [is_open] */
+  int is_open;
+  slot *slots;  /* ROWS of them, once a row has more than one */
+  vector values;
+  batch rows;
+  uint64_t all[WORDS];
+} each;
+
+/* The rows of a field of which only OCaml knows what they have there. */
+typedef struct { uint32_t field; uint64_t rows[WORDS]; } odd_ones;
+
+typedef struct {
+  const inquiry *asked;
+  arena **all;    /* what stays from one batch to the next */
+  arena *made;    /* and what does not */
+  documents own;
+  source *from;   /* that, or one that somebody else has */
+  item *found;    /* the documents of a batch, ROWS of them, if somebody asks for them who has none */
+  enum stage stage;
+  batch now;
+  uint32_t done, at_once, together; /* so many rows are decided at once at most, and grouped */
+  uint64_t chosen[WORDS], doubted[WORDS];
+  size_t arrived; /* so many have counted, in all batches */
+  int is_known;   /* OCaml has said all of the batch that only it knows */
+  odd_ones *odd;  /* that of each field that has some, */
+  uint32_t n_odd;
+  uint64_t asking[WORDS]; /* and the rows of which it is asked */
+  vector *vectors; /* those of the batch, with [slots] of fields of which OCaml has said something */
+  slot **slots;
+  buffer room;
+  each *each;     /* or NULL */
+  const batch *ready; /* the documents, or values of them */
+  uint32_t grouped, some; /* so many of its rows are, and so many of the next ones have keys, */
+  uint64_t rows[WORDS];   /* those that count */
+  keys keys;
+} portion;
+
+/* All of it is 0 before. False without memory. The arena is that of all portions, or its own. */
+int begin_portion(portion *p, const inquiry *asked, arena **all);
+void forget_portion(portion *p);
+
+/* From now on it has the batches of this source; or documents, all of a scan or those that are given. */
+void read_from(portion *p, source *from);
+
+/* For whoever drives it: all is done, there is more to do, or OCaml is to say which of the doubted documents count, what the odd rows have, or what the keys of some
+   values are. The keys of one row can be larger than any document. Or it is to be grouped, and then go on. */
+enum next { AT_END, MORE, IN_DOUBT, ODD_VALUES, UNWRITTEN, TOO_MUCH_FOR_ONE, TO_GROUP };
+
+/* It goes on until somebody has to do something, or [*steps] are STEPS. What went wrong is in [rc]. */
+enum next bring_on(portion *p, value letters, size_t *steps, int *rc);
+void rows_are_grouped(portion *p);
+
+/* ---- what only OCaml says ------------------------------------------------------------------------------------- */
+
+/* the documents that are in doubt, and that the one with this number among them counts */
+value list_doubted(portion *p);
+void let_in(portion *p, intnat number);
+
+/* The documents of which only OCaml knows something, as many as can be read at once, and of each the numbers of the fields where that is: the same list if
+   those are the same as in the next one. What they have there comes back one after the other, as the fields of these documents. One that has a name is no value. */
+value list_odd(portion *p);
+int take_known(portion *p, value written);
+
+#endif

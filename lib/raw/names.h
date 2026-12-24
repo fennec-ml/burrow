@@ -89,13 +89,15 @@
 #define group_rows burrow_group_rows
 #define groups_of burrow_groups_of
 #define next_groups burrow_next_groups
-#define unwritten burrow_unwritten
-#define write_them burrow_write_them
+#define unwritten_in burrow_unwritten_in
 /* key.h */
 #define behind_any burrow_behind_any
 #define encode burrow_encode
 #define encode_for_sort burrow_encode_for_sort
 #define turn_around burrow_turn_around
+/* keys.h */
+#define forget_made_keys burrow_forget_made_keys
+#define make_keys burrow_make_keys
 /* lines.h */
 #define sort_lines burrow_sort_lines
 /* outside.h */
@@ -105,9 +107,23 @@
 #define values_at burrow_values_at
 #define values_in_part burrow_values_in_part
 #define values_inside burrow_values_inside
+/* portion.h */
+#define begin_portion burrow_begin_portion
+#define forget_portion burrow_forget_portion
+#define bring_on burrow_bring_on
+#define rows_are_grouped burrow_rows_are_grouped
+#define let_in burrow_let_in
+#define list_doubted burrow_list_doubted
+#define list_odd burrow_list_odd
+#define read_from burrow_read_from
+#define take_known burrow_take_known
 /* scan.h */
 #define items_of burrow_items_of
 #define next_documents burrow_next_documents
 #define scan_of burrow_scan_of
+/* unwritten.h */
+#define answer_to burrow_answer_to
+#define list_unwritten burrow_list_unwritten
+#define write_them burrow_write_them
 
 #endif
