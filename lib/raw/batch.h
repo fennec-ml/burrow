@@ -176,6 +176,18 @@ static inline uint64_t types_in(const vector *v, const uint64_t *rows, uint32_t 
   return types;
 }
 
+/* Adds a bit for each of these rows whose type is one of the [types]. Is there any? */
+static inline int find_types(uint64_t types, const vector *v, const uint64_t *rows, uint32_t n, uint64_t *found) {
+  uint64_t any = 0;
+  for (uint32_t w = 0; w < words(n); w++) {
+    slot made[64];
+    const uint64_t some = rows[w] ? rows[w] & of_types(types, word_of(v, w, rows[w], made), rows_in(w, n)) : 0;
+    found[w] |= some;
+    any |= some;
+  }
+  return any != 0;
+}
+
 /* ---- all of it ------------------------------------------------------------------------------------------------ */
 
 /* The vectors are good until the next one comes. What their slots point to, and the documents, stay until the transaction ends, unless they are

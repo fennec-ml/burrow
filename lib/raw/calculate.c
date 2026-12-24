@@ -12,6 +12,7 @@
 #include "many.h"
 #include "ordered.h"
 #include "outside.h"
+#include "stored.h"
 
 /* the parts of a Calculation.t, of its result, and of a Collation.t */
 enum { FIELDS, DECIDING, TEST, COMPUTED, RESULT };
@@ -131,6 +132,11 @@ value burrow_calculate_begin(value asked, value collation) {
 
 value burrow_calculate_close(value v) { forget_calculation(Calculation_val(v)); return Val_unit; }
 
+static void raise_if(int rc) {
+  if (rc == ENOMEM) caml_raise_out_of_memory();
+  check(rc);
+}
+
 static value begin_with(calculation *c, source *from, int64_t times) {
   c->is_used = 1;
   c->is_at_end = 0;
@@ -155,6 +161,16 @@ value burrow_calculate_follow(value v, value scan, value begun, value helpers, v
 }
 
 value burrow_calculate_read(value v, value from) { return begin_with(Calculation_val(v), Source_val(from), 1); }
+
+value burrow_calculate_columns(value v, value txn, value table, value documents, value numbers) {
+  calculation *c = Calculation_val(v);
+  source *from;
+  int *fields = allot(&c->all, c->asked.n_fields * sizeof(int));
+  if (!fields) caml_raise_out_of_memory();
+  for (uint32_t i = 0; i < c->asked.n_fields; i++) fields[i] = Int_val(Field(numbers, i));
+  raise_if(stored_of(&from, (MDB_txn *)Nativeint_val(txn), Int_val(table), Int_val(documents), c->asked.fields, c->asked.deciding, fields, &c->all));
+  return begin_with(c, from, 1);
+}
 
 value burrow_calculate_give(value v, value times, value passing, value raws) {
   calculation *c = Calculation_val(v);
@@ -264,11 +280,6 @@ static enum next go_on(calculation *c, value collation, int *rc) {
   caml_leave_blocking_section();
   if (todo == UNWRITTEN) c->unwritten = unwritten_in_question(c->many);
   return todo;
-}
-
-static void raise_if(int rc) {
-  if (rc == ENOMEM) caml_raise_out_of_memory();
-  check(rc);
 }
 
 value burrow_calculate_go_on(value v, value collation) {

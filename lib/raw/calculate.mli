@@ -28,6 +28,10 @@ val was_shared : t -> bool
 val read : t -> Source.t -> unit
 (** The same with all of a source, which has the fields of {!Burrow_core.Query.Calculation.t} in the same order. *)
 
+val columns : t -> Burrow_lmdb.txn -> index:Burrow_lmdb.dbi -> documents:Burrow_lmdb.dbi -> int array -> unit
+(** The same with all documents of a collection that has an index of columns: with its {!Blocks.numbers} of the fields of the calculation. What it does not
+    have is read out of the documents. *)
+
 val give : ?times:int -> ?passing:bool -> t -> Raw.t list -> unit
 (** The same with these, but nobody asks about those that are [sure] already.
     @param times for how many documents each of them stands, whose number is all that an output wants of them

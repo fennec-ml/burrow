@@ -165,14 +165,9 @@ static enum outcome make_arrays(portion *p, uint32_t field, size_t *work) {
 }
 
 /* Those of the rows that have an ODD value. */
-static int find_odd(const vector *v, const uint64_t *rows, uint32_t n, uint64_t *odd) {
-  uint64_t any = 0;
-  for (uint32_t w = 0; w < words(n); w++) {
-    slot made[64];
-    odd[w] = rows[w] ? rows[w] & of_types(ONE_TYPE(ODD), word_of(v, w, rows[w], made), rows_in(w, n)) : 0;
-    any |= odd[w];
-  }
-  return any != 0;
+static int find_odd(const vector *v, const uint64_t *rows, uint32_t n, uint64_t odd[WORDS]) {
+  memset(odd, 0, WORDS * sizeof(uint64_t));
+  return find_types(ONE_TYPE(ODD), v, rows, n, odd);
 }
 
 /* What only OCaml knows of these rows, in all columns from the first one until the last one at once, for it is slow to read a document and is to do it once. */

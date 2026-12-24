@@ -12,11 +12,11 @@ typedef struct gathering gathering;
    NULL without memory. */
 gathering *gathering_of(value paths, uint32_t deciding, arena **all);
 
-/* no more documents than that in one go */
+/* So many documents are best in one go for who calculates with them. */
 enum { GATHERED = 256 };
 
-/* Makes a batch of these, but for what only its source knows: which rows count, and where the first one is among all. They stay where they are until it has the
-   others too, which can come at once. False without memory. */
+/* Makes a batch of these, which can be ROWS, but for what only its source knows: which rows count, and where the first one is among all. They stay where they
+   are until it has the others too, which can come at once. False without memory. */
 int gather_rows(gathering *g, const item *documents, uint32_t rows, batch *b);
 
 /* the fields that do not decide, for the rows that are [chosen] by now */

@@ -66,7 +66,7 @@ void put_beside(beside *b, saying how, raw doc, size_t id, const raw *values, ui
   uint32_t size = 1;
   b->at[0] = id < LONG_ID ? id : LONG_ID;
   if (id >= LONG_ID) b->at[1] = id >> 8, b->at[2] = id, size = 3;
-  if (how.ids == ROWS) {
+  if (how.ids == OF_ROWS) {
     b->at[0] |= SEVERAL;
     b->size = size;
     return;

@@ -29,6 +29,18 @@
 #define size_of burrow_size_of
 /* beside.h */
 #define put_beside burrow_put_beside
+/* blocks.h */
+#define is_through burrow_is_through
+#define key_of_row burrow_key_of_row
+#define need_keys burrow_need_keys
+#define next_block burrow_next_block
+#define next_rows burrow_next_rows
+#define put_note burrow_put_note
+#define read_columns burrow_read_columns
+#define start_blocks burrow_start_blocks
+/* packed.h */
+#define pack burrow_pack
+#define unpack burrow_unpack
 /* column.h */
 #define column_add burrow_column_add
 #define column_at burrow_column_at
@@ -83,6 +95,8 @@
 /* shown.h */
 #define read_shown burrow_read_shown
 #define show burrow_show
+/* stored.h */
+#define stored_of burrow_stored_of
 /* total.h */
 #define add_at_once burrow_add_at_once
 /* gather.h */

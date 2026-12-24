@@ -23,6 +23,7 @@ external begin_ : Calculation.t -> Collation.t option -> nativeint = "burrow_cal
 external close : nativeint -> unit = "burrow_calculate_close" [@@noalloc]
 external follow : nativeint -> Scan.t -> begun:bool -> int -> bool -> unit = "burrow_calculate_follow" [@@noalloc]
 external read : nativeint -> Source.t -> unit = "burrow_calculate_read" [@@noalloc]
+external columns : nativeint -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> Burrow_lmdb.dbi -> int array -> unit = "burrow_calculate_columns"
 external give : nativeint -> int -> bool -> Raw.t list -> unit = "burrow_calculate_give"
 external take : nativeint -> nativeint -> unit = "burrow_calculate_take"
 external rest : nativeint -> unit = "burrow_calculate_rest"
@@ -123,6 +124,7 @@ let follow ?helpers ?(begun = false) t scan =
   Fun.protect ~finally:(fun () -> rest t.handle) (fun () -> go t)
 
 let read t source = read t.handle source; go t
+let columns t txn ~index ~documents numbers = columns t.handle txn index documents numbers; go t
 let give ?(times = 1) ?(passing = false) t raws = give t.handle times passing raws; go t
 let take t before = take t.handle before.handle; go t
 
