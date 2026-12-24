@@ -214,6 +214,15 @@
 => [{"$numberInt":"2"}]
 {"q":{"$expr":{"$in":["a",{"$cond":[{"$isArray":"$tags"},"$tags",[]]}]}}}
 => [{"$numberInt":"1"},{"$numberInt":"5"}]
+# what is computed is asked last
+{"q":{"$expr":{"$gt":[{"$abs":"$age"},26]}}}
+=> {"error":{"$numberInt":"28765"}}
+{"q":{"$expr":{"$gt":[{"$abs":"$age"},26]},"age":{"$type":"number"}}}
+=> [{"$numberInt":"1"},{"$numberInt":"3"},{"$numberInt":"7"}]
+{"q":{"$or":[{"$expr":{"$gt":[{"$abs":"$age"},26]}},{"name":{"$regex":"^f"}}]}}
+=> [{"$numberInt":"1"},{"$numberInt":"3"},{"$numberInt":"6"},{"$numberInt":"7"}]
+{"q":{"$nor":[{"$expr":{"$gt":[{"$abs":"$age"},26]}},{"name":{"$regex":"^f"}}]}}
+=> [{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"8"}]
 {"q":{"$comment":"x","age":25}}
 => [{"$numberInt":"2"}]
 {"q":{"age":{"$eq":30,"$gt":5}}}

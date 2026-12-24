@@ -85,6 +85,12 @@ let of_document = [ "$and"; "$or"; "$nor"; "$expr"; "$jsonSchema"; "$comment"; "
 
 let many = 100
 
+(* What is computed can fail, so MongoDB asks for it last, wherever it is written: the other conditions can say which documents it is made for. *)
+let rec can_fail = function
+  | Asks _ -> true
+  | All l | Any l | Not_all l | None_of l -> List.exists can_fail l
+  | At _ | Value _ | Whole _ -> false
+
 let rec condition (vars : Vars.t) (v : Bson.t) =
   match v with
   | Document (((("$near" | "$nearSphere") as name), v) :: all) ->
@@ -209,7 +215,8 @@ and clause ~nested vars (name, (v : Bson.t)) =
 
 (* Where there are many of them others go on in between: each may have to go through all of a large document. *)
 and prepare_all answer l =
-  let tests = List.map prepare l in
+  let last, first = List.partition can_fail (List.map prepare l) in
+  let tests = first @ last in
   if List.compare_length_with tests many < 0 then tests
   else
     let make_room = Whole (fun _ -> Pace.now (); answer) in
