@@ -91,6 +91,14 @@ let usual =
 
 (* Of this C has to know everything, and not ask OCaml, which would be right as well but slow: with numbers of all types, or only with those that are no decimals. *)
 let known =
+  let dates =
+    let in_zone op parts = Printf.sprintf {|{"%s": {%s, "timezone": "%s"}}|} op parts (List.nth Random_expressions.zones (List.length Random_expressions.zones - 1)) in
+    [ {|{"$year": "$z"}|}; {|{"$month": ["$on"]}|}; {|{"$dateTrunc": {"date": "$on", "unit": "hour"}}|}; {|{"$dateToString": {"date": "$on"}}|};
+      {|{"$dateToString": {"date": "$z", "format": "%z", "onNull": "$s"}}|}; {|{"$dateDiff": {"startDate": "$at", "endDate": "$on", "unit": "hour"}}|};
+      {|{"$dateTrunc": {"date": "$on", "unit": "month", "timezone": "-05:30"}}|}; in_zone "$dateToString" {|"date": "$on", "format": "%Y-%m-%d"|};
+      in_zone "$dateTrunc" {|"date": "$on", "unit": "week", "binSize": 2, "startOfWeek": "friday"|}; in_zone "$dateDiff" {|"startDate": "$at", "endDate": "$on", "unit": "day"|} ]
+    @ List.map (fun op -> in_zone op {|"date": "$on"|}) Random_expressions.parts_of_date
+  in
   let all =
     [ {|{"$add": ["$n", "$m", 1]}|}; {|{"$add": ["$on", "$part"]}|}; {|{"$subtract": ["$n", "$m"]}|}; {|{"$subtract": ["$on", "$at"]}|}; {|{"$multiply": ["$n", "$m", 0.5]}|};
       {|{"$divide": ["$n", "$m"]}|}; {|{"$abs": "$n"}|}; {|{"$eq": ["$n", "$m"]}|}; {|{"$ne": ["$s", "open"]}|}; {|{"$gt": ["$n", 5]}|}; {|{"$lt": ["$on", "$at"]}|};
@@ -104,6 +112,7 @@ let known =
       {|"$o.p"|}; {|{"$let": {"vars": {"v": {"$ifNull": ["$o", null]}}, "in": "$$v.t"}}|}; {|{"$ceil": "$n"}|}; {|{"$floor": "$n"}|}; {|{"$round": ["$n", 1]}|}; {|{"$round": "$n"}|};
       {|{"$trunc": ["$n", 1]}|}; {|{"$trunc": "$n"}|}; {|{"$round": ["$n", -1]}|}; {|{"$stdDevPop": ["$n", "$m"]}|}; {|{"$stdDevSamp": ["$n", "$m", 1]}|}; {|{"$mod": ["$n", 3]}|};
       {|{"$add": ["$n", "$z", {"$abs": "$s"}]}|}; {|{"$multiply": ["$z", {"$abs": "$s"}]}|}; {|{"$round": ["$z", {"$abs": "$s"}]}|}; {|{"$atan2": ["$z", {"$abs": "$s"}]}|} ]
+    @ dates
   and no_decimals =
     [ {|{"$sum": ["$n", "$m"]}|}; {|{"$avg": ["$n", "$m"]}|}; {|{"$mod": ["$n", "$m"]}|}; {|{"$pow": ["$n", 2]}|}; {|{"$log": ["$n", 2]}|}; {|{"$atan2": ["$n", "$m"]}|} ]
     @ List.map (Printf.sprintf {|{"$%s": "$n"}|}) [ "sqrt"; "exp"; "ln"; "log10"; "sigmoid"; "sin"; "cos"; "tan"; "atan"; "sinh"; "cosh"; "tanh"; "asinh"; "acosh"; "degreesToRadians"; "radiansToDegrees" ]

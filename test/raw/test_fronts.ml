@@ -153,7 +153,7 @@ let%test_unit "with one that only OCaml knows all are done there" =
   let is_known json = Option.is_some (calculation (Query.Aggregate.compile (stages (Printf.sprintf {|[%s, {"$group": {"_id": "$x"}}]|} json)))) in
   check "this one is known" (is_known {|{"$set": {"x": {"$add": ["$a", 1]}}}|});
   List.iter (fun json -> check json (not (is_known json)))
-    [ {|{"$set": {"x": {"$mergeObjects": ["$a", "$b"]}}}|}; {|{"$set": {"y": {"$dateToString": {"date": "$d"}}}}|};
+    [ {|{"$set": {"x": {"$mergeObjects": ["$a", "$b"]}}}|}; {|{"$set": {"y": {"$dateToParts": {"date": "$d"}}}}|};
       {|{"$set": {"x": {"$map": {"input": "$l", "in": "$$this.a"}}}}|};
       {|{"$replaceWith": {"$mergeObjects": ["$$ROOT", {"x": 1}]}}|}; {|{"$match": {"$expr": {"$regexMatch": {"input": "$a", "regex": "b"}}}}|} ]
 

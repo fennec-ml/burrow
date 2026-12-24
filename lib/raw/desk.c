@@ -139,7 +139,7 @@ static int compute_node(desk *f, const node *n, state *s, uint64_t rows) {
     case CALL:
       if (n->operator <= TO_DEGREES) return compute_number(f, n, s, rows);
       if (n->operator == COMPARE || n->operator == CHOOSE || n->operator == FIRST_THERE || n->operator == AFTER) return compute_choice(f, n, s, rows);
-      return compute_piece(f, n, s, rows);
+      return n->operator >= CLOCK_TIME ? compute_date(f, n, s, rows) : compute_piece(f, n, s, rows);
     default: {
       slot *to = room_of(f, s);
       return to && settle(s, rows, put_for(to, rows, odd_value));

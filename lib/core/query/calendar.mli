@@ -85,6 +85,15 @@ val unit_ : string -> unit_
 (** ["day"].
     @raise Refused.Refused with 9 for a word that is none. *)
 
+val size : unit_ -> int64
+(** In months, in days, or in milliseconds: of what one of them has a number of that is always the same. *)
+
+val is_clock : unit_ -> bool
+(** Whether that is in milliseconds. *)
+
+val origin : unit_ -> week_start:int -> int
+(** The day after 1970-01-01 from which on they are counted: the first of 2000, and for weeks the first one that begins one. *)
+
 val add : zone -> unit_ -> int64 -> int64 -> int64
 (** [add zone unit amount date]. The 31st plus a month is the last day of that month, and a day more is the same time on the next, even if clocks
     were changed in between. *)

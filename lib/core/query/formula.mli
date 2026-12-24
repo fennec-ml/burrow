@@ -84,6 +84,23 @@ type operator =
   | Greatest
   | Deviation_of_all
   | Deviation_of_some
+  | Clock_time  (** What the clocks of a zone show at a date, as the date at which those of UTC show it: the date, and {!clocks}. All parts are of that. *)
+  | Year_of
+  | Month_of
+  | Day_of
+  | Hour_of
+  | Minute_of
+  | Second_of
+  | Millisecond_of
+  | Weekday_of
+  | Day_of_year
+  | Week_of
+  | Iso_weekday_of
+  | Iso_week_of
+  | Iso_year_of
+  | Start_of  (** Where a unit of time begins: the date and how units are counted, and for days and longer ones what clocks show, that, and {!clocks}. *)
+  | Text_of_date  (** what clocks show, a format, and if that asks how far they are ahead the date as well *)
+  | Units_between  (** what clocks show at two dates, how the units are counted, and if these are not days the dates as well *)
 
 (** What happens to each element: it goes on only if this is true, or this is what goes on in its place. *)
 type step = Passes of int | Becomes of int
@@ -144,6 +161,24 @@ val compile :
       whether somebody asks {!Expr.run} for the value of this expression wherever the formula has none, for each document that counts. Then no gate
       is needed for what only it can fail in.
     @return [None] if the test asks or a stage does something of which only {!Expr.run} knows *)
+
+(** {1 Dates} *)
+
+type clocks
+(** What the clocks of a zone show, as lib/raw reads it. *)
+
+val clocks : (int64 * int * bool) list -> until:int64 -> clocks
+(** [(since, ahead, is_summer)]: since then they are ahead of UTC by so many milliseconds, and that is summer time or not. The earliest one comes first, and
+    counts for all times before it as well. Of what is later than [until] only {!Expr.run} knows. *)
+
+val furthest : int64
+(** The last [until] that there can be: more than 30,000 years away. *)
+
+val clocks_of : (Calendar.zone -> clocks option) ref
+(** Those of a zone that {!Calendar.zones} has found, if somebody knows when they are changed there. [Burrow_system.install] has it know those of the
+    machine. *)
+
+(** {1 What it reads} *)
 
 val reads_only_fields : t -> bool
 (** Whether that is all that has to be known of a document, but for single ones of which only {!Expr.run} knows something. lib/raw leaves loops to that as

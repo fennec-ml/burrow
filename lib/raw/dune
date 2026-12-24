@@ -9,9 +9,9 @@
   (:standard -open Burrow_core))
  (foreign_stubs
   (language c)
-  (names among apart area arithmetic asked beside between blocks calculate column columns common compare condition decimal decode desk filling filter formula
-   found gather gathered group grouped held helpers key keyed keys lines logic many meets near order ordered outside packed packing path pieces piles place
-   polygon portion room scan sent shown sort stored total unwritten)
+  (names among apart area arithmetic asked beside between blocks calculate column columns common compare condition dates decimal decode desk filling filter
+   formula found gather gathered group grouped held helpers key keyed keys lines logic many meets near order ordered outside packed packing path pieces piles
+   place polygon portion room scan sent shown sort stored total unwritten)
   (include_dirs ../lmdb)
   ; products are rounded before they are added to something: see unfused.mli
   (flags

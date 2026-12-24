@@ -70,6 +70,15 @@ let documents n =
 let call op args = d [ (op, Bson.array args) ]
 let alone op arg = d [ (op, arg) ]
 
+let units = [ "year"; "quarter"; "month"; "week"; "day"; "hour"; "minute"; "second"; "millisecond" ]
+let parts_of_date =
+  [ "$year"; "$month"; "$dayOfMonth"; "$hour"; "$minute"; "$second"; "$millisecond"; "$dayOfWeek"; "$dayOfYear"; "$week"; "$isoWeek"; "$isoWeekYear"; "$isoDayOfWeek" ]
+
+(* a small Linux knows none of them by name *)
+let those_known = List.filter (fun name -> match Query.Calendar.zone name with _ -> true | exception Query.Refused.Refused _ -> false)
+let zones = those_known [ "UTC"; "GMT"; "+01:00"; "-0330"; "America/New_York"; "Europe/Berlin" ]
+let zoned op parts = alone op (d (parts @ if Random.int 3 = 0 then [] else [ ("timezone", s (pick zones)) ]))
+
 (* [vars]: names with what they mostly are *)
 let rec expression vars kind depth : Bson.t =
   let kind = if Random.int 25 = 0 then pick kinds else kind in
@@ -93,8 +102,20 @@ let rec expression vars kind depth : Bson.t =
       match kind with
       | Number -> number vars depth
       | Truth -> truth vars depth
-      | Date -> if Random.bool () then call "$add" (List.map (fun (_, e) -> e) (List.sort compare [ (Random.bits (), one Date); (Random.bits (), one Number) ])) else call "$subtract" [ one Date; one Number ]
-      | Text -> if Random.int 5 = 0 then call "$concat" (some 1 3 Text) else alone "$type" (one (pick kinds))
+      | Date -> (
+        match Random.int 4 with
+        | 0 -> call "$add" (List.map (fun (_, e) -> e) (List.sort compare [ (Random.bits (), one Date); (Random.bits (), one Number) ]))
+        | 1 -> call "$subtract" [ one Date; one Number ]
+        | _ ->
+          let size = if Random.bool () then [] else [ ("binSize", Bson.Int (1 + Random.int 9)) ] and start = if Random.bool () then [] else [ ("startOfWeek", s "mon") ] in
+          zoned "$dateTrunc" ([ ("date", one Date); ("unit", s (pick units)) ] @ size @ start))
+      | Text -> (
+        match Random.int 5 with
+        | 0 -> call "$concat" (some 1 3 Text)
+        | 1 | 2 ->
+          let format = match Random.int 3 with 0 -> [] | 1 -> [ ("format", s "%d.%m.%Y %H:%M %z") ] | _ -> [ ("format", s "%G-W%V") ] in
+          zoned "$dateToString" ((("date", one Date) :: format) @ if Random.bool () then [] else [ ("onNull", one Text) ])
+        | _ -> alone "$type" (one (pick kinds)))
       | Object -> (
         match Random.int 6 with
         | 0 -> alone "$first" (one List)
@@ -122,7 +143,7 @@ and leaf vars kind =
 and number vars depth =
   let one kind = expression vars kind (depth - 1) in
   let some least most kind = List.init (least + Random.int (most - least + 1)) (fun _ -> one kind) in
-  match Random.int 30 with
+  match Random.int 34 with
   | 0 | 1 | 2 -> call "$add" (some 1 4 Number)
   | 3 | 4 | 5 -> call "$multiply" (some 1 4 Number)
   | 6 | 7 -> call "$subtract" [ one Number; one Number ]
@@ -146,6 +167,9 @@ and number vars depth =
   | 21 -> alone "$getField" (d [ ("field", if Random.int 3 = 0 then one Text else s (pick [ "p"; "q"; "n" ])); ("input", one Object) ])
   | 22 -> call (pick [ "$sum"; "$avg"; "$min"; "$max"; "$stdDevPop"; "$stdDevSamp" ]) (some 2 4 Number)
   | 23 | 24 | 25 | 26 -> alone (pick [ "$sum"; "$sum"; "$avg"; "$min"; "$max"; "$stdDevPop"; "$stdDevSamp" ]) (one List)
+  | 27 -> alone (pick parts_of_date) (one Date)
+  | 28 | 29 -> zoned (pick parts_of_date) [ ("date", one Date) ]
+  | 30 -> zoned "$dateDiff" [ ("startDate", one Date); ("endDate", one Date); ("unit", s (pick units)) ]
   | _ ->
     let its = pick [ Number; Object ] in
     let inner = ("this", its) :: ("value", Number) :: vars in

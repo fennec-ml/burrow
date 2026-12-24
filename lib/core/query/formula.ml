@@ -65,6 +65,23 @@ type operator =
   | Greatest
   | Deviation_of_all
   | Deviation_of_some
+  | Clock_time
+  | Year_of
+  | Month_of
+  | Day_of
+  | Hour_of
+  | Minute_of
+  | Second_of
+  | Millisecond_of
+  | Weekday_of
+  | Day_of_year
+  | Week_of
+  | Iso_weekday_of
+  | Iso_week_of
+  | Iso_year_of
+  | Start_of
+  | Text_of_date
+  | Units_between
 
 type step = Passes of int | Becomes of int
 type over = { level : int; walk : int; steps : step array; value : int }
@@ -170,6 +187,8 @@ let rec hash_of_path hash (path : Path.t) =
 let hash_of level = function
   | At path -> hash_of_path level path
   | Is (Call (_, parts) | Object (_, parts)) -> Array.fold_left mix level parts
+  (* the changes of all clocks in a zone are some thousand bytes *)
+  | Is (Constant s) when String.length s > 256 -> mix level (String.length s)
   | Is (Meets { value; _ }) -> mix level value
   | Is node -> Hashtbl.hash node
 
@@ -449,6 +468,62 @@ and met_in_part b from ~others parts ~before (path : Path.t) c =
     | None -> meets b The_value (whole_part b from ~others parts ~before) c.test
     | Some rest -> met_in_part b from ~others parts ~before rest c)
 
+(* ---- dates ------------------------------------------------------------------------------------------------------ *)
+
+(* The numbers in the bytes of a value, for nobody but C. *)
+let packed numbers =
+  let data = Bytes.create (8 * List.length numbers) in
+  List.iteri (fun i n -> Bytes.set_int64_le data (8 * i) n) numbers;
+  Codec.encode (Document [ ("", Binary { subtype = 0; data = Bytes.unsafe_to_string data }) ])
+
+type clocks = string
+
+let clocks changes ~until =
+  packed (List.concat_map (fun (since, ahead, is_summer) -> [ since; Int64.of_int ((2 * ahead) + Bool.to_int is_summer) ]) changes @ [ until; 0L ])
+
+let furthest = 0x4000000000000L
+let clocks_of : (Calendar.zone -> clocks option) ref = ref (fun _ -> None)
+let always ahead = clocks [ (Int64.min_int, ahead, false) ] ~until:furthest
+let of_utc = always 0
+let if_right read s = match read s with v -> Some v | exception Refused.Refused _ -> None
+
+(* A zone that is the same for all documents, if it is known when its clocks are changed. *)
+let zone_in : Term.t option -> (Calendar.zone * clocks) option = function
+  | None -> Some (Calendar.utc, of_utc)
+  | Some (Constant (String name)) ->
+    let is_fixed = match name with "" -> false | "UTC" | "GMT" | "Etc/UTC" -> true | _ -> name.[0] = '+' || name.[0] = '-' in
+    let clocks (zone : Calendar.zone) = if is_fixed then Some (always (zone.ahead 0L)) else !clocks_of zone in
+    Option.bind (if_right Calendar.zone name) (fun zone -> Option.map (fun clocks -> (zone, clocks)) (clocks zone))
+  | Some _ -> None
+
+let a_day = 86_400_000L
+
+(* How C counts units of time: from where on and by how many, in milliseconds, in days or in months, and first of all whether it is by days. Nothing if a bin
+   is larger than anybody asks for, or if the clocks in the zone have not shown the midnight with which 2000 began, or twice. *)
+let counted (zone : Calendar.zone) (part : string -> Term.t option) =
+  let ( let* ) = Option.bind in
+  let* unit = match part "unit" with Some (Constant (String s)) -> if_right Calendar.unit_ s | _ -> None in
+  let* bin = match part "binSize" with None -> Some 1L | Some (Constant v) -> Num.to_int64 v | Some _ -> None in
+  let* week_start =
+    match (unit, part "startOfWeek") with Week, Some (Constant (String day)) -> Date_text.weekday day | Week, Some _ -> None | _ -> Some 0
+  in
+  let origin = Calendar.origin unit ~week_start and is_day = not (Calendar.is_clock unit) in
+  let midnight = Int64.mul (Int64.of_int origin) a_day in
+  let start = Calendar.global ~from:0L zone midnight in
+  let is_certain = Int64.add start (Int64.of_int (zone.ahead start)) = midnight && Calendar.global ~from:start zone midnight = start in
+  let kind, since, most =
+    if not is_day then (0L, start, furthest) else match unit with Week | Day -> (1L, Int64.of_int origin, 100_000L) | _ -> (2L, 0L, 24_000L)
+  in
+  let size = Calendar.size unit in
+  if is_certain && bin > 0L && bin <= Int64.div most size then
+    Some (is_day, packed [ kind; Int64.mul bin size; since; (if zone.is_summer start then 1L else 0L) ])
+  else None
+
+let rec asks_how_far format from =
+  match String.index_from_opt format from '%' with
+  | Some i when i + 1 < String.length format -> format.[i + 1] = 'z' || format.[i + 1] = 'Z' || asks_how_far format (i + 2)
+  | _ -> false
+
 (* ---- terms ------------------------------------------------------------------------------------------------------ *)
 
 type env = { slots : (int * made) list; reason : int; root : root }
@@ -571,7 +646,8 @@ let rec node b env (t : Term.t) =
     | Loop _ -> ( match list b env ~above:(level_in b env t) t with Some l -> gathered b Array_of l | None -> reduce b env t)
     | Operator (op, l) -> ( match operator_of op with Some op -> operator b env op l | None -> unknown b)
     | Between (t, bounds, default) -> between b (node b env t) bounds default
-    | Other | Always _ | Cell _ | Named _ -> unknown b)
+    | Named (op, parts) -> of_date b env op parts
+    | Other | Always _ | Cell _ -> unknown b)
 
 (* All variables are computed, whether the rest needs them or not. *)
 and let_ b env vars body =
@@ -588,6 +664,60 @@ and between b made bounds default =
     if middle = low then constant b bounds.(low) else call b Choose [ is_below middle; among low middle; among middle high ]
   in
   call b Choose [ is_below 0; other; is_below last; among 0 last; other ]
+
+(* C has to have the zone, the unit and the format before it sees a document. *)
+and of_date b env op (parts : (string * Term.t) list) =
+  let part name = List.assoc_opt name parts in
+  let date name = Option.fold ~none:(unknown b) ~some:(node b env) (part name) in
+  match zone_in (part "timezone") with
+  | None -> unknown b
+  | Some (zone, clocks) -> (
+    let fixed s = add b anywhere (Is (Constant s)) in
+    let clocks = fixed clocks in
+    let shown date = call b Clock_time [ date; clocks ] in
+    let part_of operator = call b operator [ shown (date "date") ] in
+    match op with
+    | "$year" -> part_of Year_of
+    | "$month" -> part_of Month_of
+    | "$dayOfMonth" -> part_of Day_of
+    | "$hour" -> part_of Hour_of
+    | "$minute" -> part_of Minute_of
+    | "$second" -> part_of Second_of
+    | "$millisecond" -> part_of Millisecond_of
+    | "$dayOfWeek" -> part_of Weekday_of
+    | "$dayOfYear" -> part_of Day_of_year
+    | "$week" -> part_of Week_of
+    | "$isoDayOfWeek" -> part_of Iso_weekday_of
+    | "$isoWeek" -> part_of Iso_week_of
+    | "$isoWeekYear" -> part_of Iso_year_of
+    | "$dateToString" -> text_of_date b env zone (date "date") ~shown part
+    | "$dateTrunc" -> (
+      let date = date "date" in
+      match counted zone part with
+      | None -> unknown b
+      | Some (false, how) -> call b Start_of [ date; fixed how ]
+      | Some (true, how) -> call b Start_of [ shown date; fixed how; clocks ])
+    | "$dateDiff" -> (
+      let from = date "startDate" in
+      let until = date "endDate" in
+      match counted zone part with
+      | None -> unknown b
+      | Some (is_day, how) -> call b Units_between ([ shown from; shown until; fixed how ] @ if is_day then [] else [ from; until ]))
+    | _ -> unknown b)
+
+(* What stands there for a null is only computed where there is one. *)
+and text_of_date b env zone date ~shown part =
+  let format =
+    match part "format" with
+    | None -> Some (if zone == Calendar.utc then "%Y-%m-%dT%H:%M:%S.%LZ" else "%Y-%m-%dT%H:%M:%S.%L")
+    | Some (Constant (String s)) -> Option.map (Fun.const s) (if_right Date_text.format s)
+    | Some _ -> None
+  in
+  match format with
+  | None -> unknown b
+  | Some format -> (
+    let text = call b Text_of_date ([ shown date; constant b (String format) ] @ if asks_how_far format 0 then [ date ] else []) in
+    match part "onNull" with None -> text | Some t -> call b First_there [ text; node b (apart b env) t ])
 
 and operator b env (op : operator) (l : Term.t list) =
   let lazily = List.map (fun t -> node b (apart b env) t) in

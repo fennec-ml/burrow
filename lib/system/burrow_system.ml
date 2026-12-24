@@ -156,23 +156,65 @@ let read name =
         with Sys_error _ | No | Invalid_argument _ -> None)
       !folders
 
+let zone_of z =
+  let clocks ms = clocks z (Int64.to_int (if ms < 0L then Int64.pred (Int64.div (Int64.succ ms) 1000L) else Int64.div ms 1000L)) in
+  { Calendar.ahead = (fun ms -> 1000 * (clocks ms).ahead); is_summer = (fun ms -> (clocks ms).is_summer) }
+
+(* ---- all changes that there are, for whoever looks for that of very many dates ---- *)
+
+(* Those that come by the rule are told for so long. *)
+let last_year = 2099
+
+(* A rule looks at the year in the time without summer: so something can happen when that begins, too. *)
+let by_rule_until last rule =
+  match rule.summer with
+  | None -> []
+  | Some (ahead, from, until) ->
+    let first = (Calendar.parts Calendar.utc (Int64.mul (Int64.of_int last) 1000L)).year - 1 in
+    let changes i =
+      let year = first + i in
+      [ midnight year 1 1 - rule.standard; moment year from - rule.standard; moment year until - ahead ]
+    in
+    List.sort_uniq Int.compare (List.filter (fun at -> at > last) (List.concat (List.init (Int.max 0 (last_year - first + 1)) changes)))
+
+(* None if there is a rule for all times, for then there is no first change. *)
+let changes z =
+  let n = Array.length z.changes in
+  let is_over = match z.rule with Some { summer = Some _; _ } -> false | _ -> true in
+  if n = 0 && not is_over then None
+  else
+    let later = match z.rule with Some rule when n > 0 -> by_rule_until z.changes.(n - 1) rule | _ -> [] in
+    (* the first one of some files is older than the world *)
+    let since at = if at < -0x20_0000_0000_0000 then Int64.min_int else Int64.mul (Int64.of_int at) 1000L in
+    let change from (clocks : clocks) = (from, 1000 * clocks.ahead, clocks.is_summer) in
+    let first = if n = 0 then clocks z 0 else z.first in
+    (* some change only the name of the time *)
+    let add all ((_, ahead, is_summer) as one) = match all with (_, a, s) :: _ when a = ahead && s = is_summer -> all | _ -> one :: all in
+    let all = List.fold_left (fun all at -> add all (change (since at) (clocks z at))) [ change Int64.min_int first ] (Array.to_list z.changes @ later) in
+    let until = if is_over then Formula.furthest else since (Int.max z.changes.(n - 1) (midnight last_year 12 31)) in
+    Some (Formula.clocks (List.rev all) ~until)
+
 (* a zone is read once *)
-let known : (string * file) list Atomic.t = Atomic.make []
+type known = { name : string; zone : Calendar.zone; changes : Formula.clocks option Burrow_core__.Once.t }
+
+let known : known list Atomic.t = Atomic.make []
+
+let rec remember one =
+  let others = Atomic.get known in
+  if not (Atomic.compare_and_set known others (one :: others)) then remember one
 
 let zone name =
-  let zone =
-    match List.assoc_opt name (Atomic.get known) with
-    | Some _ as z -> z
-    | None ->
-      let z = read name in
-      Option.iter (fun z -> Atomic.set known ((name, z) :: Atomic.get known)) z;
-      z
-  in
-  Option.map
-    (fun z ->
-      let clocks ms = clocks z (Int64.to_int (if ms < 0L then Int64.pred (Int64.div (Int64.succ ms) 1000L) else Int64.div ms 1000L)) in
-      { Calendar.ahead = (fun ms -> 1000 * (clocks ms).ahead); is_summer = (fun ms -> (clocks ms).is_summer) })
-    zone
+  match List.find_opt (fun one -> String.equal one.name name) (Atomic.get known) with
+  | Some one -> Some one.zone
+  | None ->
+    let keep file =
+      let one = { name; zone = zone_of file; changes = Burrow_core__.Once.make (fun () -> changes file) } in
+      remember one;
+      one.zone
+    in
+    Option.map keep (read name)
+
+let clocks_of zone = Option.bind (List.find_opt (fun one -> one.zone == zone) (Atomic.get known)) (fun one -> Burrow_core__.Once.get one.changes)
 
 let now () = Int64.of_float (Unix.gettimeofday () *. 1000.)
 
@@ -196,6 +238,7 @@ let () = ignore (watch_forks ())
 let install () =
   Id.forks := forks;
   Calendar.zones := zone;
+  Formula.clocks_of := clocks_of;
   Calendar.now := now;
   Pattern.properties := Unicode.property;
   Burrow_collation.install ()

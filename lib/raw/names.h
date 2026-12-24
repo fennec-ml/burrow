@@ -177,6 +177,7 @@
 /* desk.h, formula.h */
 #define compute burrow_compute
 #define compute_choice burrow_compute_choice
+#define compute_date burrow_compute_date
 #define compute_for burrow_compute_for
 #define compute_number burrow_compute_number
 #define compute_piece burrow_compute_piece

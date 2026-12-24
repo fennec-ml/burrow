@@ -185,6 +185,7 @@ int have_arguments(desk *f, const node *n, uint64_t rows, uint64_t usual, int un
 int compute_number(desk *f, const node *n, state *s, uint64_t rows);
 int compute_choice(desk *f, const node *n, state *s, uint64_t rows);
 int compute_piece(desk *f, const node *n, state *s, uint64_t rows);
+int compute_date(desk *f, const node *n, state *s, uint64_t rows);
 
 /* The same for one that is true or false: a call, or a condition. */
 int decide_truth(desk *f, const node *n, state *s, uint64_t rows);
