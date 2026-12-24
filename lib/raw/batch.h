@@ -10,6 +10,10 @@
 /* at most so many rows in one, and so many words for a bit of each */
 enum { ROWS = 1024, WORDS = ROWS / 64 };
 
+/* Most questions are about few documents, and what is only for many costs them more than the documents do. So whoever has something for each row begins with room
+   for a few, and if there are more once, with room for that many. */
+static inline uint32_t room_for(uint32_t rows) { return rows <= 16 ? 16 : rows <= 64 ? 64 : rows <= 256 ? 256 : ROWS; }
+
 /* ---- one value ------------------------------------------------------------------------------------------ */
 
 /* Types of what is no value, beside ABSENT. INSIDE: there is an array on the way, and more of the path to go in it. ODD: only OCaml can say, from the

@@ -15,8 +15,8 @@ enum { WHOLE = -1 /* the field of a fold that is of the documents themselves */ 
 typedef struct { enum kind kind; int field; } fold;
 
 /* The rows are grouped by so many fields. Both arrays stay where they are. If [others] have groups of the same rows, it is written down where the first row
-   of each group was. NULL without memory. */
-groups *groups_of(const int *by, uint32_t n_by, const fold *folds, uint32_t n_folds, int others);
+   of each group was. All that does not grow is in this arena, which stays where it is. NULL without memory. */
+groups *groups_of(const int *by, uint32_t n_by, const fold *folds, uint32_t n_folds, int others, arena **kept);
 void forget_groups(groups *g);
 
 /* Adds these rows in their order, of which there is one at least and each stands for so many documents. Their keys are made. [letters] are those of the

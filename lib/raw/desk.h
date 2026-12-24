@@ -48,7 +48,7 @@ struct desk {
   uint32_t at_once;      /* no more of them than that */
   int is_full;           /* those values have to go before there are others */
   vector *vectors;       /* of the results */
-  uint32_t room_for;     /* so many rows in each */
+  uint32_t n_slots;      /* so many in each */
 };
 
 /* No call takes long. And if so many bytes are made, all goes on with what there is before there are more: or, with so many, there have to be fewer rows. */

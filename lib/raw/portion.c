@@ -38,6 +38,13 @@ static int fill_batch(source *s, batch *b) { return gather_others(((documents *)
 
 /* ---- one batch --------------------------------------------------------------------------------------------- */
 
+static void make_room_for(portion *p, uint32_t rows) {
+  if (rows <= p->room_rows) return;
+  p->room_rows = room_for(rows);
+  p->found = p->listed = NULL;
+  if (p->slots) memset(p->slots, 0, p->asked->n_fields * sizeof(slot *));
+}
+
 /* that of a row, from the batch or from its source */
 static int find_document(const portion *p, uint32_t row, item *to) {
   if (!p->now.documents) return p->from->document(p->from, row, to);
@@ -47,7 +54,7 @@ static int find_document(const portion *p, uint32_t row, item *to) {
 
 /* Those of all rows that count, for somebody who asks the batch for them. */
 static int find_documents(portion *p) {
-  if (!p->found && !(p->found = malloc(ROWS * sizeof(item)))) return ENOMEM;
+  if (!p->found && !(p->found = allot(p->all, p->room_rows * sizeof(item)))) return ENOMEM;
   for_each_row(row, p->chosen, p->now.rows) {
     const int rc = find_document(p, row, &p->found[row]);
     if (rc != MDB_SUCCESS) return rc;
@@ -60,7 +67,7 @@ static int find_documents(portion *p) {
 static value list_of_documents(portion *p, uint64_t *rows, size_t most) {
   uint32_t n = 0;
   size_t size = 0;
-  if (!p->listed && !(p->listed = malloc(ROWS * sizeof(item)))) caml_raise_out_of_memory();
+  if (!p->listed && !(p->listed = allot(p->all, p->room_rows * sizeof(item)))) caml_raise_out_of_memory();
   for_each_row(row, rows, p->now.rows) {
     if (size >= most) { rows[row / 64] &= ~(1ull << row % 64); continue; }
     const int rc = find_document(p, row, &p->listed[n]);
@@ -127,7 +134,7 @@ static slot *own_slots(portion *p, uint32_t field) {
   vector *v = &p->vectors[field];
   /* those that are computed are nobody else's */
   if (field >= p->asked->n_fields) return (slot *)v->slots;
-  if (!p->slots[field] && !(p->slots[field] = allot(p->all, ROWS * sizeof(slot)))) return NULL;
+  if (!p->slots[field] && !(p->slots[field] = allot(p->all, p->room_rows * sizeof(slot)))) return NULL;
   slot *own = p->slots[field];
   if (v->slots == own) return own;
   for_each_row(row, p->chosen, p->now.rows) own[row] = slot_at(v, row);
@@ -316,6 +323,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
       if (*rc != MDB_SUCCESS) return MORE;
       *steps += p->now.rows + p->now.size / (BYTES / STEPS) + 1;
       if (p->now.rows == 0) break;
+      make_room_for(p, p->now.rows);
       if (p->now.chosen) memcpy(p->chosen, p->now.chosen, words(p->now.rows) * 8);
       else set_all(p->chosen, p->now.rows);
       memset(p->doubted, 0, sizeof p->doubted);
@@ -404,8 +412,7 @@ int begin_portion(portion *p, const inquiry *asked, arena **all) {
   p->all = all;
   p->at_once = p->together = ROWS;
   p->stage = OVER;
-  p->keys.by = asked->by;
-  p->keys.n_by = asked->n_by;
+  p->keys = (keys){ .by = asked->by, .n_by = asked->n_by, .all = all };
   p->own.source = (source){ next_batch, fill_batch, NULL };
   if (!(p->own.gathering = gathering_of(asked->fields, asked->deciding, all))) return 0;
   if (asked->formula && !(p->desk = desk_of(asked->formula, all))) return 0;
@@ -416,9 +423,6 @@ int begin_portion(portion *p, const inquiry *asked, arena **all) {
 }
 
 void forget_portion(portion *p) {
-  free(p->own.given);
-  free(p->found);
-  free(p->listed);
   free(p->room.at);
   forget_made_keys(&p->keys);
   forget_desk(p->desk);

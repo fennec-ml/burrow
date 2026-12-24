@@ -5,6 +5,7 @@
 #define BURROW_KEYS_H
 
 #include "alike.h"
+#include "arena.h"
 #include "buffer.h"
 #include "unwritten.h"
 
@@ -15,6 +16,7 @@ enum outcome { DONE, PAUSE, ASKS, TOO_LARGE, NO_MEMORY };
 typedef struct {
   const int *by; /* the fields */
   uint32_t n_by;
+  arena **all;   /* has what there is for each row */
   int is_one;    /* all rows have the same, which only the first one has here */
   uint32_t room; /* for so many rows, in the hashes and behind them in the keys, those of one field after the other */
   uint64_t *hashes;

@@ -7,18 +7,17 @@
 enum { LARGE = 1 << 22, LARGEST = 125 << 20 };
 
 static int make_room(keys *k, uint32_t rows) {
+  const uint32_t room = room_for(rows);
   if (rows <= k->room) return 1;
-  free(k->hashes);
-  k->room = 0;
-  k->hashes = malloc(rows * (sizeof(uint64_t) + k->n_by * sizeof(slot)));
-  if (!k->hashes) return 0;
-  k->slots = (slot *)(k->hashes + rows);
-  k->room = rows;
+  uint64_t *hashes = allot(k->all, room * (sizeof(uint64_t) + k->n_by * sizeof(slot)));
+  if (!hashes) return 0;
+  k->hashes = hashes;
+  k->slots = (slot *)(hashes + room);
+  k->room = room;
   return 1;
 }
 
 void forget_made_keys(keys *k) {
-  free(k->hashes);
   free(k->written.at);
   forget_unwritten(&k->unwritten);
 }

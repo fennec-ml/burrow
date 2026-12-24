@@ -137,12 +137,9 @@ static tree *plant(gathering *g, int which) {
   return t;
 }
 
-/* Most questions are about few documents, and what is only for many costs them more than the documents do. So there is little room at first, and if that is not
-   enough, room for the largest batch, and new trees with it. */
-enum { FEW = 16 };
-
+/* Room for more rows, and new trees with it. */
 static int make_room_for(gathering *g, uint32_t rows) {
-  g->room = rows <= FEW ? FEW : GATHERED;
+  g->room = room_for(rows);
   if (!(g->slots = allot(g->all, (size_t)g->fields * g->room * sizeof(slot)))) return 0;
   for (uint32_t i = 0; i < g->fields; i++) g->vectors[i] = (vector){ .form = SLOTS, .slots = g->slots + (size_t)i * g->room };
   memset(g->trees, 0, sizeof g->trees);

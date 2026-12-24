@@ -48,7 +48,7 @@ typedef struct {
 } piece;
 
 typedef struct {
-  groups *groups;
+  arena *kept;     /* what its groups keep */
   vector *fields;  /* what is in its hands now, */
   sheaf *sheaf;    /* of this one */
   uint64_t next;   /* the piece from which it takes next */
@@ -510,7 +510,7 @@ static int prepare(many *m, const fold *folds, uint32_t n_folds) {
   for (uint32_t i = 0; i < n_by; i++) m->by[i] = (int)(m->n_values + i);
   for (int i = 0; i < PARTS; i++) {
     m->parts[i].fields = allot(&m->all, (m->n_values + n_by) * sizeof(vector) + 1);
-    if (!m->parts[i].fields || !(m->groups[i] = groups_of(m->by, n_by, m->folds, n_folds, 1))) return 0;
+    if (!m->parts[i].fields || !(m->groups[i] = groups_of(m->by, n_by, m->folds, n_folds, 1, &m->parts[i].kept))) return 0;
   }
   return 1;
 }
@@ -568,7 +568,10 @@ void end_reading(many *m) {
 void forget_many(many *m) {
   if (!m || are_lost(&m->work)) return;
   end_reading(m);
-  for (int i = 0; i < PARTS; i++) forget_groups(m->groups[i]);
+  for (int i = 0; i < PARTS; i++) {
+    forget_groups(m->groups[i]);
+    forget(m->parts[i].kept);
+  }
   forget(m->all);
   pthread_cond_destroy(&m->is_more);
   pthread_cond_destroy(&m->is_for_caller);

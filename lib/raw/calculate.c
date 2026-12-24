@@ -22,6 +22,9 @@ enum { LETTERS = 2, COLLATION = 3 };
 /* so many nanoseconds say what most of the work is */
 enum { A_MOMENT = 200 * 1000 };
 
+/* so much memory has room for all that few documents need, also for what follows here */
+enum { FOR_FEW = (1 << 13) - sizeof(arena) };
+
 typedef struct {
   arena *all;
   inquiry asked;
@@ -51,13 +54,13 @@ typedef struct {
 #define Calculation_val(v) ((calculation *)Nativeint_val(v))
 
 static void forget_calculation(calculation *c) {
+  arena *all = c->all;
   forget_grouped(c->found);
   forget_many(c->many);
   forget_portion(&c->portion);
   forget_groups(c->groups);
   forget_ordered(c->ordered);
-  forget(c->all);
-  free(c);
+  forget(all);
 }
 
 static int begin_groups(calculation *c, value of) {
@@ -86,7 +89,7 @@ static int begin_groups(calculation *c, value of) {
     q->needs[q->element] = VALUES;
     q->by[0] = 0;
   }
-  return (c->groups = groups_of(q->by, q->n_by, all, n_folds, 0)) != NULL;
+  return (c->groups = groups_of(q->by, q->n_by, all, n_folds, 0, &c->all)) != NULL;
 }
 
 static int begin(calculation *c, value asked, value collation) {
@@ -118,8 +121,10 @@ static int begin(calculation *c, value asked, value collation) {
 }
 
 value burrow_calculate_begin(value asked, value collation) {
-  calculation *c = calloc(1, sizeof(calculation));
-  if (!c) caml_raise_out_of_memory();
+  arena *all = arena_of(FOR_FEW);
+  if (!all) caml_raise_out_of_memory();
+  calculation *c = allot(&all, sizeof(calculation));
+  *c = (calculation){ .all = all };
   if (!begin(c, asked, collation)) { forget_calculation(c); caml_raise_out_of_memory(); }
   return caml_copy_nativeint((intnat)c);
 }
@@ -151,20 +156,20 @@ value burrow_calculate_follow(value v, value scan, value helpers, value always) 
 value burrow_calculate_read(value v, value from) { return begin_with(Calculation_val(v), Source_val(from), 1); }
 
 value burrow_calculate_give(value v, value times, value passing, value raws) {
-  documents *d = &Calculation_val(v)->portion.own;
+  calculation *c = Calculation_val(v);
+  documents *d = &c->portion.own;
   const uint32_t n = length(raws);
   if (n > d->room) {
-    item *more = realloc(d->given, n * sizeof(item));
-    if (!more) caml_raise_out_of_memory();
-    d->given = more;
-    d->room = n;
+    const uint32_t room = n > 2 * d->room ? n : 2 * d->room;
+    if (!(d->given = allot(&c->all, room * sizeof(item)))) { d->room = 0; caml_raise_out_of_memory(); }
+    d->room = room;
   }
   for (uint32_t i = 0; i < n; i++, raws = Field(raws, 1)) d->given[i] = item_of(Field(raws, 0));
   d->scan = NULL;
   d->at = 0;
   d->count = n;
   d->passing = Bool_val(passing);
-  return begin_with(Calculation_val(v), &d->source, Long_val(times));
+  return begin_with(c, &d->source, Long_val(times));
 }
 
 static groups *const *groups_of_all(const calculation *c, uint32_t *n) {

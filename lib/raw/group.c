@@ -16,8 +16,7 @@ typedef struct { uint8_t *at; size_t used, room; } chunk;
 typedef struct { fold_state *of; uint32_t fold, document; } waits; /* for what this fold makes of a document, one of those that OCaml has got */
 
 enum { IN_CHUNK = 17 /* bits of a place */, LARGEST_CHUNK = 1 << 20, MOST_CHUNKS = 1 << (32 - IN_CHUNK), FEW_BYTES = 256 /* of a key that lies in its record */ };
-enum { BEFORE_RECORDS = 8 }; /* a place of 0 is none */
-enum { FEW_ROWS = 32 /* a small question has no more in a batch */ };
+enum { FEW_PLACES = 64 /* of the first table */, FIRST_CHUNK = 1 << 10, BEFORE_RECORDS = 8 /* in each chunk, for a place of 0 is none */ };
 
 struct groups {
   const int *by;
@@ -28,10 +27,10 @@ struct groups {
   uint32_t room, room_before, left, count;
   chunk *chunks;
   uint32_t n_chunks;
-  arena *kept;
+  arena **kept; /* has the first table and the first chunk, too */
   buffer compared;
   uint32_t rows;     /* there is room for the groups of so many, */
-  record *few[FEW_ROWS], **of, *one; /* the group of each row, or that of all */
+  record **of, *one; /* the group of each row, or that of all */
   int is_found;      /* the groups are, and then this fold is the next one, from this row on */
   uint32_t fold, row;
   unwritten unwritten; /* values to be compared */
@@ -46,34 +45,25 @@ static inline record *record_at(const groups *g, uint32_t place) {
   return (record *)(g->chunks[place >> IN_CHUNK].at + 8 * (size_t)(place & ((1u << IN_CHUNK) - 1)));
 }
 
-groups *groups_of(const int *by, uint32_t n_by, const fold *folds, uint32_t n_folds, int others) {
-  groups *g = calloc(1, sizeof(groups));
+groups *groups_of(const int *by, uint32_t n_by, const fold *folds, uint32_t n_folds, int others, arena **kept) {
+  groups *g = allot(kept, sizeof(groups));
+  const size_t states = sizeof(record) + n_by * sizeof(slot);
   if (!g) return NULL;
-  g->by = by;
-  g->n_by = n_by;
-  g->folds = folds;
-  g->n_folds = n_folds;
-  g->others = others;
-  g->states = sizeof(record) + n_by * sizeof(slot);
-  g->size = g->states + n_folds * sizeof(fold_state);
-  g->of = g->few;
-  g->rows = FEW_ROWS;
+  *g = (groups){ .by = by, .n_by = n_by, .folds = folds, .n_folds = n_folds, .others = others, .kept = kept, .states = states, .size = states + n_folds * sizeof(fold_state) };
   return g;
 }
 
+static void forget_table(entry_of *table, uint32_t room) { if (room > FEW_PLACES) free(table); }
+
 void forget_groups(groups *g) {
   if (!g) return;
-  for (uint32_t i = 0; i < g->n_chunks; i++) free(g->chunks[i].at);
-  free(g->chunks);
-  free(g->all);
-  free(g->before);
+  for (uint32_t i = 1; i < g->n_chunks; i++) free(g->chunks[i].at);
+  forget_table(g->all, g->room);
+  forget_table(g->before, g->room_before);
   free(g->compared.at);
   free(g->firsts.at);
   free(g->waiting.at);
-  if (g->of != g->few) free(g->of);
   forget_unwritten(&g->unwritten);
-  forget(g->kept);
-  free(g);
 }
 
 /* ---- the table ------------------------------------------------------------------------------------------------ */
@@ -87,7 +77,7 @@ static void move_some(groups *g, uint32_t some) {
     g->all[i] = e;
   }
   if (g->left > 0 || !g->before) return;
-  free(g->before);
+  forget_table(g->before, g->room_before);
   g->before = NULL;
 }
 
@@ -96,11 +86,13 @@ static void move_some(groups *g, uint32_t some) {
 static int make_room(groups *g, uint32_t more) {
   move_some(g, 8 * more);
   if (2 * ((uint64_t)g->count + more) <= g->room) return 1;
-  uint32_t room = g->room ? 2 * g->room : 64;
+  uint32_t room = g->room ? 2 * g->room : FEW_PLACES;
   while (room < 2 * ((uint64_t)g->count + more)) if (!(room *= 2)) return 0;
   move_some(g, UINT32_MAX);
-  entry_of *all = calloc(room, sizeof(entry_of));
+  const size_t size = room * sizeof(entry_of);
+  entry_of *all = room > FEW_PLACES ? calloc(1, size) : allot(g->kept, size);
   if (!all) return 0;
+  if (room == FEW_PLACES) memset(all, 0, size);
   g->before = g->all;
   g->left = g->room_before = g->room;
   g->all = all;
@@ -115,14 +107,15 @@ static record *new_record(groups *g, size_t bytes, uint32_t *place) {
   if (!c || c->used >= LARGEST_CHUNK || c->room - c->used < size) {
     if (g->n_chunks == MOST_CHUNKS) return NULL;
     if ((g->n_chunks & (g->n_chunks - 1)) == 0) {
-      chunk *more = realloc(g->chunks, (g->n_chunks ? 2 * g->n_chunks : 1) * sizeof(chunk));
+      chunk *more = allot(g->kept, (g->n_chunks ? 2 * g->n_chunks : 1) * sizeof(chunk));
       if (!more) return NULL;
+      if (g->n_chunks) memcpy(more, g->chunks, g->n_chunks * sizeof(chunk));
       g->chunks = more;
     }
-    size_t room = g->n_chunks == 0 ? 1 << 12 : g->n_chunks == 1 ? 1 << 16 : LARGEST_CHUNK;
+    size_t room = g->n_chunks > 2 ? LARGEST_CHUNK : (size_t)FIRST_CHUNK << 4 * g->n_chunks;
     while (room < size + BEFORE_RECORDS) room *= 2;
     c = &g->chunks[g->n_chunks];
-    *c = (chunk){ malloc(room), BEFORE_RECORDS, room };
+    *c = (chunk){ g->n_chunks > 0 ? malloc(room) : allot(g->kept, room), BEFORE_RECORDS, room };
     if (!c->at) return NULL;
     g->n_chunks++;
   }
@@ -159,13 +152,13 @@ static int keep_key(groups *g, record *r, slot *s, const vector *of, uint32_t ro
   uint8_t *to = *behind;
   if (size <= FEW_BYTES) *behind += (size + 7) & ~(size_t)7;
   else if (!before && !passing) return 1;
-  else if (!(to = allot(&g->kept, size))) return 0;
+  else if (!(to = allot(g->kept, size))) return 0;
   memcpy(to, s->at - before, size);
   s->at = to + before;
   if (before && passing) {
     slot of;
     memcpy(&of, to, before);
-    if (!is_here(of.type) && !(of.at = keep(&g->kept, of.at, of.size))) return 0;
+    if (!is_here(of.type) && !(of.at = keep(g->kept, of.at, of.size))) return 0;
     memcpy(to, &of, before);
   }
   return 1;
@@ -229,10 +222,11 @@ static record *only_one(record **of, const uint64_t *rows, uint32_t n) {
 
 static int room_for_rows(groups *g, uint32_t rows) {
   if (rows <= g->rows) return 1;
-  if (g->of != g->few) free(g->of);
-  g->of = malloc(rows * sizeof(record *));
-  g->rows = g->of ? rows : 0;
-  return g->of != NULL;
+  record **of = allot(g->kept, room_for(rows) * sizeof(record *));
+  if (!of) return 0;
+  g->of = of;
+  g->rows = room_for(rows);
+  return 1;
 }
 
 /* The group of each row; or that of all, if they have the same. False without memory. */
@@ -272,7 +266,7 @@ static int take_decimals(groups *g, const slot *s, uint64_t rows, uint32_t n, re
   for_each_bit(i, rows) {
     total *t = (total *)((uint8_t *)(one ? one : of[i]) + at);
     if (!t->decimals) {
-      if (!(t->decimals = allot(&g->kept, sizeof(decimals)))) return 0;
+      if (!(t->decimals = allot(g->kept, sizeof(decimals)))) return 0;
       memset(t->decimals, 0, sizeof(decimals));
     }
     t->decimals->sum = add_decimals(t->decimals->sum, decimal_at(s[i].at));
@@ -345,7 +339,7 @@ static int keep_value(groups *g, fold_state *s, slot v, int passing) {
   if (passing && !is_here(v.type) && v.size > 0) {
     if (v.size > s->room) {
       const uint32_t room = v.size < 16 ? 16 : v.size < UINT32_MAX / 2 ? 2 * v.size : v.size;
-      if (!(s->own = allot(&g->kept, room))) return 0;
+      if (!(s->own = allot(g->kept, room))) return 0;
       s->room = room;
     }
     v.at = memcpy(s->own, v.at, v.size);
@@ -519,7 +513,7 @@ value list_waiting(tour *t, groups *first, const fold *folds) {
 }
 
 int take_firsts(groups *first, value written) {
-  told t = { written, &first->kept };
+  told t = { written, first->kept };
   const waits *w = (const waits *)first->waiting.at, *end = w + first->waiting.size / sizeof(waits);
   for (; w < end; w++) {
     if (!next_told(&t, &w->of->value)) return 0;

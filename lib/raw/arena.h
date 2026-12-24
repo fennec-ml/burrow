@@ -9,12 +9,19 @@
 
 typedef struct arena { struct arena *next; size_t used, room; unsigned char at[]; } arena;
 
+/* One whose first piece has so many bytes, for somebody who knows about how many there will be. NULL without memory. */
+static inline arena *arena_of(size_t room) {
+  arena *a = malloc(sizeof(arena) + room);
+  if (a) *a = (arena){ NULL, 0, room };
+  return a;
+}
+
 /* so many bytes, at a place for anything, or NULL */
 static inline void *allot(arena **all, size_t size) {
   arena *a = *all;
   size = (size + 7) & ~(size_t)7;
   if (!a || a->room - a->used < size) {
-    size_t room = !a ? 1024 : a->room < 1 << 16 ? 4 * a->room : 1 << 16;
+    size_t room = !a ? 1 << 10 : a->room < 1 << 14 ? 4 * a->room : 1 << 16;
     if (room < size) room = size;
     a = malloc(sizeof(arena) + room);
     if (!a) return NULL;

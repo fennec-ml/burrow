@@ -66,8 +66,10 @@ typedef struct {
   arena **kept;   /* unless it is to go there when the next one comes */
   documents own;
   source *from;   /* that, or one that somebody else has */
-  item *found;    /* the documents of a batch that has none, ROWS of them, if somebody asks for them, */
-  item *listed;   /* and those that OCaml is asked about */
+  uint32_t room_rows; /* there is room for so many rows in what follows, once somebody needs it: */
+  item *found;    /* the documents of a batch that has none, if somebody asks for them, */
+  item *listed;   /* those that OCaml is asked about, */
+  slot **slots;   /* and of each field what is there, if OCaml has said something of it */
   enum stage stage;
   batch now;
   uint32_t done, at_once, together; /* so many rows are decided at once at most, and grouped */
@@ -77,8 +79,7 @@ typedef struct {
   odd_ones *odd;  /* that of each column that has some, */
   uint32_t n_odd;
   uint64_t asking[WORDS]; /* and the rows of which it is asked */
-  vector *vectors; /* Those of the batch, with [slots] of fields of which OCaml has said something. Behind them are the computed ones. */
-  slot **slots;
+  vector *vectors; /* Those of the batch, with [slots] where there are some. Behind them are the computed ones. */
   desk *desk;   /* or NULL */
   buffer room;
   each *each;     /* or NULL */

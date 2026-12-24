@@ -258,15 +258,12 @@ void end_computing(desk *f) {
   l->made = NULL;
 }
 
-/* Most questions are about few documents. */
-enum { FEW = 64 };
-
 int compute_for(desk *f, const batch *b, const uint64_t *chosen, arena **kept) {
   rows_of_level *l = &f->levels[0];
-  if (b->rows > f->room_for) {
-    f->room_for = b->rows <= FEW ? FEW : ROWS;
+  if (b->rows > f->n_slots) {
+    f->n_slots = room_for(b->rows);
     for (uint32_t i = 0; i < f->formula->n_results; i++) {
-      slot *slots = allot(f->all, f->room_for * sizeof(slot));
+      slot *slots = allot(f->all, f->n_slots * sizeof(slot));
       if (!slots) return 0;
       f->vectors[i] = (vector){ .form = SLOTS, .passing = 1, .slots = slots };
     }
