@@ -39,9 +39,11 @@ let rec steps = function
 
 let of_stages stages = Option.bind (Aggregate.apart stages) steps
 
-(* So much is made at once, and no document can have more in it than that. *)
+(* So much is made at once. *)
 let at_once = ref (1 lsl 20)
-let too_large = 1 lsl 30
+
+(* And no document can have more in it than this. With the names of the elements it is still less than its size can say, and than an int of 31 bits. *)
+let too_large = 1 lsl 29
 
 let rec split n l into = match l with x :: rest when n > 0 -> split (n - 1) rest (x :: into) | _ -> (List.rev into, l)
 
@@ -57,9 +59,8 @@ let next how rows =
       let left, row, rest = take left [] found in
       on left (row :: taken) rest
     | (Found (outer, found) as row) :: rest ->
-      let all = List.fold_left (fun n raw -> n + size raw) (size outer) found in
-      if all > too_large then Limits.check_made all;
-      on (left - all) (row :: taken) rest
+      let add all raw = let all = all + size raw in if all > too_large then Limits.check_made all; all in
+      on (left - List.fold_left add (size outer) found) (row :: taken) rest
     | (Made texts as row) :: rest -> on (List.fold_left (fun left text -> left - String.length text) left texts) (row :: taken) rest
     | [] -> (List.rev taken, [])
   and on left taken rest = if left <= 0 then (List.rev taken, rest) else some left taken rest in
