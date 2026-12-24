@@ -222,6 +222,137 @@ let%test_unit "what a dead one has left is saved by the next one" =
   ignore (recorded []);
   check_eq "and then it is" ~show:string_of_int ~expected:least ~got:(left ())
 
+(* ---- a record that the disk may not have --------------------------------------------------------------------------------------- *)
+
+(* What a power failure leads back to is certain once the disk has said so. Here somebody was killed before that, or it said no, and one more goes on from
+   there. Nothing that the disk may still need can be written over then. *)
+
+let insert db = ignore (Engine.insert db (Engine.collection db "t") (d [ ("t", Bson.str (String.make 500 't')) ]))
+
+(* Each document is saved before the next one comes, so the pages of an old state are soon used again. *)
+let write_some dir level times =
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let db = Engine.open_ ~sw ~durability:level dir in
+  Engine.keep_log db (Some Oplog.usual);
+  for _ = 1 to times do
+    insert db;
+    if level <> Store.No_sync then begin Engine.sync db; Recorder.safe (Engine.oplog_last db).lsn end
+  done;
+  Engine.close db
+
+let ended f = snd (Unix.waitpid [] (fork f))
+let one_writes dir level = check "one has written" (not (is_killed (ended (fun () -> write_some dir level 3))))
+
+(* It is looked at from where on something is safe. *)
+let goes_on dir level =
+  let begun = Recorder.position () in
+  one_writes dir level;
+  let events = recorded [] in
+  let from = Array.find_mapi (fun k e -> if k > begun && is_safe e then Some k else None) events in
+  Option.iter (fun from -> ignore (power_fails ~from dir nothing events)) from
+
+let each l f = List.iter f l
+
+(* [f 1], [f 2], ..., as long as something has happened at this step *)
+let at_each_step f = let rec go step = if f step then go (step + 1) in go 1
+
+let%test_unit "one is killed, whatever it does just then, and another one goes on" =
+  Random.init 1;
+  each [ "it has a name"; "" (* not every system says when it was started *) ] @@ fun start ->
+  each [ Store.Relaxed; No_sync ] @@ fun level ->
+  each [ Store.Relaxed; No_sync ] @@ fun next ->
+  at_each_step @@ fun step ->
+  let dir = begin_record nothing ~number:0 in
+  Recorder.run start;
+  one_writes dir Relaxed;
+  Recorder.kill_after step;
+  let has_died = is_killed (ended (fun () -> write_some dir level 1)) in
+  Recorder.kill_after 0;
+  goes_on dir next;
+  has_died
+
+let failed f = match f () with () -> false | exception Store.Disk_failed _ -> true
+let failures () = Array.fold_left (fun n (e : Recorder.event) -> if e.what = Failed then n + 1 else n) 0 (Recorder.events ())
+
+(* Whether it has failed at this step, or later. *)
+let one_fails dir level step =
+  let before = failures () in
+  let has_failed () = failures () > before in
+  let session () =
+    Eio_main.run @@ fun _ ->
+    Eio.Switch.run @@ fun sw ->
+    match Engine.open_ ~sw ~durability:level dir with
+    | exception Sys_error _ -> () (* it was to save what others have left, or to go back *)
+    | db ->
+      let is_told = failed (fun () -> insert db; Engine.sync db) in
+      check "who waits for the disk hears of it" (is_told = has_failed ());
+      Recorder.break_after 0;
+      Recorder.broken false;
+      check "nothing is written any more, even if the disk is well again" (failed (fun () -> insert db) = is_told);
+      check "it is told at the end, too" (failed (fun () -> Engine.close db) = is_told || level = No_sync)
+  in
+  Recorder.break_after step;
+  check "it has ended by itself" (not (is_killed (ended session)));
+  Recorder.break_after 0;
+  has_failed ()
+
+(* If there is no record yet, there is nothing to go back to, and the disk may not have any of what the file has. *)
+let%test_unit "the disk fails, and it goes back to what that has" =
+  Random.init 1;
+  each [ Store.Relaxed; No_sync ] @@ fun before ->
+  each [ Store.Relaxed; Full; No_sync ] @@ fun level ->
+  at_each_step @@ fun step ->
+  let dir = begin_record nothing ~number:0 in
+  one_writes dir before;
+  let had = 4 (* changes *) and has_failed = one_fails dir level step in
+  let now = look dir ~least:had "opened anew" in
+  check "what was there is, and perhaps what came last" (now <= had + 1 || not has_failed);
+  goes_on dir Relaxed;
+  has_failed
+
+let%test_unit "the disk fails once more while it goes back" =
+  each [ Store.Relaxed; No_sync ] @@ fun next ->
+  at_each_step @@ fun step ->
+  let dir = begin_record nothing ~number:0 in
+  one_writes dir Relaxed;
+  check "it has failed" (one_fails dir Relaxed 1);
+  let once_more = one_fails dir Relaxed step in
+  goes_on dir next;
+  once_more
+
+(* One that has begun before the disk failed can still commit, and then the disk may say that it has everything. But it has lost what it was to save before. *)
+let commit_late dir step =
+  Eio_main.run @@ fun _ ->
+  let begin_ store key = let txn = Store.begin_write store in Store.put txn (Store.db txn "t") key ""; txn in
+  let write store key = ignore (Store.commit (begin_ store key)) in
+  let store = Store.open_ ~durability:Relaxed dir in
+  write store "a";
+  Store.sync store;
+  Recorder.break_after step;
+  match write store "b"; begin_ store "c" with
+  | exception Store.Disk_failed _ -> () (* it was not early enough *)
+  | late ->
+    let has_failed = failed (fun () -> Store.sync store) in
+    Recorder.break_after 0;
+    Recorder.broken false;
+    ignore (Store.commit late);
+    Unix.sleepf 0.15 (* in a tenth of a second it would be saved *);
+    check "it is told at the end, too" (failed (fun () -> Store.close store) = has_failed);
+    let store = Store.open_ dir in
+    let there = Store.read store (fun txn -> List.of_seq (Seq.map fst (Store.entries_of txn (Option.get (Store.existing txn "t")) Store.everything))) in
+    Store.close store;
+    check "what was safe is there" (List.mem "a" there);
+    check "what came after the failure is not" (List.mem "c" there <> has_failed)
+
+let%test_unit "what is committed after the disk has failed is not saved" =
+  at_each_step @@ fun step ->
+  let dir = begin_record nothing ~number:0 in
+  check "it has ended by itself" (not (is_killed (ended (fun () -> commit_late dir step))));
+  Recorder.break_after 0;
+  ignore (recorded []);
+  failures () > 0
+
 (* ---- ids ------------------------------------------------------------------------------------------------------------------------- *)
 
 let said_by f =

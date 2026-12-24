@@ -472,12 +472,12 @@ static int write_metas(int data, const MDB_meta *m) {
   return rc;
 }
 
-int burrow_state_restore(int data, const burrow_state *s) {
+int burrow_state_restore(int data, const burrow_state *s, int again) {
   MDB_metabuf page[NUM_METAS];
   MDB_meta m;
   memcpy(&m, s->meta, sizeof m);
   const int place = (int)(s->id & 1);
-  if (read_all(data, &page[0], sizeof page[0], 0) && read_all(data, &page[1], sizeof page[1], m.mm_psize)
+  if (!again && read_all(data, &page[0], sizeof page[0], 0) && read_all(data, &page[1], sizeof page[1], m.mm_psize)
       && memcmp(&page[place].mb_metabuf.mm_meta, &m, sizeof m) == 0 && page[!place].mb_metabuf.mm_meta.mm_txnid < s->id)
     return 0; /* it is the last one there */
   const int rc = write_metas(data, &m);

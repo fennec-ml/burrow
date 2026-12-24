@@ -107,7 +107,8 @@ let work run db ~level ~steps =
   let note () =
     let n = number db in
     Hashtbl.replace run.states n (content db);
-    match level with Store.Full when n > before -> promise run (Safe n) | No_sync -> promise run (Written n) | _ -> ()
+    (* until something is written the last record counts, also if somebody was killed who had written more *)
+    match level with Store.Full when n > before -> promise run (Safe n) | No_sync when n > before -> promise run (Written n) | _ -> ()
   in
   (* By asking for it, or as a copy on another machine does, which must never be ahead. It learns nothing from hearing nothing. *)
   let syncing = ref false and copied = ref before in
@@ -199,6 +200,22 @@ let end_by_killing run db =
   let_go ();
   ignore (look_after run ~least:n ~system:run.system files "killed")
 
+(* From one moment on the disk takes nothing any more. When it is well again, the system is the same, and it goes on from what was recorded last. *)
+let end_by_failure run db =
+  let note () = Hashtbl.replace run.states (number db) (content db) in
+  let failed f = match f () with () -> false | exception Store.Disk_failed _ -> true in
+  let rec write_on () = if not (failed (fun () -> write db; note (); if Random.int 4 = 0 then Engine.sync db)) then write_on () in
+  Recorder.break_after (1 + Random.int 50);
+  write_on ();
+  (* what was told that it failed can be there, too, and has no number here *)
+  let last = number db and docs = content db in
+  for n = last + 1 to last + 1000 do Hashtbl.replace run.states n docs done;
+  ignore (failed (fun () -> Engine.close db));
+  Recorder.broken false;
+  let least = match promised run max_int with Safe n | Written n -> n in
+  let n = look_after run ~least ~system:run.system (Recorder.read_all run.dir) "the disk has failed" in
+  Hashtbl.filter_map_inplace (fun k docs -> if k <= n then Some docs else None) run.states
+
 let end_by_power_failure run db =
   let events = Recorder.events () in
   let files, n = fail_at run events (some_place run events) in
@@ -219,7 +236,11 @@ let session run ~steps ~images =
   let db = open_ ~sw run level in
   work run db ~level ~steps;
   let events = failures run ~images in
-  (match Random.int 3 with 0 -> end_by_closing run db | 1 -> end_by_killing run db | _ -> end_by_power_failure run db);
+  (match Random.int 4 with
+   | 0 -> end_by_closing run db
+   | 1 -> end_by_killing run db
+   | 2 -> end_by_failure run db
+   | _ -> end_by_power_failure run db);
   events
 
 let simulate seed ~sessions ~steps ~images =

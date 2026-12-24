@@ -11,7 +11,8 @@ let u64 s at = Int64.to_int (String.get_int64_le s at)
 let from_the_start = -1
 let never = max_int
 
-(* For each event the number of another one: whatever comes behind that one gets to the disk later. *)
+(* For each event the number of another one: whatever comes behind that one gets to the disk later. When a disk has failed, a system may forget what it had
+   not written by then: it says that the next sync is good, and what was written before is not there. So that is never certain, unless it is written again. *)
 let certain_after (events : event array) =
   let n = Array.length events in
   let all = List.init n Fun.id in
@@ -30,10 +31,14 @@ let certain_after (events : event array) =
   in
   let begun k = events.(k).at in
   let of_any = first_of begun (List.filter is_done all) in
-  let of_file = of_each_file is_done begun and sent = of_each_file (fun k -> events.(k).what = Sent) Fun.id in
+  let is what k = events.(k).what = what in
+  let of_file = of_each_file is_done begun and sent = of_each_file (is Sent) Fun.id and failed = of_each_file (is Failed) Fun.id in
   let one k (e : event) =
     match e.what with
-    | Written -> let sent = (sent e.name).(k) in min (of_file e.name).(k) (if sent = never then never else of_any.(sent))
+    | Written ->
+      let sent = (sent e.name).(k) in
+      let it = min (of_file e.name).(k) (if sent = never then never else of_any.(sent)) in
+      if (failed e.name).(k) < it then never else it
     | Names_done -> of_any.(k)
     | _ -> never
   in
@@ -65,7 +70,7 @@ let pages_of file meta =
 (* Both a note and a record have a state behind their first number, as it is in env.h. *)
 type state = { id : int; pages : (int, unit) Hashtbl.t }
 type note = { state : state; which : int; commit : string; place : int; noted : int }
-type record = { of_ : state option; at : int; recorded : int }
+type record = { of_ : state option; bytes : string; at : int; recorded : int }
 
 (* The file of a decision, which is there before it says anything. *)
 type decision = {
@@ -128,10 +133,12 @@ let write db at data =
 
 (* If what was done at [k] is on the disk, a place has the last record that was certain by then, or a later one, or nothing whole. *)
 let may_have t db k place =
+  let what r = Option.map (fun state -> (state, r.recorded)) r.of_ in
   let rec go = function
     | [] -> [ None ]
-    | r :: _ when t.is_before r.recorded k -> [ Option.map (fun state -> (state, r.recorded)) r.of_ ]
-    | r :: before -> Option.map (fun state -> (state, r.recorded)) r.of_ :: None :: go before
+    | r :: _ when t.is_before r.recorded k -> [ what r ]
+    | r :: (last :: _ as before) when r.bytes = last.bytes -> what r :: go before (* a part of the same is the same *)
+    | r :: before -> what r :: None :: go before
   in
   go (List.filter (fun r -> r.at = place) db.records)
 
@@ -182,16 +189,34 @@ let into_page t name db k number =
   List.iter is_kept (may_come_back t db k);
   List.iter (fun note -> if has note.state then needs_no_note t k (Printf.sprintf "page %d is written over" number) (name, db, note)) db.notes
 
+(* The same once more over itself changes nothing, not even if only a part of it comes to the disk. *)
+let is_the_same db number at data =
+  let from = max at (number * page) and until = min (at + String.length data) ((number + 1) * page) in
+  until <= Bytes.length db.file && Bytes.sub_string db.file from (until - from) = String.sub data (from - at) (until - from)
+
 let into_data t name db k at data =
   for number = at / page to (at + String.length data - 1) / page do
-    if number >= 2 then into_page t name db k number;
-    Hashtbl.replace db.written number k
+    let is_same = is_the_same db number at data in
+    let is_certain = match Hashtbl.find_opt db.written number with Some at -> t.is_before at k | None -> true in
+    if number >= 2 && not is_same then into_page t name db k number;
+    if not (is_same && is_certain) then Hashtbl.replace db.written number k
   done;
   if at < 2 * page && is_note data then begin
     let there, others = List.partition (fun note -> note.place = at) db.notes in
     List.iter (fun note -> needs_no_note t k "another note takes its place" (name, db, note); leaves_no_file t k (name, note)) there;
     let state = state_in data ~file:(Bytes.unsafe_to_string db.file) in
     db.notes <- { state; which = u64 data 168; commit = commit_in data; place = at; noted = k } :: others
+  end
+
+(* Without a record the newer meta page of the file counts, and it is as if the other one was never there. *)
+let pages_without_record db =
+  let file = Bytes.unsafe_to_string db.file in
+  let meta k = String.sub file ((k * page) + 24) 136 in
+  if file = "" then Hashtbl.create 1
+  else begin
+    let pages = pages_of file (if u64 (meta 0) 128 > u64 (meta 1) 128 then meta 0 else meta 1) in
+    List.iter (fun k -> Hashtbl.replace pages k ()) [ 0; 1 ];
+    pages
   end
 
 let into_sync t name db k at data =
@@ -202,13 +227,14 @@ let into_sync t name db k at data =
     needs_pages t k name db state "it is recorded";
     List.iter (fun note -> if not (is_told state note) then refuse t k "%s has %s for sure, and the others may not" name note.commit) db.notes
   in
-  let is_there number at = if not (t.is_before at k) then refuse t k "%s goes on without a record, and may not have page %d" name number in
-  (match of_ with Some state -> one state | None -> Hashtbl.iter is_there db.written);
-  db.records <- { of_; at; recorded = k } :: db.records;
   let written number = Option.value ~default:from_the_start (Hashtbl.find_opt db.written number) in
+  let is_there number () = if not (t.is_before (written number) k) then refuse t k "%s goes on without a record, and may not have page %d" name number in
+  Option.iter one of_;
+  db.records <- { of_; bytes = data; at; recorded = k } :: db.records;
   let is_whole ((state : state), recorded) = Hashtbl.fold (fun number () yes -> yes && written number <= recorded) state.pages true in
   let one = function
-    | None -> if had_one && of_ <> None then refuse t k "%s may have no record any more" name
+    | None when of_ = None -> Hashtbl.iter is_there (pages_without_record db)
+    | None -> if had_one then refuse t k "%s may have no record any more" name
     | Some (state, recorded) -> if not (is_whole (state, recorded)) then refuse t k "%s may come back to state %d, which is gone" name state.id
   in
   List.iter one (may_come_back t db k)
@@ -263,11 +289,13 @@ let begin_with t before =
   let part s at = if String.length s >= at + note_size then String.sub s at note_size else "" in
   let each f = List.iter (fun (name, s) -> f (Filename.dirname name) (Filename.basename name) s) before in
   let records db s =
-    let all = List.filter_map (fun at -> let r = part s at in if is_record r then Some (at, r) else None) places_of_records in
+    let is_whole r = is_record r && String.get_int64_le r 168 = sum (String.sub r 0 168) in
+    let all = List.filter_map (fun at -> let r = part s at in if is_whole r then Some (at, r) else None) places_of_records in
     let last = List.fold_left (fun last (_, r) -> max last (u64 r 8)) 0 all in
     let one (at, r) =
       let id = u64 r 8 in
-      { of_ = Some (if id = last then state_in r ~file:(Bytes.unsafe_to_string db.file) else { id; pages = Hashtbl.create 1 }); at; recorded = from_the_start }
+      let of_ = Some (if id = last then state_in r ~file:(Bytes.unsafe_to_string db.file) else { id; pages = Hashtbl.create 1 }) in
+      { of_; bytes = String.sub r 0 176; at; recorded = from_the_start }
     in
     db.records <- List.map one all;
     last

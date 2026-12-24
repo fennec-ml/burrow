@@ -69,6 +69,10 @@ for the meta page. Here it never does, and `syncer.c` saves a state of the datab
 of that state goes into another file, `sync.mdb`, and that to the disk, too. No page of it is used again before a later one is saved. Whoever opens the
 database first after the system was started anew puts that meta page back.
 
+Such a record counts when the disk has it, and not as soon as it can be read. Whoever wrote it may have been killed before that, or the disk has failed to
+take it, and after a failure a system may say of the same bytes that they are there. So who finds one and does not know writes it once more and waits for the
+disk, before a page of the state before it is used again or its record goes. And once the disk has failed, nothing is saved until the file is opened anew.
+
 So the three levels differ only in who waits. With `Full` a write returns when a state is saved that has it, and all that wait at a time wait for the same
 one. With `Relaxed` a thread saves one ten times a second, as long as there is something to save, and up to fifty times if a change stream has to tell what
 was written, for that must not be lost any more. With `No_sync` nobody does.
@@ -438,7 +442,7 @@ That makes it a quarter smaller than a page of OCaml with the same.
 | `test/core`, `test/text` | The parts of `lib/core` and `lib/text`, one by one. |
 | `test/raw` | C against OCaml. |
 | `test/places`, `test/numbers` | No tests: they make places and numbers by chance, for the others. |
-| `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. Processes are killed while they write, and whatever the disk says of which pages are in memory, the answers stay the same. |
+| `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. Processes are killed while they write, and the disk fails and is well again. Whatever it says of which pages are in memory, the answers stay the same. |
 | `test/engine` | The rest of the engine: it is killed while it writes, read while its indexes change, given random queries, and compared to the memory. |
 | `test/db` | An address, and transactions among fibers and threads. |
 | `test/server`, `test/mongoc` | The protocol, with `mongosh` and with the driver. |

@@ -42,42 +42,42 @@ static int read_record(burrow_env *b, int k, record *r) {
 }
 
 static uint64_t synced(burrow_env *b) { return atomic_load(&b->shared->synced); }
+static int failed(burrow_env *b) { return (int)atomic_load(&b->shared->error); }
 
 static int free_place(burrow_env *b) { return synced(b) && atomic_load(&b->shared->recorded[0]) == synced(b); }
 
-/* The record of this state was written, and from now on the disk has it. */
-static int make_certain(burrow_env *b, uint64_t id) {
-  const int rc = burrow_disk_sync(b->file);
-  if (!rc) atomic_store(&b->shared->synced, id);
+/* The record is written, and after this the disk has it. One that is there already is written once more if nobody knows whether the disk has it: if that has
+   failed to take it, the system may say the next time that there is nothing left to do. */
+static int make_certain(burrow_env *b, const record *r, int k) {
+  int rc = burrow_disk_put(b->file, r, sizeof *r, place(k));
+  if (!rc) rc = burrow_disk_sync(b->file);
+  if (!rc) atomic_store(&b->shared->synced, r->state.id);
   return rc;
 }
 
-/* If a process was killed in here, the disk may have its record or not. It is not to be written over before that is certain:
-   then it could still be there after a power failure, but the pages of its state would not be. */
+/* With the recorder's lock, or if nobody else has the file open. If a process was killed in here, the disk may have its record or not. It is not to be
+   written over before that is certain: then it could still be there after a power failure, but the pages of its state would not be. */
 static int record_state(burrow_env *b, record *r) {
   record left;
-  int rc = 0;
-  burrow_lock_take(&b->recorder, 1);
-  int k = free_place(b);
+  int rc = 0, k = free_place(b);
   const uint64_t there = atomic_load(&b->shared->recorded[k]);
   if (there > synced(b) && read_record(b, k, &left) && left.state.id == there) {
-    rc = make_certain(b, there);
+    rc = make_certain(b, &left, k);
     k = free_place(b);
   }
   if (!rc && synced(b) < r->state.id) {
     r->kind = KIND;
     r->sum = sum_of(r);
     atomic_store(&b->shared->recorded[k], r->state.id);
-    rc = burrow_disk_put(b->file, r, sizeof *r, place(k));
-    if (!rc) rc = make_certain(b, r->state.id);
+    rc = make_certain(b, r, k);
   }
-  burrow_lock_give(&b->recorder);
   return rc;
 }
 
 /* None of the records counts any more. Without them, the file has to be whole as it is; so it is synced first. And the
-   older one goes first, for its pages may have been used again since the other was made. If this process is killed in here,
-   nothing is certain. */
+   older one goes first, for its pages may have been used again since the other was made. Before that the disk has to have
+   the newer one: whoever made it may have been killed too soon to know. If this process is killed in here, nothing is
+   certain, and the next one finds that there was something: in the records, or in [recorded]. */
 static int forget(burrow_env *b, int data) {
   static const record none;
   burrow_shared *s = b->shared;
@@ -85,9 +85,10 @@ static int forget(burrow_env *b, int data) {
   int rc = 0;
   burrow_lock_take(&b->recorder, 1);
   const int first = read_record(b, 0, &r[0]), second = read_record(b, 1, &r[1]);
-  if (first || second) {
-    const int newer = second && (!first || r[1].state.id > r[0].state.id);
+  const int newer = second && (!first || r[1].state.id > r[0].state.id);
+  if (first || second || atomic_load(&s->recorded[0]) || atomic_load(&s->recorded[1])) {
     rc = burrow_disk_sync(data);
+    if (!rc && (first || second)) rc = make_certain(b, &r[newer], newer);
     if (!rc) rc = burrow_disk_put(b->file, &none, sizeof none, place(!newer));
     if (!rc) rc = burrow_disk_order(b->file);
     if (!rc) atomic_store(&s->synced, 0);
@@ -118,7 +119,11 @@ static int save(burrow_env *b) {
   burrow_state_of(b->next, &r.state);
   if (r.state.id > synced(b)) {
     rc = burrow_disk_order(data_file(b));
+    burrow_lock_take(&b->recorder, 1);
+    if (!rc) rc = failed(b);
     if (!rc) rc = record_state(b, &r);
+    if (rc) burrow_syncer_fail(b, rc); /* before another one takes for good what is left here */
+    burrow_lock_give(&b->recorder);
   }
   pthread_mutex_lock(&b->mutex);
   if (!rc && b->pinned) burrow_pin(b->pin, r.state.id);
@@ -129,12 +134,9 @@ static int save(burrow_env *b) {
   return rc;
 }
 
-/* When the disk has failed, nobody knows which pages it has. So no more is written, and who opens the file next goes back
-   to the last state that was saved. */
-void burrow_syncer_fail(burrow_env *b, int rc) {
-  memset(b->shared->run, 0, sizeof b->shared->run);
-  atomic_store(&b->shared->error, (uint32_t)rc);
-}
+/* When the disk has failed, nobody knows which pages it has, and the system may say the next time that it has them all. So no
+   more is written, and who opens the file next goes back to the last state that was saved. */
+void burrow_syncer_fail(burrow_env *b, int rc) { atomic_store(&b->shared->error, (uint32_t)rc); }
 
 static int64_t milliseconds(void) {
   struct timespec t;
@@ -205,8 +207,6 @@ static int start(burrow_env *b) {
   return rc ? ENOMEM : 0;
 }
 
-static int failed(burrow_env *b) { return (int)atomic_load(&b->shared->error); }
-
 /* with the mutex */
 static int wait_for(burrow_env *b, uint64_t id) {
   int rc;
@@ -251,7 +251,8 @@ int burrow_syncer_begin(burrow_env *b, uint64_t newest, int wait) {
   if (rc) return rc;
   if (!atomic_load(&s->syncs)) {
     if (atomic_load(&s->recorded[0]) || atomic_load(&s->recorded[1])) rc = forget(b, data_file(b));
-    if (!rc) burrow_settle(b, data_file(b), newest, 0);
+    if (rc) burrow_syncer_fail(b, rc);
+    else burrow_settle(b, data_file(b), newest, 0);
     return rc;
   }
   pthread_mutex_lock(&b->mutex);
@@ -283,12 +284,13 @@ void burrow_syncer_adopt(burrow_env *b, uint64_t id) {
 }
 
 int burrow_syncer_wait(burrow_env *b, uint64_t id) {
+  int rc = failed(b);
   if (!atomic_load(&b->shared->syncs)) {
-    const int rc = burrow_disk_sync(data_file(b));
+    if (!rc && (rc = burrow_disk_sync(data_file(b)))) burrow_syncer_fail(b, rc);
     return rc ? rc : burrow_disk_sync_names(b->dir);
   }
   pthread_mutex_lock(&b->mutex);
-  int rc = start(b);
+  rc = start(b);
   if (!rc) rc = reserve(b, &b->next);
   if (!rc) rc = wait_for(b, id);
   pthread_mutex_unlock(&b->mutex);
@@ -336,26 +338,45 @@ static int is_recorded(burrow_env *b, uint64_t id) {
   return 0;
 }
 
-/* If the system still has all that was written to the file since, there is nothing to do. */
+/* What the disk has failed to take may be in the memory of the system only, and count as done there. */
+static int write_again(int data) {
+  char part[PART];
+  ssize_t size = 0;
+  int rc = 0;
+  for (off_t at = 0; !rc && (size = pread(data, part, sizeof part, at)) > 0; at += size) rc = burrow_disk_put(data, part, (size_t)size, at);
+  return size < 0 ? errno : rc;
+}
+
+/* If the system still has all that was written to the file, there is nothing to do. If it was started anew since, or if the disk has failed, the last state
+   that was saved counts, or all that the file has if none was. */
 static int come_back(burrow_env *b, int data, const char run[BURROW_RUN]) {
   burrow_shared *s = b->shared;
   record last;
   int rc = 0;
-  const int k = last_saved(b, data, &last), goes_on = run[0] && memcmp(run, s->run, BURROW_RUN) == 0;
-  if (goes_on) return k < 0 || (synced(b) && !is_recorded(b, synced(b))) ? forget(b, data) : 0;
+  const int k = last_saved(b, data, &last), is_new = run[0] && memcmp(run, s->run, BURROW_RUN) != 0, has_failed = !is_new && failed(b);
+  if (run[0] && !is_new && !has_failed) return k < 0 || (synced(b) && !is_recorded(b, synced(b))) ? forget(b, data) : 0;
+  /* If this process is killed in here, the next one has all of this to do again: for that one it is as if the disk had failed. */
+  uint32_t here = EINPROGRESS;
+  atomic_store(&s->error, here);
+  memcpy(s->run, run, sizeof s->run);
   atomic_store(&s->ready, 0);
   for (int n = 0; n < BURROW_NOTES; n++) atomic_store(&s->prepared[n], 0);
-  if (k < 0) { rc = forget(b, data); last.state.id = UINT64_MAX; /* there is no way back from what the file has */ }
-  else {
-    atomic_store(&s->synced, last.state.id);
-    atomic_store(&s->recorded[k], last.state.id);
-    atomic_store(&s->recorded[!k], 0);
+  if (k < 0) {
+    last.state.id = UINT64_MAX; /* there is no way back from what the file has */
+    if (has_failed) rc = write_again(data);
+    if (!rc) rc = forget(b, data);
+  } else {
+    for (int n = 0; n < 2; n++) atomic_store(&s->recorded[n], n == k ? last.state.id : 0);
+    if (is_new) atomic_store(&s->synced, last.state.id); /* it was read from the disk */
+    else rc = make_certain(b, &last, k); /* or somebody was killed before the disk had it, or that has failed; and not every system says when it was started */
   }
   if (!rc) rc = burrow_decided(b, data, &last.state);
   if (!rc && k >= 0) rc = record_state(b, &last);
-  if (!rc && k >= 0) rc = burrow_state_restore(data, &last.state);
-  if (!rc) burrow_settle(b, data, last.state.id, 1);
-  return rc;
+  if (!rc && k >= 0) rc = burrow_state_restore(data, &last.state, has_failed);
+  if (rc) return rc;
+  burrow_settle(b, data, last.state.id, 1);
+  atomic_compare_exchange_strong(&s->error, &here, 0);
+  return 0;
 }
 
 /* The file gets its name when it is whole, so that there never is a part of one. */
@@ -380,7 +401,6 @@ static int first_of_all(burrow_env *b) {
   memset(&s->writer, 0, sizeof s->writer);
   memset(&s->recorder, 0, sizeof s->recorder);
   atomic_store(&s->syncs, 0);
-  atomic_store(&s->error, 0);
   atomic_store(&s->waits, 0);
   atomic_store(&s->giving, 0);
   if (atomic_load(&s->settled) >> 30 /* Clock.bits */ > (uint64_t)time(NULL) + A_DAY) atomic_store(&s->settled, 0); /* no clock has said that */
@@ -394,7 +414,6 @@ static int first_of_all(burrow_env *b) {
   if (!(rc = burrow_disk_run(data, run))) rc = come_back(b, data, run);
   if (!rc) rc = burrow_state_look(data, b->most);
   close(data);
-  if (!rc) memcpy(s->run, run, sizeof run);
   return rc;
 }
 

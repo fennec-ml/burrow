@@ -1,6 +1,11 @@
 (* What was done to the files of one database, or of several, and what a power failure may leave of it. *)
 
-type what = Written | Order_begun | Order_done | Sync_begun | Sync_done | Sent | Names_done | Removed | Safe (* somebody was told that this change is *)
+type what =
+  | Written | Order_begun | Order_done | Sync_begun | Sync_done | Sent
+  | Failed (* one of these *)
+  | Names_done | Removed
+  | Safe (* somebody was told that this change is *)
+
 type file = Data | New (* what will be the data file, under another name *) | Sync | Decision (* of a commit of several *)
 
 type event = {
@@ -54,6 +59,9 @@ external safe : int -> unit = "power_safe"
 external broken : bool -> unit = "power_broken"
 (** from now on, nothing comes to the disk any more, and it says so *)
 
+external break_after : int -> unit = "power_break_after"
+(** the same for whoever does the event that is so many behind the last one, right then; for nobody if it is 0 *)
+
 type reading =
   | Quick
   | Busy (* everything is in memory, but there is always somebody else who has to be waited for *)
@@ -86,6 +94,7 @@ let explain (events : event array) choices =
     | Sync_begun -> "to the disk, please"
     | Sync_done -> Printf.sprintf "on the disk is what it had at %d" e.at
     | Sent -> "sent"
+    | Failed -> Printf.sprintf "nobody knows whether the disk has what it had at %d" e.at
     | Names_done -> "the names beside it are sent"
     | Removed -> "removed"
     | Safe -> Printf.sprintf "somebody was told that %d is safe" e.at

@@ -29,7 +29,7 @@ typedef struct {
   char run[BURROW_RUN]; /* when the rest was written; see [burrow_disk_run] */
   burrow_lock_word readers, writer, recorder;
   _Atomic uint32_t syncs;       /* whether somebody wants to be safe from a power failure, and is */
-  _Atomic uint32_t error;       /* what the disk said when it failed; nothing is written any more */
+  _Atomic uint32_t error;       /* what the disk said when it failed; nothing is written any more until the file is opened anew */
   _Atomic uint64_t synced;      /* the last state that is on the disk, and recorded there */
   _Atomic uint64_t recorded[2]; /* the states that a power failure may lead back to */
   _Atomic uint32_t waits;       /* the process that wants to hear of more; see bell.c */
@@ -172,7 +172,7 @@ void burrow_pin(MDB_txn *, uint64_t id);
 
 void burrow_state_of(MDB_txn *reader, burrow_state *);
 int burrow_state_fits(int data, const burrow_state *);
-int burrow_state_restore(int data, const burrow_state *);
+int burrow_state_restore(int data, const burrow_state *, int again); /* also if it is there already */
 
 /* The first state of a new file; and whether one has none yet. */
 int burrow_state_begin(int data);

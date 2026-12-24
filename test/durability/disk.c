@@ -26,7 +26,7 @@
 /* ---- the record ------------------------------------------------------------------------------------------------------ */
 
 /* as in recorder.ml */
-enum { WRITTEN, ORDER_BEGUN, ORDER_DONE, SYNC_BEGUN, SYNC_DONE, SENT, NAMES_DONE, REMOVED, SAFE };
+enum { WRITTEN, ORDER_BEGUN, ORDER_DONE, SYNC_BEGUN, SYNC_DONE, SENT, FAILED, NAMES_DONE, REMOVED, SAFE };
 enum { DATA, NEW, SYNC, DECISION, OTHER };
 
 /* A file of one of the databases in the watched directory, or of the one that it is itself. Its name is from there on. */
@@ -40,6 +40,7 @@ typedef struct {
   _Atomic int busy;
   _Atomic int killer; /* who comes to this moment next is killed then */
   _Atomic size_t last; /* and who does the one with this number, if it is not 0 */
+  _Atomic size_t breaks; /* for who does the one with this number the disk is broken from then on */
   _Atomic size_t number;
   int turn, steps, then; /* whose turn it is, or 0 if nobody waits for one; how much is left of it, and what the second one is to do */
   size_t seen;           /* how many events there were when somebody who waits has looked, */
@@ -164,7 +165,8 @@ static size_t note(int what, file file, off_t at, const void *data, size_t size)
   atomic_store(&all->number, number + 1);
   if (which && all->turn == which && --all->steps == 0) next_turn();
   int killer = moment(what, file.kind);
-  size_t last = number + 1;
+  size_t last = number + 1, breaks = last;
+  if (atomic_compare_exchange_strong(&all->breaks, &breaks, 0)) broken = 1;
   if (atomic_compare_exchange_strong(&all->killer, &killer, 0) || atomic_compare_exchange_strong(&all->last, &last, 0)) die();
   return number;
 }
@@ -227,7 +229,7 @@ static int take_time(int fd, int begun, int done) {
   usleep(time);
   enter();
   const int rc = broken ? EIO : 0;
-  if (!rc && change == changes) note(done, file, (off_t)from, NULL, 0);
+  if (change == changes) note(rc ? FAILED : done, file, (off_t)from, NULL, 0);
   if (change == changes) saving = 0;
   leave();
   return rc;
@@ -240,6 +242,7 @@ int burrow_disk_send(int fd) {
   enter();
   const size_t now = atomic_load(&all->number);
   note(SENT, file_of(fd), (off_t)now, NULL, 0);
+  if (broken) note(FAILED, file_of(fd), (off_t)now, NULL, 0);
   leave();
   return broken ? EIO : 0;
 }
@@ -359,7 +362,9 @@ value power_go_on(value unit) { leave(); return unit; }
 value power_saving(value unit) { (void)unit; return Val_bool(saving); }
 value power_position(value unit) { (void)unit; return Val_long(atomic_load(&all->number)); }
 value power_kill(value what, value file) { atomic_store(&all->killer, moment(Int_val(what), Int_val(file))); return Val_unit; }
-value power_kill_after(value n) { atomic_store(&all->last, n == Val_int(0) ? 0 : atomic_load(&all->number) + (size_t)Long_val(n)); return Val_unit; }
+static size_t behind(value n) { return n == Val_int(0) ? 0 : atomic_load(&all->number) + (size_t)Long_val(n); }
+value power_kill_after(value n) { atomic_store(&all->last, behind(n)); return Val_unit; }
+value power_break_after(value n) { atomic_store(&all->breaks, behind(n)); return Val_unit; }
 value power_number(value n) { which = Int_val(n); return Val_unit; }
 value power_take_turns(value first, value second) {
   enter();
