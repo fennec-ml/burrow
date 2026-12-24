@@ -186,12 +186,19 @@ let%test_unit "nobody sees more by giving it another name" =
       done_ "one saw it before";
       has [ short; on "secret" [ "find" ]; on "fresh" [ "find" ] ];
       done_ "one sees both";
+      may_not "but not over another that one may not drop" over_open;
+      has [ short ];
+      may_not "whether one sees it or not" over_open;
+      has [ short; on "open" [ "dropCollection" ] ];
+      may "over one that one may drop" over_open;
+      back "shop.open" "shop.secret";
+      run [ ("insert", s "open"); ("documents", l [ d [ ("_id", s "open") ] ]) ];
       (* what else one would have to do for it *)
       let copy = [ "insert"; "createIndex" ] and away = on "secret" [ "find"; "dropCollection" ] in
       has [ on "fresh" copy; away ];
       done_ "one could do it by hand";
       has [ on "open" copy; away ];
-      may_not "but not over another that one may not drop" over_open;
+      may_not "nor over another by hand" over_open;
       let elsewhere = rename "shop.secret" "other.c" and over_another = rename ~over:true "shop.secret" "other.c" and there = on ~db:"other" "c" in
       has [ there copy; away ];
       may "into another database" elsewhere;

@@ -114,10 +114,10 @@ let copies (ask : Ask.t) =
 let renames (ask : Ask.t) =
   let db, name = Collections.renamed ask and into_db, into = Collections.renamed_to ask in
   let sees name = is_met ask (at db name "find") and is_usual name = not (String.starts_with ~prefix:"system." name) in
-  let may_rename () = is_met ask (On_database { db; action = "renameCollectionSameDB" }) in
+  let over = if Fields.flag ask.cmd "dropTarget" then [ at into_db into "dropCollection" ] else [] in
+  let may_rename () = List.for_all (is_met ask) (On_database { db; action = "renameCollectionSameDB" } :: over) in
   if db = into_db && is_usual name && is_usual into && may_rename () && (sees name || not (sees into)) then []
   else
-    let over = if Fields.flag ask.cmd "dropTarget" then [ at into_db into "dropCollection" ] else [] in
     [ at db name "find"; at db name "dropCollection"; at into_db into "insert"; at into_db into "createIndex" ] @ over
 
 let lists (ask : Ask.t) =
