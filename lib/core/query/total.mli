@@ -41,4 +41,8 @@ type floats = { mutable sum : float; mutable lost : float; mutable plain : float
 val floats : unit -> floats
 val add_float : floats -> float -> unit
 val float : floats -> float
+
+val or_no_number : float -> float
+(** The same, but what is no number has always the same bits, whoever has computed it. *)
+
 val clear : floats -> unit

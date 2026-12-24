@@ -33,6 +33,14 @@ typedef struct slot {
 static inline int is_whole(int type) { return type == INT32 || type == INT64 || type == DATE || type == BOOL; }
 static inline int is_here(int type) { return type == DOUBLE || is_whole(type); }
 
+/* A double that was computed. What is no number has many forms, of which a computer gives one and OCaml another: here it has always the same bits. To a
+   compiler all of them are one, so that it leaves this out if it sees which bits they are to be. */
+static inline slot double_slot(double x) {
+  slot s = { .type = DOUBLE, .size = 8, .real = x };
+  if (__builtin_expect(x != x, 0)) { volatile int64_t bits = 0x7ff8ll << 48; s.whole = bits; }
+  return s;
+}
+
 /* of a double or an int32, without a branch */
 static inline double real_in(const slot *s) { return s->type == DOUBLE ? s->real : (double)s->whole; }
 

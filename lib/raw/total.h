@@ -44,12 +44,11 @@ static inline void add_any(total *t, const slot *s, decimals *d) {
   d->numbers++;
 }
 
-/* What it comes to without its decimals, as Total.sum has it: a double, if there was one, or else a whole number, if there is one so large. What is no number
-   has always the same bits. */
-static inline double double_in(const total *t) { return t->sum == t->sum ? t->sum : t->plain == t->plain ? t->plain : __builtin_nan(""); }
+/* What it comes to without its decimals, as Total.sum has it: a double, if there was one, or else a whole number, if there is one so large. */
+static inline double double_in(const total *t) { return t->sum == t->sum ? t->sum : t->plain; }
 static inline slot sum_in(const total *t) {
   const int is_too_large = !((t->sum < 0x1p63 || (t->sum == 0x1p63 && t->lost < 0)) && (t->sum > -0x1p63 || (t->sum == -0x1p63 && t->lost >= 0)));
-  if (t->doubles || is_too_large) return (slot){ .type = DOUBLE, .size = 8, .real = double_in(t) };
+  if (t->doubles || is_too_large) return double_slot(double_in(t));
   const uint64_t high = t->sum == 0x1p63 ? 1ull << 63 : (uint64_t)(int64_t)t->sum;
   const int64_t n = (int64_t)(high + (uint64_t)(int64_t)t->lost);
   const int is_long = t->longs || n != (int32_t)n;
@@ -75,7 +74,7 @@ static inline slot total_in(const total *t, int is_mean, decimal *d) {
     return (slot){ .type = DECIMAL, .size = 16 };
   }
   if (!is_mean) return sum_in(t);
-  return t->numbers ? (slot){ .type = DOUBLE, .size = 8, .real = double_in(t) / (double)t->numbers } : (slot){ .type = NOTHING, .at = (bytes) "" };
+  return t->numbers ? double_slot(double_in(t) / (double)t->numbers) : (slot){ .type = NOTHING, .at = (bytes) "" };
 }
 
 /* Many doubles for one total, without counting them. The first one does nothing and is 0 if they have to be added one after the other. */

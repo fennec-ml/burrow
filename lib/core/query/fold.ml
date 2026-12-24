@@ -41,7 +41,7 @@ let deviation ~sample () =
   in
   let result () : Bson.t =
     let by = if sample then m.count -. 1. else m.count in
-    if by <= 0. then Null else Float (sqrt (m.squares /. by))
+    if by <= 0. then Null else Float (Total.or_no_number (sqrt (m.squares /. by)))
   in
   { add; result }
 

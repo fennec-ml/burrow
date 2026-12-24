@@ -56,12 +56,19 @@ let%test_unit "many numbers at once come to what they do one after the other" =
   in
   Array.iter of_kind kinds
 
+let others = List.map Int64.float_of_bits [ 0x7ff8_0000_0000_0001L; 0xfff8_0000_0000_0000L ]
+let to_nothing = [ [ infinity; neg_infinity ]; [ neg_infinity; infinity; 1. ]; others; List.rev others; [ infinity; neg_infinity; nan ]; [ nan; infinity; neg_infinity ] ]
+
 (* and not one of those that they were, or that a processor makes of infinities *)
-let%test "what is no number has always the same bits" =
-  let of_ numbers = let t = Query.Total.floats () in List.iter (Query.Total.add_float t) numbers; bits t in
-  let others = List.map Int64.float_of_bits [ 0x7ff8_0000_0000_0001L; 0xfff8_0000_0000_0000L ] in
-  let ways = [ [ infinity; neg_infinity ]; [ neg_infinity; infinity; 1. ]; others; List.rev others; [ infinity; neg_infinity; nan ]; [ nan; infinity; neg_infinity ] ] in
-  List.for_all (fun numbers -> of_ numbers = 0x7ff8_0000_0000_0000L) ways
+let%test_unit "what is no number has always the same bits" =
+  let is what f = if Int64.bits_of_float f <> 0x7ff8_0000_0000_0000L then fail (Printf.sprintf "%s has %Lx" what (Int64.bits_of_float f)) in
+  let summed numbers = let t = Query.Total.floats () in List.iter (Query.Total.add_float t) numbers; Query.Total.float t in
+  let deviation numbers =
+    let fold = Query.Fold.deviation ~sample:false () in
+    List.iter (fun f -> fold.add (Bson.Float f)) numbers;
+    match fold.result () with Float f -> f | v -> fail (Bson.to_string v)
+  in
+  List.iter (fun numbers -> is "a sum" (summed numbers); is "a deviation" (deviation numbers)) to_nothing
 
 external decimal_sum : float array -> bool -> string -> string = "burrow_test_decimal_sum"
 

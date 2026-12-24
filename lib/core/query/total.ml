@@ -66,7 +66,8 @@ let leave t v = change ~stays:false t v (-1)
 
 (* If there was one that is none, or infinities went both ways. What its bits are would depend on who has added up which of them. *)
 let no_number = Int64.float_of_bits 0x7ff8_0000_0000_0000L
-let float { sum; plain; _ } = if not (Float.is_nan sum) then sum else if Float.is_nan plain then no_number else plain
+let or_no_number f = if Float.is_nan f then no_number else f
+let float { sum; plain; _ } = if Float.is_nan sum then or_no_number plain else sum
 
 let clear f =
   f.sum <- 0.;

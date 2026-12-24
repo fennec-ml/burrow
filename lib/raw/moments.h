@@ -26,8 +26,7 @@ static inline void add_any_moment(moments *m, const slot *v) {
 /* of all of them, or of a sample */
 static inline slot deviation_in(const moments *m, int of_sample) {
   const double by = of_sample ? m->count - 1 : m->count;
-  if (by <= 0) return (slot){ .type = NOTHING, .at = (bytes) "" };
-  return (slot){ .type = DOUBLE, .size = 8, .real = sqrt(m->squares / by) };
+  return by <= 0 ? (slot){ .type = NOTHING, .at = (bytes) "" } : double_slot(sqrt(m->squares / by));
 }
 
 #endif

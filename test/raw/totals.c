@@ -21,7 +21,7 @@ value burrow_test_add_at_once(value before, value numbers) {
   Store_double_flat_field(floats, 0, t.sum);
   Store_double_flat_field(floats, 1, t.lost);
   Store_double_flat_field(floats, 2, t.plain);
-  number = caml_copy_double(double_in(&t));
+  number = caml_copy_double(double_slot(double_in(&t)).real);
   all = caml_alloc_tuple(3);
   Store_field(all, 0, floats);
   Store_field(all, 1, number);
