@@ -90,6 +90,24 @@ says how well a document answers. The languages are in a library of their own, [
 
 {!page-operation} says what such an index takes, and what it cannot do.
 
+{1 Calculating with many documents}
+
+Whoever counts, groups or adds up has all documents read that match, although of each only a few fields count. An index of columns has some fields of all
+documents side by side. What needs no others is answered out of these alone, which takes six to forty times less work, the more the larger the documents are:
+
+{[
+  let () =
+    let keys = Bson.(doc [ ("$**", str "columnstore") ]) and fields = Ejson.of_string {|{"town": 1, "kind": 1, "price": 1, "tags": 1}|} in
+    Burrow_db.ensure_index places ~name:"columns" ~keys ~options:[ ("wildcardProjection", fields) ] ~unique:false ~sparse:false
+
+  let prices_by_kind town =
+    let group = Ejson.of_string {|{"_id": "$kind", "places": {"$sum": 1}, "price": {"$avg": "$price"}}|} in
+    Burrow_db.aggregate places Bson.[ doc [ ("$match", doc [ ("town", str town) ]) ]; doc [ ("$group", group) ] ]
+]}
+
+No question has to name it: it is used wherever that is less work than to go to the documents. It does not find them, though. For the first page of a list there
+are the other indexes. {{!page-operation} Operation} says more.
+
 {1 What is refused}
 
 A mistake that MongoDB would refuse raises {!Burrow_core.Query.Refused.Refused} with MongoDB's number, on every kind of database. So a

@@ -71,7 +71,8 @@ let%test_unit "one document of each group" =
       let costs what (groups, documents) stages =
         let effort = Effort.make () in
         let found = List.length (Engine.aggregate db ~effort c stages) in
-        check_eq what ~show:(fun (n, documents) -> Printf.sprintf "%d groups, %d documents" n documents) ~expected:(groups, documents) ~got:(found, Effort.documents effort)
+        check_eq what ~show:(fun (n, documents) -> Printf.sprintf "%d groups, %d documents" n documents) ~expected:(groups, documents) ~got:(found, Effort.documents effort);
+        check_eq (what ^ ": ways") ~show:string_of_int ~expected:1 ~got:(List.length (Effort.looks effort))
       in
       costs "only the groups" (7, 7) [ stage "$group" [ ("_id", s "$b") ] ];
       costs "some of them" (3, 3) [ stage "$match" [ ("a", gt 6) ]; stage "$group" [ ("_id", s "$a") ] ];

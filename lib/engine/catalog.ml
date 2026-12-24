@@ -11,6 +11,7 @@ type index = {
   mutable cut : bool;
   mutable ready : bool;
   mutable building : Filling.t option;
+  blocks : Blocks.t Lazy.t option;
 }
 
 type collection = {
@@ -80,6 +81,8 @@ type +'m work = {
   mutable guard : guard option;
   mutable written : int;
   mutable gathered : (index * Filling.t) list;
+  mutable columns : (index * Store.db) list;
+  mutable notes : int;
   mutable altered : collection list;
 }
   constraint 'm = [< `R | `W ]
@@ -87,7 +90,7 @@ type +'m work = {
 let work catalog ?(log = Oplog.nothing) ?pace ?effort ?hint txn =
   { txn; catalog; created = []; gone = []; kinds = []; built = []; late = []; log; touched = []; kept = 0; texts = Text_writer.none; undo = []; after = [];
     pace; effort; hint; clash = None; invalid = None; misfit = None; unchecked = false; verbatim = false; guard = None; written = 0;
-    gathered = []; altered = [] }
+    gathered = []; columns = []; notes = 0; altered = [] }
 
 let claim w c key = match w.guard with None -> () | Some guard -> guard.document c key
 let claim_value w c index key = match w.guard with None -> () | Some guard -> guard.value c index key
@@ -158,7 +161,8 @@ let settle w =
 
 let to_write index = index.table
 
-let is_settled w (index : index) = not (List.exists (fun ((other : index), _) -> other.number = index.number) w.gathered)
+let is_same_table (index : index) ((other : index), _) = other.number = index.number
+let is_settled w index = not (List.exists (is_same_table index) w.gathered)
 
 let to_read w index =
   if not (is_settled w index) then invalid_arg "Catalog: an index is read that is not settled";
@@ -275,6 +279,7 @@ let lies t txn c =
   Option.bind (Store.get txn t.meta (collection_key c.name)) its_table
 
 let filling ~ready = if ready then None else Some (Filling.create ())
+let blocks (spec : Query.Key.spec) = if spec.kind = Columns then Some (lazy (Blocks.make spec.columns)) else None
 
 (* What has to be there, for it was written together with what leads to it. *)
 let there = function Some v -> v | None -> raise Store.Damaged
@@ -291,7 +296,7 @@ let read_index txn kind data =
   let arrays = List.map (function Bson.Int n -> n | _ -> -1) (there (Bson.get_list flags "arrays")) and ready = flag flags "ready" in
   if List.compare_lengths arrays spec.fields <> 0 then raise Store.Damaged;
   let made = Option.value ~default:0 (Bson.get_int flags "made") in
-  { spec; shown; of_rows; table; number; made; arrays; cut = flag flags "cut"; ready; building = filling ~ready }
+  { spec; shown; of_rows; table; number; made; arrays; cut = flag flags "cut"; ready; building = filling ~ready; blocks = blocks spec }
 
 (* [c] as it is in the file, which says this of it *)
 let read t txn c data =
@@ -446,6 +451,7 @@ let create t w c =
 
 let clear_index w index =
   w.texts <- Text_writer.without w.texts index.table;
+  w.columns <- List.filter (fun it -> not (is_same_table index it)) w.columns;
   Store.clear w.txn index.table
 
 (* its table and those of its indexes are another's then, or empty *)
@@ -554,7 +560,8 @@ let add_index t w c shown ~ready =
   let number = another t w (fun c -> List.map (fun (i : index) -> i.number) c.indexes) in
   let table = Store.db w.txn (entries_table number) and spec, of_rows = laid_out (kind w c) shown in
   let index =
-    { spec; shown; of_rows; table; number; made = next t w; arrays = empty_arrays spec ~of_rows; cut = false; ready = false; building = filling ~ready }
+    { spec; shown; of_rows; table; number; made = next t w; arrays = empty_arrays spec ~of_rows; cut = false; ready = false; building = filling ~ready;
+      blocks = blocks spec }
   in
   save_index t w c index ~ready;
   set_indexes w c (c.indexes @ [ index ]);
@@ -612,4 +619,33 @@ let note w t c index ~arrays ~cut =
     index.cut <- index.cut || cut;
     w.undo <- (fun () -> index.arrays <- fst was; index.cut <- snd was) :: w.undo;
     save_index t w c index ~ready:(usable w index)
+  end
+
+(* ---- indexes of columns --------------------------------------------------------------------------------- *)
+
+let note_document w c index ~id what =
+  Store.put w.txn index.table (Blocks.noted id) what;
+  w.notes <- w.notes + 1;
+  if not (List.exists (is_same_table index) w.columns) then Option.iter (fun documents -> w.columns <- (index, documents) :: w.columns) (table w c)
+
+(* Whoever reads the columns has to look at each note as well. A block is written anew whenever some of them go into it, which pays if they are several. *)
+let some_notes = ref 1024
+let most_notes w documents = !some_notes + (Store.entries w.txn documents / 128)
+
+let pack_some w index blocks ~documents =
+  let most = most_notes w documents in
+  Store.notes w.txn index.table > most && Store.pack w.txn index.table blocks ~most
+
+(* A draft's own table is thrown away. Of one that is being built older blocks can still come, which must not count more than these notes. *)
+let pack_columns w =
+  let pack (index, documents) =
+    match index.blocks with
+    | Some blocks when usable w index -> while pack_some w index (Lazy.force blocks) ~documents do () done
+    | _ -> ()
+  in
+  if w.notes > 0 then begin
+    let noted = w.columns in
+    w.columns <- [];
+    w.notes <- 0;
+    if Option.is_none w.catalog.own then List.iter pack noted
   end

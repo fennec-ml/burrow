@@ -24,6 +24,7 @@ let%test_unit "a refusal has what was said" =
   refused {|The field 'key' for an _id index must be {_id: 1}, but got { _id: -1 }|} [ ("key", Bson.doc [ ("_id", Bson.int (-1)) ]) ];
   refused {|The index name '_id_' is reserved for the _id index, which must have key pattern {_id: 1}, found key: { a: "hashed" }|}
     [ ("key", Bson.doc [ ("a", Bson.str "hashed") ]); ("name", Bson.str "_id_") ];
+  refused "Index key contains an illegal field name: field name starts with '$'." [ ("key", Bson.doc [ ("a.$**", Bson.str "text") ]); name ];
   refused "wildcardProjection paths must exclude all regular index fields, however 'b'is not excluded"
     [ ("key", Bson.doc [ ("$**", up); ("b", up) ]); ("wildcardProjection", Bson.doc [ ("a", Bson.int 0) ]) ]
 
@@ -46,6 +47,50 @@ let%test_unit "what makes it another one" =
   let first _ (v : Bson.t) = match v with Document [ (_, Document [ ("$eq", v) ]) ] | Document [ (_, v) ] -> v | v -> v in
   is "or by what they say" "there" (answer [ filter up ] ~there:[ filter equal ] ~filter:(first ()));
   is "which can be another thing" "86" (answer [ filter (Bson.int 2) ] ~there:[ filter equal ] ~filter:(first ()))
+
+(* no mongod can be asked for these: MongoDB had such indexes before 8.0, and only to try them *)
+let columns ?(keys = [ ("$**", Bson.str "columnstore") ]) ?(name = "n") ?(more = []) fields =
+  index ((("key", Bson.doc keys) :: ("name", Bson.str name) :: more) @ [ ("wildcardProjection", Bson.doc fields) ])
+
+let%test_unit "an index of columns names its fields" =
+  let spec = columns [ ("town", up); ("at", Bson.doc [ ("lng", up); ("lat", up) ]); ("at.zip", up); ("_id", up) ] in
+  let paths = List.map Path.to_string (Array.to_list spec.columns) in
+  same_text "one by one, in some order" "_id at.lat at.lng at.zip town" (String.concat " " paths);
+  check "and reads nothing else" (Key.reads spec = Some paths);
+  same_text "as it is listed" {|{ v: 2, key: { $**: "columnstore" }, name: "n", wildcardProjection: { town: 1, _id: 0 } }|}
+    (Message.value (Document (Key.description (columns [ ("town", up); ("_id", Bson.int 0) ]))));
+  check "it has no entries" (Key.entries spec (Bson.doc [ ("town", Bson.str "x") ]) = Key.none);
+  let fields = [ ("_id", up); ("town", Bson.str "x"); ("other", up); ("at", Bson.doc [ ("lng", up) ]) ] in
+  let is_for what expected name v =
+    let after = List.map (fun (its, was) -> (its, if its = name then v else was)) fields in
+    check what (Key.touches (Document fields) (Document after) spec = expected)
+  in
+  is_for "a change of one of them" true "town" (Bson.str "y");
+  is_for "or of what is in one" true "at" (Bson.doc [ ("lng", Bson.int 2) ]);
+  is_for "and no other one" false "other" (Bson.int 2)
+
+let%test_unit "and takes nothing that needs entries" =
+  let refused code make = check_raises (string_of_int code) (function Refused.Refused (c, _) -> c = code | _ -> false) make in
+  let town = [ ("town", up) ] in
+  refused 67 (fun () -> index [ ("key", Bson.doc [ ("$**", Bson.str "columnstore") ]); name ]);
+  List.iter
+    (fun (code, fields) -> refused code (fun () -> columns fields))
+    [ (9, []); (67, [ ("town", Bson.int 0) ]); (67, [ ("_id", Bson.int 0) ]); (31254, [ ("town", up); ("other", Bson.int 0) ]);
+      (31249, [ ("at", up); ("at.zip", up) ]); (67, List.init 1001 (fun n -> (string_of_int n, up))) ];
+  let store = Bson.str "columnstore" in
+  List.iter (fun keys -> refused 67 (fun () -> columns ~keys town)) [ [ ("a", store) ]; [ ("a.$**", store) ]; [ ("$**", store); ("a", up) ]; [ ("a", up); ("$**", store) ] ];
+  List.iter
+    (fun option -> refused 67 (fun () -> columns ~more:[ option ] town))
+    [ ("unique", yes); ("prepareUnique", yes); ("sparse", yes); ("partialFilterExpression", Bson.doc town); ("expireAfterSeconds", up); ("v", up) ];
+  check "but it can be hidden" (columns ~more:[ ("hidden", yes) ] town).hidden
+
+let%test_unit "two of them can have other fields" =
+  let one = columns [ ("a", up); ("b", up) ] in
+  let is_known t = match Key.known t [ one ] with known -> string_of_bool known | exception Refused.Refused (code, _) -> string_of_int code in
+  same_text "the same" "true" (is_known (columns [ ("b", yes); ("a", up) ]));
+  same_text "others by this name" "86" (is_known (columns [ ("a", up) ]));
+  same_text "or by another one" "false" (is_known (columns ~name:"m" [ ("a", up) ]));
+  same_text "the same by another one" "85" (is_known (columns ~name:"m" [ ("a", up); ("b", up) ]))
 
 let%test_unit "what it cannot have of a document is told" =
   let l = Bson.array and i = Bson.int in

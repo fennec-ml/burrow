@@ -46,6 +46,7 @@ typedef struct {
   many *many;           /* these have done it instead, or NULL */
   unwritten *unwritten; /* what OCaml was asked for last */
   uint32_t sifted;      /* there is room to say of so many whether they count */
+  uint64_t looked_up;   /* so many documents, for what an index of columns does not have */
   int is_at_end;
   tour tour;            /* through the groups, first for those that wait because only OCaml knows what they begin with */
   uint32_t n_by;        /* so many keys has each group that comes of it, */
@@ -172,9 +173,12 @@ value burrow_calculate_columns(value v, value txn, value table, value documents,
   int *fields = allot(&c->all, c->asked.n_fields * sizeof(int));
   if (!fields) caml_raise_out_of_memory();
   for (uint32_t i = 0; i < c->asked.n_fields; i++) fields[i] = Int_val(Field(numbers, i));
-  raise_if(stored_of(&from, (MDB_txn *)Nativeint_val(txn), Int_val(table), Int_val(documents), c->asked.fields, c->asked.deciding, fields, &c->all));
+  const index_of_columns index = { (MDB_txn *)Nativeint_val(txn), Int_val(table), Int_val(documents) };
+  raise_if(stored_of(&from, index, c->asked.fields, c->asked.deciding, fields, &c->looked_up, &c->all));
   return begin_with(c, from, 1);
 }
+
+value burrow_calculate_looked_up(value v) { return Val_long(Calculation_val(v)->looked_up); }
 
 value burrow_calculate_give(value v, value times, value passing, value raws) {
   calculation *c = Calculation_val(v);
@@ -384,9 +388,10 @@ value burrow_calculate_ends_before(value v, value number) {
   return Val_bool(!c->is_at_end);
 }
 
-value burrow_calculate_arrived(value v) {
+value burrow_calculate_arrived(value v, value through) {
   const calculation *c = Calculation_val(v);
-  return Val_long(c->many ? arrived_in(c->many) : c->portion.arrived);
+  const uint32_t gates = c->asked.n_own + (uint32_t)Long_val(through);
+  return Val_long(c->many ? so_many_through_all(c->many, gates) : so_many_through(&c->portion, gates));
 }
 
 value burrow_calculate_count(value v) {

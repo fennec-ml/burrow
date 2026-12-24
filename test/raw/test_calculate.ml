@@ -5,9 +5,11 @@ open By_hand
 (* so many values only OCaml knew *)
 let odd = ref 0
 
-let calculated ?collation ?(matches = fun _ -> true) source asked =
+let calculating ?collation ?(matches = fun _ -> true) source asked f =
   let t = Calculate.begin_ ?collation ~matches asked in
-  Fun.protect ~finally:(fun () -> odd := !odd + Calculate.odd t; Calculate.close t) (fun () -> source t; documents_of t)
+  Fun.protect ~finally:(fun () -> odd := !odd + Calculate.odd t; Calculate.close t) (fun () -> source t; f t)
+
+let calculated ?collation ?matches source asked = calculating ?collation ?matches source asked documents_of
 
 let grouped ?collation ?test ?matches source grouping = calculated ?collation ?matches source (of_group ?collation ?test grouping)
 let values ?collation ?test ?matches source path = ids (calculated ?collation ?matches source (Option.get (Query.Calculation.of_values ?collation ?test path)))

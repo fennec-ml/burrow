@@ -73,7 +73,7 @@ let replace t (w : work) c ~before:({ key; doc = before; size; _ } : found) ?del
   Catalog.claim w c key;
   let encoded = Limits.encode Update doc in
   validate w c ~before (Lazy.from_val doc);
-  let entries = Entries.of_change w c ~check:true ~id:key ~before ~after:doc () in
+  let entries = Entries.of_change w c ~check:true ~id:key ~before ~after:(doc, Lazy.from_val encoded) () in
   Store.put w.txn (records t w c) key encoded;
   Entries.write t.catalog w c ~id:key entries;
   Capped.grown t.catalog w c (String.length encoded - size);
@@ -82,8 +82,9 @@ let replace t (w : work) c ~before:({ key; doc = before; size; _ } : found) ?del
 
 let delete t (w : work) c { key; doc; size; _ } =
   Catalog.claim w c key;
+  let entries = Entries.of_change w c ~check:false ~id:key ~before:doc () in
   Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
-  Entries.write t.catalog w c ~id:key (Entries.of_change w c ~check:false ~id:key ~before:doc ());
+  Entries.write t.catalog w c ~id:key entries;
   Capped.grown t.catalog w c (-size);
   log t w c ~id:(id_of doc) ~was:doc Deleted;
   Catalog.changed w c (Live.written ~before:doc)
@@ -224,7 +225,9 @@ let put_in_place t (w : work) (c : Catalog.collection) ~key ?rows before after =
     match (before, after) with
     | None, Some { encoded; bson; _ } -> Entries.of_new w c ~check:false ~id:key bson ~encoded:(Lazy.force encoded)
     | _ when c.indexes = [] -> Entries.none
-    | _ -> Entries.of_change w c ~check:false ~id:key ?before:(bson before) ?after:(bson after) ?rows ()
+    | _ ->
+      let after = Option.map (fun copy -> (Lazy.force copy.bson, copy.encoded)) after in
+      Entries.of_change w c ~check:false ~id:key ?before:(bson before) ?after ?rows ()
   in
   (match after with
    | Some { encoded; _ } ->

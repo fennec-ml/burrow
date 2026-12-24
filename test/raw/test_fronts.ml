@@ -22,7 +22,7 @@ let ask txn table json =
 
 (* ---- whatever they are ------------------------------------------------------------------------------------------------------ *)
 
-type counts = { mutable groups : int; mutable failed : int; mutable same_failure : int; mutable not_known : int; mutable known : int }
+type counts = { mutable groups : int; mutable failed : int; mutable same_failure : int; mutable not_known : int; mutable known : int; mutable left_out : int }
 
 let same_groups counts txn table ?collation ?test ?matches pipeline ~asked docs =
   let from t = match Random.int 3 with 0 -> given (all txn table ()) t | 1 -> passing txn (List.map Codec.encode docs) t | _ -> scanned txn table ?test t in
@@ -34,8 +34,15 @@ let same_groups counts txn table ?collation ?test ?matches pipeline ~asked docs 
     counts.known <- counts.known + 1;
     let counted = match matches with None -> docs | Some matches -> List.filter matches docs in
     let matches = Option.map (fun matches raw -> matches (Raw.decode raw)) matches in
-    match (run pipeline counted, answer (fun () -> calculated ?collation ?matches from calculation)) with
-    | Ok expected, Ok got -> counts.groups <- counts.groups + List.length got; same what ~expected:(Array expected) ~got:(Array got)
+    let stages, pipeline = Query.Aggregate.counted pipeline in
+    let come t = List.map (fun through -> Calculate.arrived ~through t) (Query.Calculation.gates_before front) in
+    match (run pipeline counted, answer (fun () -> calculating ?collation ?matches from calculation (fun t -> (documents_of t, come t)))) with
+    | Ok expected, Ok (got, come) ->
+      counts.groups <- counts.groups + List.length got;
+      same what ~expected:(Array expected) ~got:(Array got);
+      let expected = List.filteri (fun k _ -> k <= List.length front) (List.map (fun (_, n) -> !n) stages) in
+      check_eq (what ^ ": so many come to each stage") ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected ~got:come;
+      if List.hd come > List.nth come (List.length front) then counts.left_out <- counts.left_out + 1
     | Error expected, Error got -> counts.failed <- counts.failed + 1; if expected = got then counts.same_failure <- counts.same_failure + 1
     | Ok _, Error code -> fail (Printf.sprintf "%s: C refuses it with %d" what code)
     | Error code, Ok _ -> fail (Printf.sprintf "%s: C does not refuse it with %d" what code))
@@ -43,7 +50,7 @@ let same_groups counts txn table ?collation ?test ?matches pipeline ~asked docs 
 let%test_unit "random stages in front of a random group" =
   Random.init 53;
   odd := 0;
-  let counts = { groups = 0; failed = 0; same_failure = 0; not_known = 0; known = 0 } in
+  let counts = { groups = 0; failed = 0; same_failure = 0; not_known = 0; known = 0; left_out = 0 } in
   with_table (fun txn table ->
       for round = 1 to 5000 do
         let vars = vars (Random_bson.pick (None :: None :: None :: None :: collations)) in
@@ -59,9 +66,9 @@ let%test_unit "random stages in front of a random group" =
           same_groups counts txn table ?collation:vars.collation pipeline ~asked docs
       done);
   check
-    (Printf.sprintf "%d groups, %d values that C does not know, %d that fail, %d of them with the same number, %d of %d that C can do" counts.groups
-       !odd counts.failed counts.same_failure counts.known (counts.known + counts.not_known))
-    (counts.groups > 4000 && !odd > 10_000 && counts.failed > 100 && counts.same_failure > counts.failed * 9 / 10 && counts.known > counts.not_known)
+    (Printf.sprintf "%d groups, %d values that C does not know, %d that fail, %d of them with the same number, %d of %d that C can do, %d where some do not get through"
+       counts.groups !odd counts.failed counts.same_failure counts.known (counts.known + counts.not_known) counts.left_out)
+    (counts.left_out > 200 && counts.groups > 4000 && !odd > 10_000 && counts.failed > 100 && counts.same_failure > counts.failed * 9 / 10 && counts.known > counts.not_known)
 
 (* ---- what C knows ------------------------------------------------------------------------------------------------------------------ *)
 
@@ -263,7 +270,7 @@ let%test_unit "a selector goes its own way in what is made" =
   let number n = if n mod 9 = 4 then Bson.Int (n mod 8) else Float (float_of_int (n mod 17) /. 2.) in
   let doc n v = d (("_id", Bson.Int n) :: ("n", number n) :: Option.to_list (Option.map (fun v -> ("a", v)) v)) in
   let docs = List.mapi doc (List.concat (List.init 4 (Fun.const values))) in
-  let counts = { groups = 0; failed = 0; same_failure = 0; not_known = 0; known = 0 } and results = Test_formulas.counted () in
+  let counts = { groups = 0; failed = 0; same_failure = 0; not_known = 0; known = 0; left_out = 0 } and results = Test_formulas.counted () in
   odd := 0;
   with_table (fun txn table ->
       fill txn table docs;

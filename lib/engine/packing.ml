@@ -7,7 +7,8 @@ let put (t : Write.t) (w : Write.work) c ?before ?added (bucket : Bucket.t) what
   let doc = Bucket.document bucket and key = Index.id bucket.id in
   Catalog.claim w c key;
   let rows = Option.map (fun added -> lazy (Measured.of_new ~id:bucket.id bucket.meta added)) added in
-  let encoded = Codec.encode doc and entries = Entries.of_change w c ~check:false ~id:key ?before ~after:doc ?rows () in
+  let encoded = Codec.encode doc in
+  let entries = Entries.of_change w c ~check:false ~id:key ?before ~after:(doc, Lazy.from_val encoded) ?rows () in
   Store.put w.txn (Write.records t w c) key encoded;
   Entries.write t.catalog w c ~id:key entries;
   if Write.is_logged t c then Write.log t w c ~id:bucket.id (what encoded);

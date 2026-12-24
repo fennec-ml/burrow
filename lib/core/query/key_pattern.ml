@@ -1,4 +1,4 @@
-type kind = Ordered | Hashed | Sphere | Plane | Wildcard | Text
+type kind = Ordered | Hashed | Sphere | Plane | Wildcard | Text | Columns
 
 let refuse format = Refused.refuse 67 format
 
@@ -6,7 +6,7 @@ let fields : Bson.t -> (string * Bson.t) list = function
   | Document fields -> fields
   | v -> Refused.refuse 14 "The field 'key' must be an object, but got %s" (Schema.type_name v)
 
-let kinds = [ ("hashed", Hashed); ("2dsphere", Sphere); ("2d", Plane); ("text", Text); ("wildcard", Wildcard) ]
+let kinds = [ ("hashed", Hashed); ("2dsphere", Sphere); ("2d", Plane); ("text", Text); ("wildcard", Wildcard); ("columnstore", Columns) ]
 let is_wildcard (name, _) = snd (Wildcard.split name)
 let is_text : Bson.t -> bool = function String _ -> true | _ -> false
 
@@ -51,7 +51,7 @@ let check_name (name, (v : Bson.t)) =
   let last = List.length parts - 1 in
   let check i part =
     if part = "" then refuse "Index keys cannot contain an empty field.";
-    let is_wildcard = part = "$**" && if is_text v then name = part && v = String "text" else i = last in
+    let is_wildcard = part = "$**" && if is_text v then name = part && (v = String "text" || v = String "columnstore") else i = last in
     if Bson.is_operator_key part && not (is_wildcard || (i > 0 && Path.is_reference part)) then
       refuse "Index key contains an illegal field name: field name starts with '$'."
   in

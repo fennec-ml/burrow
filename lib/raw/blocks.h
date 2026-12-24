@@ -55,7 +55,9 @@ static inline int next_entry(walk *w, entry *e) {
 typedef struct { uint16_t rows, shared, size, unused; } keys_head;
 typedef struct { uint32_t rows, shared, size; bytes begin, ends, rests; } keys_in;
 
-/* A row is that of a block, or a note. This is how a note is written, and how it is read. */
+/* Rows that lie one behind the other in the block, or one that is noted: from this one on, up to where the next run begins. [from] says which one of the block
+   the first of them is, or as [noted_as] has it which of the notes. This is how a note is written, and how it is read. */
+typedef struct { uint32_t row; int32_t from; } run;
 static inline int32_t noted_as(int32_t n) { return -1 - n; }
 
 typedef struct {
@@ -75,11 +77,10 @@ typedef struct {
   MDB_val packed;
   keys_in keys;
 
-  /* Some of its rows as they are now. If they are not simply all of them, [from] says of each which row of the block it is, or as [noted_as] has it which of
-     the notes. These two arrays are whose the struct is. */
-  int32_t *from;
+  /* Some of its rows as they are now, in runs if they are not simply all of them. These two arrays are whose the struct is. */
+  run *runs;
   entry *said;
-  uint32_t count, noted;
+  uint32_t count, noted, n_runs;
   int whole; /* they are */
   int moved; /* a document has come or gone, and it is not only values that are others */
 } blocks;
@@ -97,6 +98,16 @@ int is_through(const blocks *b); /* with this one, or not at the first one yet *
 /* the key of the document that is this row, once they are read */
 int need_keys(blocks *b);
 MDB_val key_of_row(const blocks *b, uint32_t row, uint8_t room[LONGEST_ID]);
+MDB_val key_in_run(const blocks *b, const run *r, uint32_t row, uint8_t room[LONGEST_ID]);
+
+/* That of a row, if there are any. The one behind it is that of the next row, or has it as well. */
+const run *run_of(const blocks *b, uint32_t row);
+static inline uint32_t end_of_run(const blocks *b, const run *r) { return r + 1 < b->runs + b->n_runs ? r[1].row : b->count; }
+
+static inline void add_run(blocks *b, int32_t from, uint32_t rows) {
+  b->runs[b->n_runs++] = (run){ b->count, from };
+  b->count += rows;
+}
 
 /* ---- the values ------------------------------------------------------------------------------------------------------ */
 

@@ -22,7 +22,7 @@ typedef struct {
   const formula *formula; /* what is computed of them, or NULL */
   uint32_t n_columns; /* its results have the numbers behind those of the fields: so many are both together, */
   uint32_t n_gates;   /* and so many of the results, the first ones, have to be true for a row that counts. */
-  uint32_t n_own;     /* So many of those, the first ones, belong to the condition: who does not get through one has not arrived. */
+  uint32_t n_own;     /* So many of those, the first ones, belong to the condition. */
   uint8_t *needs; /* of each of these */
   const condition *condition; /* or NULL: every row counts */
   int whole;      /* somebody asks for the documents themselves */
@@ -79,7 +79,8 @@ typedef struct {
   uint32_t done, at_once, together; /* so many rows are decided at once at most, and grouped */
   uint64_t chosen[WORDS], doubted[WORDS];
   int is_wrong;   /* and it is the last one, for OCaml has come to a mistake in it */
-  size_t arrived; /* so many have counted, in all batches, */
+  size_t arrived; /* so many have counted, in all batches, as far as the condition knows without the gates, */
+  size_t *closed; /* and so many of these have not got through each gate, */
   uint8_t *counting; /* and for a number this says 1 of each that has, by its place among all that have come; or NULL */
   int is_known;   /* OCaml has said all of the batch that only it knows, */
   int is_computed; /* and all of it is computed */
@@ -99,6 +100,9 @@ typedef struct {
 /* All of it is 0 before. False without memory. The arena is that of all portions, or its own. */
 int begin_portion(portion *p, const inquiry *asked, arena **all);
 void forget_portion(portion *p);
+
+/* so many of the rows have got through the first of the gates, up to this one */
+size_t so_many_through(const portion *p, uint32_t gates);
 
 /* From now on it has the batches of this source; or documents, all of a scan or those that are given. */
 void read_from(portion *p, source *from);

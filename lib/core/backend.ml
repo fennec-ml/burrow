@@ -169,7 +169,9 @@ module type S = sig
   (** Nothing happens if there is the same one already. A [partial] index has only the documents that match, and
       [expire_after] removes a document that many seconds after the date in its field; in memory they stay. [options] are for places on
       a plane, a key with ["2d"]: [min] and [max] of both coordinates, unless they are degrees. And for texts, a key with ["text"]:
-      [weights], [default_language], and in [language_override] the field in which a document says its own one.
+      [weights], [default_language], and in [language_override] the field in which a document says its own one. And for
+      [{"$**": "columnstore"}] the [wildcardProjection], which names the fields that lie side by side in it: whoever counts, groups or adds up by these
+      reads nothing else of the documents. A MongoDB server has no such index, so nothing is made there, and the answers are the same.
 
       With a [collation] a [unique] index refuses what is the same to it, and it finds texts for the queries that have the same one:
       {[ ensure_index users ~name:"email" ~keys:Bson.(doc [ ("email", int 1) ]) ~unique:true ~sparse:false ~collation:but_for_case ]} *)

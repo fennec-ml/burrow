@@ -1,5 +1,5 @@
 type field = { name : string; path : Path.t; down : bool; is_place : bool }
-type kind = Key_pattern.kind = Ordered | Hashed | Sphere | Plane | Wildcard | Text
+type kind = Key_pattern.kind = Ordered | Hashed | Sphere | Plane | Wildcard | Text | Columns
 type view = Values of string | Below of string | Beginning
 
 type spec = {
@@ -19,6 +19,7 @@ type spec = {
   listed : (string * Bson.t) list;
   collation : Collation.t option;
   wildcard : wildcard option;
+  columns : Path.t array;
 }
 
 and wildcard = { paths : Wildcard.t; before : int; part : part option }
@@ -77,7 +78,7 @@ let about_places kind options =
     check_version version;
     (Cell.sphere, (sphere_version, version) :: given levels)
   | Plane -> let from, until = edges options in (Cell.plane ~from ~until, given [ "bits"; "min"; "max" ])
-  | Ordered | Hashed | Wildcard | Text -> (Cell.sphere, [])
+  | Ordered | Hashed | Wildcard | Text | Columns -> (Cell.sphere, [])
 
 let check_plane options =
   let from, until = edges options and bits = Option.value ~default:26 (Option.bind (List.assoc_opt "bits" options) Num.nearest_int32) in
@@ -140,6 +141,8 @@ let no_option = "The option is not valid for an _id index specification"
 let no_filter = "Expression not supported in partial index"
 let one_date = "TTL indexes are single-field indexes, compound indexes do not support TTL"
 
+let projection keys options = if Columnstore.is_one keys then Columnstore.check keys options else Wildcard.check keys options
+
 let most_fields = 32
 
 let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?collation ?(stored = false)
@@ -147,19 +150,22 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
   let refuse_if wrong code why = if wrong && not stored then Refused.refuse code "%s" why in
   let given = Key_pattern.fields keys and says name = List.mem_assoc name options in
   if not stored then Key_pattern.check ~projected:(says Wildcard.projection) given;
-  let partial = Option.map (filter ?collation) partial and projection = Wildcard.check given options in
+  let partial = Option.map (filter ?collation) partial and projection = projection given options in
   List.iter check_number_of options;
   let on_id = is_on_id ~of_series keys and expires = expire_after <> None in
   refuse_if (on_id && (unique || sparse || expires || hidden || partial <> None)) 197 no_option;
   if not stored then check_name ~of_series ~name keys;
   let kinds = List.map Key_pattern.kind given in
   let kind = Option.value ~default:Ordered (List.find_opt (( <> ) Ordered) kinds) in
-  let no option = Printf.sprintf "Index type 'wildcard' does not support the '%s' option" option in
-  refuse_if (kind = Wildcard && sparse) 67 (no "sparse");
-  refuse_if (kind = Wildcard && unique) 67 (no "unique");
+  let of_paths = kind = Wildcard || kind = Columns and its_name = if kind = Columns then "columnstore" else "wildcard" in
+  let no option = Printf.sprintf "Index type '%s' does not support the '%s' option" its_name option in
+  refuse_if (of_paths && sparse) 67 (no "sparse");
+  refuse_if (of_paths && unique) 67 (no "unique");
+  refuse_if (kind = Columns && prepare_unique) 67 (no "prepareUnique");
+  refuse_if (kind = Columns && partial <> None) 67 (no "partialFilterExpression");
   let listed = List.filter_map listed options in
-  refuse_if (kind = Wildcard && List.mem_assoc "v" listed) 67 "Index type 'wildcard' is not allowed with index version v: 1";
-  refuse_if (kind = Wildcard && expires) 67 ("cannot make a TTL index :: caused by :: " ^ no "expireAfterSeconds");
+  refuse_if (of_paths && List.mem_assoc "v" listed) 67 (Printf.sprintf "Index type '%s' is not allowed with index version v: 1" its_name);
+  refuse_if (of_paths && expires) 67 ("cannot make a TTL index :: caused by :: " ^ no "expireAfterSeconds");
   refuse_if (unique && prepare_unique) 67 "cannot create an index with the 'unique' option and the 'prepareUnique' option";
   refuse_if (sparse && partial <> None) 67 "cannot mix \"partialFilterExpression\" and \"sparse\" options";
   refuse_if (not (Option.fold ~none:true ~some:can_be_partial partial)) 67 no_filter;
@@ -169,8 +175,8 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
     let refuse c = refuse_if true 67 (Printf.sprintf "Index type '%s' does not support collation: %s" name (Message.value (Collation.to_bson c))) in
     Option.iter refuse collation
   in
-  (match kind with Text -> without_collation "text" | Plane -> without_collation "2d" | Ordered | Hashed | Sphere | Wildcard -> ());
-  let fields = match text with Some text -> text.ordinary | None -> given in
+  (match kind with Text -> without_collation "text" | Plane -> without_collation "2d" | Ordered | Hashed | Sphere | Wildcard | Columns -> ());
+  let fields = match text with Some text -> text.ordinary | None -> if kind = Columns then [] else given in
   (* a term has two, and a path one of its own *)
   refuse_if (List.length fields + (match kind with Text -> 2 | Wildcard -> 1 | _ -> 0) > most_fields) 13103 "too many compound keys";
   let several = match List.map fst given with [ _ ] | [ "_fts"; "_ftsx" ] -> false | _ -> true in
@@ -196,8 +202,10 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
     options = (match text with Some text -> text.options | None -> projection @ about_places @ about_texts options);
     hidden;
     listed;
-    collation;
-    wildcard = (if kind = Wildcard then Option.map wildcard (List.find_index Key_pattern.is_wildcard fields) else None) }
+    (* columns have the texts themselves, and are asked by any collation *)
+    collation = (if kind = Columns then None else collation);
+    wildcard = (if kind = Wildcard then Option.map wildcard (List.find_index Key_pattern.is_wildcard fields) else None);
+    columns = (if kind = Columns then Columnstore.paths projection else [||]) }
 
 (* What MongoDB finds only when it begins to build one. *)
 let check_build (t : spec) =
@@ -213,7 +221,7 @@ let check_build (t : spec) =
     if List.hd kinds <> Plane then Refused.refuse 16801 "2d has to be first in index";
     check_plane t.options
   | Sphere -> check_levels t.options
-  | Ordered | Wildcard | Text -> ()
+  | Ordered | Wildcard | Text | Columns -> ()
 
 (* ---- as MongoDB writes it ------------------------------------------------------- *)
 
@@ -265,7 +273,7 @@ let of_description ?stored ?(of_series = false) d =
 let id =
   { name = first; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false; is_place = false } ];
     unique = false; prepare_unique = false; sparse = false; partial = None; expire_after = None; frame = Cell.sphere; text = None; options = [];
-    hidden = false; listed = []; collation = None; wildcard = None }
+    hidden = false; listed = []; collation = None; wildcard = None; columns = [||] }
 
 let id_in ?name collation = if name = None && collation = None then id else { id with name = Option.value ~default:id.name name; collation }
 
@@ -371,7 +379,7 @@ let of_terms spec (text : Text_index.t) doc =
 (* One on [$**] has entries of another make, and no two documents are ever kept apart by it. *)
 let tuples (spec : spec) doc =
   match spec with
-  | { kind = Wildcard; _ } -> []
+  | { kind = Wildcard | Columns; _ } -> []
   | { kind = Text; _ } when not (guards spec) -> []
   | { partial = Some (_, m); _ } when not (Matcher.matches m doc) -> []
   | { text = Some text; _ } -> of_terms spec text doc
@@ -489,8 +497,8 @@ let reads (spec : spec) =
   let own = List.map (fun (f : field) -> f.name) (own_fields spec) in
   let texts = Option.fold ~none:(Some []) ~some:(fun (text : Text_index.t) -> text.reads) spec.text in
   let filter = Option.fold ~none:(Some []) ~some:(fun (_, filter) -> Matcher.paths filter) spec.partial in
-  let paths = Option.fold ~none:(Some []) ~some:tops_of spec.wildcard in
-  match (texts, filter, paths) with Some texts, Some filter, Some paths -> Some (own @ texts @ filter @ paths) | _ -> None
+  let paths = Option.fold ~none:(Some []) ~some:tops_of spec.wildcard and columns = List.map Path.to_string (Array.to_list spec.columns) in
+  match (texts, filter, paths) with Some texts, Some filter, Some paths -> Some (own @ texts @ filter @ paths @ columns) | _ -> None
 
 (* ---- what a text index has for one -------------------------------------------------- *)
 
@@ -526,6 +534,7 @@ let touches before after =
   fun (spec : spec) ->
     Option.is_some spec.partial || is_altered "_id"
     || List.exists (fun (f : field) -> is_altered f.path.name) (own_fields spec)
+    || (spec.kind = Columns && Array.exists (fun (path : Path.t) -> is_altered path.name) spec.columns)
     || Option.fold ~none:false ~some:(fun (text : Text_index.t) -> not (text.same before after)) spec.text
     ||
     match Option.map tops_of spec.wildcard with

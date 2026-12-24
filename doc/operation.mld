@@ -166,6 +166,23 @@ collection has no more than one, and a [$text] is refused without it (27).
   {!Burrow.Engine.rebuild_indexes} do both.
 - It is for programs of 64 bits, and not for JavaScript.
 
+{1 Columns}
+
+[{"$**": "columnstore"}] with a [wildcardProjection] is an index of columns. It has the values of the fields that are named there, of all documents side by
+side. That is Burrow's own: a [mongod] refuses it (238), and an address of one makes none.
+
+- Name what you select, group and add up by, as in [{town: 1, price: 1, "at.zip": 1}], up to a thousand fields. A question that needs one more is answered as if
+  there was no such index.
+- [count], [distinct], and pipelines that come to a [$group] or a [$count] with nothing but [$match], [$set], [$project] and their like before it are answered
+  by it, if that is less work than to look up what another index finds. [explain] calls this [COLUMN_SCAN].
+- It is small, for equal and similar values take few bytes: one with twenty fields is about as large as two or three on a single one.
+- A few hundred thousand documents are read in a second while it is made, and the others go on writing.
+- A write that changes one of its fields has about twice as much to do for it as for an ordinary index on that field. It only notes what has changed, and every
+  now and then one of them puts a thousand notes in their places. A write that changes none of its fields takes no longer than without it.
+- Where an array is on the way to a field, as with [{"items.price": 1}] for the items of an order, or a value has more than 1000 bytes, only the document has it
+  and is looked up. The array itself, [{items: 1}], can be one of the fields.
+- It can be hidden, but not unique, sparse, partial or expiring. A time series has none, for its measurements lie in columns anyway, and JavaScript has none.
+
 {1 Limits}
 
 {ul

@@ -35,20 +35,26 @@ let check_apart ordinary paths =
   in
   List.iter one (List.sort compare (List.map (String.split_on_char '.') ordinary))
 
+let check_projection (v : Bson.t) =
+  match v with
+  | Document (_ :: _) -> (
+    try ignore (Projection.choose v)
+    with Refused.Refused (code, why) -> Refused.refuse code "Failed to parse projection: %s :: caused by :: %s" projection why)
+  | Document [] -> Refused.refuse 9 "The '%s' field can't be an empty object" projection
+  | v -> Refused.refuse 14 "The field '%s' must be a non-empty object, but got %s" projection (Schema.type_name v)
+
 let check keys options =
   let is_one (name, v) = snd (split name) && match (v : Bson.t) with String _ -> false | _ -> true in
   let wildcards, ordinary = List.partition is_one keys in
   let one (v : Bson.t) =
     if wildcards = [] then Refused.refuse 2 "The field '%s' is only allowed in 'wildcard' indexes" projection;
-    match v with
-    | Document (_ :: _) ->
-      if not (List.mem_assoc "$**" wildcards) then Refused.refuse 9 "The field '%s' is only allowed when 'key' is {\"$**\": ±1}" projection;
-      (try ignore (Projection.choose v)
-       with Refused.Refused (code, why) -> Refused.refuse code "Failed to parse projection: %s :: caused by :: %s" projection why);
-      check_apart (List.map fst ordinary) (named [] v);
-      [ (projection, v) ]
-    | Document [] -> Refused.refuse 9 "The '%s' field can't be an empty object" projection
-    | v -> Refused.refuse 14 "The field '%s' must be a non-empty object, but got %s" projection (Schema.type_name v)
+    (match v with
+     | Document (_ :: _) when not (List.mem_assoc "$**" wildcards) ->
+       Refused.refuse 9 "The field '%s' is only allowed when 'key' is {\"$**\": ±1}" projection
+     | _ -> ());
+    check_projection v;
+    check_apart (List.map fst ordinary) (named [] v);
+    [ (projection, v) ]
   in
   Option.fold ~none:[] ~some:one (List.assoc_opt projection options)
 

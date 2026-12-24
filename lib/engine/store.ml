@@ -319,6 +319,14 @@ let put_down txn db filling = aside_if_large filling (fun () -> guarded_in txn (
 
 let clear txn db = writing txn (L.clear txn.raw) db
 
+let notes txn db = Blocks.notes txn.raw db
+let asking txn db ~fields = Blocks.asking txn.raw db ~fields
+let pack txn db blocks ~most = writing txn (fun most -> Blocks.pack blocks txn.raw db ~most) most
+let gather txn blocks ~documents from = Blocks.gather blocks txn.raw ~documents from
+let put_blocks txn db blocks = writing txn (Blocks.put blocks txn.raw) db
+let check_blocks txn db blocks ~documents from = Blocks.check blocks txn.raw db ~documents from
+let columns txn ~index ~documents t numbers = Calculate.columns t txn.raw ~index ~documents numbers
+
 let numbered n = let b = Bytes.create 8 in Bytes.set_int64_be b 0 (Int64.of_int n); Bytes.unsafe_to_string b
 let number ?(at = 0) s = if String.length s < at + 8 then raise Damaged else Int64.to_int (String.get_int64_be s at)
 

@@ -54,6 +54,26 @@ let of_texts w (index : Catalog.index) text =
   in
   { look; result }
 
+(* A block is compared with all documents that it is about at once. *)
+let of_columns (w : _ Catalog.work) c (index : Catalog.index) =
+  let look ~place:_ _ = () in
+  let result ~all =
+    let blocks = Blocks.make index.spec.columns in
+    let rec go documents missing extra wrong from =
+      Catalog.keep_pace w;
+      let found = Store.check_blocks w.txn (Catalog.to_read w index) blocks ~documents from in
+      let missing = missing + found.missing and extra = extra + found.extra and wrong = wrong + found.wrong in
+      if found.over then (missing, extra, wrong) else go documents missing extra wrong (Blocks.last blocks)
+    in
+    let documents = Catalog.table w c in
+    let missing, extra, wrong = match documents with Some documents when all -> go documents 0 0 0 "" | _ -> (0, 0, 0) in
+    { spec = index.spec;
+      entries = Option.fold ~none:0 ~some:(Store.entries w.txn) documents - missing + extra;
+      multikey = false;
+      wrong = say "documents that are not in it" missing @ say "documents in it that are gone" extra @ say "documents that are not in it as they are" wrong }
+  in
+  { look; result }
+
 (* A damaged one is not asked any more. *)
 let until_damaged { look; result } =
   let damaged = ref false in
@@ -65,7 +85,12 @@ let until_damaged { look; result } =
   in
   { look = (fun ~place doc -> attempt (fun () -> look ~place doc)); result }
 
-let inspector w c (index : Catalog.index) = until_damaged (match index.spec.text with Some text -> of_texts w index text | None -> of_keys w c index)
+let inspector w c (index : Catalog.index) =
+  until_damaged
+    (match index.spec with
+     | { kind = Columns; _ } -> of_columns w c index
+     | { text = Some text; _ } -> of_texts w index text
+     | { text = None; _ } -> of_keys w c index)
 
 let collection (w : _ Catalog.work) (c : Catalog.collection) =
   let inspectors = List.map (inspector w c) (List.filter (Catalog.usable w) c.indexes) in

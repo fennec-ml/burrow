@@ -115,6 +115,12 @@ let range r = { lo = Bounds.lo r; hi = Bounds.hi r }
 let run ?(prefix = 0) ranges = { prefix; ranges = List.map (fun range -> (range, false)) ranges }
 
 let scan source runs = { source; runs; points = false; values = []; backwards = false; turns = 0; once = false; certain = false; sort_key = no_key }
+
+let alone ~exact ~whole scan =
+  { scans = [ scan ]; nearest = None; text = None; merged = false; sorted = true; loose = false; each = 0; nulls = 0; exact; whole; instead = None }
+
+let of_scan scan = alone ~exact:false ~whole:false scan
+
 let all_ranges run = List.map fst run.ranges
 
 let rec map f plan =
@@ -755,7 +761,7 @@ let has_all facts (spec : Key.spec) =
       (* without a place a document is not in it *)
       | Sphere | Plane -> asked (fun field at -> field.is_place && List.exists (fun f -> at f && Covered.asked spec.frame f.condition <> None) facts)
       | Wildcard -> Option.is_some (Key.part spec)
-      | Text -> false)
+      | Text | Columns -> false)
   && match spec.partial with None -> true | Some (_, filter) -> Facts.implied ?collation:spec.collation facts (Matcher.node filter)
 
 (* what is said of each document in it, so that nobody has to ask again *)
@@ -1002,8 +1008,7 @@ let searched words others sort =
 
 let rec choose t selector order ~reading ~wanted =
   let of_records ranges ~points ~backwards ~exact ~whole =
-    { scans = [ { (scan Records [ run ranges ]) with points; backwards; certain = exact } ];
-      nearest = None; text = None; merged = false; sorted = true; loose = false; each = 0; nulls = 0; exact; whole; instead = None }
+    alone ~exact ~whole { (scan Records [ run ranges ]) with points; backwards; certain = exact }
   in
   if Matcher.has_text selector then ignore (Text_way.index_of (fun i -> (t.about i).spec) t.indexes);
   match Matcher.id ?collation:t.collation selector with
@@ -1035,7 +1040,6 @@ and by_text t selector text sort ~reading =
   in
   searched words (Option.map (fun _ -> others ()) text.around) sort
 
-(* What it costs to read all that a plan leads to. *)
 let to_read t (plan : _ t) =
   let read scan =
     let n = t.estimate scan in
@@ -1094,9 +1098,9 @@ let group_by_group t ?collation nodes (one : Grouping.single) i =
     let costs = costs t sort (guessed t) ~reading:true in
     List.filter_map through (snd ((leading { t with indexes = [ i ] } sort (there @ nodes)).ways costs))
 
-let one_of_each t ?collation selector one ~other =
+let one_of_each t ?collation ?(most = max_int) selector one ~other =
   let in_an_order = Matcher.near selector = None && (not (Matcher.has_text selector)) && Option.is_none (insisted_texts t) in
-  let nodes = Facts.conjuncts (Matcher.simplified selector) and all = to_read t other in
+  let nodes = Facts.conjuncts (Matcher.simplified selector) and all = Int.min most (to_read t other) in
   if all < jump || not in_an_order then None
   else
     let facts, _ = Facts.of_nodes nodes in

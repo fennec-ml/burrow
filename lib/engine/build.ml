@@ -126,14 +126,40 @@ let fill_texts ~share t way c (index : Catalog.index) text =
   enter_again t way c index (written_by_now way index);
   tidy ~all:true
 
-(* Where no two documents may have the same word, each is looked at while it is written. *)
+(* ---- of columns ----------------------------------------------------------------------------------------------------- *)
+
+(* Each is looked at while it is written, so others can be at the same index. *)
 let rec fill_one_by_one (t : Write.t) way c (index : Catalog.index) ~from =
   match way.write (fun w -> Entries.fill t.catalog w c index ~from ~most:at_a_time) with
   | Some next -> way.pause (); fill_one_by_one t way c index ~from:next
   | None -> index.building <- None
 
+(* What others write meanwhile they note in it, and that counts more than what was read before. Whole blocks are only written if it has none yet: another
+   process can have begun it, and be at it still. *)
+let fill_columns t way c (index : Catalog.index) =
+  let blocks = Blocks.make index.spec.columns and table = Catalog.to_write index in
+  let read from w =
+    let gather documents = Store.gather w.Catalog.txn blocks ~documents from in
+    Option.fold ~none:true ~some:gather (Catalog.table w (Catalog.seen w.catalog c))
+  in
+  let pack w = Option.fold ~none:false ~some:(fun documents -> Catalog.pack_some w index blocks ~documents) (Catalog.table w c) in
+  let rec go from =
+    let over = way.read (read from) in
+    let is_put = way.write (fun w -> Store.put_blocks w.txn table blocks) in
+    way.pause ();
+    if not is_put then fill_one_by_one t way c index ~from
+    else if not over then go (Blocks.last blocks ^ "\000")
+    else begin
+      while way.write pack do way.pause () done;
+      index.building <- None
+    end
+  in
+  go ""
+
 let fill ?(share = 64 lsl 20) t way c (index : Catalog.index) =
-  match index.spec.text with
-  | None -> fill_sorted ~share t way c index
-  | Some _ when Key.guards index.spec -> fill_one_by_one t way c index ~from:""
-  | Some text -> fill_texts ~share:(share / 8) t way c index text
+  match index.spec with
+  | { kind = Columns; _ } -> fill_columns t way c index
+  | { text = None; _ } -> fill_sorted ~share t way c index
+  (* no two documents may have the same word *)
+  | { text = Some _; _ } when Key.guards index.spec -> fill_one_by_one t way c index ~from:""
+  | { text = Some text; _ } -> fill_texts ~share:(share / 8) t way c index text

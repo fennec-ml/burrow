@@ -66,6 +66,15 @@ let records_of txn index lo hi =
   Scan.close scan;
   found
 
+(* A note says of each field that is there its number, in two bytes, the type and the value. That of a value that is not kept has none. *)
+let asking raws =
+  let of_field path =
+    let t = Blocks.make [| Query.Path.parse path |] in
+    let asks raw = let note = Blocks.note_of t raw in String.length note = 4 && note.[3] = '\xa2' in
+    List.length (List.filter asks raws)
+  in
+  List.map of_field (Array.to_list paths)
+
 let right what t txn index table =
   let rec go from (sum : Blocks.findings) =
     let f = Blocks.check t txn index ~documents:table from in
@@ -81,7 +90,9 @@ let right what t txn index table =
   check (what ^ ": no column is left of a block that is gone") (List.for_all (fun key -> List.mem key blocks) (List.sort_uniq compare columns));
   let notes = List.length (records_of txn index "n" "o") in
   check_eq ~show:string_of_int "so many notes" ~expected:notes ~got:(Blocks.notes txn index);
-  check_eq ~show:string_of_int "and all of them were read" ~expected:notes ~got:f.notes
+  check_eq ~show:string_of_int "and all of them were read" ~expected:notes ~got:f.notes;
+  if notes = 0 then check_eq ~show:(fun all -> String.concat " " (List.map string_of_int all)) (what ^ ": so many rows of each field are asked of the documents")
+      ~expected:(asking (records_of txn table "" "\255\255")) ~got:(Array.to_list (Blocks.asking txn index ~fields:(Array.length paths)))
 
 let let_pack t txn index ~most = while Blocks.pack t txn index ~most do () done
 
@@ -159,7 +170,7 @@ let%test_unit "made of the documents that are there, while others write" =
             L.put txn index (Blocks.noted key) (Option.fold ~none:Blocks.gone ~some:(Blocks.note other) doc)
           in
           for _ = 1 to Random.int 200 do meanwhile () done;
-          Blocks.put t txn index;
+          check "nobody else has put any" (Blocks.put t txn index);
           if not over then fill (last ^ "\000")
         in
         fill "";
@@ -168,13 +179,50 @@ let%test_unit "made of the documents that are there, while others write" =
         right (Printf.sprintf "round %d, packed" round) t txn index table
       done)
 
+let%test_unit "only the first to come puts down blocks" =
+  Random.init 43;
+  with_table (fun txn table ->
+      let index = Option.get (L.dbi_open txn "columns" ~create:true) in
+      let one = blocks () and other = blocks () and document = documents () in
+      let from t = if Blocks.last t = "" then "" else Blocks.last t ^ "\000" in
+      let put t = ignore (Blocks.gather t txn ~documents:table (from t)); Blocks.put t txn index in
+      for n = 0 to 8999 do L.put txn table (key n) (document ()) done;
+      let note t n = L.put txn index (Blocks.noted (key n)) (Blocks.note t (Option.get (L.get txn table (key n)))) in
+      note other 8000;
+      ignore (Blocks.gather one txn ~documents:table "");
+      Blocks.asking txn index ~fields:(Array.length paths) |> Array.iter (fun n -> check "nothing is written before it is put" (n = 0));
+      check "a note does not matter, nor that it has gathered before" (ignore (Blocks.gather one txn ~documents:table ""); Blocks.put one txn index);
+      check "another one comes too late" (not (put other));
+      check "also with others" (not (put other));
+      check "and the first one goes on" (put one);
+      for n = 0 to 8999 do note other n done;
+      right "each document can be noted all the same" one txn index table;
+      let_pack other txn index ~most:0;
+      right "and packed" one txn index table)
+
+let%test_unit "some come in front of a block, and it is parted" =
+  with_table (fun txn table ->
+      let index = Option.get (L.dbi_open txn "columns" ~create:true) and t = blocks () in
+      let write n =
+        let doc = Codec.encode (d [ ("a", Bson.Int (n mod 5)); ("b", String "b") ]) in
+        L.put txn table (key n) doc;
+        L.put txn index (Blocks.noted (key n)) (Blocks.note t doc)
+      in
+      for n = 1000 to 1959 do write n done;
+      let_pack t txn index ~most:0;
+      check "it is one" (List.length (records_of txn index "b" "c") = 1);
+      for n = 0 to 199 do write n done;
+      let_pack t txn index ~most:0;
+      check "they are two" (List.length (records_of txn index "b" "c") = 2);
+      right "of which one has all that came" t txn index table)
+
 let%test_unit "what is wrong is found" =
   with_table (fun txn table ->
       let index = Option.get (L.dbi_open txn "columns" ~create:true) in
       let doc n = Codec.encode (d [ ("a", Bson.Int n); ("b", String "b") ]) and t = blocks () in
       for n = 0 to 2999 do L.put txn table (key n) (doc n) done;
-      while not (Blocks.gather t txn ~documents:table (if Blocks.last t = "" then "" else Blocks.last t ^ "\000")) do Blocks.put t txn index done;
-      Blocks.put t txn index;
+      while not (Blocks.gather t txn ~documents:table (if Blocks.last t = "" then "" else Blocks.last t ^ "\000")) do ignore (Blocks.put t txn index) done;
+      ignore (Blocks.put t txn index);
       right "nothing is" t txn index table;
       let found () =
         let rec go from (missing, extra, wrong, first) =
@@ -206,7 +254,8 @@ let%test_unit "a broken one is told, or it is another one" =
       let asked = of_group by_a in
       let numbers = Blocks.numbers (Array.map Query.Path.parse paths) asked.fields in
       let look_at_all () = let rec go from = let f = Blocks.check t txn index ~documents:table from in if not f.over then go (Blocks.last t) in go "" in
-      let calculate () = ignore (Test_calculate.calculated (fun t -> Calculate.columns t txn ~index ~documents:table numbers) asked) in
+      let calculate () = ignore (Test_calculate.calculated (fun t -> ignore (Calculate.columns t txn ~index ~documents:table numbers)) asked) in
+      let count () = ignore (Blocks.asking txn index ~fields:(Array.length paths)) in
       for _ = 1 to rounds do
         L.clear txn index;
         List.iter (fun (key, record) -> L.put txn index key record) all;
@@ -217,9 +266,10 @@ let%test_unit "a broken one is told, or it is another one" =
         if size > 0 then
           for _ = 1 to Random.int 4 do Bytes.set_uint8 broken (Random.int (if Random.bool () then Int.min 40 size else size)) (Random.int 256) done;
         L.put txn index key (Bytes.to_string broken);
-        List.iter (fun f -> match f () with () -> () | exception L.Damaged -> incr told) [ look_at_all; calculate; (fun () -> let_pack t txn index ~most:0) ]
-      done;)
-  ;
+        (* what is wrong inside of a value is told by whoever reads that, as in a document *)
+        let tell f = match f () with () -> () | exception (L.Damaged | Codec.Malformed _) -> incr told in
+        List.iter tell [ look_at_all; calculate; count; (fun () -> let_pack t txn index ~most:0) ]
+      done);
   check (Printf.sprintf "%d were told" !told) (!told > rounds / 2)
 
 (* Of each only one place is wrong, and only one look sees it. *)
@@ -230,7 +280,7 @@ let%test_unit "whatever cannot be in a record is told" =
       let index = Option.get (L.dbi_open txn "columns" ~create:true) and t = blocks () in
       let calculated (asked : Query.Calculation.t) =
         let numbers = Blocks.numbers (Array.map Query.Path.parse paths) asked.fields in
-        ignore (Test_calculate.calculated (fun t -> Calculate.columns t txn ~index ~documents:table numbers) asked)
+        ignore (Test_calculate.calculated (fun t -> ignore (Calculate.columns t txn ~index ~documents:table numbers)) asked)
       in
       let all () = ignore (Blocks.check t txn index ~documents:table ""); calculated count; calculated sum in
       let broken what ?(key = key) ?(n = 100) ?(read = all) value record change =
@@ -261,7 +311,11 @@ let%test_unit "whatever cannot be in a record is told" =
       broken "no such form" number column (byte 4 (Fun.const 9));
       broken "a code that has no value" few column (byte 16 (Fun.const 255));
       broken "a value that is cut" few column (without 1);
-      broken "a value of no document" ~n:10 (fun n -> if n = 4 then Bson.str "text" else number n) column (fun s -> byte (32 + 6) (( + ) 4) s ^ "\x10abcd"))
+      broken "a value of no document" ~n:10 (fun n -> if n = 4 then Bson.str "text" else number n) column (fun s -> byte (32 + 6) (( + ) 4) s ^ "\x10abcd");
+      let count () = ignore (Blocks.asking txn index ~fields:(Array.length paths)) in
+      broken "more rows of a field than there can be" ~read:count number "a" (byte (24 + 2) (Fun.const 9));
+      broken "another number of fields" ~read:count number "a" (byte 16 succ);
+      broken "fields that are cut" ~read:count number "a" (without 8))
 
 let%test_unit "nothing is noted twice, and what is not kept is asked of the document" =
   let t = Blocks.make (Array.map Query.Path.parse [| "a"; "x.y" |]) in
@@ -276,16 +330,23 @@ let%test_unit "nothing is noted twice, and what is not kept is asked of the docu
 
 (* ---- what is calculated with it -------------------------------------------------------------------------------------------------- *)
 
+(* With so many documents looked up. *)
+let count_in_it txn index table paths (asked : Query.Calculation.t) t =
+  Calculate.columns t txn ~index ~documents:table (Blocks.numbers paths asked.fields)
+
 (* Documents of three kinds, and what is asked of them. *)
 let kinds =
   [ (fun docs -> Random_rows.(documents docs, "x" :: "no" :: fields, fun docs -> (group (), selector docs, pick fields)));
     (fun docs ->
-      let names = List.filter (( <> ) "") Random_bson.names in
-      let ask _ = (Test_calculate.random_group (), Random_bson.selector 2, pick names) in
-      (List.init docs (fun _ -> Random_bson.document 2), "a.b" :: "b.k" :: names, ask));
+      let names = "a.b" :: "b.k" :: List.filter (( <> ) "") Random_bson.names in
+      (* an expression finds an array where there is one on the way, which only the document can say *)
+      let computed () = d [ ("$expr", d [ (pick [ "$gt"; "$eq"; "$lte"; "$ne" ], Bson.array [ Bson.str ("$" ^ pick names); d [ ("$literal", Random_bson.value 1) ] ]) ]) ] in
+      let ask _ = (Test_calculate.random_group (), (if Random.int 3 = 0 then computed () else Random_bson.selector 2), pick names) in
+      (List.init docs (fun _ -> Random_bson.document 2), names, ask));
     (fun docs ->
       let names = [ "n"; "m"; "k"; "f"; "s"; "w"; "v"; "l"; "o.p"; "o"; "items"; "items.p" ] in
-      let selector () = d [ (pick names, d [ (pick [ "$gt"; "$lte"; "$ne" ], Random_expressions.(of_kind (pick kinds))) ]) ] in
+      let compared () = d [ (pick names, d [ (pick [ "$gt"; "$lte"; "$ne" ], Random_expressions.(of_kind (pick kinds))) ]) ] in
+      let selector () = if Random.bool () then compared () else Random_expressions.selector [] 2 in
       (Random_expressions.documents docs, names, fun _ -> (Random_expressions.group (), selector (), pick names))) ]
 
 let%test_unit "a calculation finds in it what it finds in the documents" =
@@ -302,7 +363,7 @@ let%test_unit "a calculation finds in it what it finds in the documents" =
         let names = if round mod 10 = 0 then [] else some_names names and all = Array.of_list docs in
         let paths = Array.of_list (List.map (fun name -> Query.Path.(unnumbered (parse name))) names) in
         let t = Blocks.make paths in
-        let in_it (asked : Query.Calculation.t) t = Calculate.columns t txn ~index ~documents:table (Blocks.numbers paths asked.fields) in
+        let in_it asked t = ignore (count_in_it txn index table paths asked t) in
         let put n doc = let doc = Codec.encode doc in L.put txn table (key n) doc; L.put txn index (Blocks.noted (key n)) (Blocks.note t doc) in
         Array.iteri put all;
         let_pack t txn index ~most:(pick [ 0; 0; 100 ]);
@@ -316,7 +377,7 @@ let%test_unit "a calculation finds in it what it finds in the documents" =
           let collation = vars.collation in
           let stage, selector, path = ask docs in
           let m = if Random.bool () then None else match Query.Matcher.compile ~vars selector with m -> Some m | exception Query.Refused.Refused _ -> None in
-          let test = Option.map Raw.test m and matches raw = Query.Matcher.matches (Option.get m) (Raw.decode raw) in
+          let test = Option.map Raw.test m and matches (raw : Raw.t) = raw.sure || Query.Matcher.matches (Option.get m) (Raw.decode raw) in
           let what = String.concat " " [ String.concat "," names; (if m = None then "" else show selector); show stage; path ] in
           let both asked compare =
             let run source = Test_calculate.(answer (fun () -> calculated ?collation ~matches source asked)) in
@@ -331,13 +392,11 @@ let%test_unit "a calculation finds in it what it finds in the documents" =
            | exception Query.Refused.Refused _ -> ()
            | _, by -> Option.iter (fun by -> both (of_group ?collation ?test by) in_order) by);
           Option.iter (fun asked -> both asked in_order) (Query.Calculation.of_values ?collation ?test Query.Path.(unnumbered (parse path)));
-          let count asked source =
-            let t = Calculate.begin_ ?collation ~matches asked in
-            Fun.protect ~finally:(fun () -> Calculate.close t) (fun () -> source t; Calculate.arrived t)
-          in
+          let count asked source = Test_calculate.(answer (fun () -> calculating ?collation ~matches source asked (fun t -> Calculate.arrived t))) in
+          let show = function Ok n -> string_of_int n | Error code -> Printf.sprintf "refused with %d" code in
           Option.iter (fun test ->
               let asked = Query.Calculation.of_test ?collation test in
-              check_eq ~show:string_of_int what ~expected:(count asked (Test_calculate.scanned txn table ~test)) ~got:(count asked (in_it asked)))
+              check_eq ~show what ~expected:(count asked (Test_calculate.scanned txn table ~test)) ~got:(count asked (in_it asked)))
             test
         done
       done);
@@ -348,13 +407,26 @@ let%test_unit "nobody goes to a document whose values are all there" =
   with_table (fun txn table ->
       let paths = Array.map Query.Path.parse [| "a"; "b" |] in
       let index = Option.get (L.dbi_open txn "columns" ~create:true) and t = Blocks.make paths in
-      let doc n = Codec.encode (d [ ("a", Bson.Int (n mod 7)); ("b", Bson.Int n); ("c", Bson.Int 1) ]) in
+      let doc n = Codec.encode (d [ ("a", Bson.Int (n mod 7)); ("b", if n mod 10 = 0 then Bson.str (String.make 1001 'l') else Bson.Int n); ("c", Bson.Int 1) ]) in
       for n = 0 to 2999 do L.put txn index (Blocks.noted (key n)) (Blocks.note t (doc n)) done;
       let_pack t txn index ~most:300;
-      let sum of_what =
-        let _, by = Test_calculate.compiled [ d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", d [ ("$sum", Bson.str of_what) ]) ]) ] ] in
-        let asked = of_group (Option.get by) in
-        List.length (Test_calculate.calculated (fun t -> Calculate.columns t txn ~index ~documents:table (Blocks.numbers paths asked.fields)) asked)
+      let looked_up = ref 0 in
+      let count ?of_what selector =
+        let fold = ("n", d [ ("$sum", Option.value of_what ~default:(Bson.int 1)) ]) in
+        let _, by = Test_calculate.compiled [ d [ ("$group", d [ ("_id", Bson.str "$a"); fold ]) ] ] in
+        let m = Query.Matcher.compile (d selector) in
+        let test = if selector = [] then None else Some (Raw.test m) and matches raw = Query.Matcher.matches m (Raw.decode raw) in
+        let asked = of_group ?test (Option.get by) in
+        List.length (Test_calculate.calculated ~matches (fun t -> looked_up := count_in_it txn index table paths asked t) asked)
       in
-      check "there is no document at all" (sum "$b" = 7);
-      check "and it is damaged if somebody asks for one" (match sum "$c" with _ -> false | exception L.Damaged -> true))
+      let is_there f = match f () with _ -> true | exception L.Damaged -> false in
+      check "there is no document at all" (count [] = 7 && !looked_up = 0);
+      check "also if some are asked for by it" (count [ ("a", d [ ("$gt", Bson.Int 4) ]) ] = 2 && !looked_up = 0);
+      check "and it is damaged if somebody asks for one" (not (is_there (fun () -> count [ ("b", Bson.Int 1) ])));
+      check "also for another field" (not (is_there (fun () -> count ~of_what:(Bson.str "$c") [])));
+      for n = 0 to 2999 do L.put txn table (key n) (doc n) done;
+      let looks_up what expected ?of_what selector = ignore (count ?of_what selector); check_eq ~show:string_of_int what ~expected ~got:!looked_up in
+      looks_up "those with a long text" 300 [ ("b", d [ ("$gt", Bson.Int 7) ]) ];
+      looks_up "but only among those that count" (List.length (List.filter (fun n -> n mod 10 = 0 && n mod 7 = 5) (List.init 3000 Fun.id)))
+        ~of_what:(Bson.str "$b") [ ("a", Bson.Int 5) ];
+      looks_up "and all of a field that it does not have" 3000 ~of_what:(Bson.str "$c") [])

@@ -134,6 +134,7 @@ let seal t ?by ?share ?time (w : Write.work) =
 let close t ?by (w : Write.work) =
   Catalog.pack w;
   Catalog.write_texts w;
+  Catalog.pack_columns w;
   seal t ?by w;
   let place = Oplog.close t.log w.txn w.log in
   Catalog.settle w;
@@ -186,7 +187,7 @@ let inside (w : Write.work) body =
   let child =
     { (Catalog.work w.catalog ~log:w.log txn) with
       created = w.created; gone = w.gone; kinds = w.kinds; built = w.built; altered = w.altered; touched = w.touched; kept = w.kept;
-      texts = Text_writer.within w.texts txn;
+      texts = Text_writer.within w.texts txn; columns = w.columns; notes = w.notes;
       pace = w.pace; effort = w.effort; hint = w.hint; misfit = w.misfit; unchecked = w.unchecked; verbatim = w.verbatim; guard = w.guard }
   in
   match let v = body child in Catalog.settle child; v with
@@ -204,6 +205,8 @@ let inside (w : Write.work) body =
     w.touched <- child.touched;
     w.kept <- child.kept;
     w.texts <- Text_writer.within child.texts w.txn;
+    w.columns <- child.columns;
+    w.notes <- child.notes;
     w.undo <- child.undo @ w.undo;
     w.after <- child.after @ w.after;
     v
@@ -802,10 +805,10 @@ let aggregate_over t ?tx ?pace ?effort ?(vars = Query.Vars.none) ?behind docs st
   | None -> in_state t ?tx ?pace ?effort (fun w -> run w)
   | Some o -> write_out t ?tx ?pace ?effort o ~reads:(Query.Aggregate.others stages) run
 
-let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?single c selector =
+let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?single ?wanted c selector =
   let vars = vars_of t ?tx c vars in
   let q = query ~vars ?sort ?skip ?limit selector in
-  reading t ?tx ?hint:(index_of ?min ?max ?collation:vars.collation c hint) c (fun w c -> Views.refuse w c; Reader.plan w c ?single q)
+  reading t ?tx ?hint:(index_of ?min ?max ?collation:vars.collation c hint) c (fun w c -> Views.refuse w c; Reader.plan w c ?single ?wanted q)
 
 let explain t ?vars ?sort ?limit c selector =
   reading t c (fun w c ->

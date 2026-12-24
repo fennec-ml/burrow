@@ -159,6 +159,7 @@ let keys (series : Kind.series) keys =
 (* Where nothing can be said of the buckets it has all of them, by the time. *)
 let index (series : Kind.series) (spec : Key.spec) =
   if Option.is_some spec.text then Refused.refuse 72 "Text indexes are not supported on time-series collections";
+  if spec.kind = Columns then Refused.refuse 72 "Indexes of columns are not supported on time-series collections";
   (match List.filter (fun (path, _) -> snd (Wildcard.split path)) (Bson.fields (keys series spec.keys)) with
    | [] | [ _ ] -> ()
    | _ -> Refused.refuse 7246201 "Index Key can contain only one wildcard index field");

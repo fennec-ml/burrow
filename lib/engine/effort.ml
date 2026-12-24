@@ -89,7 +89,9 @@ let through t pipeline =
     pipeline
   end
 
-let together t n = match t.stages with (_, arrived) :: _ -> arrived := n | [] -> ()
+let together t numbers =
+  let rec tell stages numbers = match (stages, numbers) with (_, came) :: stages, n :: numbers -> came := n; tell stages numbers | _ -> () in
+  tell t.stages numbers
 
 let write t ~entered ~left =
   t.written <- t.written + 1;

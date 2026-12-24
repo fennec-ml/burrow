@@ -76,7 +76,7 @@ let in_two make test =
 (* What a group needs of a document: a field, or all of it, or the expression with this number. *)
 type part = Field_ of int | Computed of int
 
-type wanted = { expr : Expr.t; is_told : bool  (* its value, for each document that counts *); is_whole : bool  (* it may be the document itself *) }
+type asked = { expr : Expr.t; is_told : bool  (* its value, for each document that counts *); is_whole : bool  (* it may be the document itself *) }
 
 let all_of reads =
   let add all reads = match (all, reads) with Some all, Some reads -> Some (List.rev_append reads all) | _ -> None in
@@ -102,6 +102,11 @@ let going_through own front =
   fun doc ->
     if fst !last != doc then last := (doc, begun doc);
     snd !last
+
+let gates_before front =
+  let before n (stage : Pipeline.stage) = ((match stage.kind with Match _ -> n + 1 | _ -> n), n) in
+  let all, each = List.fold_left_map before 0 front in
+  each @ [ all ]
 
 (* The results of the formula begin with the gates, and those of the expressions that come to the same are one. Of what nobody knows but [Expr.run]
    that is not said. With where each expression has its value, and what each result is. *)
@@ -225,3 +230,18 @@ let column t n =
 let of_values ?collation ?test path =
   if Formula.is_long path then None
   else of_fields ?collation test (fun number -> Groups { by = [| number path |]; folds = [||]; elements = Some path; outputs = [| ("_id", Key 0) |] })
+
+(* ---- whatever is done with those that a query finds ------------------------------------------------------- *)
+
+type wanted = How_many | Values of Path.t | Grouped of Pipeline.t * Grouping.t
+
+let wanted pipeline =
+  match Aggregate.counting pipeline with
+  | Some _ -> Some How_many
+  | None -> Option.map (fun (front, grouping, _) -> Grouped (front, grouping)) (Aggregate.grouping pipeline)
+
+let of_ wanted ?collation ?test () =
+  match wanted with
+  | How_many -> Option.map (of_test ?collation) test
+  | Values path -> of_values ?collation ?test path
+  | Grouped (front, grouping) -> of_grouping ?collation ?test ~front grouping

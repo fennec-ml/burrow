@@ -35,7 +35,9 @@ let calculated ?test ?matches ?pace ?(once = how Never) txn records parts (asked
         match Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> follow ?helpers ?test t scan; Scan.documents scan) with
         | read ->
           let all = match asked.result with Number -> [] | _ -> documents_of t in
-          Groups (Codec.encode (d [ ("all", Array all); ("arrived", Bson.int (Calculate.arrived t)); ("read", Bson.int read) ]))
+          let gates = match asked.computed with Some (formula, _) -> formula.gates - asked.own | None -> 0 in
+          let through = List.init (gates + 1) (fun through -> Bson.int (Calculate.arrived ~through t)) in
+          Groups (Codec.encode (d [ ("all", Array all); ("arrived", Array through); ("read", Bson.int read) ]))
         | exception ((Codec.Malformed _ | Query.Refused.Refused _ | L.Error _ | Exit) as e) -> Raised e
       in
       (found, Calculate.was_shared t))

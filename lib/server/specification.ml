@@ -67,7 +67,7 @@ let rec check ~strict d =
     | "weights" -> ( match v with String _ -> () | _ -> object_ name v)
     | "collation" -> not_empty name v
     | "partialFilterExpression" -> object_ name v; ignore (Key.filter v)
-    | "wildcardProjection" -> ignore (Wildcard.check (Bson.fields (part d "key")) [ (name, v) ])
+    | "wildcardProjection" -> ignore (Key.projection (Bson.fields (part d "key")) [ (name, v) ])
     | "originalSpec" -> not_empty name v; check ~strict v
     | _ -> ()
   in

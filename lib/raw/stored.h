@@ -6,8 +6,10 @@
 #include "arena.h"
 #include "batch.h"
 
-/* An array of Path.t that nobody moves, of which the first ones decide which documents count, and the [numbers] that they have as fields of the index in
-   [table], or -1. All of it is in this arena, which stays where it is. ENOMEM, or what went wrong, if not 0. */
-int stored_of(source **to, MDB_txn *txn, MDB_dbi table, MDB_dbi documents, value paths, uint32_t deciding, const int *numbers, arena **all);
+typedef struct { MDB_txn *txn; MDB_dbi table, documents; } index_of_columns;
+
+/* An array of Path.t that nobody moves, of which the first ones decide which documents count, and the [numbers] that they have as fields of the index, or -1.
+   All of it is in this arena, which stays where it is, and [looked_up] counts the documents that it goes to. ENOMEM, or what went wrong, if not 0. */
+int stored_of(source **to, index_of_columns index, value paths, uint32_t deciding, const int *numbers, uint64_t *looked_up, arena **all);
 
 #endif

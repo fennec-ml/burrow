@@ -217,8 +217,16 @@ path for each path that a query names, which goes through `Facts`, `Bounds` and 
 where a query wants something to be there, and not for `null`, for `$ne`, or for an order alone. Which paths lead into arrays or have values that are too long
 is noted among the entries (`Wildcard.note`), for the catalog would grow with each new path.
 
-`Reader` follows it. Documents are looked at in their encoded form as long as possible: a filter, a sort and a pipeline decode only the fields they name, and
-of a projection that computes nothing C makes the result by copying (`Shown`), be it one line of an invoice that has a thousand. Those that are equal in an order come as the index has them, for MongoDB promises nothing there; in memory they come as they were inserted.
+An index of columns leads to no document: it has the values of some of their fields (`Blocks`). A block is about a thousand documents that lie one behind the
+other in the collection. It has a record for each field with their values side by side, in as few bytes as are quick to read: once if all are the same, some
+bits that say which of a few different ones it is, the distance from the least number, or the values as they are (`packed.h`). What is written is only noted at
+first, and later many notes go into their blocks together (`packing.c`). Whoever reads puts the notes over the blocks and has batches of values, which is what
+a calculation in C works on, wherever they come from (`stored.c`, `batch.h`). `Column_way` says what that costs, with
+the documents that have to be looked up for what is not there.
+
+`Reader` follows the plan. Documents are looked at in their encoded form as long as possible: a filter, a sort and a pipeline decode only the fields they name,
+and of a projection that computes nothing C makes the result by copying (`Shown`), be it one line of an invoice that has a thousand. Those that are equal in an
+order come as the index has them, for MongoDB promises nothing there; in memory they come as they were inserted.
 
 A page that is not in memory has to come from the disk, and in the time that one takes there could come dozens. So whoever goes through a table asks for the
 next leaves before they are needed, and whoever looks up many documents asks for all of their pages before waiting for the first (`ahead.c`). Only the system

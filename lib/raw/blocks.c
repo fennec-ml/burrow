@@ -19,13 +19,11 @@ static int read_keys(keys_in *k, MDB_val v) {
   k->ends = k->rests;
   k->rests += 4 * (size_t)k->rows;
   left -= 4 * (size_t)k->rows;
-  uint32_t last = 0;
-  for (uint32_t row = 0; row < k->rows; row++) {
-    const uint32_t end = end_of(k, row);
-    if (end < last || end > left || h.shared + (end - last) > LONGEST_ID) return 0;
-    last = end;
-  }
-  return 1;
+  /* None ends before the one in front of it, so with the last one they are all inside. A size below nothing is a very large one. */
+  const uint32_t most = LONGEST_ID - h.shared;
+  uint32_t wrong = end_of(k, 0) > most || end_of(k, k->rows - 1) > left;
+  for (uint32_t row = 1; row < k->rows; row++) wrong |= end_of(k, row) - end_of(k, row - 1) > most;
+  return !wrong;
 }
 
 static MDB_val rest_of_key(const keys_in *k, uint32_t row) {
@@ -65,9 +63,7 @@ static int start_walk(walk *w, entry *first, const blocks *b, char kind, const M
 }
 
 int start_blocks(blocks *b, MDB_txn *txn, MDB_dbi table, const MDB_val *from, const MDB_val *to) {
-  int32_t *const rows = b->from;
-  entry *const said = b->said;
-  *b = (blocks){ .txn = txn, .table = table, .from = rows, .said = said };
+  *b = (blocks){ .txn = txn, .table = table, .runs = b->runs, .said = b->said };
   const int rc = start_walk(&b->blocks, &b->block, b, 'b', from, to, &b->lo[0], &b->hi[0]);
   return rc ? rc : start_walk(&b->notes, &b->note, b, 'n', from, to, &b->lo[1], &b->hi[1]);
 }
@@ -106,7 +102,7 @@ int need_keys(blocks *b) {
 
 int next_rows(blocks *b, uint32_t most) {
   int some = is_noted(b), rc;
-  b->count = b->noted = 0;
+  b->count = b->noted = b->n_runs = 0;
   b->moved = 0;
   b->whole = !some && b->row == 0 && b->rows <= most;
   if (b->whole) {
@@ -123,14 +119,16 @@ int next_rows(blocks *b, uint32_t most) {
       if (key.mv_size > LONGEST_ID) return MDB_CORRUPTED;
       if (b->row < until) until = row_with(&b->keys, b->row, key, &same);
     }
-    while (b->row < until && b->count < most) b->from[b->count++] = (int32_t)b->row++;
+    const uint32_t left = most - b->count, rows = until - b->row < left ? until - b->row : left;
+    if (rows > 0) add_run(b, (int32_t)b->row, rows);
+    b->row += rows;
     if (!some || b->row < until || b->count == most) break;
     const int gone = b->note.data.mv_size == 0;
     b->row += (uint32_t)same;
     b->moved |= same == gone;
     if (!gone) {
       b->said[b->noted] = (entry){ key, b->note.data, 1 };
-      b->from[b->count++] = noted_as((int32_t)b->noted++);
+      add_run(b, noted_as((int32_t)b->noted++), 1);
     }
     b->passed++;
     if ((rc = next_entry(&b->notes, &b->note))) return rc;
@@ -141,13 +139,27 @@ int next_rows(blocks *b, uint32_t most) {
 
 int is_through(const blocks *b) { return b->turn == 0 || (b->row == b->rows && !is_noted(b)); }
 
-MDB_val key_of_row(const blocks *b, uint32_t row, uint8_t room[LONGEST_ID]) {
-  const int32_t from = b->whole ? (int32_t)row : b->from[row];
-  if (from < 0) return b->said[noted_as(from)].key;
-  const MDB_val rest = rest_of_key(&b->keys, (uint32_t)from);
+const run *run_of(const blocks *b, uint32_t row) {
+  const run *first = b->runs;
+  for (uint32_t n = b->n_runs; n > 1;) {
+    const uint32_t half = n / 2;
+    if (first[half].row <= row) first += half;
+    n -= half;
+  }
+  return first;
+}
+
+MDB_val key_in_run(const blocks *b, const run *r, uint32_t row, uint8_t room[LONGEST_ID]) {
+  if (r->from < 0) return b->said[noted_as(r->from)].key;
+  const MDB_val rest = rest_of_key(&b->keys, (uint32_t)r->from + (row - r->row));
   memcpy(room, b->keys.begin, b->keys.shared);
   memcpy(room + b->keys.shared, rest.mv_data, rest.mv_size);
   return (MDB_val){ b->keys.shared + rest.mv_size, room };
+}
+
+MDB_val key_of_row(const blocks *b, uint32_t row, uint8_t room[LONGEST_ID]) {
+  static const run all = { 0, 0 };
+  return key_in_run(b, b->whole ? &all : run_of(b, row), row, room);
 }
 
 /* ---- notes -------------------------------------------------------------------------------------------------------------- */
@@ -205,40 +217,70 @@ static int read_column(const blocks *b, column *c) {
   return MDB_SUCCESS;
 }
 
-/* The rows [from], of the block or of the notes, of which the first is [note]. Codes stay codes as long as there are enough of them, and numbers stay numbers:
-   what is noted are others among them. */
-static void mix_in(column *c, const int32_t *from, uint32_t rows, uint32_t note, uint32_t notes) {
+/* Rows of a part: so many from this one on, and which one of the block the first of them is, or nothing but what is [said]. */
+typedef struct { uint32_t to, rows, from; const slot *said; } piece;
+
+static piece piece_of(const blocks *b, const run *r, part p, const slot *said) {
+  const uint32_t first = r->row > p.row ? r->row : p.row, end = end_of_run(b, r), until = p.row + p.rows;
+  piece it = { first - p.row, (end < until ? end : until) - first, 0, NULL };
+  if (r->from < 0) it.said = &said[(uint32_t)noted_as(r->from) - p.note]; else it.from = (uint32_t)r->from + (first - r->row);
+  return it;
+}
+
+/* So many bits from there on to here, where none is set yet. */
+static void copy_bits(uint64_t *to, uint32_t at, const uint64_t *bits, uint32_t from, uint32_t n) {
+  while (n > 0) {
+    const uint32_t left = 64 - (at % 64 > from % 64 ? at % 64 : from % 64), some = n < left ? n : left;
+    to[at / 64] |= (bits[from / 64] >> from % 64 & (~0ull >> (64 - some))) << at % 64;
+    at += some, from += some, n -= some;
+  }
+}
+
+/* The rows of this part as they are now. Codes stay codes as long as there are enough of them, and numbers stay numbers: what is noted are others among
+   them. */
+static void mix_in(column *c, const blocks *b, part p) {
   const vector *v = &c->lying;
   room *r = &c->other;
-  if (notes == rows) { c->now = (vector){ .form = SLOTS, .slots = c->said }; return; }
+  if (p.notes == p.rows) { c->now = (vector){ .form = SLOTS, .slots = c->said }; return; }
+  const run *const first = run_of(b, p.row), *const last = run_of(b, p.row + p.rows - 1);
   const uint32_t codes = v->form == SAME ? 1 : v->form == CODES ? v->count : ROWS;
-  if (codes + notes <= 256) {
+  if (codes + p.notes <= 256) {
     memcpy(r->slots, v->slots, codes * sizeof(slot));
-    memcpy(r->slots + codes, c->said, notes * sizeof(slot));
-    for (uint32_t row = 0; row < rows; row++)
-      r->codes[row] = (uint8_t)(from[row] < 0 ? codes + (uint32_t)noted_as(from[row]) - note : v->form == SAME ? 0 : v->codes[from[row]]);
-    c->now = (vector){ .form = CODES, .count = codes + notes, .slots = r->slots, .codes = r->codes };
+    memcpy(r->slots + codes, c->said, p.notes * sizeof(slot));
+    for (const run *its = first; its <= last; its++) {
+      const piece it = piece_of(b, its, p, c->said);
+      if (it.said) r->codes[it.to] = (uint8_t)(codes + (uint32_t)(it.said - c->said));
+      else if (v->form == SAME) memset(r->codes + it.to, 0, it.rows);
+      else memcpy(r->codes + it.to, v->codes + it.from, it.rows);
+    }
+    c->now = (vector){ .form = CODES, .count = codes + p.notes, .slots = r->slots, .codes = r->codes };
     return;
   }
   if (v->form < DOUBLES) {
-    for (uint32_t row = 0; row < rows; row++)
-      r->slots[row] = from[row] < 0 ? c->said[(uint32_t)noted_as(from[row]) - note] : slot_at(v, (uint32_t)from[row]);
+    for (const run *its = first; its <= last; its++) {
+      const piece it = piece_of(b, its, p, c->said);
+      if (it.said) r->slots[it.to] = *it.said;
+      else for (uint32_t i = 0; i < it.rows; i++) r->slots[it.to + i] = slot_at(v, it.from + i);
+    }
     c->now = (vector){ .form = SLOTS, .slots = r->slots };
     return;
   }
   const uint64_t *numbers = v->form == DOUBLES ? (const uint64_t *)v->doubles : (const uint64_t *)v->longs;
   memset(r->ints, 0, sizeof r->ints);
   memset(r->others, 0, sizeof r->others);
-  for (uint32_t row = 0; row < rows; row++) {
-    const uint32_t was = (uint32_t)from[row];
-    if (from[row] < 0 || (v->others && has_bit(v->others, was))) {
-      r->numbers[row] = 0;
-      set_bit(r->others, row);
-      r->slots[row] = from[row] < 0 ? c->said[(uint32_t)noted_as(from[row]) - note] : v->slots[was];
+  for (const run *its = first; its <= last; its++) {
+    const piece it = piece_of(b, its, p, c->said);
+    if (it.said) {
+      r->numbers[it.to] = 0;
+      r->slots[it.to] = *it.said;
+      set_bit(r->others, it.to);
       continue;
     }
-    r->numbers[row] = numbers[was];
-    if (v->ints && has_bit(v->ints, was)) set_bit(r->ints, row);
+    memcpy(r->numbers + it.to, numbers + it.from, it.rows * sizeof *numbers);
+    if (v->ints) copy_bits(r->ints, it.to, v->ints, it.from, it.rows);
+    if (!v->others) continue;
+    copy_bits(r->others, it.to, v->others, it.from, it.rows);
+    for (uint32_t i = 0; i < it.rows; i++) if (has_bit(v->others, it.from + i)) r->slots[it.to + i] = v->slots[it.from + i];
   }
   c->now = (vector){ .form = v->form, .type = v->type, .slots = r->slots, .ints = v->ints ? r->ints : NULL, .others = r->others };
   if (v->form == DOUBLES) c->now.doubles = (const double *)r->numbers; else c->now.longs = (const int64_t *)r->numbers;
@@ -250,7 +292,7 @@ int read_columns(const blocks *b, part p, column *const *columns, uint32_t n) {
     column *c = columns[i];
     const int rc = read_column(b, c);
     if (rc) return rc;
-    if (b->whole) c->now = c->lying; else mix_in(c, b->from + p.row, p.rows, p.note, p.notes);
+    if (b->whole) c->now = c->lying; else mix_in(c, b, p);
   }
   return MDB_SUCCESS;
 }

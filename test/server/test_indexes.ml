@@ -84,6 +84,46 @@ let%test_unit "which fields a wildcard stands for" =
         [ (14, all, i 1); (9, all, d []); (2, [ ("a", i 1) ], some); (9, [ ("a.$**", i 1) ], some); (31254, all, d [ ("a", i 1); ("b", i 0) ]); (51271, all, d [ ("a", s "$b") ]);
           (7246208, ("a", i 1) :: all, some); (7246210, ("b", i 1) :: all, d [ ("a", i 0) ]) ])
 
+let%test_unit "one of columns" =
+  with_client (fun _ run ->
+      let some = d [ ("town", i 1); ("b.c", yes) ] in
+      let make ?(on = "c") ?(key = d [ ("$**", s "columnstore") ]) ?(name = "beside") ?(fields = [ ("wildcardProjection", some) ]) options =
+        run [ ("createIndexes", s on); ("indexes", l [ d ([ ("key", key); ("name", s name) ] @ fields @ options) ]) ]
+      in
+      ignore (run [ ("insert", s "c"); ("documents", l (List.init 50 (fun n -> d [ ("_id", i n); ("town", s (if n < 20 then "Rome" else "Oslo")) ]))) ]);
+      is "one is made" "numIndexesAfter" (i 2) (make []);
+      is "once" "note" (s "all indexes already exist") (make [ ("wildcardProjection", d [ ("b", d [ ("c", i 1) ]); ("town", i 1) ]) ] ~fields:[]);
+      is "a collation is none of its business" "note" (s "all indexes already exist") (make [ ("collation", d [ ("locale", s "de") ]) ]);
+      check_eq "listed" ~show:Bson.to_string
+        ~expected:(d [ ("v", i 2); ("key", d [ ("$**", s "columnstore") ]); ("name", s "beside"); ("wildcardProjection", some) ])
+        ~got:(List.nth (batch (run [ ("listIndexes", s "c") ])) 1);
+      refused 86 (fun () -> make ~fields:[ ("wildcardProjection", d [ ("other", i 1) ]) ] []);
+      let wrong code ?on ?key ?fields options = refused code (fun () -> make ?on ?key ~name:"other" ?fields options) in
+      wrong 67 ~fields:[] [];
+      let wrongly code fields = wrong code ~fields:[ ("wildcardProjection", fields) ] [] in
+      wrongly 67 (d [ ("a", i 0) ]);
+      wrongly 31254 (d [ ("a", i 1); ("b", i 0) ]);
+      wrongly 9 (d []);
+      wrongly 14 (i 1);
+      List.iter (fun key -> wrong 67 ~key:(d key) []) [ [ ("a", s "columnstore") ]; [ ("a.$**", s "columnstore") ]; [ ("$**", s "columnstore"); ("a", i 1) ] ];
+      List.iter (fun option -> wrong 67 [ option ]) [ ("unique", yes); ("sparse", yes); ("partialFilterExpression", d [ ("a", i 1) ]); expiring; ("v", i 1) ];
+      ignore (run [ ("create", s "series"); ("timeseries", d [ ("timeField", s "at") ]) ]);
+      wrong 67 ~on:"series" [];
+      let count more = run ([ ("count", s "c"); ("query", d [ ("town", s "Rome") ]) ] @ more) in
+      let by_its_keys = d [ ("$**", s "columnstore") ] in
+      List.iter (fun hint -> is "counted by it" "n" (i 20) (count [ ("hint", hint) ])) [ s "beside"; by_its_keys ];
+      let first = run [ ("find", s "c"); ("filter", d [ ("town", s "Oslo") ]); ("hint", s "beside"); ("limit", i 2) ] in
+      check_eq "whoever wants documents gets them all the same" ~show:Bson.to_string ~expected:(l [ i 20; i 21 ]) ~got:(l (List.map (get "_id") (batch first)));
+      refused 51174 (fun () -> run [ ("find", s "c"); ("hint", by_its_keys); ("min", d [ ("town", s "Rome") ]) ]);
+      let checked = run [ ("validate", s "c") ] in
+      is "looked at" "valid" yes checked;
+      is "with a row for each" "keysPerIndex.beside" (i 50) checked;
+      let change what = run [ ("collMod", s "c"); ("index", d (("name", s "beside") :: what)) ] in
+      List.iter (fun what -> refused 67 (fun () -> change [ what ])) [ expiring; ("prepareUnique", yes) ];
+      is "hidden" "hidden_new" yes (change [ ("hidden", yes) ]);
+      refused 2 (fun () -> count [ ("hint", s "beside") ]);
+      is "dropped by its keys" "nIndexesWas" (i 2) (run [ ("dropIndexes", s "c"); ("index", by_its_keys) ]))
+
 let%test_unit "one of texts" =
   Burrow_text.install ();
   with_client (fun _ run ->

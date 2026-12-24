@@ -246,6 +246,18 @@ val fill : [ `W ] txn -> db -> Filling.t -> unique:bool -> Filling.next
 val put_down : _ txn -> db -> Filling.t -> unit
 (** [Filling.put_down]. Only what writes can have anything to put down. *)
 
+(** An index of columns, see {!Burrow_raw.Blocks}. *)
+
+val notes : _ txn -> db -> int
+val asking : _ txn -> db -> fields:int -> int array
+val pack : [ `W ] txn -> db -> Blocks.t -> most:int -> bool
+val gather : _ txn -> Blocks.t -> documents:db -> string -> bool
+val put_blocks : [ `W ] txn -> db -> Blocks.t -> bool
+val check_blocks : _ txn -> db -> Blocks.t -> documents:db -> string -> Blocks.findings
+
+val columns : _ txn -> index:db -> documents:db -> Calculate.t -> int array -> int
+(** [Calculate.columns]. *)
+
 type range = Scan.range = { lo : string; hi : string option }
 (** The keys from [lo] up to and without [hi]. *)
 

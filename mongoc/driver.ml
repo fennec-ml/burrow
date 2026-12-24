@@ -115,7 +115,8 @@ let ensure_index run coll ?partial ?expire_after ?(options = []) ?collation ~nam
     [ ("key", keys); ("name", String name) ] @ on "unique" unique @ on "sparse" sparse @ some "partialFilterExpression" partial
     @ some "expireAfterSeconds" (Option.map (fun s -> Float s) expire_after) @ options @ collated collation
   in
-  ignore (run [ ("createIndexes", String coll); ("indexes", Array [ Document index ]) ])
+  (* one of columns only makes faster what is answered without it as well, and a MongoDB server has none *)
+  if not (Query.Columnstore.is_one (Bson.fields keys)) then ignore (run [ ("createIndexes", String coll); ("indexes", Array [ Document index ]) ])
 
 let index_names client ~db name =
   unless_missing [] (fun () ->

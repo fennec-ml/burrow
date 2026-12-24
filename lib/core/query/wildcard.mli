@@ -26,6 +26,10 @@ val check : (string * Bson.t) list -> (string * Bson.t) list -> (string * Bson.t
 (** Of the keys of an index and what was said of it, that option, if there is one.
     @raise Refused.Refused if it is wrong, or the index is none of these *)
 
+val check_projection : Bson.t -> unit
+(** The option alone, whatever index it is for.
+    @raise Refused.Refused if it names nothing, or is no projection *)
+
 val make : string -> (string * Bson.t) list -> t
 (** By the name of the field, [$**] or [a.b.$**], and the options that {!check} has let through. *)
 

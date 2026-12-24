@@ -7,8 +7,7 @@
       let t = Blocks.make (Array.map Query.Path.parse [| "town"; "stars" |]) in
       let rec fill from =
         let over = Blocks.gather t txn ~documents from in
-        Blocks.put t txn table;
-        if not over then fill (Blocks.last t ^ "\000")
+        if Blocks.put t txn table && not over then fill (Blocks.last t ^ "\000")
       in
       fill "";
       Burrow_lmdb.put txn table (Blocks.noted id) (Blocks.note t document);
@@ -40,6 +39,10 @@ val gone : string
 val notes : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> int
 (** So many there are. *)
 
+val asking : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> fields:int -> int array
+(** For each of so many fields, in how many rows of all blocks its value is not kept, for there is an array on the way or it is very long. Whoever needs it
+    there has to go to the document. *)
+
 val pack : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> most:int -> bool
 (** Brings some of them into their blocks, until there are no more than [most] or it takes some milliseconds. Whether there are more. *)
 
@@ -52,8 +55,9 @@ val gather : t -> Burrow_lmdb.txn -> documents:Burrow_lmdb.dbi -> string -> bool
 val last : t -> string
 (** The key of the last document in them. *)
 
-val put : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> unit
-(** Writes them down. *)
+val put : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> bool
+(** Writes them down, unless there were blocks before the first of these, of which nobody knows how many documents they have: [false] then, and each document
+    has to be noted. That is right whoever is at the same table. But as long as these come nobody else may put any or {!pack}. *)
 
 (** {2 Whether it is right} *)
 

@@ -1,6 +1,6 @@
 (** What the keys of an index can be: its fields, and behind each of them a direction or the name of another kind of index. *)
 
-type kind = Ordered | Hashed | Sphere | Plane | Wildcard | Text
+type kind = Ordered | Hashed | Sphere | Plane | Wildcard | Text | Columns
 
 val fields : Bson.t -> (string * Bson.t) list
 (** @raise Refused.Refused if that is no object *)

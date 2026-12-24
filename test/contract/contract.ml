@@ -345,6 +345,42 @@ let more_indexes c =
   equal "one that lets documents expire, and all in the order in which they were made" [ "no"; "at" ] (List.filter (( <> ) "_id_") (index_names c));
   refused "the same name for another index" 86 (fun () -> ensure_index c ~name:"at" ~keys ~unique:false ~sparse:false)
 
+(* What many calculations read of each document, side by side: that is only faster, and a MongoDB server does without. *)
+let columns c =
+  let make () =
+    ensure_index c ~name:"beside" ~keys:(doc [ ("$**", str "columnstore") ]) ~options:[ ("wildcardProjection", doc [ ("kind", int 1); ("of.n", int 1) ]) ] ~unique:false ~sparse:false
+  in
+  make ();
+  make ();
+  let house n = doc [ ("_id", int n); ("kind", str (if n mod 3 = 0 then "cafe" else "shop")); ("of", doc [ ("n", int n) ]); ("words", str (String.make 300 'w')) ] in
+  ignore (insert_many c (List.init 3000 house));
+  let few op n = doc [ ("of.n", doc [ (op, int n) ]) ] in
+  let sums selector =
+    let group = doc [ ("_id", str "$kind"); ("many", doc [ ("$sum", int 1) ]); ("sum", doc [ ("$sum", str "$of.n") ]) ] in
+    let one d = (Bson.get_string d "_id", Bson.get_int d "many", Bson.get_int d "sum") in
+    List.sort compare (List.map one (aggregate c [ doc [ ("$match", selector) ]; doc [ ("$group", group) ] ]))
+  in
+  let sees what ~all ~few:(cafes, many, sum) =
+    equal (what ^ ": all") all (sums (doc []));
+    equal (what ^ ": some") [ (Some "cafe", Some cafes, Some sum) ] (sums (doc [ ("kind", str "cafe"); ("of.n", doc [ ("$lt", int 10) ]) ]));
+    equal (what ^ ": so many") many (count c (few "$lt" 10));
+    equal (what ^ ": the kinds") 2 (List.length (distinct c "kind" (doc [])))
+  in
+  let changed () =
+    equal "changed" 1 (update c ~multi:false ~upsert:false (few "$eq" 5) (set [ ("kind", str "cafe") ]));
+    equal "and removed" 1 (remove c (few "$eq" 0));
+    ignore (insert c (house 3000));
+    sees "after that" ~all:[ (Some "cafe", Some 1001, Some 1501505); (Some "shop", Some 1999, Some 2999995) ] ~few:(4, 9, 23)
+  in
+  let as_before = sees ~all:[ (Some "cafe", Some 1000, Some 1498500); (Some "shop", Some 2000, Some 3000000) ] ~few:(4, 10, 18) in
+  as_before "what was inserted";
+  failing changed;
+  as_before "undone";
+  changed ();
+  drop_index c ~name:"beside";
+  equal "gone" false (List.mem "beside" (index_names c));
+  sees "without it" ~all:[ (Some "cafe", Some 1001, Some 1501505); (Some "shop", Some 1999, Some 2999995) ] ~few:(4, 9, 23)
+
 (* along a street that goes to the east, a hundredth of a degree from one to the next *)
 let at lng lat = doc [ ("type", str "Point"); ("coordinates", Bson.array [ Float lng; Float lat ]) ]
 
@@ -796,6 +832,7 @@ let without_transactions db ~settle =
   pipelines db;
   on "indexes" indexes;
   on "more_indexes" more_indexes;
+  on "columns" columns;
   on "collations" collations;
   on "places" places;
   on "validator" validator;

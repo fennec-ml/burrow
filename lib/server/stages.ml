@@ -362,11 +362,21 @@ let searched asked ({ words; others } : Plan.about Plan.searched) work read =
     fetched asked ~filter:(Parsed.by_path (Parsed.together beside)) { read with looked_at = documents; matched = given } (joined "OR" [] (texts :: inputs) ~given)
   | _, (_, conditions) -> with_words asked words conditions read ~matched:(max read.matched (given_of work))
 
+(* An index that has the values of some fields side by side. It has a row for each document, and only some of these are looked at, or none. *)
+let columns_of (plan : plan) = match plan.scans with [ { source = Entries ({ spec = { kind = Columns; _ }; _ } as index); _ } ] -> Some index | _ -> None
+
+let column_scan asked ({ spec; _ } : Plan.about) read =
+  let rows = all_entries read and documents = read.looked_at in
+  stage "COLUMN_SCAN" ~filter:(Parsed.together (conditions asked)) ~given:read.matched ~steps:rows ~keys:rows ~documents ~uses:(spec.name, spec.keys)
+    ~counts:[ ("keysExamined", number rows); ("docsExamined", number documents) ]
+    [ ("nss", Bson.String asked.ns); ("keyPattern", spec.keys); ("indexName", String spec.name) ]
+
 let scanned asked (plan : plan) work read =
-  match plan with
-  | { nearest = Some nearest; _ } -> approached asked nearest read
-  | { text = Some { words; _ }; _ } when not (Text_index.is_asked_in asked.selector) -> through_all asked words.index read
-  | { text = Some text; _ } -> searched asked text work read
+  match (plan, columns_of plan) with
+  | _, Some index -> column_scan asked index read
+  | { nearest = Some nearest; _ }, _ -> approached asked nearest read
+  | { text = Some { words; _ }; _ }, _ when not (Text_index.is_asked_in asked.selector) -> through_all asked words.index read
+  | { text = Some text; _ }, _ -> searched asked text work read
   | _ -> by_scans asked plan read
 
 (* MongoDB plans each branch by itself if there is nothing beside the [$or]. *)
@@ -503,7 +513,8 @@ let count ?work asked plan =
   | Some plan -> (
     let read = read_of plan work in
     (* how many the entries alone have found is not known of the documents, for there were none *)
-    let found = if read.looked_at = 0 then { read with matched = given + asked.skip; looked_at = given + asked.skip } else read in
+    let is_from_entries = read.looked_at = 0 && Option.is_none (columns_of plan) in
+    let found = if is_from_entries then { read with matched = given + asked.skip; looked_at = given + asked.skip } else read in
     match on_express { asked with fields = nothing } plan with
     | Some spec when is_id spec && not (is_clustered asked) -> counted (id_hack asked read)
     | _ -> (

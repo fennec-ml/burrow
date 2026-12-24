@@ -68,7 +68,7 @@ struct many {
   int *values;     /* and the fields that these are of, or WHOLE */
   uint32_t n_values, n_folds, n_threads, n_pieces;
   arena *all;
-  size_t arrived;
+  size_t *through; /* so many rows have got through each gate, and before these so many have come */
   groups *groups[PARTS];
   _Atomic int is_over;
   pthread_mutex_t mutex;   /* over all that follows */
@@ -501,8 +501,10 @@ static int prepare(many *m, const fold *folds, uint32_t n_folds) {
   m->folds = allot(&m->all, n_folds * sizeof(fold) + 1);
   m->values = allot(&m->all, n_folds * sizeof(int) + 1);
   m->by = allot(&m->all, n_by * sizeof(int) + 1);
+  m->through = allot(&m->all, (m->asked->n_gates + 1) * sizeof(size_t));
   m->pieces = calloc(m->n_pieces, sizeof(piece));
-  if (!m->folds || !m->values || !m->by || !m->pieces) return 0;
+  if (!m->folds || !m->values || !m->by || !m->through || !m->pieces) return 0;
+  memset(m->through, 0, (m->asked->n_gates + 1) * sizeof(size_t));
   for (uint32_t i = 0; i < n_folds; i++) m->folds[i] = (fold){ folds[i].kind, number_of(m, folds[i].field) };
   for (uint32_t i = 0; i < n_by; i++) m->by[i] = (int)(m->n_values + i);
   for (int i = 0; i < PARTS; i++) {
@@ -537,7 +539,7 @@ many *many_of(const inquiry *asked, const fold *folds, uint32_t n_folds, scan *o
 void call_others(many *m) { call_helpers(&m->work); }
 
 static void forget_reader(many *m, reader *r) {
-  m->arrived += r->portion.arrived;
+  for (uint32_t i = 0; i <= m->asked->n_gates; i++) m->through[i] += so_many_through(&r->portion, i);
   forget_portion(&r->portion);
   forget_scan_of_pieces(r->scan, m->of);
   forget(r->all);
@@ -576,5 +578,5 @@ void forget_many(many *m) {
   free(m);
 }
 
-size_t arrived_in(const many *m) { return m->arrived; }
+size_t so_many_through_all(const many *m, uint32_t gates) { return m->through[gates]; }
 groups *const *groups_in(const many *m, uint32_t *n) { *n = PARTS; return m->groups; }

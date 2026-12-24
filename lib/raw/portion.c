@@ -206,7 +206,7 @@ static void close_gates(portion *p) {
       const uint64_t odd = open & of_types(ONE_TYPE(ODD), v, n);
       uint64_t yes = 0;
       for_each_bit(k, open) yes |= (uint64_t)(v[k].type == BOOL && v[k].whole) << k;
-      if (i < q->n_own) p->arrived -= (size_t)__builtin_popcountll(open & ~yes & ~odd);
+      p->closed[i] += (size_t)__builtin_popcountll(open & ~yes & ~odd);
       doubted |= odd;
       open &= yes;
     }
@@ -453,10 +453,18 @@ int begin_portion(portion *p, const inquiry *asked, arena **all) {
   p->own.source = (source){ next_batch, fill_batch, NULL };
   if (!(p->own.gathering = gathering_of(asked->fields, asked->deciding, all))) return 0;
   if (asked->formula && !(p->desk = desk_of(asked->formula, all))) return 0;
+  if (!(p->closed = allot(all, asked->n_gates * sizeof(size_t)))) return 0;
+  memset(p->closed, 0, asked->n_gates * sizeof(size_t));
   if (!asked->elements) return 1;
   if (!(p->each = allot(all, sizeof(each)))) return 0;
   *p->each = (each){ .trail = allot(all, size_of_trail(asked->elements)) };
   return p->each->trail != NULL;
+}
+
+size_t so_many_through(const portion *p, uint32_t gates) {
+  size_t n = p->arrived;
+  for (uint32_t i = 0; i < gates; i++) n -= p->closed[i];
+  return n;
 }
 
 void forget_portion(portion *p) {

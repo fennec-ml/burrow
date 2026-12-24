@@ -390,10 +390,11 @@ val aggregate_over :
 
 val plan :
   t -> ?tx:session -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?skip:int -> ?limit:int ->
-  ?single:Query.Grouping.single -> collection -> Bson.t ->
+  ?single:Query.Grouping.single -> ?wanted:Query.Calculation.wanted -> collection -> Bson.t ->
   Query.Plan.about Query.Plan.t option
-(** How a query would be answered, or what wants a [single] document of each group: which indexes it reads, from where to where. [None] if the collection is not
-    there.
+(** How a query would be answered: which indexes it reads, from where to where. [None] if the collection is not there.
+    @param single one document of each group is enough
+    @param wanted what is done with the documents, if that can be done without them
     @raise Query.Refused.Refused (166) for a view: ask with its pipeline, see {!below} *)
 
 val explain : t -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t

@@ -172,6 +172,36 @@ let%test_unit "pipelines, and views" =
       is "and is that" "queryPlanner.namespace" (s "t.c") answer;
       is "both conditions in one search" "executionStats.totalKeysExamined" (i 2) answer)
 
+let%test_unit "columns" =
+  with_client (fun _ run ->
+      let doc n = d ([ ("_id", i n); ("n", i (n mod 10)); ("o", d [ ("p", i n) ]); ("x", s "x") ] @ if n mod 100 = 0 then [ ("t", s (String.make 2000 't')) ] else []) in
+      ignore (run [ ("insert", s "c"); ("documents", l (List.init 2000 doc)) ]);
+      let fields = ("wildcardProjection", d [ ("n", i 1); ("o.p", i 1); ("t", i 1) ]) in
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("$**", s "columnstore") ]); ("name", s "beside"); fields ] ]) ]);
+      let pipeline stages = [ ("aggregate", s "c"); ("pipeline", l (List.map (fun (name, what) -> d [ (name, what) ]) stages)); ("cursor", d []) ] in
+      let above = ("$match", d [ ("n", d [ ("$gte", i 5) ]) ]) and sum = ("$group", d [ ("_id", s "$n"); ("sum", d [ ("$sum", s "$o.p") ]) ]) in
+      let shows = shows run in
+      shows "counted" "COUNT 1000 counted (COLUMN_SCAN beside {n: {$gte: 5}} 2000 keys 0 docs)" [ ("count", s "c"); ("query", d [ ("n", d [ ("$gte", i 5) ]) ]) ];
+      shows "what is too long to lie there is asked of its document" "COUNT 20 counted (COLUMN_SCAN beside {t: {$gt: \"\"}} 2000 keys 20 docs)"
+        [ ("count", s "c"); ("query", d [ ("t", d [ ("$gt", s "") ]) ]) ];
+      shows "different values" "COLUMN_SCAN beside {n: {$gte: 5}} 2000 keys 0 docs" [ ("distinct", s "c"); ("key", s "n"); ("query", d [ ("n", d [ ("$gte", i 5) ]) ]) ];
+      shows "what it does not have" {|COUNT 2000 counted (COLLSCAN {x: {$eq: "x"}} 2000 docs)|} [ ("count", s "c"); ("query", d [ ("x", s "x") ]) ];
+      let planned = run [ ("explain", d (pipeline [ above; ("$count", s "n") ])); ("verbosity", s "queryPlanner") ] in
+      check "counted by a pipeline" (contains (Bson.to_string planned) "COLUMN_SCAN");
+      let first = "stages.0.$cursor.executionStats." in
+      let answer = explained run (pipeline [ above; sum; ("$sort", d [ ("sum", i (-1)) ]) ]) in
+      check_eq "a group" ~show:Fun.id ~expected:"PROJECTION_SIMPLE {_id: 0, n: 1, o: 1} (COLUMN_SCAN beside {n: {$gte: 5}} 2000 keys 0 docs)"
+        ~got:(tree (get (first ^ "executionStages") answer));
+      is "so many count" "stages.0.nReturned" (i 1000) answer;
+      is "in so many groups" "stages.1.nReturned" (i 5) answer;
+      let half = ("$set", d [ ("h", d [ ("$divide", l [ s "$o.p"; i 2 ]) ]) ]) and small = ("$match", d [ ("h", d [ ("$lt", i 50) ]) ]) in
+      let answer = explained run (pipeline [ above; half; small; sum ]) in
+      List.iter
+        (fun (what, stage, n) -> is what (Printf.sprintf "stages.%d.nReturned" stage) (i n) answer)
+        [ ("the first condition", 0, 1000); ("a stage that computes", 1, 1000); ("the condition on it", 2, 50); ("the group", 3, 5) ];
+      is "all of it from the columns" (first ^ "totalDocsExamined") (i 0) answer;
+      is "which are kept" "stages.0.$cursor.queryPlanner.winningPlan.inputStage.keyPattern" (d [ ("$**", s "columnstore") ]) answer)
+
 let%test_unit "places" =
   with_client (fun _ run ->
       let pair n = l [ Bson.float (float n /. 100.); Bson.float (float n /. 200.) ] in

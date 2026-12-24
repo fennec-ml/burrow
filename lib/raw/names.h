@@ -31,12 +31,14 @@
 #define put_beside burrow_put_beside
 /* blocks.h */
 #define is_through burrow_is_through
+#define key_in_run burrow_key_in_run
 #define key_of_row burrow_key_of_row
 #define need_keys burrow_need_keys
 #define next_block burrow_next_block
 #define next_rows burrow_next_rows
 #define put_note burrow_put_note
 #define read_columns burrow_read_columns
+#define run_of burrow_run_of
 #define start_blocks burrow_start_blocks
 /* packed.h */
 #define pack burrow_pack
@@ -136,7 +138,6 @@
 #define first_lines burrow_first_lines
 #define sort_lines burrow_sort_lines
 /* many.h */
-#define arrived_in burrow_arrived_in
 #define end_reading burrow_end_reading
 #define forget_many burrow_forget_many
 #define go_on_with_many burrow_go_on_with_many
@@ -144,6 +145,7 @@
 #define many_of burrow_many_of
 #define call_others burrow_call_others
 #define portion_in_question burrow_portion_in_question
+#define so_many_through_all burrow_so_many_through_all
 #define unwritten_in_question burrow_unwritten_in_question
 /* ordered.h */
 #define forget_ordered burrow_forget_ordered
@@ -196,6 +198,7 @@
 /* portion.h */
 #define begin_portion burrow_begin_portion
 #define forget_portion burrow_forget_portion
+#define so_many_through burrow_so_many_through
 #define bring_on burrow_bring_on
 #define end_before burrow_end_before
 #define rows_are_grouped burrow_rows_are_grouped

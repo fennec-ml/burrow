@@ -24,6 +24,7 @@ external close : nativeint -> unit = "burrow_calculate_close" [@@noalloc]
 external follow : nativeint -> Scan.t -> begun:bool -> int -> bool -> unit = "burrow_calculate_follow" [@@noalloc]
 external read : nativeint -> Source.t -> unit = "burrow_calculate_read" [@@noalloc]
 external columns : nativeint -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> Burrow_lmdb.dbi -> int array -> unit = "burrow_calculate_columns"
+external looked_up : nativeint -> int = "burrow_calculate_looked_up" [@@noalloc]
 external give : nativeint -> int -> bool -> Raw.t list -> unit = "burrow_calculate_give"
 external take : nativeint -> nativeint -> unit = "burrow_calculate_take"
 external sift : nativeint -> Raw.t list -> unit = "burrow_calculate_sift"
@@ -40,7 +41,7 @@ external write : nativeint -> string list -> unit = "burrow_calculate_write"
 external unsorted : nativeint -> Raw.t list = "burrow_calculate_unsorted"
 external sort : nativeint -> string list -> unit = "burrow_calculate_sort"
 external ends_before : nativeint -> int -> bool = "burrow_calculate_ends_before" [@@noalloc]
-external arrived : nativeint -> int = "burrow_calculate_arrived" [@@noalloc]
+external arrived : nativeint -> int -> int = "burrow_calculate_arrived" [@@noalloc]
 external count : nativeint -> int = "burrow_calculate_count" [@@noalloc]
 external documents_of : nativeint -> Raw.t list = "burrow_calculate_documents"
 
@@ -55,7 +56,7 @@ let begin_ ?collation ?(pace = Pace.now) ~matches (asked : Calculation.t) =
   { handle = begin_ asked collation; collation; pace; matches; key; columns; odd = 0; wrong = None }
 
 let close t = close t.handle
-let arrived t = arrived t.handle
+let arrived ?(through = 0) t = arrived t.handle through
 let odd_values = odd
 let odd t = t.odd
 let was_shared t = was_shared t.handle
@@ -127,7 +128,7 @@ let follow ?helpers ?(begun = false) t scan =
   Fun.protect ~finally:(fun () -> rest t.handle) (fun () -> go t)
 
 let read t source = read t.handle source; go t
-let columns t txn ~index ~documents numbers = columns t.handle txn index documents numbers; go t
+let columns t txn ~index ~documents numbers = columns t.handle txn index documents numbers; go t; looked_up t.handle
 let give ?(times = 1) ?(passing = false) t raws = give t.handle times passing raws; go t
 let take t before = take t.handle before.handle; go t
 

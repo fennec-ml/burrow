@@ -28,9 +28,9 @@ val was_shared : t -> bool
 val read : t -> Source.t -> unit
 (** The same with all of a source, which has the fields of {!Burrow_core.Query.Calculation.t} in the same order. *)
 
-val columns : t -> Burrow_lmdb.txn -> index:Burrow_lmdb.dbi -> documents:Burrow_lmdb.dbi -> int array -> unit
+val columns : t -> Burrow_lmdb.txn -> index:Burrow_lmdb.dbi -> documents:Burrow_lmdb.dbi -> int array -> int
 (** The same with all documents of a collection that has an index of columns: with its {!Blocks.numbers} of the fields of the calculation. What it does not
-    have is read out of the documents. *)
+    have is read out of the documents, and it says how many have been looked up. *)
 
 val give : ?times:int -> ?passing:bool -> t -> Raw.t list -> unit
 (** The same with these, but nobody asks about those that are [sure] already.
@@ -45,8 +45,8 @@ val sift : t -> Raw.t list -> Raw.t list
 (** Those of these documents that count: the ones that are [sure], and whichever a {!Burrow_core.Query.Calculation.of_test} lets through. It can be asked
     again and again. *)
 
-val arrived : t -> int
-(** How many documents have counted. *)
+val arrived : ?through:int -> t -> int
+(** How many documents have counted, or got through so many of the [$match] stages in front of a group. *)
 
 val odd : t -> int
 (** How many values C has asked OCaml for. *)

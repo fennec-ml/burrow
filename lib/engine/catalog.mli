@@ -15,6 +15,7 @@ type index = {
   mutable cut : bool;  (** some key may have been too long for LMDB, and is kept as its beginning and a hash then *)
   mutable ready : bool;  (** not while it is being built: it is written to but not asked *)
   mutable building : Filling.t option;  (** and then this is told of each document that is written *)
+  blocks : Blocks.t Lazy.t option;  (** instead of entries it has columns, and this is for whoever writes *)
 }
 
 type collection = {
@@ -101,6 +102,8 @@ type +'m work = {
   mutable guard : guard option;  (** who may have something against what is written *)
   mutable written : int;  (** documents, since somebody has read *)
   mutable gathered : (index * Filling.t) list;  (** see {!val:gathered} *)
+  mutable columns : (index * Store.db) list;  (** the indexes of columns in which documents were noted, with the tables where these lie *)
+  mutable notes : int;  (** how many, since {!pack_columns} *)
   mutable altered : collection list;  (** those that are not as they were before, or are not there any more *)
 }
   constraint 'm = [< `R | `W ]
@@ -298,3 +301,17 @@ val note_path : [ `W ] work -> index -> string * int -> unit
 
 val on_path : 'm work -> index -> Query.Key.view -> index option
 (** Of an index on [$**] what {!Query.Key.on_path} makes of it: to read it, and not to be written or kept. *)
+
+(** {2 Indexes of columns} *)
+
+val note_document : [ `W ] work -> collection -> index -> id:string -> string -> unit
+(** What {!Blocks} has to know of the document with this key. *)
+
+val some_notes : int ref
+(** There can always be so many, and some more in a large collection. *)
+
+val pack_some : [ `W ] work -> index -> Blocks.t -> documents:Store.db -> bool
+(** If there are too many notes some of them go into the blocks. Whether there are still too many. *)
+
+val pack_columns : [ `W ] work -> unit
+(** The same for all that were written to, until there are not. To be called at the end of the transaction, and now and then in a long one. *)

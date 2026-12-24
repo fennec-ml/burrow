@@ -28,11 +28,12 @@ static const MDB_val no_key = { 0, "" };
 
 /* ---- what there is at all ---------------------------------------------------------------------------------------- */
 
-/* Behind it in its record is the key where the round goes on. */
-typedef struct { uint64_t format, others; /* records that are no notes, with this one */ } about_all;
+/* Behind it in its record are so many rows for each field of which only their documents know the value, and then the key where the round goes on. */
+typedef struct { uint64_t format, others, fields; /* records that are no notes, with this one */ } about_all;
 typedef struct { about_all all; int is_there; uint8_t after[LONGEST_ID]; size_t after_size; uint64_t notes; } state;
 
-static int read_state(state *s, MDB_txn *txn, MDB_dbi table) {
+/* The rows of its fields are added to those that are [asking], if they are given. Each of them is in a block, which has a record. */
+static int read_state(state *s, MDB_txn *txn, MDB_dbi table, uint64_t *asking, uint32_t fields) {
   MDB_val key = { 1, "a" }, data;
   MDB_stat stat;
   int rc = mdb_stat(txn, table, &stat);
@@ -40,26 +41,40 @@ static int read_state(state *s, MDB_txn *txn, MDB_dbi table) {
   *s = (state){ .all = { .format = FORMAT } };
   rc = mdb_get(txn, table, &key, &data);
   if (rc == MDB_SUCCESS) {
-    if (data.mv_size < sizeof s->all || data.mv_size > sizeof s->all + LONGEST_ID) return MDB_CORRUPTED;
-    memcpy(&s->all, data.mv_data, sizeof s->all);
-    memcpy(s->after, (bytes)data.mv_data + sizeof s->all, s->after_size = data.mv_size - sizeof s->all);
+    bytes at = data.mv_data;
+    size_t left = data.mv_size;
+    if (left < sizeof s->all) return MDB_CORRUPTED;
+    memcpy(&s->all, at, sizeof s->all);
+    at += sizeof s->all, left -= sizeof s->all;
+    if (s->all.format != FORMAT || s->all.others > stat.ms_entries || s->all.fields > left / 8 || (asking && s->all.fields != fields)) return MDB_CORRUPTED;
+    for (uint32_t i = 0; asking && i < fields; i++) {
+      const uint64_t rows = load64(at + 8 * (size_t)i);
+      if (rows / ROWS > s->all.others) return MDB_CORRUPTED;
+      asking[i] += rows;
+    }
+    at += 8 * s->all.fields, left -= 8 * s->all.fields;
+    if (left > LONGEST_ID) return MDB_CORRUPTED;
+    memcpy(s->after, at, s->after_size = left);
     s->is_there = 1;
-    if (s->all.format != FORMAT || s->all.others > stat.ms_entries) return MDB_CORRUPTED;
   } else if (rc != MDB_NOTFOUND) return rc;
   s->notes = stat.ms_entries - s->all.others;
   return MDB_SUCCESS;
 }
 
-static int write_state(state *s, MDB_txn *txn, MDB_dbi table) {
-  uint8_t bytes[sizeof s->all + LONGEST_ID];
+static int write_state(state *s, MDB_txn *txn, MDB_dbi table, const uint64_t *asking, uint32_t fields) {
+  const size_t of_fields = 8 * (size_t)fields;
+  MDB_val key = { 1, "a" }, data = { sizeof s->all + of_fields + s->after_size, NULL };
   MDB_stat stat;
-  const int rc = mdb_stat(txn, table, &stat);
+  int rc = mdb_stat(txn, table, &stat);
   if (rc) return rc;
   s->all.others = stat.ms_entries - s->notes + !s->is_there;
-  memcpy(bytes, &s->all, sizeof s->all);
-  memcpy(bytes + sizeof s->all, s->after, s->after_size);
-  MDB_val key = { 1, "a" }, data = { sizeof s->all + s->after_size, bytes };
-  return mdb_put(txn, table, &key, &data, 0);
+  s->all.fields = fields;
+  if ((rc = mdb_put(txn, table, &key, &data, MDB_RESERVE))) return rc;
+  uint8_t *to = data.mv_data;
+  memcpy(to, &s->all, sizeof s->all);
+  memcpy(to + sizeof s->all, asking, of_fields);
+  memcpy(to + sizeof s->all + of_fields, s->after, s->after_size);
+  return MDB_SUCCESS;
 }
 
 static void go_on_at(state *s, MDB_val key) { memcpy(s->after, key.mv_data, s->after_size = key.mv_size); }
@@ -79,16 +94,17 @@ typedef struct {
   buffer bytes, changes;
   buffer rests;             /* of the keys of a block, */
   uint32_t ends[ROWS];      /* and where each ends */
-  int32_t from[MANY + ROWS];
+  run runs[MANY + ROWS];
   entry said[MANY + ROWS];
   item items[ROWS];
+  uint64_t asking[];        /* of each field, so many rows that have an ASK */
 } packer;
 
 static packer *packer_of(uint32_t fields) {
-  packer *p = calloc(1, sizeof(packer));
+  packer *p = calloc(1, sizeof(packer) + fields * sizeof(uint64_t));
   if (!p) return NULL;
   p->fields = fields;
-  p->b.from = p->from;
+  p->b.runs = p->runs;
   p->b.said = p->said;
   for (uint32_t i = 0; i < GROUP; i++) { p->each[i] = &p->columns[i]; p->columns[i].said = p->values[i]; }
   return p;
@@ -121,6 +137,15 @@ static int add_change(packer *p, MDB_val key, int goes) {
 
 static void read_line(packer *p, const vector *v, uint32_t rows) { for (uint32_t row = 0; row < rows; row++) p->line[row] = slot_at(v, row); }
 
+static uint32_t asking_in(const vector *v, uint32_t rows) {
+  uint64_t all[WORDS], found[WORDS] = { 0 };
+  set_all(all, rows);
+  return types_in(v, all, rows) & ONE_TYPE(ASK) && find_types(ONE_TYPE(ASK), v, all, rows, found) ? count_bits(found, rows) : 0;
+}
+
+/* a column that is read will not be there any more */
+static void forget_asking(packer *p, const column *c) { p->asking[c->number] -= asking_in(&c->lying, p->b.rows); }
+
 /* The line becomes a column of the block with this key, or it goes if there was one and nobody has anything there any more. */
 static int change_column(packer *p, uint32_t field, MDB_val begins, uint32_t rows, int was_there) {
   record_key room;
@@ -128,6 +153,7 @@ static int change_column(packer *p, uint32_t field, MDB_val begins, uint32_t row
   uint32_t row = 0;
   while (row < rows && p->line[row].type == ABSENT) row++;
   if (row == rows) return !was_there || add_change(p, key, 1);
+  p->asking[field] += asking_in(&(vector){ .form = SLOTS, .slots = p->line }, rows);
   return add_change(p, key, 0) && pack(&p->bytes, p->line, rows, &p->bench);
 }
 
@@ -140,8 +166,10 @@ static int change_keys(packer *p, part r, MDB_val begins) {
   size_t shared = 0, size = first.mv_size;
   while (shared < first.mv_size && shared < last.mv_size && x[shared] == y[shared]) shared++;
   p->rests.size = 0;
+  const run *its = run_of(b, r.row);
   for (uint32_t i = 0; i < r.rows; i++) {
-    const MDB_val key = key_of_row(b, r.row + i, rooms[2]);
+    if (r.row + i == end_of_run(b, its)) its++;
+    const MDB_val key = key_in_run(b, its, r.row + i, rooms[2]);
     if (key.mv_size != size) size = shared;
     if (!put(&p->rests, (bytes)key.mv_data + shared, key.mv_size - shared)) return 0;
     p->ends[i] = little32((uint32_t)p->rests.size);
@@ -192,7 +220,8 @@ static int find_turn(packer *p, const state *s, MDB_txn *txn, MDB_dbi table) {
 static int all_rows(blocks *b) {
   const int rc = next_rows(b, MANY);
   if (rc) return rc;
-  while (b->row < b->rows) b->from[b->count++] = (int32_t)b->row++;
+  if (b->row < b->rows) add_run(b, (int32_t)b->row, b->rows - b->row);
+  b->row = b->rows;
   return need_keys(b);
 }
 
@@ -205,12 +234,13 @@ static int change_values(packer *p) {
     if (rc) return rc;
     for (const column *c = p->columns; c < p->columns + n; c++) {
       int same = 1;
-      for (uint32_t row = 0; row < b->count && same; row++) {
-        if (b->from[row] >= 0) continue;
-        const slot was = slot_at(&c->lying, row);
-        same = is_equal(&was, &c->said[noted_as(b->from[row])]);
+      for (const run *r = b->runs; r < b->runs + b->n_runs && same; r++) {
+        if (r->from >= 0) continue;
+        const slot was = slot_at(&c->lying, r->row);
+        same = is_equal(&was, &c->said[noted_as(r->from)]);
       }
       if (same) continue;
+      forget_asking(p, c);
       read_line(p, &c->now, b->count);
       if (!change_column(p, c->number, b->begins, b->count, c->packed.mv_data != NULL)) return ENOMEM;
     }
@@ -227,10 +257,11 @@ static int make_blocks(packer *p) {
   part parts[PIECES];
   MDB_val begins[PIECES];
   uint8_t rooms[PIECES][LONGEST_ID];
+  const run *its = b->runs, *const last = b->runs + b->n_runs;
   for (uint32_t i = 0, note = 0; i < n; i++) {
     const uint32_t row = is_last ? i * FULL : b->count * i / n, end = i + 1 == n ? b->count : is_last ? row + FULL : b->count * (i + 1) / n;
     parts[i] = (part){ row, end - row, note, 0 };
-    for (uint32_t k = row; k < end; k++) note += b->from[k] < 0;
+    for (; its < last && its->row < end; its++) note += its->from < 0;
     parts[i].notes = note - parts[i].note;
     begins[i] = i == 0 ? b->begins : key_of_row(b, row, rooms[i]);
   }
@@ -240,6 +271,7 @@ static int make_blocks(packer *p) {
       const int rc = read_columns(b, parts[i], p->each, some);
       if (rc) return rc;
       for (const column *c = p->columns; c < p->columns + some; c++) {
+        if (i == 0) forget_asking(p, c);
         read_line(p, &c->now, parts[i].rows);
         if (!change_column(p, c->number, begins[i], parts[i].rows, i == 0 && c->packed.mv_data != NULL)) return ENOMEM;
       }
@@ -257,15 +289,17 @@ static int drop_block(packer *p) {
   return all ? MDB_SUCCESS : ENOMEM;
 }
 
-/* Its rows are notes again, and belong to the block before it from now on. */
+/* Its rows, if any are left, are notes again, and belong to the block before it from now on. */
 static int give_up(packer *p, slot *values) {
   const blocks *b = &p->b;
   for (uint32_t field = 0, n; field < p->fields; field += n) {
     n = group_from(p, field);
     const int rc = read_columns(b, all_of(b), p->each, n);
     if (rc) return rc;
-    for (uint32_t i = 0; i < n; i++)
+    for (uint32_t i = 0; i < n; i++) {
+      forget_asking(p, &p->columns[i]);
       for (uint32_t row = 0; row < b->count; row++) values[(size_t)(field + i) * b->count + row] = slot_at(&p->columns[i].now, row);
+    }
   }
   for (uint32_t row = 0; row < b->count; row++) {
     uint8_t own[LONGEST_ID];
@@ -295,15 +329,14 @@ static int pack_one(packer *p, state *s, MDB_txn *txn, MDB_dbi table) {
   if (!rc) rc = all_rows(b);
   if (rc) return rc;
   const uint64_t taken = b->passed;
+  const int is_small = b->count < SMALL && b->begins.mv_size > 0 && b->block.key.mv_data;
   p->bytes.size = p->changes.size = 0;
-  if (b->count == 0) rc = drop_block(p);
-  else if (!b->moved) rc = change_values(p);
-  else if (b->count < SMALL && b->begins.mv_size > 0 && b->block.key.mv_data) {
+  if (b->count == 0 || (b->moved && is_small)) {
     slot *values = malloc((size_t)p->fields * b->count * sizeof(slot) + 1);
     come = b->count;
     rc = values ? give_up(p, values) : ENOMEM;
     free(values);
-  } else rc = make_blocks(p);
+  } else rc = b->moved ? make_blocks(p) : change_values(p);
   if (rc) return rc;
   go_on_at(s, !is_through(b) ? key_in(&b->note) : b->block.key.mv_data ? key_in(&b->block) : no_key);
   s->notes += come - taken;
@@ -319,9 +352,9 @@ static int pack_one(packer *p, state *s, MDB_txn *txn, MDB_dbi table) {
 enum { PACKED_AT_ONCE = 32 };
 
 static int pack_some(packer *p, state *s, MDB_txn *txn, MDB_dbi table, uint64_t enough) {
-  int rc = read_state(s, txn, table), some = 0;
+  int rc = read_state(s, txn, table, p->asking, p->fields), some = 0;
   for (; !rc && s->notes > enough && some < PACKED_AT_ONCE; some++) rc = pack_one(p, s, txn, table);
-  return rc || some == 0 ? rc : write_state(s, txn, table);
+  return rc || some == 0 ? rc : write_state(s, txn, table, p->asking, p->fields);
 }
 
 /* ---- made of documents ----------------------------------------------------------------------------------------------------------- */
@@ -335,6 +368,7 @@ typedef struct {
   packer *made; /* some blocks that are not written yet, */
   uint8_t last[LONGEST_ID]; /* and the key of the last document in them */
   size_t last_size;
+  int has_put;  /* some of them */
 } writer;
 
 #define Writer_val(v) (*(writer **)Data_custom_val(v))
@@ -347,7 +381,7 @@ static int make_block(writer *w, walk *documents, int is_first, int *over) {
   blocks *b = &p->b;
   size_t size = 0;
   batch now;
-  b->count = b->noted = 0;
+  b->count = b->n_runs = 0;
   while (b->count < FULL && size < LARGE) {
     entry *e = &p->said[b->count];
     const int rc = next_entry(documents, e);
@@ -356,8 +390,7 @@ static int make_block(writer *w, walk *documents, int is_first, int *over) {
     if (e->key.mv_size > LONGEST_ID) return MDB_CORRUPTED;
     p->items[b->count] = (item){ e->key, e->data, 1 };
     size += e->data.mv_size;
-    b->from[b->count] = noted_as((int32_t)b->count);
-    b->count++;
+    add_run(b, noted_as((int32_t)b->count), 1);
   }
   if (b->count == 0) return MDB_SUCCESS;
   const MDB_val begins = is_first ? no_key : p->said[0].key;
@@ -374,19 +407,23 @@ static int make_some(writer *w, MDB_txn *txn, MDB_dbi documents, MDB_val from, u
   walk way;
   if (!w->made && !(w->made = packer_of(w->fields))) return ENOMEM;
   w->made->bytes.size = w->made->changes.size = 0;
+  memset(w->made->asking, 0, w->fields * sizeof(uint64_t));
   int rc = walk_start(&way, txn, documents, from, (MDB_val){ 0, NULL }, 0);
   for (uint32_t i = 0; i < most && !rc && !*over; i++) rc = make_block(w, &way, i == 0 && from.mv_size == 0, over);
   return rc;
 }
 
-static int put_made(const packer *p, MDB_txn *txn, MDB_dbi table) {
+/* Not if there were others before its first ones. */
+static int put_made(writer *w, packer *p, MDB_txn *txn, MDB_dbi table, int *is_put) {
   state s;
   MDB_cursor *c;
-  int rc = read_state(&s, txn, table);
-  if (rc || (rc = mdb_cursor_open(txn, table, &c))) return rc;
+  int rc = read_state(&s, txn, table, p->asking, p->fields);
+  if (rc) return rc;
+  *is_put = w->has_put |= !s.is_there;
+  if (!*is_put || (rc = mdb_cursor_open(txn, table, &c))) return rc;
   rc = write_changes(p, c);
   mdb_cursor_close(c);
-  return rc ? rc : write_state(&s, txn, table);
+  return rc ? rc : write_state(&s, txn, table, p->asking, p->fields);
 }
 
 /* ---- for OCaml --------------------------------------------------------------------------------------------------------------------- */
@@ -436,8 +473,24 @@ value burrow_blocks_note_of(value v, value found) { return note_of(Writer_val(v)
 
 value burrow_blocks_notes(value txn, value table) {
   state s;
-  check(read_state(&s, (MDB_txn *)Nativeint_val(txn), Int_val(table)));
+  check(read_state(&s, (MDB_txn *)Nativeint_val(txn), Int_val(table), NULL, 0));
   return Val_long(s.notes);
+}
+
+value burrow_blocks_asking(value txn, value table, value of_fields) {
+  const uint32_t fields = (uint32_t)Long_val(of_fields);
+  state s;
+  uint64_t *asking = calloc(fields + 1, sizeof(uint64_t));
+  if (!asking) caml_raise_out_of_memory();
+  const int rc = read_state(&s, (MDB_txn *)Nativeint_val(txn), Int_val(table), asking, fields);
+  value all = Atom(0);
+  if (!rc && fields > 0) {
+    all = caml_alloc(fields, 0);
+    for (uint32_t i = 0; i < fields; i++) Field(all, i) = Val_long(asking[i]);
+  }
+  free(asking);
+  check(rc);
+  return all;
 }
 
 /* Whether there are still more notes than so many. */
@@ -479,18 +532,20 @@ value burrow_blocks_last(value v) { return caml_alloc_initialized_string(Writer_
 
 value burrow_blocks_put(value v, value txn, value table) {
   CAMLparam1(v);
-  packer *p = Writer_val(v)->made;
+  writer *w = Writer_val(v);
+  packer *p = w->made;
   MDB_txn *t = (MDB_txn *)Nativeint_val(txn);
   const MDB_dbi dbi = Int_val(table);
-  if (!p) CAMLreturn(Val_unit);
-  Writer_val(v)->made = NULL;
+  int is_put = 1;
+  if (!p) CAMLreturn(Val_true);
+  w->made = NULL;
   caml_enter_blocking_section();
   burrow_make_room(t, p->bytes.size);
-  const int rc = BURROW_WATCHED(t, put_made(p, t, dbi));
+  const int rc = BURROW_WATCHED(t, put_made(w, p, t, dbi, &is_put));
   forget_packer(p);
   caml_leave_blocking_section();
   check(rc);
-  CAMLreturn(Val_unit);
+  CAMLreturn(Val_bool(is_put));
 }
 
 /* ---- whether it is right --------------------------------------------------------------------------------------------------------------------- */

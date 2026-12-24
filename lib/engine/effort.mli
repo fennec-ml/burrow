@@ -75,7 +75,7 @@ val counts_stages : t -> bool
 val through : t -> Query.Aggregate.t -> Query.Aggregate.t
 (** The pipeline that is to be run in the place of this one. *)
 
-val together : t -> int -> unit
-(** So many documents went into the first stage at once, without going through that pipeline. *)
+val together : t -> int list -> unit
+(** So many documents came to each of the first stages, which were done all at once, without going through that pipeline. *)
 
 val write : t -> entered:int -> left:int -> unit

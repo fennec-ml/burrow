@@ -88,6 +88,9 @@ and 'i searched = {
   others : (Matcher.t * 'i t) option;  (** if it stands in an [$or], what the other branches are about, and how to find it *)
 }
 
+val of_scan : 'i scan -> 'i t
+(** This one alone, in its order. *)
+
 type about = {
   spec : Key.spec;
   arrays : int list;  (** of each field, {!Path.arrays} of all documents together *)
@@ -153,14 +156,18 @@ val nothing_near : unit -> 'a
 val towards : 'i collection -> Matcher.t -> 'i -> 'i t option
 (** By this index from near to far, if it can do that: for who has begun with it and wants more. *)
 
-val one_of_each : 'i collection -> ?collation:Collation.t -> Matcher.t -> Grouping.single -> other:'i t -> 'i t option
+val one_of_each : 'i collection -> ?collation:Collation.t -> ?most:int -> Matcher.t -> Grouping.single -> other:'i t -> 'i t option
 (** One document of each group of those that match, if there is an index in which one can jump from one group to the next; it may give some more.
     [instead] is the [other] plan, which leads to all of them, and how many jumps cost as much as that.
 
-    If the groups are the elements of arrays, a null has to be looked for by itself, since an entry does not tell it from nothing. *)
+    If the groups are the elements of arrays, a null has to be looked for by itself, since an entry does not tell it from nothing.
+    @param most what it costs without any plan, if somebody can have the groups in another way that takes less *)
 
 val whole_group : string -> 'i t -> 'i t
 (** Of such a plan, what leads to all documents of one group: to the entries that begin with this. *)
+
+val to_read : 'i collection -> 'i t -> int
+(** What it costs to read all documents that a plan leads to, and to sort them if need be. *)
 
 val map : ('i -> 'j) -> 'i t -> 'j t
 (** The same with something else for each index. *)

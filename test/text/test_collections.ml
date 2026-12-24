@@ -118,6 +118,19 @@ let%test_unit "each of many is changed once, though it has another place in the 
       check_eq "removed" ~expected:1000 ~got:(remove c tea);
       check_eq "nothing is left" ~expected:0 ~got:(count c (of_json {|{"$text": {"$search": "tea"}}|})))
 
+(* which could tell all but the words *)
+let%test_unit "beside an index of columns" =
+  on_disk (fun db ->
+      let c = collection db "many" in
+      transaction (fun () ->
+          for n = 1 to 1200 do ignore (insert c (of_json (Printf.sprintf {|{"_id": %d, "a": "%s tea", "n": %d}|} n (if n mod 2 = 0 then "green" else "black") (n mod 3)))) done);
+      index c {|{"a": "text"}|};
+      index c ~name:"columns" ~options:{|{"wildcardProjection": {"n": 1, "a": 1}}|} {|{"$**": "columnstore"}|};
+      let asked = {|{"$text": {"$search": "green"}, "n": 1}|} in
+      check_eq "counted" ~expected:200 ~got:(count c (of_json asked));
+      gives "in groups" {|[{"_id": 1, "all": 200}]|}
+        (aggregate c [ of_json (Printf.sprintf {|{"$match": %s}|} asked); of_json {|{"$group": {"_id": "$n", "all": {"$sum": 1}}}|} ]))
+
 let%test_unit "what a transaction writes" =
   everywhere (fun db ->
       let c = filled db in

@@ -108,8 +108,11 @@ val first : vars:Query.Vars.t -> ?sort:Bson.t -> Query.Aggregate.find -> Observe
 val aggregate_over : ?most:int -> ?into:Query.Output.writing -> _ Catalog.work -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
 (** The same over documents that are in no collection. *)
 
-val plan : _ Catalog.work -> Catalog.collection -> ?single:Query.Grouping.single -> Observer.query -> Query.Plan.about Query.Plan.t option
-(** How a query would be followed, or how the {!distinct} values of this field would be found, and [None] in a collection that has had no
-    documents yet. That of a time series asks its buckets. *)
+val plan :
+  _ Catalog.work -> Catalog.collection -> ?single:Query.Grouping.single -> ?wanted:Query.Calculation.wanted -> Observer.query ->
+  Query.Plan.about Query.Plan.t option
+(** How a query would be followed, and [None] in a collection that has had no documents yet. That of a time series asks its buckets.
+    @param single one document of each group is enough
+    @param wanted what is done with the documents, if that can be done without them *)
 
 val explain : _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t

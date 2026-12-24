@@ -128,6 +128,8 @@ let alike (w : _ Catalog.work) (scan : Catalog.index Plan.scan) =
 
 let about (i : Catalog.index) : Plan.about = { spec = i.spec; arrays = i.arrays; cut = i.cut }
 
+let costs : Plan.costs = { lying = 5; tested = 4; fetched = 20; asked = 2; placed = 0; compared = 3; sorted = 16 }
+
 (* To open a bucket of a time series is more work than to come to it, on whichever way. *)
 let opened = 100
 
@@ -146,7 +148,7 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.co
     documents = Store.entries w.txn records;
     estimate = estimate w records;
     tried = tried w records;
-    costs = { lying = 5 + opened; tested = 4; fetched = 20 + opened; asked = 2; placed = 0; compared = 3; sorted = 16 } }
+    costs = { costs with lying = costs.lying + opened; fetched = costs.fetched + opened } }
 
 (* ---- an index that somebody insists on ---------------------------------------------------------------- *)
 
@@ -157,8 +159,11 @@ let named (w : _ Catalog.work) (c : Catalog.collection) (all : _ Plan.collection
   | None when not (all.by_id && String.equal name id_index) -> Refused.refuse 2 "hint provided does not correspond to an existing index"
   | found -> found
 
+(* One of columns leads to no document, so they are taken as they lie. *)
 let insisting (index : Catalog.index option) (all : _ Plan.collection) =
-  match index with None -> { all with indexes = [] } | Some i -> { all with indexes = [ i ]; by_id = false; insisted = true }
+  match index with
+  | Some i when i.spec.kind <> Columns -> { all with indexes = [ i ]; by_id = false; insisted = true }
+  | _ -> { all with indexes = [] }
 
 let from_key_to_key (c : Catalog.collection) (index : Catalog.index option) { Catalog.min; max; collation; _ } : Plan.range =
   let spec, longest = match index with Some i -> (i.spec, Index.whole (Entries i)) | None -> (Key.id_in c.collation, Index.whole Records) in
@@ -199,10 +204,10 @@ let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~r
       { (Plan.within (fun _ -> [ range ]) (choose (insisting index all))) with whole = false }
   | _ -> choose all
 
-let one_of_each (w : _ Catalog.work) (c : Catalog.collection) records ?collation selector one ~other =
+let one_of_each (w : _ Catalog.work) (c : Catalog.collection) records ?collation ?most selector one ~other =
   let all = collection w c records in
   let all = match w.hint with Some { on; index; _ } when String.equal on c.name -> insisting (named w c all index) all | _ -> all in
-  Option.map Index.fitting (Plan.one_of_each all ?collation selector one ~other)
+  Option.map Index.fitting (Plan.one_of_each all ?collation ?most selector one ~other)
 
 let followed w (c : Catalog.collection) selector (plan : plan) =
   if plan.whole then !on_scan c.name ~selector:(Matcher.source selector);
@@ -217,6 +222,7 @@ let toward w (c : Catalog.collection) records ~index selector =
   | None -> Refused.refuse 175 "query plan killed :: index '%s' dropped" index
 
 let explain w c records plan = Plan.explain (collection w c records) plan
+let to_read w c records plan = Plan.to_read (collection w c records) plan
 let expected w records (plan : plan) = List.fold_left (fun n scan -> n + estimate w records scan) 0 plan.scans
 
 (* ---- following ---------------------------------------------------------------------------------------- *)
@@ -258,6 +264,7 @@ let test { plan; _ } selector =
     let names = match List.map read_by plan.scans with [] -> [] | first :: others -> List.filter (fun name -> List.for_all (List.mem name) others) first in
     Some (Raw.test (Matcher.vouched names selector))
 
-let by_key { look; _ } ~found = if found then Option.iter (fun look -> Effort.read look [| 1 |] ~documents:1) look
+let passed { look; _ } n ~documents = Option.iter (fun look -> Effort.read look [| n |] ~documents) look
+let by_key way ~found = if found then passed way 1 ~documents:1
 let fetched { look; _ } n = Option.iter (fun look -> Effort.read look [||] ~documents:n) look
 let matched { look; _ } n = Option.iter (fun look -> Effort.matched look n) look

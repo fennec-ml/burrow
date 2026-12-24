@@ -14,6 +14,7 @@ type kind = Key_pattern.kind =
   | Plane  (** [2d], likewise *)
   | Wildcard  (** [$**], an entry for each path that a document has, see {!module-Wildcard} *)
   | Text  (** the texts of a document, see {!Text_index} *)
+  | Columns  (** some fields of all documents side by side. It leads to no document, and has no entries *)
 
 (** What of an index on [$**] is looked at. *)
 type view =
@@ -39,6 +40,7 @@ type spec = private {
   listed : (string * Bson.t) list;  (** what means nothing and is listed as it was given, as [background], [storageEngine], or that it is not [sparse] *)
   collation : Collation.t option;  (** its keys have the sort keys of texts, and its [partial] compares by it *)
   wildcard : wildcard option;  (** if it is one, or a part of one *)
+  columns : Path.t array;  (** the fields of one of [Columns], each once, and always in the same order *)
 }
 (** @canonical Burrow_core.Query.Key.spec *)
 
@@ -68,6 +70,10 @@ val option_names : string list
 val filter : ?collation:Collation.t -> Bson.t -> Bson.t * Matcher.t
 (** A [partialFilterExpression].
     @raise Refused.Refused if it is no selector, or asks something that no index can be asked, as [$expr] *)
+
+val projection : (string * Bson.t) list -> (string * Bson.t) list -> (string * Bson.t) list
+(** Of the keys of an index and what was said of it the [wildcardProjection], if there is one.
+    @raise Refused.Refused if it is wrong or an index with these keys has none, and one of [Columns] without it *)
 
 val can_be_partial : Bson.t * Matcher.t -> bool
 (** Whether an index can go by it: nothing in it says no. *)

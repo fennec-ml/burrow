@@ -6,9 +6,7 @@ open Test_calculate
 let ask ?collation ~matches from (asked : Query.Calculation.t) =
   let doubted = ref 0 in
   let matches raw = incr doubted; matches (Raw.decode raw) in
-  let t = Calculate.begin_ ?collation ~matches asked in
-  Fun.protect ~finally:(fun () -> odd := !odd + Calculate.odd t; Calculate.close t) (fun () ->
-      from t;
+  calculating ?collation ~matches from asked (fun t ->
       let found = match asked.result with Number -> [] | _ -> documents_of t in
       (found, Calculate.arrived t, !doubted))
 

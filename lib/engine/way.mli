@@ -9,6 +9,7 @@ val on_scan : (string -> selector:Bson.t -> unit) ref
 
 val plan : _ Catalog.work -> Catalog.collection -> Store.db -> Query.Matcher.t -> Query.Sorter.t -> reading:bool -> wanted:int -> plan
 (** See {!Query.Plan.choose}. If the work names an index it goes through that one.
+    One of columns leaves it all documents.
     @raise Query.Refused.Refused (2) if there is no such index *)
 
 val choose : _ Catalog.work -> Catalog.collection -> Store.db -> Query.Matcher.t -> Query.Sorter.t -> reading:bool -> wanted:int -> t
@@ -18,8 +19,15 @@ val followed : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> plan -
 (** The same for one that was made by {!plan}. *)
 
 val one_of_each :
-  _ Catalog.work -> Catalog.collection -> Store.db -> ?collation:Query.Collation.t -> Query.Matcher.t -> Query.Grouping.single -> other:plan -> plan option
+  _ Catalog.work -> Catalog.collection -> Store.db -> ?collation:Query.Collation.t -> ?most:int -> Query.Matcher.t -> Query.Grouping.single -> other:plan ->
+  plan option
 (** See {!Query.Plan.one_of_each}. *)
+
+val costs : Query.Plan.costs
+(** Of a collection that is no time series. *)
+
+val to_read : _ Catalog.work -> Catalog.collection -> Store.db -> plan -> int
+(** See {!Query.Plan.to_read}. *)
 
 val expected : _ Catalog.work -> Store.db -> plan -> int
 (** About how many entries or records it leads to. *)
@@ -61,6 +69,9 @@ val nearest :
   _ Catalog.work -> Store.db -> at_once:int -> ?behind:float * string -> t -> Catalog.index Query.Plan.nearest -> Query.Geo.centre ->
   Burrow_raw.Near.t * (unit -> unit)
 (** @param behind the last document that somebody has, see {!Burrow_raw.Near.way} *)
+
+val passed : t -> int -> documents:int -> unit
+(** So many entries of its only run were read, and so many documents were looked up, by whoever goes through them in another way than {!scan}. *)
 
 val by_key : t -> found:bool -> unit
 (** That document was looked up. *)

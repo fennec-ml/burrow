@@ -80,6 +80,9 @@ val of_grouping : ?collation:Collation.t -> ?test:Selector.test -> ?front:Pipeli
       first value is there for them: none is left once a stage has taken it away.
     @return [None] if one of these does something that has to be done in OCaml for each document, for then all the rest is better done there as well *)
 
+val gates_before : Pipeline.t -> int list
+(** Of each of the stages in [front], and of the group behind them, how many [$match] a document has to get through to come so far. *)
+
 val of_order : ?collation:Collation.t -> ?test:Selector.test -> Sorter.t -> skip:int -> most:int -> t option
 (** [None] if one of its paths is so long that it is better followed elsewhere. *)
 
@@ -94,3 +97,17 @@ val column : t -> int -> column
 
 val of_values : ?collation:Collation.t -> ?test:Selector.test -> Path.t -> t option
 (** Each of them is the [_id] of a group. [None] if the path is so long that it is better followed elsewhere. *)
+
+(** {2 Whatever is done with those that a query finds} *)
+
+(** What is wanted of them. *)
+type wanted =
+  | How_many
+  | Values of Path.t
+  | Grouped of Pipeline.t * Grouping.t  (** with the stages in front *)
+
+val wanted : Aggregate.t -> wanted option
+(** What the first stages of this pipeline want of the documents that come to it. *)
+
+val of_ : wanted -> ?collation:Collation.t -> ?test:Selector.test -> unit -> t option
+(** Also [None] if all of them count, and nobody wants more than their number. *)

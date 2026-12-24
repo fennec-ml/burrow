@@ -25,8 +25,9 @@ val of_new : work -> Catalog.collection -> check:bool -> id:string -> Bson.t Laz
     @param check whether another document may have a key already
     @raise Query.Refused.Refused if an index cannot have it, or has its key already and may have that only once *)
 
-val of_change : work -> Catalog.collection -> check:bool -> id:string -> ?before:Bson.t -> ?after:Bson.t -> ?rows:Measured.t Lazy.t -> unit -> t
-(** The same of one that is not new.
+val of_change :
+  work -> Catalog.collection -> check:bool -> id:string -> ?before:Bson.t -> ?after:Bson.t * string Lazy.t -> ?rows:Measured.t Lazy.t -> unit -> t
+(** The same of one that is not new, and lies there still as it was before. What it becomes is given as its bytes, too.
     @param rows all by which a bucket has become another *)
 
 val guarded : t -> (Catalog.index * string) list
