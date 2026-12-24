@@ -79,11 +79,17 @@ function changes_of(file) {
     before("int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,\n", "prs = find_own_property(&pr, p, prop);", CHANGE)
     before("int JS_DeletePropertyInt64(", "if ((uint64_t)idx", "js_poll_interrupts(ctx);")
 
+    change("static JSValue JS_ToPrimitiveFree(JSContext *ctx, JSValue val, int hint)\n", "\"toPrimitive\"", "\"can't convert Object to string\"")
+    change("", "\"toPrimitive\"", "\"can't convert Object to string\"")
+
     # numbers with a million bits
     before("static void js_mp_mul_basecase(", "r = js_mp_add_mul1(", "burrow_worked(8 * op1_size);")
     before("static void js_mp_divnorm(", "r = js_mp_sub_mul1(", "burrow_worked(8 * nb);")
     before("static JSBigInt *js_bigint_from_string(", "h = js_mp_mul1(", "burrow_worked(8 * len);")
     before("static JSValue js_bigint_to_string1(", "v = js_mp_div1(", "burrow_worked(8 * len);")
+    change("static JSValue JS_ToNumberHintFree(JSContext *ctx, JSValue val,\n", "cannot convert BigInt", "can't convert BigInt")
+    change("", "cannot convert symbol", "can't convert symbol")
+    change("static JSValue JS_ToStringInternal(JSContext *ctx, JSValueConst val,\n", "cannot convert symbol", "can't convert symbol")
 
     # long texts and lists, wherever something is done with each part of them without asking JavaScript
     before("static JSValue JS_ToQuotedString(", "c = string_getc(p, &i);", "burrow_worked(8);")
@@ -151,6 +157,7 @@ function changes_of(file) {
     before("int lre_check_timeout(", "return (", "burrow_look();")
     before("static JSValue json_parse_value(", "switch(s->token.val) {", "js_poll_interrupts(ctx);")
     before("static int js_json_to_str(", "indent1 = JS_UNDEFINED;", "js_poll_interrupts(ctx);")
+    change("static JSValue JS_ThrowTypeErrorRevokedProxy(", "revoked proxy", "illegal operation attempted on a revoked proxy")
     before("static JSProxyData *get_proxy_method(", "if (js_check_stack_overflow(", "js_poll_interrupts(ctx);")
     before("static JSValue js_map_clear(", "map_delete_record(", "burrow_worked(64);")
     before("static void js_map_finalizer(JSRuntime *rt, JSValueConst val)\n", "if (!mr->empty)", "burrow_worked(64);")

@@ -66,8 +66,7 @@ static bool is_int(JSValueConst v, int32_t *n) {
   return fabs(f) < 0x1p31 && (*n = (int32_t)f) == f;
 }
 
-/* half of a pair of surrogates is no character, and becomes the one that stands for that */
-static void mend(uint8_t *at, size_t size) {
+void mend(uint8_t *at, size_t size) {
   for (size_t i = 0; i + 2 < size; i++) {
     burrow_passed(i);
     if (at[i] == 0xed && at[i + 1] >= 0xa0) memcpy(at + i, "\xef\xbf\xbd", 3), i += 2;
@@ -93,7 +92,9 @@ static bool put_property(JSContext *ctx, buffer *b, JSValueConst v, const char *
   const char *at = JS_IsException(s) ? NULL : JS_ToCStringLen(ctx, &n, s);
   JS_FreeValue(ctx, s);
   if (!at) return false;
-  put_bytes(ctx, b, at, strnlen(at, n));
+  n = strnlen(at, n);
+  put_bytes(ctx, b, at, n);
+  mend(b->at + b->size - n, n);
   put_byte(ctx, b, 0);
   JS_FreeCString(ctx, at);
   return true;
@@ -187,8 +188,11 @@ static bool put_names(JSContext *ctx, buffer *b, JSValueConst v, int level) {
   uint32_t n, places = 0;
   const bool is_list = JS_IsArray(v);
   bool went_well = true;
+  script *s = this_script();
+  s->is_listing = true;
   if (JS_GetOwnPropertyNames(ctx, &names, &n, v, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY)) return false;
-  if (level < 0) put_first(names, n, this_script()->id), level = 0;
+  s->is_listing = false;
+  if (level < 0) put_first(names, n, s->id), level = 0;
   const document *d = JS_GetOpaque(v, DOCUMENTS);
   const raw original = d && !d->of->over ? d->at : (raw){ (const uint8_t *)"\5\0\0\0", 5, DOCUMENT };
   rest r = inside(original);
@@ -196,7 +200,7 @@ static bool put_names(JSContext *ctx, buffer *b, JSValueConst v, int level) {
   for (uint32_t i = 0; i < n && went_well; i++) {
     burrow_worked(64);
     JSValue e = JS_GetProperty(ctx, v, names[i].atom);
-    if (JS_IsException(e)) { went_well = false; break; }
+    if (JS_IsException(e)) { s->is_listing = went_well = false; break; }
     if (is_list) {
       char place[12];
       went_well = put(ctx, b, place, place_name(place, places++), e, level + 1);
@@ -217,6 +221,32 @@ static bool put_names(JSContext *ctx, buffer *b, JSValueConst v, int level) {
   return went_well;
 }
 
+static bool part_in(JSContext *ctx, JSValueConst stamp, enum part part, uint32_t *n) {
+  const char *const name = part == SECONDS ? "t" : "i";
+  JSAtom field = JS_NewAtom(ctx, name);
+  JSValue v = JS_GetProperty(ctx, stamp, field);
+  bool is = !JS_IsException(v);
+  if (is && JS_IsUndefined(v) && JS_HasProperty(ctx, stamp, field) == 0) {
+    refuse(ctx, 6900900 + part, "Malformed timestamp in JavaScript: missing %s field, '%s'", part == SECONDS ? "timestamp" : "increment", name);
+    is = false;
+  }
+  is = is && part_of_stamp(ctx, part, v, n);
+  JS_FreeValue(ctx, v);
+  JS_FreeAtom(ctx, field);
+  return is;
+}
+
+/* What an object has for fields, whatever else it is. */
+static bool put_open(JSContext *ctx, buffer *b, JSValueConst v, int level) {
+  const document *d = JS_GetOpaque(v, DOCUMENTS);
+  if (d && !d->has_changed) {
+    if (!burrow_is_readable(ctx, v)) return false;
+    if (is_flat(d->at)) { put_bytes(ctx, b, d->at.at, d->at.size); return true; }
+    if (burrow_is_folded(v) && !burrow_has_kept(v)) return put_fields(ctx, b, d->at, level);
+  }
+  return put_names(ctx, b, v, level);
+}
+
 static bool put_object(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v, int level) {
   const boxed *it = unboxed(v);
   if (it) {
@@ -231,7 +261,7 @@ static bool put_object(JSContext *ctx, buffer *b, const char *name, size_t size,
     JS_FreeValue(ctx, of);
     return true;
   }
-  if (JS_IsFunction(ctx, v)) return put_text(ctx, b, CODE, name, size, v);
+  if (JS_IsFunction(ctx, v) && !JS_IsProxy(v)) return put_text(ctx, b, CODE, name, size, v);
   if (JS_IsDate(v)) {
     const double ms = burrow_time(v);
     put_name(ctx, b, DATE, name, size);
@@ -240,27 +270,14 @@ static bool put_object(JSContext *ctx, buffer *b, const char *name, size_t size,
   }
   if (JS_IsRegExp(v)) return put_pattern(ctx, b, name, size, v);
   if (JS_IsArray(v)) { put_name(ctx, b, ARRAY, name, size); return put_names(ctx, b, v, level); }
-  const document *d = JS_GetOpaque(v, DOCUMENTS);
-  if (d && !d->has_changed) {
-    if (!burrow_is_readable(ctx, v)) return false;
-    if (is_flat(d->at)) { put_name(ctx, b, DOCUMENT, name, size), put_bytes(ctx, b, d->at.at, d->at.size); return true; }
-    if (burrow_is_folded(v) && !burrow_has_kept(v)) { put_name(ctx, b, DOCUMENT, name, size); return put_fields(ctx, b, d->at, level); }
-  }
-  if (!JS_IsProxy(v)) {
-    JSValue of = JS_GetPrototype(ctx, v);
-    const bool is_stamp = JS_IsObject(of) && JS_VALUE_GET_PTR(of) == JS_VALUE_GET_PTR(all->prototypes[STAMP]);
-    JS_FreeValue(ctx, of);
-    if (is_stamp) {
-      uint32_t t = 0, i = 0;
-      JSValue a = JS_GetPropertyStr(ctx, v, "t"), c = JS_GetPropertyStr(ctx, v, "i");
-      JS_ToUint32(ctx, &t, a), JS_ToUint32(ctx, &i, c);
-      JS_FreeValue(ctx, a), JS_FreeValue(ctx, c);
-      put_name(ctx, b, TIMESTAMP, name, size), put_number(ctx, b, i), put_number(ctx, b, t);
-      return true;
-    }
+  if (JS_GetClassID(v) == STAMPS) {
+    uint32_t seconds, increment;
+    if (!part_in(ctx, v, SECONDS, &seconds) || !part_in(ctx, v, INCREMENT, &increment)) return false;
+    put_name(ctx, b, TIMESTAMP, name, size), put_number(ctx, b, increment), put_number(ctx, b, seconds);
+    return true;
   }
   put_name(ctx, b, DOCUMENT, name, size);
-  return put_names(ctx, b, v, level);
+  return put_open(ctx, b, v, level);
 }
 
 static bool put(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v, int level) {
@@ -273,7 +290,10 @@ static bool put(JSContext *ctx, buffer *b, const char *name, size_t size, JSValu
   case JS_TAG_UNDEFINED: return put_undefined(ctx, b, name, size, b->keeps && level >= 0);
   case JS_TAG_STRING: case JS_TAG_STRING_ROPE: return put_text(ctx, b, STRING, name, size, v);
   case JS_TAG_OBJECT: return put_object(ctx, b, name, size, v, level);
-  default: refuse(ctx, 2, "unable to get type"); return false;
+  default:
+    if (level < 0) refuse(ctx, 2, "unable to get type");
+    else refuse(ctx, 16662, "unable to convert JavaScript property to mongo element %.*s", size < 200 ? (int)size : 200, name);
+    return false;
   }
 }
 
@@ -294,6 +314,7 @@ bool text_fits(JSContext *ctx, JSValueConst v, size_t size) {
 }
 
 bool put_value(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v) { return put(ctx, b, name, size, v, 0); }
+bool put_whole(JSContext *ctx, buffer *b, JSValueConst v) { return put_open(ctx, b, v, 0); }
 
 bool put_result(JSContext *ctx, buffer *b, JSValueConst v) {
   const document *d = JS_IsObject(v) ? JS_GetOpaque(v, DOCUMENTS) : NULL;

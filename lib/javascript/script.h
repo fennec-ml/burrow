@@ -38,8 +38,8 @@ typedef struct { uint8_t *at; size_t size, room; bool keeps, has_kept; } buffer;
 static inline bool is_undefined(raw v) { return v.type == SYMBOL && v.size == sizeof UNDEFINED_BETWEEN && !memcmp(v.at, UNDEFINED_BETWEEN, v.size); }
 
 typedef struct {
-  JSValue prototypes[KINDS], pattern;
-  JSAtom obj, id, number;
+  JSValue prototypes[KINDS], pattern, emit;
+  JSAtom obj, id, number, emit_name;
   /* the document of a condition twice, as [this] and as [obj]: they are used again if nobody has kept them */
   JSValue root[2];
   JSValue *functions;
@@ -47,7 +47,7 @@ typedef struct {
   /* the question, whose bytes can be gone when the machine has stopped once if they are [moving] */
   const uint8_t *text;
   size_t text_size;
-  bool is_moving, is_fold, is_emitting, is_putting;
+  bool is_moving, is_fold, is_emitting, is_putting, is_listing;
   uint32_t function;
   /* and the answer: bytes, or the text of a mistake with its number */
   buffer out, emitted;
@@ -74,6 +74,8 @@ void leave_source(JSContext *ctx, source *s);
 void put_bytes(JSContext *ctx, buffer *b, const void *at, size_t size);
 /* A value as the field of a document with this name. Whether that went well: if not, there is an exception. */
 bool put_value(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v);
+/* An object as a document, also if it would be something else as a value. */
+bool put_whole(JSContext *ctx, buffer *b, JSValueConst v);
 /* The same for what a function gives back: a document that nobody changed is the same in every byte, and any other begins with its _id. */
 bool put_result(JSContext *ctx, buffer *b, JSValueConst v);
 /* Whether a mongod would take a document or list, or a text, that has so many bytes in BSON. If not, there is an exception. */
@@ -93,5 +95,11 @@ JSValue function_of(JSContext *ctx, const uint8_t *text, size_t size, bool *has_
 void define_natives(JSContext *ctx);
 /* Throws a mistake with a number of its own. */
 JSValue refuse(JSContext *ctx, int code, const char *format, ...);
+
+/* A timestamp is an object with two fields that anybody can change, so what they are is looked at when it is read again. Without an answer there is an
+   exception. */
+enum part { SECONDS, INCREMENT };
+JSValue new_stamp(JSContext *ctx, uint32_t seconds, uint32_t increment);
+bool part_of_stamp(JSContext *ctx, enum part part, JSValueConst v, uint32_t *n);
 
 #endif

@@ -35,6 +35,7 @@ bool burrow_name(JSContext *ctx, JSAtom atom, field_name *n) {
     if (all < 0x80) { n->at = (const char *)at; return true; }
   }
   n->at = n->copy = JS_AtomToCStringLen(ctx, &n->size, atom);
+  mend((uint8_t *)n->copy, n->size);
   return true;
 }
 
@@ -47,8 +48,15 @@ bool burrow_is_as_new(JSValueConst obj, JSValueConst prototype, int users) {
          && JS_REF_COUNT(p) == users;
 }
 
-void burrow_keep(JSContext *ctx, JSValueConst obj, JSAtom name, JSValue v) {
+static void add(JSContext *ctx, JSValueConst obj, JSAtom name, JSValue v) {
   add_property(ctx, JS_VALUE_GET_OBJ(obj), name, JS_PROP_C_W_E)->u.value = v;
+}
+
+/* Code that stands in a document can do something while it is read, also with this object: read the same field, or change it. */
+void burrow_keep(JSContext *ctx, JSValueConst obj, JSAtom name, JSValue v) {
+  JSProperty *pr;
+  if (burrow_is_folded(obj) && !find_own_property(&pr, JS_VALUE_GET_OBJ(obj), name)) add(ctx, obj, name, v);
+  else JS_FreeValue(ctx, v);
 }
 
 JSAtom burrow_hidden_name(JSContext *ctx) {
@@ -61,7 +69,7 @@ JSAtom burrow_hidden_name(JSContext *ctx) {
 void burrow_put_field(JSContext *ctx, JSValueConst obj, JSAtom name, JSValue v) {
   JSProperty *pr;
   if (find_own_property(&pr, JS_VALUE_GET_OBJ(obj), name)) JS_FreeValue(ctx, v); /* the first one of a name counts */
-  else burrow_keep(ctx, obj, name, v);
+  else add(ctx, obj, name, v);
   JS_FreeAtom(ctx, name);
 }
 

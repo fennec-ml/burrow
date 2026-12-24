@@ -51,10 +51,7 @@ static JSValue pattern(JSContext *ctx, raw v) {
 }
 
 static JSValue stamp(JSContext *ctx, raw v) {
-  JSValue s = JS_NewObjectProto(ctx, this_script()->prototypes[STAMP]);
-  JS_DefinePropertyValueStr(ctx, s, "t", JS_NewUint32(ctx, load32(v.at + 4)), JS_PROP_C_W_E);
-  JS_DefinePropertyValueStr(ctx, s, "i", JS_NewUint32(ctx, load32(v.at)), JS_PROP_C_W_E);
-  return s;
+  return new_stamp(ctx, load32(v.at + 4), load32(v.at));
 }
 
 /* ---- documents and lists ---------------------------------------------------------------------- */
@@ -204,9 +201,10 @@ static void free_document(JSRuntime *rt, JSValueConst v) {
 void define_documents(JSContext *ctx) {
   static JSClassExoticMethods asked = { .get_own_property = get_field };
   static const JSClassDef documents = { "BSON", .finalizer = free_document, .exotic = &asked }, values = { "BSONValue", .finalizer = free_box },
-    keys = { "BSONKey", .call = call_key };
+    keys = { "BSONKey", .call = call_key }, stamps = { "Timestamp" };
   JSRuntime *rt = JS_GetRuntime(ctx);
   JS_NewClass(rt, DOCUMENTS, &documents);
   JS_NewClass(rt, VALUES, &values);
   JS_NewClass(rt, KEYS, &keys);
+  JS_NewClass(rt, STAMPS, &stamps);
 }

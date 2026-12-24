@@ -22,7 +22,8 @@ JSValue refuse(JSContext *ctx, int code, const char *format, ...) {
   va_end(all);
   JS_ThrowPlainError(ctx, "%s", text);
   JSValue e = JS_GetException(ctx);
-  JS_DefinePropertyValueStr(ctx, e, "code", JS_NewInt32(ctx, code), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+  JS_DefinePropertyValueStr(ctx, e, "code", JS_NewInt32(ctx, code), JS_PROP_C_W_E);
+  JS_DefinePropertyValueStr(ctx, e, "reason", JS_NewString(ctx, text), JS_PROP_C_W_E);
   JS_DefinePropertyValue(ctx, e, this_script()->number, JS_NewInt32(ctx, code), 0);
   return JS_Throw(ctx, e);
 }
@@ -208,19 +209,30 @@ static JSValue binary_of(JSContext *ctx, int argc, JSValueConst *argv, enum make
   return v;
 }
 
-static JSValue stamp_of(JSContext *ctx, int argc, JSValueConst *argv) {
-  double part[2] = { 0, 0 };
-  static const char *const names[] = { "time (seconds)", "increment" }, *const fields[] = { "t", "i" };
-  if (argc != 0 && argc != 2) return refuse(ctx, 2, "Timestamp needs 0 or 2 arguments");
-  for (int i = 0; i < argc; i++) {
-    if (!JS_IsNumber(argv[i])) return refuse(ctx, 2, "Timestamp %s must be a number", names[i]);
-    JS_ToFloat64(ctx, &part[i], argv[i]);
-    if (!(part[i] >= 0 && part[i] <= 4294967295.))
-      return refuse(ctx, 2, "Timestamp %s must be non-negative and not greater than 4294967295, got %.17g", names[i], part[i]);
-  }
-  JSValue v = JS_NewObjectProto(ctx, this_script()->prototypes[STAMP]);
-  for (int i = 0; i < 2; i++) JS_DefinePropertyValueStr(ctx, v, fields[i], JS_NewNumber(ctx, trunc(part[i])), JS_PROP_C_W_E);
+JSValue new_stamp(JSContext *ctx, uint32_t seconds, uint32_t increment) {
+  JSValue v = JS_NewObjectProtoClass(ctx, this_script()->prototypes[STAMP], STAMPS);
+  JS_DefinePropertyValueStr(ctx, v, "t", JS_NewUint32(ctx, seconds), JS_PROP_C_W_E);
+  JS_DefinePropertyValueStr(ctx, v, "i", JS_NewUint32(ctx, increment), JS_PROP_C_W_E);
   return v;
+}
+
+bool part_of_stamp(JSContext *ctx, enum part part, JSValueConst v, uint32_t *n) {
+  const char *const name = part == SECONDS ? "time (seconds)" : "increment";
+  double f = 0;
+  if (!JS_IsNumber(v)) { refuse(ctx, 2, "Timestamp %s must be a number", name); return false; }
+  JS_ToFloat64(ctx, &f, v);
+  f = isfinite(f) ? trunc(f) : 0;
+  const bool is_one = f >= 0 && f <= 4294967295.;
+  if (is_one) *n = (uint32_t)f;
+  else refuse(ctx, 2, "Timestamp %s must be non-negative and not greater than 4294967295, got %.17g", name, f);
+  return is_one;
+}
+
+static JSValue stamp_of(JSContext *ctx, int argc, JSValueConst *argv) {
+  uint32_t seconds = 0, increment = 0;
+  if (argc != 0 && argc != 2) return refuse(ctx, 2, "Timestamp needs 0 or 2 arguments");
+  if (argc == 2 && !(part_of_stamp(ctx, SECONDS, argv[0], &seconds) && part_of_stamp(ctx, INCREMENT, argv[1], &increment))) return JS_EXCEPTION;
+  return new_stamp(ctx, seconds, increment);
 }
 
 static JSValue make(JSContext *ctx, JSValueConst target, int argc, JSValueConst *argv, int what) {
@@ -247,11 +259,13 @@ static JSValue about(JSContext *ctx, JSValueConst this, int argc, JSValueConst *
   JSValueConst v = argc > 0 ? argv[0] : JS_UNDEFINED;
   const boxed *b = unboxed(v);
   if (what == BSON_SIZE) {
+    if (argc != 1) return refuse(ctx, 2, "bsonsize needs 1 argument");
+    if (JS_IsNull(v)) return JS_NewInt32(ctx, 0);
+    if (!JS_IsObject(v)) return refuse(ctx, 2, "argument to bsonsize has to be an object");
     buffer to = { 0 };
-    if (!put_value(ctx, &to, "", 0, v)) return JS_EXCEPTION;
-    const size_t size = to.size - 2;
+    const bool is = put_whole(ctx, &to, v) && document_fits(ctx, to.size);
     js_free(ctx, to.at);
-    return JS_NewInt64(ctx, (int64_t)size);
+    return is ? JS_NewInt64(ctx, (int64_t)to.size) : JS_EXCEPTION;
   }
   if (what == DIGEST) {
     uint8_t digest[16];

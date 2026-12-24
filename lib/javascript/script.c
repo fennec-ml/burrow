@@ -89,11 +89,18 @@ static void put_places(JSContext *ctx, buffer *b, const char *at) {
   }
 }
 
-static void put_string(JSContext *ctx, buffer *b, JSValueConst v) {
+/* What throws something else when it is to be a text is told as that. */
+static bool put_string(JSContext *ctx, buffer *b, JSValueConst v) {
   size_t size;
   const char *s = JS_ToCStringLen(ctx, &size, v);
+  if (s) { put_bytes(ctx, b, s, size), JS_FreeCString(ctx, s); return true; }
+  JSValue other = JS_GetException(ctx);
+  s = JS_ToCStringLen(ctx, &size, other);
+  b->size = 0;
   if (s) put_bytes(ctx, b, s, size), JS_FreeCString(ctx, s);
   else JS_FreeValue(ctx, JS_GetException(ctx));
+  JS_FreeValue(ctx, other);
+  return false;
 }
 
 static JSValue property(JSContext *ctx, JSValueConst of, const char *name) {
@@ -102,24 +109,29 @@ static JSValue property(JSContext *ctx, JSValueConst of, const char *name) {
   return v;
 }
 
-/* what was thrown, as the answer */
+/* What was thrown, as the answer: by a function, or by what it gave back while that was read. */
 static void say_mistake(JSContext *ctx, script *s, bool on_the_way_back, bool has_place) {
   JSValue e = JS_GetException(ctx);
+  const int usual = on_the_way_back && !s->is_listing ? 1 : 139;
   s->out.size = 0;
   if (!JS_IsObject(e)) {
-    s->code_of_mistake = 8;
-    put_bytes(ctx, &s->out, "uncaught exception: ", 20);
-    put_string(ctx, &s->out, e);
+    s->code_of_mistake = on_the_way_back ? usual : 8;
+    if (!on_the_way_back) put_bytes(ctx, &s->out, "uncaught exception: ", 20);
+    if (!put_string(ctx, &s->out, e)) s->code_of_mistake = 139;
+  } else if (on_the_way_back && !JS_IsError(e)) {
+    s->code_of_mistake = usual;
+    const char *const text = s->is_listing ? "Failure to enumerate object" : "Failed to get value on a JSObject";
+    put_bytes(ctx, &s->out, text, strlen(text));
   } else {
     JSValue stack = property(ctx, e, "stack"), code = burrow_kept(ctx, e, s->number);
     int32_t n = 0;
     if (JS_IsNumber(code)) JS_ToInt32(ctx, &n, code);
-    s->code_of_mistake = n > 0 ? n : on_the_way_back ? 1 : 139;
+    s->code_of_mistake = n > 0 ? n : usual;
     if (!JS_IsError(e)) put_bytes(ctx, &s->out, "uncaught exception: ", 20);
-    put_string(ctx, &s->out, e);
-    if (n > 0 && s->out.size > 7 && memcmp(s->out.at, "Error: ", 7) == 0) memmove(s->out.at, s->out.at + 7, s->out.size -= 7);
-    if (!JS_IsError(e)) put_bytes(ctx, &s->out, " :\nundefined", 12);
-    else if (has_place && JS_IsString(stack)) {
+    if (!put_string(ctx, &s->out, e)) s->code_of_mistake = 1, has_place = false;
+    else if (!JS_IsError(e)) put_bytes(ctx, &s->out, " :\nundefined", 12), has_place = false;
+    else if (n > 0 && s->out.size > 7 && memcmp(s->out.at, "Error: ", 7) == 0) memmove(s->out.at, s->out.at + 7, s->out.size -= 7);
+    if (has_place && JS_IsString(stack)) {
       const char *at = JS_ToCString(ctx, stack);
       const size_t before = s->out.size;
       put_bytes(ctx, &s->out, " :\n", 3);
@@ -128,6 +140,7 @@ static void say_mistake(JSContext *ctx, script *s, bool on_the_way_back, bool ha
     }
     JS_FreeValue(ctx, stack);
   }
+  mend(s->out.at, s->out.size);
   JS_FreeValue(ctx, e);
 }
 
@@ -174,6 +187,7 @@ static void begin(machine *m) {
   script *s = m->more = js_mallocz(ctx, sizeof *s);
   s->obj = JS_NewAtom(ctx, "obj");
   s->id = JS_NewAtom(ctx, "_id");
+  s->emit_name = JS_NewAtom(ctx, "emit");
   s->number = burrow_hidden_name(ctx);
   s->root[0] = s->root[1] = JS_UNDEFINED;
   JSValue all = JS_GetGlobalObject(ctx);
@@ -199,7 +213,8 @@ static void add_function(machine *m) {
   uint8_t *text = js_malloc(ctx, s->text_size + 1);
   memcpy(text, s->text, s->text_size);
   bool has_place;
-  JSValue f = function_of(ctx, text, s->text_size, &has_place);
+  /* its text is over with the first zero, as with a mongod */
+  JSValue f = function_of(ctx, text, strnlen((const char *)text, s->text_size), &has_place);
   js_free(ctx, text);
   if (JS_IsException(f)) { say_mistake(ctx, s, false, has_place); return; }
   if (s->size == s->room) s->functions = js_realloc(ctx, s->functions, (s->room = 2 * s->room + 4) * sizeof *s->functions);
@@ -382,7 +397,8 @@ static void run_map(machine *m) {
   script *s = m->more;
   source *of = new_source(ctx, s->text, s->text_size);
   JSValue this = new_document(ctx, of, (raw){ (const uint8_t *)(of + 1), (uint32_t)s->text_size, DOCUMENT }, ORDINARY), all = JS_GetGlobalObject(ctx);
-  if (!s->emitted.at) JS_SetPropertyStr(ctx, all, "emit", JS_NewCFunction(ctx, emit, "emit", 2));
+  if (!s->emitted.at) s->emit = JS_NewCFunction(ctx, emit, "emit", 2);
+  burrow_set(ctx, all, s->emit_name, s->emit);
   s->code_of_mistake = 0;
   s->emitted.size = 0;
   begin_document(ctx, &s->emitted);

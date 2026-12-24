@@ -10,9 +10,13 @@ extern const JSClassID burrow_first_class;
 #define DOCUMENTS (burrow_first_class)
 #define VALUES (burrow_first_class + 1)
 #define KEYS (burrow_first_class + 2)
+#define STAMPS (burrow_first_class + 3)
 
 /* where the turns are counted until it asks again whether others are to go on */
 int *burrow_turns_left(JSContext *ctx);
+
+/* Half of a pair of surrogates is no character, and becomes the one that stands for that, which has as many bytes. */
+void mend(uint8_t *at, size_t size);
 
 /* The name of a field, as long as it is one: NULL if it is a symbol. Of one that is not plain ASCII a copy is made, which [burrow_named] gives back. */
 typedef struct { const char *at; size_t size; char number[16]; const char *copy; } field_name;
@@ -30,7 +34,7 @@ bool burrow_may_change(JSContext *ctx, JSValueConst obj); /* it is going to be, 
 int burrow_all_of(JSContext *ctx, JSValueConst obj, JSValueConst kept); /* or -1, with an exception */
 void burrow_put_field(JSContext *ctx, JSValueConst obj, JSAtom name, JSValue v); /* this name is given away */
 JSAtom burrow_hidden_name(JSContext *ctx);                                       /* for what an object has and no function can see */
-void burrow_keep(JSContext *ctx, JSValueConst obj, JSAtom name, JSValue v);
+void burrow_keep(JSContext *ctx, JSValueConst obj, JSAtom name, JSValue v); /* unless there is one already */
 JSValue burrow_kept(JSContext *ctx, JSValueConst kept, JSAtom name); /* or JS_UNINITIALIZED */
 bool burrow_has_kept(JSValueConst obj);
 
