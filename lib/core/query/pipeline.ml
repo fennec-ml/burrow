@@ -93,7 +93,7 @@ let named_before ?(vars = Vars.none) { name; spec; _ } path =
   | ("$project" | "$set" | "$addFields" | "$group"), _ -> in_ spec path
   | _ -> None
 
-(* Whether it says the same of all that are one key, as 1 and 1.0 are. *)
+(* Whether it says the same of all that are one key, as 1 and 1.0 are, and of what has none: that is null behind the group, as it is to a comparison. *)
 let rec is_of_keys : Bson.t -> bool = function
   | Regex _ -> false
   | Document ((op, _) :: _ as all) when Bson.is_operator_key op ->
@@ -106,8 +106,8 @@ let rec is_of_keys : Bson.t -> bool = function
     List.for_all compares all
   | _ -> true
 
-(* What a condition asks of the documents before a stage, if it can be asked of them. The key of a group is null where they have nothing. Who draws by
-   chance does so where that was written: behind an [$unwind] those are elements, and not documents. *)
+(* What a condition asks of the documents before a stage, if it can be asked of them. Who draws by chance does so where that was written: behind an
+   [$unwind] those are elements, and not documents. *)
 let rec asked_before ?vars stage (condition : Bson.t) : Bson.t option =
   let is_group = match stage.kind with Group _ -> true | _ -> false in
   let each conditions =
@@ -119,12 +119,7 @@ let rec asked_before ?vars stage (condition : Bson.t) : Bson.t option =
     match condition with
     | Document [ (("$and" | "$or" | "$nor") as op, Array l) ] -> Option.map (fun l -> Bson.Document [ (op, Array l) ]) (each l)
     | Document [ (path, asked) ] ->
-      let same name =
-        let asked : Bson.t = Document [ (name, asked) ] in
-        let says = Matcher.matches (Options.selector ?vars asked) in
-        if (not is_group) || says (Document []) = says (Document [ (name, Null) ]) then Some asked else None
-      in
-      if is_group && not (is_of_keys asked) then None else Option.bind (named_before ?vars stage path) same
+      if is_group && not (is_of_keys asked) then None else Option.map (fun name -> Bson.Document [ (name, asked) ]) (named_before ?vars stage path)
     | Document fields -> Option.map together (each (List.map (fun field -> Bson.Document [ field ]) fields))
     | _ -> None
 
