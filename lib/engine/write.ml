@@ -16,7 +16,9 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
     match Validation.judge v ?before doc with
     | Fits -> ()
     | Taken -> if Validation.is_told v then Option.iter (fun tell -> tell doc) w.misfit
-    | Not_taken -> w.invalid <- Some doc; Refused.invalid doc)
+    | Not_taken ->
+      w.invalid <- Some doc;
+      Invalid.refuse ?collation:c.collation ~rule:(Option.value ~default:(Bson.Document []) (Validation.rule v)) doc)
 
 (* Of views and time series change streams tell little, and nothing by their UUID. *)
 let uuid w (c : Catalog.collection) = match Catalog.kind w c with View _ | Series _ -> "" | Ordinary | Capped _ | Clustered _ -> c.uuid

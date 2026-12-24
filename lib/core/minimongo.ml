@@ -185,6 +185,8 @@ let set_validator t v =
   changing t (fun s -> { s with validator = Option.map (fun v -> (v, Matcher.compile ~vars:{ Vars.none with collation = s.collation } v)) v })
 
 let valid s doc = match s.validator with None -> true | Some (_, m) -> Matcher.matches m doc
+let validate s doc = match s.validator with Some (rule, _) when not (valid s doc) -> Invalid.refuse ?collation:s.collation ~rule doc | _ -> ()
+
 let id_of doc = Option.value ~default:Bson.Null (Bson.get doc "_id")
 
 let inserted place doc = Live.written ~place ~after:doc ()
@@ -207,7 +209,7 @@ let placing s doc =
 
 let adding way s doc =
   Limits.check way doc;
-  if not (valid s doc) then Refused.invalid doc;
+  validate s doc;
   placing s doc
 
 let insert t doc =
@@ -241,7 +243,7 @@ let rewrite t ?insert (q : Observer.query) change =
           else begin
             Limits.check Update doc;
             (* what was not valid before may stay so *)
-            if valid s old && not (valid s doc) then Refused.invalid doc;
+            if valid s old then validate s doc;
             (replacing s at old doc, updated at old doc :: events, changed)
           end
         in

@@ -59,6 +59,9 @@ exception Try_again of exn
 type database = { collection : string -> collection; begin_ : unit -> session }
 type t = sw:Eio.Switch.t -> uri:string -> db:string -> database
 
+val misfit : Bson.t -> string
+(** What the [errInfo] of a server says of a document that a validator does not take, as it stands behind the message. *)
+
 val install : t -> unit
 
 val connect : t

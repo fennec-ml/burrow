@@ -178,6 +178,6 @@ module type S = sig
       everything else that is said of the collection. A live query keeps the one that was there when it began. *)
 
   val ensure_validator : collection -> Bson.t option -> unit
-  (** A document that does not match this, usually a [{$jsonSchema: …}], is refused. One that did not match before it was there
-      can still be changed. *)
+  (** A document that does not match this, usually a [{$jsonSchema: …}], is refused (121), and the message says which parts of it are not met. One that did
+      not match before it was there can still be changed. *)
 end

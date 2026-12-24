@@ -7,6 +7,7 @@ module Replication = Replication
 
 let version = Status.version
 let error_name = Codes.name
+let misfit = Misfit.info
 
 type user = { name : string; password : string; roles : Role.t list }
 

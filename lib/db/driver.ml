@@ -43,6 +43,8 @@ exception Try_again of exn
 type database = { collection : string -> collection; begin_ : unit -> session }
 type t = sw:Eio.Switch.t -> uri:string -> db:string -> database
 
+let misfit info = Option.fold ~none:"" ~some:(fun why -> ": " ^ Bson.brief why) (Bson.get info "details")
+
 let installed : t option Atomic.t = Atomic.make None
 let install d = Atomic.set installed (Some d)
 

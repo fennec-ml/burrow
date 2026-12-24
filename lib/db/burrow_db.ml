@@ -16,7 +16,10 @@ type collection =
   | Emb of Engine.t * Engine.collection
   | Rem of Driver.database * Driver.collection * string
 
-let () = Burrow_system.install ()
+let () =
+  Burrow_system.install ();
+  Query.Invalid.why := fun ?collation ~rule doc -> Driver.misfit (Burrow_server.misfit ?collation ~rule doc)
+
 let in_memory () = Memory (Hashtbl.create 16, Mutex.create ())
 let embedded engine = Embedded engine
 let engine = function Embedded engine -> Some engine | Memory _ | Remote _ -> None

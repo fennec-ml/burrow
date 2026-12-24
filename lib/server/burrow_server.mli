@@ -101,6 +101,9 @@ val version : string
 val error_name : int -> string
 (** What MongoDB calls one of its numbers, as [codeName] says: ["DuplicateKey"] for 11000. *)
 
+val misfit : ?collation:Query.Collation.t -> rule:Bson.t -> Bson.t -> Bson.t
+(** What it says of a document that a validator does not take, as the [errInfo] of a refusal with 121: which parts of the rule are not met, and why. *)
+
 (** {1 Step by step}
 
     For a server that is a program of its own, listens on several addresses, or ends before the program does. The program

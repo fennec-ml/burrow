@@ -327,6 +327,11 @@ let validator c =
   refused "too short" [ ("title", str "x") ];
   refused "missing" [];
   refused "missing, and the id is taken" [ ("_id", str "a") ];
+  let says word why = List.exists (fun i -> String.sub why i (String.length word) = word) (List.init (String.length why - String.length word + 1) Fun.id) in
+  let told words = function Query.Refused.Refused (121, why) -> List.for_all (fun word -> says word why) words | _ -> false in
+  let short = doc [ ("title", str "x") ] in
+  Hunt_unit.check_raises "it says why" (told [ "title"; "minLength"; "specified string length was not satisfied" ]) (fun () -> insert c short);
+  Hunt_unit.check_raises "also of a change" (told [ "\"a\""; "title"; "minLength" ]) (fun () -> update c ~multi:false ~upsert:false (id "a") (set (Bson.fields short)));
   equal "only the valid one is there" 1 (count c (doc []))
 
 let more_indexes c =

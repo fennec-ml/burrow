@@ -61,7 +61,13 @@ let rec heard t now =
 
 let number d name = Option.value ~default:0 (Bson.get_int d name)
 let list d name = Option.value ~default:[] (Bson.get_list d name)
-let refusal d = Query.Refused.Refused (number d "code", Option.value ~default:"the server does not say why" (Bson.get_string d "errmsg"))
+let refusal d =
+  let why = Option.value ~default:"the server does not say why" (Bson.get_string d "errmsg") in
+  match (number d "code", Bson.get d "errInfo") with
+  | (121 as code), Some info ->
+    let id = Option.fold ~none:"" ~some:(fun id -> ": " ^ Bson.to_string id) (Bson.get info "failingDocumentId") in
+    Query.Refused.Refused (code, why ^ id ^ Burrow_db.Driver.misfit info)
+  | code, _ -> Query.Refused.Refused (code, why)
 
 (* What it says of single writes is part of the answer. A transaction can be done again as long as its end is not in doubt, also if
    it was a new connection that broke at once, of which libmongoc says no more than that. *)
@@ -71,6 +77,7 @@ let understood ~within ({ answer; _ } as o : Raw.outcome) =
     | 0, None -> None
     | 0, Some e -> Some (refusal e)
     | 1, _ when list answer "writeErrors" <> [] -> None
+    | 1, _ when o.code = Query.Refused.failed_validation -> Some (refusal answer)
     | 1, _ -> Some (Query.Refused.Refused (o.code, Advice.refused o.code o.why))
     | whose, _ -> Some (away ~maybe_done:(whose = 3) o.why)
   in

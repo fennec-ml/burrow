@@ -18,8 +18,5 @@ val unlinked : int -> string -> string -> 'a
 val duplicate : index:string -> keys:Bson.t -> (string * Bson.t) list -> 'a
 (** 11000: another document has this key already, which is these fields. The [keys] are those of the index, as [{email: 1}]. *)
 
-val invalid : Bson.t -> 'a
-(** 121: the collection's validator does not take this document. *)
-
 val duplicate_key : int
 val failed_validation : int
