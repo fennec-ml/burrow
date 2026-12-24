@@ -18,6 +18,7 @@ type word = {
   postings : Postings.reader;
   at : int;  (** the place among the words that are looked for; all forms of one have the same *)
   says : int;
+  documents : int;  (** how many have it, also of those that are not there any more *)
 }
 
 type candidate = {

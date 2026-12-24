@@ -85,7 +85,7 @@ let open_part t segment ~from =
     let meet says (need, bit) = if Evidence.meets form need then says lor bit else says in
     let postings = postings entry in
     ignore (Postings.skip postings from);
-    { Window.postings; at; says = List.fold_left meet (List.fold_left show says phrases) needs }
+    { Window.postings; at; says = List.fold_left meet (List.fold_left show says phrases) needs; documents = entry.documents }
   in
   let forms ~at says term =
     Query.Pace.now ();
@@ -97,8 +97,7 @@ let open_part t segment ~from =
   let can = List.fold_left (List.fold_left (fun can (word : Window.word) -> can lor word.says)) 0 terms in
   (terms, excluded, List.fold_left (fun likely (_, bit) -> likely lor (can land bit)) t.in_phrases needs)
 
-let windows_of_part t room ~from (segment : Segment.t) =
-  let terms, excluded, likely = open_part t segment ~from in
+let read_part t room (segment : Segment.t) (terms, excluded, likely) =
   let weights = if t.scored then Some t.query.fields.counts else None in
   let window () =
     Query.Pace.now ();
@@ -131,7 +130,8 @@ let windows t ~from =
   if t.query.every then every t ~from
   else
     let parts = List.filter (fun (segment : Segment.t) -> segment.next > from) (Shelf.parts t.shelf) in
-    Seq.concat_map (windows_of_part t (Window.make ()) ~from) (List.to_seq parts)
+    let room = Window.make () in
+    Seq.concat_map (fun part -> read_part t room part (open_part t part ~from)) (List.to_seq parts)
 
 (* ---- which of them it is about ---------------------------------------------------------------------------------------------- *)
 
@@ -252,4 +252,12 @@ let best query ~enough =
 let count query lookup =
   let t = start lookup query ~scored:false in
   let those = if is_simple t then List.length else fun candidates -> List.length (List.filter_map (found t) candidates) in
-  Seq.fold_left (fun count { candidates; _ } -> count + those candidates) 0 (windows t ~from:0)
+  let sum = Seq.fold_left (fun count { candidates; _ } -> count + those candidates) 0 and room = Window.make () in
+  (* a part knows how many documents have a word in one form: that is the answer if no other form is there, and none of the documents has gone *)
+  let of_part (part : Segment.t) =
+    let ((terms, excluded, _) as opened) = open_part t part ~from:0 in
+    match List.concat terms with
+    | [ { at; documents; _ } ] when is_simple t && List.is_empty excluded && part.removed = 0 -> lookup.passed.(at) <- lookup.passed.(at) + 1; documents
+    | _ -> sum (read_part t room part opened)
+  in
+  if query.every then sum (every t ~from:0) else List.fold_left (fun count part -> count + of_part part) 0 (Shelf.parts t.shelf)

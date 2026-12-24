@@ -93,7 +93,11 @@ let compare_all s prefix =
   is "all" (found (search.all ~prefix ~scored:true) lookups);
   is "the best first" best;
   check "in order" (List.sort (fun a b -> Float.compare b a) (List.map snd best) = List.map snd best);
-  check_eq "how many" ~expected:(List.length expected) ~got:(search.count ~prefix one)
+  check_eq "how many" ~expected:(List.length expected) ~got:(search.count ~prefix one);
+  let every = s.index.everything () in
+  let there = List.filter_map (fun (id, (_, doc)) -> Option.map (fun score -> (id, score)) (every.score doc)) (Map.bindings s.living) in
+  check_eq "all that have a word" ~show ~expected:there ~got:(List.sort compare (found (every.all ~prefix:"" ~scored:false) lookups));
+  check_eq "how many have one" ~expected:(List.length there) ~got:(every.count ~prefix:"" one)
 
 let%test_unit "documents come, change and go" =
   for seed = 1 to 6 do

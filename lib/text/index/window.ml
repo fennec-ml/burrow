@@ -3,7 +3,7 @@ let excluded = 2
 let bits = 60
 let bit at = if at < bits then 4 lsl at else 0
 
-type word = { postings : Postings.reader; at : int; says : int }
+type word = { postings : Postings.reader; at : int; says : int; documents : int }
 type candidate = { number : int; score : float; said : int; is_likely : bool }
 
 let size = Documents.at_once
@@ -25,7 +25,7 @@ let make () =
 
 (* ---- one word ------------------------------------------------------------------------------------------------------- *)
 
-let read_form t documents ~first ~scored ~removed ~passed { postings; at; says } =
+let read_form t documents ~first ~scored ~removed ~passed { postings; at; says; _ } =
   let next = first + size and last = ref t.high in
   let entries = ref (Postings.skip postings first) in
   if Postings.document postings < next then t.low <- Int.min t.low (Postings.document postings - first);
