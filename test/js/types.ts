@@ -128,6 +128,9 @@ is<{ _id: string; n: number }[]>()(byCity.toArray());
 const db = new Database({ useBigInt64: true });
 is<Collection<Person>>()(db.collection<Person>("people"));
 is<number>()(db.transaction(() => db.collection("a").countDocuments()));
+is<void>()(people.transaction(() => { people.remove("ada"); }));
+// @ts-expect-error it is over when its function returns
+db.transaction(async () => { db.collection("a").insert({}); });
 
 // ---- plain objects
 

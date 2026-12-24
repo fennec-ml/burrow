@@ -1,6 +1,6 @@
 // A test, and nothing to read unless it fails.
 
-export { deepStrictEqual as same, equal, fail, ok } from "node:assert/strict";
+export { deepStrictEqual as same, equal, fail, match, ok } from "node:assert/strict";
 import { equal, fail } from "node:assert/strict";
 
 // Debian 12 has a Node that is older than those that the package is for.

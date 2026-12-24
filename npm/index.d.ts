@@ -281,6 +281,9 @@ export interface Cursor<T, D = WithId<T>> extends Iterable<D> {
 
 // ---- Collections ---------------------------------------------------------------------------------------------
 
+/** Anything but a promise. */
+type AtOnce<R> = R extends PromiseLike<any> ? never : R;
+
 /**
  * A MongoDB collection in memory. Everything happens at once, without a promise; an `await` does no harm.
  *
@@ -323,7 +326,7 @@ export class Collection<T extends Document = Document> {
   findOneAndDelete<const P extends Projection<T> = {}>(selector: Selector<T>, options?: { sort?: Sort<T>; projection?: P }): Projected<T, P> | null;
 
   /** Runs `work`, which cannot be async. If it throws, nothing of it has happened. Live queries hear of all its writes at once. */
-  transaction<R>(work: () => R): R;
+  transaction<R>(work: () => AtOnce<R>): R;
 
   /** Returns the name of the index. It serves equality, ranges, `$in`, `$or` and sorting, as in MongoDB, and a `unique` one refuses a second document with the same key. */
   createIndex(keys: Sort<T> | { [field: string]: Direction | string }, options?: IndexOptions): string;
@@ -342,7 +345,7 @@ export class Database {
    */
   collection<T extends Document = Document>(name: string, options?: CollectionOptions): Collection<T>;
   /** Runs `work`, which cannot be async. If it throws, nothing of it has happened. Live queries hear of all its writes at once. */
-  transaction<R>(work: () => R): R;
+  transaction<R>(work: () => AtOnce<R>): R;
 }
 
 // ---- Without a collection -----------------------------------------------------------------------------------------

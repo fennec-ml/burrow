@@ -73,7 +73,8 @@ books.aggregate([{ $lookup: { from: "authors", localField: "by", foreignField: "
 ```
 
 The collections of a database know each other by name, for `$lookup`, `$unionWith`, `$graphLookup`, `$out` and `$merge`. If the function of a
-transaction throws, nothing of it has happened.
+transaction throws, nothing of it has happened. When it returns the transaction is over, so it cannot be `async`: `await` what it needs
+before it begins.
 
 ### Keeping it
 

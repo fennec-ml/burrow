@@ -1,6 +1,6 @@
 // What a collection of the package does, apart from the answers to queries.
 
-import { equal, ok, refused, same, test, thrown } from "./check.mjs";
+import { equal, match, ok, refused, same, test, thrown } from "./check.mjs";
 import { Collection, Database, MongoError, ObjectId } from "../../npm/index.js";
 
 const people = [
@@ -355,6 +355,19 @@ await test("a transaction", () => {
   same([a.countDocuments(), b.countDocuments(), db.collection("new").countDocuments(), told], [2, 2, 0, []]);
   a.transaction(() => { a.insert({ _id: 3 }); thrown(() => a.transaction(() => { a.insert({ _id: 4 }); throw new Error("only the inner one"); })); });
   same(a.distinct("_id"), [1, 2, 3]);
-  ok(thrown(() => db.transaction(async () => a.remove({}))) instanceof TypeError);
-  equal(a.countDocuments(), 3);
+});
+
+await test("a transaction that would go on after it is over", async () => {
+  const db = new Database(), a = db.collection("a");
+  let begun = 0;
+  const later = async () => { begun++; a.insert({ _id: 1 }); await null; a.insert({ _id: 2 }); };
+  for (const work of [later, later.bind(null)]) match(thrown(() => db.transaction(work)).message, /cannot be async\. Await what it needs before/);
+  same([begun, a.countDocuments()], [0, 0]);
+  let end;
+  const error = thrown(() => a.transaction(() => (end = later())));
+  ok(error instanceof TypeError);
+  match(error.message, /returned a promise\. Nothing of it has happened/);
+  equal(a.countDocuments(), 0);
+  await end;
+  same(a.distinct("_id"), [2]);
 });
