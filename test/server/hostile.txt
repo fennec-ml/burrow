@@ -176,3 +176,26 @@ Number('1'.repeat(1e8))
 (1e-300).toFixed(100)
 Symbol('x'.repeat(1e8)).toString().length
 new Function('x'.repeat(1e6), 'return 1').length
+
+# long texts and lists, where one step goes through all of it
+var s = 'x'.repeat(5e7); while (true) hex_md5(s)
+var s = '\u4e00'.repeat(1e7); while (true) hex_md5(s)
+var s = 'QUJD'.repeat(5e6); while (true) BinData(0, s)
+var b = BinData(0, 'QUJD'.repeat(5e6)); while (true) b.hex()
+var b = BinData(0, 'QUJD'.repeat(5e6)); while (true) b.base64()
+var s = 'ab'.repeat(1e7); while (true) HexData(0, s)
+var s = '-'.repeat(3e7); while (true) try { UUID(s) } catch (e) {}
+var s = '0'.repeat(9e7); while (true) try { NumberLong(s) } catch (e) {}
+var s = '\ud800'.repeat(4e6); while (true) Object.bsonsize({a: s})
+var s = '\ud83d\ude00'.repeat(2e6); while (true) tojson(s)
+var s = 'x'.repeat(4e7); while (true) s in this
+while (true) 'x'.padEnd(4e7, 'ab')
+var s = '\u4e00'.repeat(2e7); while (true) s.indexOf('y')
+var s = '\u4e00'.repeat(2e7); while (true) s.toWellFormed().isWellFormed()
+'\u4e00'.repeat(2e7).split('')
+var t = new Uint8Array(8e7); while (true) t.lastIndexOf(5)
+var t = new Uint8Array(8e7); while (true) t.reverse()
+var t = new Uint8Array(8e7); while (true) t.sort()
+var l = new Array(2e6).fill(1); while (true) l.indexOf(2)
+var l = new Array(2e6).fill(1); while (true) l.slice()
+var l = new Array(2e6).fill(1); while (true) [...l]

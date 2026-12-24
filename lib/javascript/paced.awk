@@ -20,13 +20,21 @@ function changes_of(file) {
   if (file ~ /cutils\.h$/) {
     change("", "#include <unistd.h>", "#include <unistd.h>\n#include \"machine.h\"\n" \
            "#undef assert\n#define assert(it) ((it) ? (void)0 : burrow_broken())\n#define abort() burrow_broken()")
+    before("static inline int utf8_scan(const char *buf, size_t buf_len, size_t *plen)\n", "len++;", "burrow_passed(len);")
+    DECODE = "*dest, size_t dest_len, const char *src, size_t src_len)\n"
+    before("static inline size_t utf8_decode_buf8(uint8_t " DECODE, "uint32_t c = *p++;", "burrow_passed(i);")
+    before("static inline size_t utf8_decode_buf16(uint16_t " DECODE, "uint32_t c = *p++;", "burrow_passed(i);")
     before("static void heapsortx(", "swap(basep, basep + i, size);", "burrow_worked(64 * size);")
-    before("static inline void rqsort(", "if (++depth > 50) {", "burrow_worked(8 * nmemb * size);")
+    before("static inline void rqsort(", "if (c == 0) {", "burrow_worked(16);")
+    before("", "if (c == 0) {", "burrow_worked(16);")
   }
 
   if (file ~ /quickjs\.c$/) {
     change("", "#include \"quickjs.h\"", "#include \"quickjs.h\"\n#include \"inside.h\"")
+    before("static int string_buffer_concat(StringBuffer *s, JSString *p,\n", "if (to <= from)", "burrow_worked(16 + (to > from ? to - from : 0));")
     before("static int string_buffer_fill(", "if (string_buffer_putc16(", "burrow_worked(8);")
+    before("const char *JS_ToCStringLen2(", "c = src[pos];", "burrow_passed((size_t)pos);")
+    before("", "c = src[pos++];", "burrow_passed((size_t)pos);")
     before("static int js_string_memcmp(JSString *p1, JSString *p2, int len)\n", "if (likely(!p1->is_wide_char)) {",
            "if (unlikely(len > 256)) burrow_worked(len);")
 
@@ -60,6 +68,11 @@ function changes_of(file) {
     before("static void js_mp_divnorm(", "r = js_mp_sub_mul1(", "burrow_worked(8 * nb);")
     before("static JSBigInt *js_bigint_from_string(", "h = js_mp_mul1(", "burrow_worked(8 * len);")
     before("static JSValue js_bigint_to_string1(", "v = js_mp_div1(", "burrow_worked(8 * len);")
+
+    # long texts and lists, wherever something is done with each part of them without asking JavaScript
+    before("static JSValue JS_ToQuotedString(", "c = string_getc(p, &i);", "burrow_worked(8);")
+    before("static __exception int js_append_enumerate(", "if (JS_DefinePropertyValueUint32(", "js_poll_interrupts(ctx);")
+    before("", "value = JS_IteratorNext(", "js_poll_interrupts(ctx);")
 
     # code with very many names
     before("static __exception int next_token(JSParseState *s)\n", "free_token(", "js_poll_interrupts(s->ctx);")
@@ -96,8 +109,17 @@ function changes_of(file) {
 
     before("    if (s->token.val == TOK_ARROW) {", "if (js_parse_assign_expr(s))", "emit_source_loc(s);")
 
+    before("static JSValue js_array_includes(", "if (js_strict_eq2(", "burrow_passed((size_t)n);")
+    before("static JSValue js_array_indexOf(", "if (js_strict_eq2(", "burrow_passed((size_t)n);")
+    before("static JSValue js_array_toReversed(", "*pval = js_dup(arrp[i]);", "burrow_passed((size_t)i),")
+    before("static JSValue js_array_slice(", "if (JS_CreateDataPropertyUint32Const(", "burrow_passed((size_t)k);")
+
     # texts, where more is done with each character than to copy it, and one in another
     before("static int string_cmp(", "if (!p1->is_wide_char", "burrow_worked(16 + len);")
+    before("static int string_indexof_char(", "if (str16(p)[i] == c)", "burrow_passed((size_t)i);")
+    before("static JSValue js_string_isWellFormed(", "c = str16(p)[i];", "burrow_worked(8);")
+    before("static JSValue js_string_toWellFormed(", "c = str16(p)[i];", "burrow_worked(8);")
+    before("static JSValue js_string_split(", "e = string_indexof(", "js_poll_interrupts(ctx);")
     before("static JSValue js_string_toLowerCase(", "c = string_getc(p, &i);", "burrow_worked(64);")
     before("int lre_check_timeout(", "return (", "burrow_look();")
     before("static JSValue json_parse_value(", "switch(s->token.val) {", "js_poll_interrupts(ctx);")
@@ -106,6 +128,11 @@ function changes_of(file) {
     before("static JSValue js_global_encodeURI(", "c = string_get(p, k);", "burrow_worked(64);")
     before("static JSValue js_global_escape(", "c = string_get(p, i);", "burrow_worked(64);")
     before("static JSValue js_global_unescape(", "c = string_get(p, i);", "burrow_worked(64);")
+
+    SCAN = "for (; k != stop; k += inc) {"
+    for (i = 0; i < 11; i++) change(i ? "" : "static JSValue js_typed_array_indexOf(", SCAN, SCAN " burrow_passed((size_t)k);")
+    TURN = "while (p1 < p2) {"
+    for (i = 0; i < 4; i++) change(i ? "" : "static JSValue js_typed_array_reverse(", TURN, TURN " burrow_passed((size_t)p1);")
   }
 
   if (file ~ /libregexp\.c$/) {

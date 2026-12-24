@@ -137,19 +137,24 @@ static const char helpers[] =
 #include "helpers.h"
 ;
 
-/* They are read once in a process: what comes of that is the same in every machine. */
-static _Atomic(uint8_t *) compiled;
-static size_t compiled_size;
-static atomic_flag is_compiling = ATOMIC_FLAG_INIT;
+/* They are read once in a process, for what comes of that is the same in every machine. Who finds nothing here makes it, which can end in the middle, and who is
+   not the first one with it keeps nothing. */
+typedef struct { size_t size; uint8_t bytes[]; } compiled;
+static _Atomic(compiled *) helpers_read;
 
 static void run_helpers(JSContext *ctx) {
-  const uint8_t *all = atomic_load(&compiled);
-  JSValue f = all ? JS_ReadObject(ctx, all, compiled_size, JS_READ_OBJ_BYTECODE)
+  const compiled *all = atomic_load(&helpers_read);
+  JSValue f = all ? JS_ReadObject(ctx, all->bytes, all->size, JS_READ_OBJ_BYTECODE)
     : JS_Eval(ctx, helpers, sizeof helpers - 1, "helpers", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
-  if (!all && !JS_IsException(f) && !atomic_flag_test_and_set(&is_compiling)) {
+  if (!all && !JS_IsException(f)) {
     size_t size;
-    uint8_t *bytes = JS_WriteObject(ctx, &size, f, JS_WRITE_OBJ_BYTECODE | JS_WRITE_OBJ_STRIP_SOURCE), *kept = malloc(size);
-    if (kept) memcpy(kept, bytes, size), compiled_size = size, atomic_store(&compiled, kept);
+    uint8_t *bytes = JS_WriteObject(ctx, &size, f, JS_WRITE_OBJ_BYTECODE | JS_WRITE_OBJ_STRIP_SOURCE);
+    compiled *made = malloc(sizeof *made + size), *none = NULL;
+    if (made) {
+      made->size = size;
+      memcpy(made->bytes, bytes, size);
+      if (!atomic_compare_exchange_strong(&helpers_read, &none, made)) free(made);
+    }
     js_free(ctx, bytes);
   }
   if (!JS_IsException(f)) f = JS_EvalFunction(ctx, f);
@@ -160,6 +165,7 @@ static void run_helpers(JSContext *ctx) {
 static void begin(machine *m) {
   JSRuntime *rt = m->runtime = JS_NewRuntime2(&burrow_memory, m);
   JSContext *ctx = m->context = JS_NewContextRaw(rt);
+  m->left = burrow_turns_left(ctx);
   JS_UpdateStackTop(rt);
   JS_SetMaxStackSize(rt, STACK_SIZE - (1 << 20));
   JS_AddIntrinsicBaseObjects(ctx), JS_AddIntrinsicDate(ctx), JS_AddIntrinsicEval(ctx), JS_AddIntrinsicRegExp(ctx), JS_AddIntrinsicJSON(ctx);

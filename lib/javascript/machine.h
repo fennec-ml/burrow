@@ -35,7 +35,8 @@ struct machine {
   block memory;            /* a ring */
   size_t size, most;       /* of that */
   uint64_t since, looked;  /* in nanoseconds: when it went on, or 0 before anybody looked, and when somebody did last */
-  int turns;               /* until the next time */
+  int turns, *left;        /* until the next time: at first, and where they are counted */
+  size_t longest;          /* of the pieces of its memory, for which a turn can take long */
   size_t worked;           /* what it went through since then without counting turns, in bytes */
   void *more;              /* what others keep with it */
   const void *begun;                  /* while it reads: where the last statement begins, */
@@ -63,6 +64,9 @@ static inline void burrow_worked(size_t bytes) {
   machine *m = this_machine();
   if ((m->worked += bytes) > 1 << 19) m->worked = 0, burrow_look();
 }
+
+/* The same for a loop over the bytes of something, however long that is, before it comes to the one with this number. */
+static inline void burrow_passed(size_t i) { if ((i & 0x3fff) == 0 && i > 0) burrow_worked(1 << 17); }
 
 _Noreturn void burrow_broken(void);
 

@@ -11,6 +11,9 @@ extern const JSClassID burrow_first_class;
 #define VALUES (burrow_first_class + 1)
 #define KEYS (burrow_first_class + 2)
 
+/* where the turns are counted until it asks again whether others are to go on */
+int *burrow_turns_left(JSContext *ctx);
+
 /* The name of a field, as long as it is one: NULL if it is a symbol. Of one that is not plain ASCII a copy is made, which [burrow_named] gives back. */
 typedef struct { const char *at; size_t size; char number[16]; const char *copy; } field_name;
 bool burrow_name(JSContext *ctx, JSAtom atom, field_name *n);
@@ -23,7 +26,7 @@ bool burrow_is_folded(JSValueConst obj);
 int burrow_unfold(JSContext *ctx, JSValueConst obj); /* or -1, with an exception */
 bool burrow_is_readable(JSContext *ctx, JSValueConst obj);
 bool burrow_is_open(JSContext *ctx, JSValueConst obj); /* whether it can be changed */
-void burrow_all_of(JSContext *ctx, JSValueConst obj, JSValueConst kept);
+int burrow_all_of(JSContext *ctx, JSValueConst obj, JSValueConst kept); /* or -1, with an exception */
 void burrow_put_field(JSContext *ctx, JSValueConst obj, JSAtom name, JSValue v); /* this name is given away */
 JSAtom burrow_hidden_name(JSContext *ctx);                                       /* for what an object has and no function can see */
 void burrow_keep(JSContext *ctx, JSValueConst obj, JSAtom name, JSValue v);

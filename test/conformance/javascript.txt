@@ -190,6 +190,58 @@
 {"find": "shown", "filter": {"$where": "true"}}
 => {"error":{"$numberInt":"2"},"says":"$where is not allowed in this context"}
 
+# code in a document that cannot be read
+{"insert": "unread", "documents": [{"_id": 1, "n": 1, "c": {"$code":"x y"}}, {"_id": 2, "n": 1, "c": [{"$code":"x y"}]}, {"_id": 3, "n": 1, "c": {"d": {"$code":"x y"}}}]}
+=> {"n":{"$numberInt":"3"}}
+{"find": "unread", "filter": {"_id": 1, "$where": "this.n === 1"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "unread", "filter": {"_id": 1, "$where": "!!this.c"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.unread :: caused by :: SyntaxError: unexpected token: identifier :\nfunctionExpressionParser@src/mongo/scripting/mozjs/shell/mongohelpers.js:46:38\n@:1:23\n"}
+{"find": "unread", "filter": {"_id": 1, "$where": "'c' in this"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.unread :: caused by :: SyntaxError: unexpected token: identifier :\nfunctionExpressionParser@src/mongo/scripting/mozjs/shell/mongohelpers.js:46:38\n@:1:29\n"}
+{"find": "unread", "filter": {"_id": 1, "$where": "delete this.c"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.unread :: caused by :: SyntaxError: unexpected token: identifier :\nfunctionExpressionParser@src/mongo/scripting/mozjs/shell/mongohelpers.js:46:38\n@:1:15\n"}
+{"find": "unread", "filter": {"_id": 1, "$where": "this.c = 5; true"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.unread :: caused by :: SyntaxError: unexpected token: identifier :\nfunctionExpressionParser@src/mongo/scripting/mozjs/shell/mongohelpers.js:46:38\n@:1:15\n"}
+{"find": "unread", "filter": {"_id": 1, "$where": "Object.keys(this).length === 3"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.unread :: caused by :: SyntaxError: unexpected token: identifier :\nfunctionExpressionParser@src/mongo/scripting/mozjs/shell/mongohelpers.js:46:38\n@:1:29\n"}
+{"find": "unread", "filter": {"_id": 1, "$where": "JSON.stringify(this).length > 0"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.unread :: caused by :: SyntaxError: unexpected token: identifier :\nfunctionExpressionParser@src/mongo/scripting/mozjs/shell/mongohelpers.js:46:38\n@:1:27\n"}
+{"find": "unread", "filter": {"_id": 1, "$where": "try { this.c } catch (e) { return true }"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "unread", "filter": {"_id": 2, "$where": "this.n === 1"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+{"find": "unread", "filter": {"_id": 2, "$where": "!!this.c"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.unread :: caused by :: SyntaxError: unexpected token: identifier :\nfunctionExpressionParser@src/mongo/scripting/mozjs/shell/mongohelpers.js:46:38\n@:1:23\n"}
+{"find": "unread", "filter": {"_id": 2, "$where": "'c' in this"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.unread :: caused by :: SyntaxError: unexpected token: identifier :\nfunctionExpressionParser@src/mongo/scripting/mozjs/shell/mongohelpers.js:46:38\n@:1:29\n"}
+{"find": "unread", "filter": {"_id": 2, "$where": "delete this.c"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.unread :: caused by :: SyntaxError: unexpected token: identifier :\nfunctionExpressionParser@src/mongo/scripting/mozjs/shell/mongohelpers.js:46:38\n@:1:15\n"}
+{"find": "unread", "filter": {"_id": 2, "$where": "this.c = 5; true"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.unread :: caused by :: SyntaxError: unexpected token: identifier :\nfunctionExpressionParser@src/mongo/scripting/mozjs/shell/mongohelpers.js:46:38\n@:1:15\n"}
+{"find": "unread", "filter": {"_id": 2, "$where": "Object.keys(this).length === 3"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.unread :: caused by :: SyntaxError: unexpected token: identifier :\nfunctionExpressionParser@src/mongo/scripting/mozjs/shell/mongohelpers.js:46:38\n@:1:29\n"}
+{"find": "unread", "filter": {"_id": 2, "$where": "JSON.stringify(this).length > 0"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.unread :: caused by :: SyntaxError: unexpected token: identifier :\nfunctionExpressionParser@src/mongo/scripting/mozjs/shell/mongohelpers.js:46:38\n@:1:27\n"}
+{"find": "unread", "filter": {"_id": 2, "$where": "try { this.c } catch (e) { return true }"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+{"find": "unread", "filter": {"_id": 3, "$where": "this.n === 1"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}}]}}
+{"find": "unread", "filter": {"_id": 3, "$where": "!!this.c"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}}]}}
+{"find": "unread", "filter": {"_id": 3, "$where": "'c' in this"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}}]}}
+{"find": "unread", "filter": {"_id": 3, "$where": "delete this.c"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}}]}}
+{"find": "unread", "filter": {"_id": 3, "$where": "this.c = 5; true"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}}]}}
+{"find": "unread", "filter": {"_id": 3, "$where": "Object.keys(this).length === 3"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}}]}}
+{"find": "unread", "filter": {"_id": 3, "$where": "JSON.stringify(this).length > 0"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.unread :: caused by :: SyntaxError: unexpected token: identifier :\nfunctionExpressionParser@src/mongo/scripting/mozjs/shell/mongohelpers.js:46:38\n@:1:27\n"}
+{"find": "unread", "filter": {"_id": 3, "$where": "try { this.c } catch (e) { return true }"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+
 # system.js, which conditions know
 {"find": "c", "filter": {"$where": "typeof twice === 'undefined'"}, "projection": {"_id": 1}}
 => {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}

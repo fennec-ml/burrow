@@ -4,6 +4,8 @@
 
 const JSClassID burrow_first_class = JS_CLASS_INIT_COUNT;
 
+int *burrow_turns_left(JSContext *ctx) { return &ctx->interrupt_counter; }
+
 bool burrow_name(JSContext *ctx, JSAtom atom, field_name *n) {
   n->copy = NULL;
   if (__JS_AtomIsTaggedInt(atom)) {
@@ -56,24 +58,24 @@ JSValue burrow_kept(JSContext *ctx, JSValueConst obj, JSAtom name) {
   return find_own_property(&pr, JS_VALUE_GET_OBJ(obj), name) ? js_dup(pr->u.value) : JS_UNINITIALIZED;
 }
 
-/* What was kept goes to another object for so long, so that it can come back in its place. */
+static void exchange(JSObject *a, JSObject *b) {
+  JSShape *shape = a->shape;
+  JSProperty *fields = a->prop;
+  a->shape = b->shape, a->prop = b->prop;
+  b->shape = shape, b->prop = fields;
+}
+
+/* What was kept goes to another object for so long, so that it can come back in its place. If a field cannot be read, nothing has happened. */
 int burrow_unfold(JSContext *ctx, JSValueConst obj) {
   if (!burrow_is_readable(ctx, obj)) return -1;
-  JSObject *p = JS_VALUE_GET_OBJ(obj);
-  JSValue kept = JS_NewObjectProto(ctx, JS_NULL);
-  JSObject *k = JS_VALUE_GET_OBJ(kept);
-  JSShape *empty = js_new_shape(ctx, p->shape->proto), *shape = k->shape;
-  JSProperty *fields = k->prop;
-  k->shape = p->shape;
-  k->prop = p->prop;
-  p->shape = empty;
-  p->prop = js_malloc(ctx, sizeof *p->prop * empty->prop_size);
-  js_free_shape(ctx->rt, shape);
-  js_free(ctx, fields);
+  JSObject *p = JS_VALUE_GET_OBJ(obj), *prototype = p->shape->proto;
+  JSValue kept = JS_NewObjectProto(ctx, prototype ? JS_MKPTR(JS_TAG_OBJECT, prototype) : JS_NULL);
+  exchange(p, JS_VALUE_GET_OBJ(kept));
   p->is_exotic = 0;
-  burrow_all_of(ctx, obj, kept);
+  const int is = burrow_all_of(ctx, obj, kept);
+  if (is < 0) exchange(p, JS_VALUE_GET_OBJ(kept)), p->is_exotic = 1;
   JS_FreeValue(ctx, kept);
-  return 0;
+  return is;
 }
 
 JSValue burrow_list(JSContext *ctx, uint32_t size, JSValue **elements) {

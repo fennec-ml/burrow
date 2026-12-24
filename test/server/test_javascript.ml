@@ -95,17 +95,26 @@ let%test_unit "each document is a new one" =
       all "nobody has seen it" "if (!globalThis.seen) seen = new WeakSet(); var was = seen.has(this) || seen.has(obj); seen.add(this).add(obj); return !was";
       all "it has no other fields" "var was = 'x' in this; this.x = 1; delete this.n; return !was && 'n' in obj")
 
-(* The time that one takes beyond what it has is for machines that are not the fastest. *)
+(* The time that one takes beyond what it has is for machines that are not the fastest. And that is processor time between two moments in which others can go
+   on: for all others the server stands still so long. *)
 let%test_unit "whatever it is, there is an answer in time, and the next one is right" =
   with_ten (fun _ run where ->
       let is_question line = line <> "" && line.[0] <> '#' in
+      let make_room = !Query.Pace.make_room and last = ref 0. and longest = ref 0. in
+      let look () = longest := Float.max !longest (Sys.time () -. !last) in
+      Fun.protect ~finally:(fun () -> Query.Pace.make_room := make_room) @@ fun () ->
+      (Query.Pace.make_room := fun () -> look (); make_room (); last := Sys.time ());
       let ask text =
         let began = Unix.gettimeofday () in
+        last := Sys.time ();
+        longest := 0.;
         (match run [ ("find", s "c"); ("filter", d [ ("$where", s text) ]); ("maxTimeMS", i 30); ("limit", i 1) ] with
          | _ -> ()
          | exception Query.Refused.Refused ((50 | 139 | 8 | 2), _) -> ());
         let took = Unix.gettimeofday () -. began in
-        if took > 2. then fail (Printf.sprintf "%.1f s: %s" took text)
+        look ();
+        if took > 2. then fail (Printf.sprintf "%.1f s: %s" took text);
+        if !longest > 0.5 then fail (Printf.sprintf "%.1f s in one go: %s" !longest text)
       in
       List.iter ask (List.filter is_question (String.split_on_char '\n' (In_channel.with_open_bin "hostile.txt" In_channel.input_all)));
       is_right where)
@@ -132,3 +141,58 @@ let%test_unit "in memory and on the disk it is the same" =
           check_eq text ~show:Bson.to_string ~equal:Bson.equal ~expected:here ~got:(where text))
         [ "this.n > 5"; "this.l[0] % 2"; "Object.keys(this).length === 3 && obj._id === this._id && this.n % 2"; "this.n = 7; obj.n !== 7 && this.n === 7";
           "false" ])
+
+(* ---- documents as they lie in a file, where anything can be wrong with them ------------------------------------------------ *)
+
+(* These bytes end where the memory does that may be read. *)
+let at_the_end =
+  let page = 65536 in
+  let memory =
+    lazy
+      (let name = Filename.temp_file "burrow" "" in
+       let file = Unix.openfile name [ O_RDWR ] 0o600 in
+       Unix.unlink name;
+       Unix.ftruncate file (2 * page);
+       let all = Bigarray.array1_of_genarray (Unix.map_file file Char C_layout true [| 2 * page |]) in
+       Unix.ftruncate file page;
+       all)
+  in
+  fun bytes f ->
+    let all = Lazy.force memory and size = String.length bytes in
+    String.iteri (fun i c -> all.{page - size + i} <- c) bytes;
+    f ~at:(Nativeint.to_int (Obj.raw_field (Obj.repr all) 1) + page - size) ~size
+
+(* one that looks at all fields, and one that writes them as they are *)
+let readers () =
+  let machine = (Option.get !Query.Script.library) ~scope:[] ~stored:[] in
+  List.map machine.condition [ "tojson(this); true"; "Object.bsonsize({d: this}) > 0" ]
+
+let%test_unit "code with a scope whose lengths cannot be right" =
+  with_functions @@ fun () ->
+  let code all text = By_hand.(document [ element 0x0f "c" (int32 all ^ int32 text ^ "x\000" ^ document []) ]) and readers = readers () in
+  let ask bytes (c : Query.Script.condition) = at_the_end bytes c.holds_at in
+  check "one that is right" (List.for_all (ask (code 15 2)) readers);
+  let wrong = [ (15, 0); (15, 3); (15, 0x7ffffff0); (15, 0xffffffff); (13, 2); (4, 2); (0, 2); (16, 2); (0xffffffff, 2) ] in
+  List.iter (fun (all, text) -> List.iter (fun c -> refused 22 (fun () -> ask (code all text) c)) readers) wrong
+
+let%test_unit "a damaged document is read or refused, and nothing behind it is touched" =
+  with_functions @@ fun () ->
+  let readers = readers () in
+  let any = Random.State.int (Random.State.make [| 20261224 |]) in
+  let all : Bson.t list =
+    [
+      Int 5; Int64 5L; Float 5.5; Bool true; Null; Min_key; Date 5L; String "text"; Symbol "text"; Decimal128 "1.10"; Bson.oid (String.make 24 'a');
+      Array [ Int 1; String "x"; Array [] ]; d [ ("x", Null); ("y", d []) ]; Timestamp { t = 5; i = 1 }; Binary { subtype = 0; data = "abc" };
+      Binary { subtype = 2; data = "abc" }; Regex { pattern = "x"; options = "i" }; Code "function() {}"; Code_with_scope ("x", [ ("x", Int 1) ]);
+    ]
+  in
+  for _ = 1 to 20_000 do
+    let bytes = Bytes.of_string (Codec.encode (d (List.init 5 (fun i -> (string_of_int i, List.nth all (any (List.length all))))))) in
+    for _ = 0 to any 3 do
+      Bytes.set bytes (4 + any (Bytes.length bytes - 4)) (Char.chr (match any 3 with 0 -> 0 | 1 -> 255 | _ -> any 256))
+    done;
+    let read (c : Query.Script.condition) =
+      match at_the_end (Bytes.to_string bytes) c.holds_at with (_ : bool) -> () | exception Query.Refused.Refused ((2 | 22 | 139), _) -> ()
+    in
+    List.iter read readers
+  done

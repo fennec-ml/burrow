@@ -11,6 +11,14 @@
 /* Kinds of values that JavaScript has not got, by their places among the prototypes. */
 enum kind { LONG, INT, DECIMAL128, OBJECT, BYTES, STAMP, SMALLEST, GREATEST, REFERENCE, ORDINARY, KINDS };
 
+/* The code of one with a scope, unless its lengths say that this goes on behind it. Before it is the size of both, and behind it at least an empty document. */
+static inline bool without_scope(raw v, raw *code) {
+  const uint32_t size = v.size < 14 ? 0 : load32(v.at + 4);
+  if (size < 1 || size > v.size - 13) return false;
+  *code = (raw){ v.at + 4, size + 4, CODE };
+  return true;
+}
+
 /* Where documents are read from: until the call is [over] that got them, or as long as somebody knows them, if the bytes behind this belong to it. Those of a
    source that [is_fixed] cannot be changed. */
 typedef struct { uint32_t users; bool over, is_fixed; } source;
@@ -47,6 +55,7 @@ static inline script *this_script(void) { return this_machine()->more; }
 
 void define_documents(JSContext *ctx);
 JSValue of_raw(JSContext *ctx, raw v, source *s, int level);
+JSValue broken(JSContext *ctx); /* for bytes that are no document */
 JSValue new_document(JSContext *ctx, source *s, raw at, enum kind kind);
 JSValue box(JSContext *ctx, enum kind kind, int type, const void *at, size_t size);
 /* what it is, or NULL for others */

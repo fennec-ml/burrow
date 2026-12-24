@@ -68,7 +68,10 @@ static bool is_int(JSValueConst v, int32_t *n) {
 
 /* half of a pair of surrogates is no character, and becomes the one that stands for that */
 static void mend(uint8_t *at, size_t size) {
-  for (size_t i = 0; i + 2 < size; i++) if (at[i] == 0xed && at[i + 1] >= 0xa0) memcpy(at + i, "\xef\xbf\xbd", 3), i += 2;
+  for (size_t i = 0; i + 2 < size; i++) {
+    burrow_passed(i);
+    if (at[i] == 0xed && at[i + 1] >= 0xa0) memcpy(at + i, "\xef\xbf\xbd", 3), i += 2;
+  }
 }
 
 static bool put_text(JSContext *ctx, buffer *b, int type, const char *name, size_t size, JSValueConst v) {
@@ -114,6 +117,7 @@ static bool put_fields(JSContext *ctx, buffer *b, raw v, int level) {
     if (!put_raw(ctx, b, (const char *)f.name, f.name_size, f.value, v.type == ARRAY, level + 1)) return false;
   }
   end_document(ctx, b, at);
+  if (is == BROKEN) broken(ctx);
   return is == END;
 }
 
@@ -132,7 +136,10 @@ static bool put_raw(JSContext *ctx, buffer *b, const char *name, size_t size, ra
   case DOCUMENT: case ARRAY: put_name(ctx, b, type, name, size); return put_fields(ctx, b, v, level);
   case SYMBOL: type = STRING; break;
   case UNDEFINED: type = NOTHING; break;
-  case CODE_WITH_SCOPE: v = (raw){ v.at + 4, load32(v.at + 4) + 4, CODE }; type = CODE; break;
+  case CODE_WITH_SCOPE:
+    if (!without_scope(v, &v)) { broken(ctx); return false; }
+    type = CODE;
+    break;
   case POINTER: type = OBJECT_ID; v.at += v.size - 12; v.size = 12; break;
   default: break;
   }

@@ -59,7 +59,7 @@ static JSValue stamp(JSContext *ctx, raw v) {
 
 /* ---- documents and lists ---------------------------------------------------------------------- */
 
-static JSValue broken(JSContext *ctx) { return refuse(ctx, 22, "not a valid document"); }
+JSValue broken(JSContext *ctx) { return refuse(ctx, 22, "not a valid document"); }
 
 static JSValue list(JSContext *ctx, raw v, source *s, int level) {
   rest r = inside(v);
@@ -67,7 +67,7 @@ static JSValue list(JSContext *ctx, raw v, source *s, int level) {
   uint32_t size = 0;
   int is;
   if (level > LEVELS) return broken(ctx);
-  while ((is = next(&r, &f)) == FOUND) size++;
+  while ((is = next(&r, &f)) == FOUND) size++, burrow_worked(16);
   if (is == BROKEN) return broken(ctx);
   JSValue *at, l = burrow_list(ctx, size, &at);
   r = inside(v);
@@ -116,7 +116,7 @@ JSValue of_raw(JSContext *ctx, raw v, source *s, int level) {
   case REGEX: return pattern(ctx, v);
   case TIMESTAMP: return stamp(ctx, v);
   case CODE: return code(ctx, v);
-  case CODE_WITH_SCOPE: return code(ctx, (raw){ v.at + 4, load32(v.at + 4) + 4, CODE });
+  case CODE_WITH_SCOPE: return without_scope(v, &v) ? code(ctx, v) : broken(ctx);
   case MIN_KEY: return JS_NewObjectProtoClass(ctx, this_script()->prototypes[SMALLEST], KEYS);
   case MAX_KEY: return JS_NewObjectProtoClass(ctx, this_script()->prototypes[GREATEST], KEYS);
   default: return broken(ctx);
@@ -126,7 +126,8 @@ JSValue of_raw(JSContext *ctx, raw v, source *s, int level) {
 /* the first field with this name */
 static int field_named(raw of, const char *name, size_t size, raw *v) {
   rest r = inside(of);
-  while (r.at < r.end) {
+  for (uint32_t passed = 1; r.at < r.end; passed++) {
+    if ((passed & 0xfff) == 0) burrow_look();
     const int type = *r.at++;
     const bytes end = (size_t)(r.end - r.at) > size && r.at[size] == 0 && memcmp(r.at, name, size) == 0 ? r.at + size : NULL, e = end ? end : zero(r.at, r.end);
     if (e >= r.end) return BROKEN;
@@ -161,29 +162,34 @@ static int get_field(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst ob
   burrow_named(ctx, &n);
   burrow_worked(d->at.size >> 3);
   if (is == BROKEN) { broken(ctx); return -1; }
-  if (is != FOUND || !desc) return is == FOUND;
+  if (is != FOUND) return 0;
+  /* Also if nobody wants the value, for what is wrong with it is said then as well. */
   JSValue value = of_raw(ctx, v, d->of, 0);
   if (JS_IsException(value)) return -1;
   if (v.type == DOCUMENT || v.type == ARRAY) d->has_given = true;
   if (JS_IsObject(value) || (v.type == STRING && v.size > LONG_TEXT)) burrow_keep(ctx, obj, name, JS_DupValue(ctx, value));
-  *desc = (JSPropertyDescriptor){ .flags = JS_PROP_C_W_E, .value = value, .getter = JS_UNDEFINED, .setter = JS_UNDEFINED };
+  if (desc) *desc = (JSPropertyDescriptor){ .flags = JS_PROP_C_W_E, .value = value, .getter = JS_UNDEFINED, .setter = JS_UNDEFINED };
+  else JS_FreeValue(ctx, value);
   return 1;
 }
 
 /* The bytes stay with it: when it comes back they say what was an int. */
-void burrow_all_of(JSContext *ctx, JSValueConst obj, JSValueConst kept) {
+int burrow_all_of(JSContext *ctx, JSValueConst obj, JSValueConst kept) {
   const document *d = JS_GetOpaque(obj, DOCUMENTS);
   rest r = inside(d->at);
   field f;
-  while (next(&r, &f) == FOUND) {
+  int is;
+  while ((is = next(&r, &f)) == FOUND) {
     burrow_worked(64);
     JSAtom name = JS_NewAtomLen(ctx, (const char *)f.name, f.name_size);
     JSValue v = burrow_kept(ctx, kept, name);
     if (JS_IsUninitialized(v)) v = of_raw(ctx, f.value, d->of, 0);
-    /* what cannot be read is nothing here, for nobody listens to a mistake */
-    if (JS_IsException(v)) { JS_FreeValue(ctx, JS_GetException(ctx)); v = JS_UNDEFINED; }
+    if (JS_IsException(v)) { JS_FreeAtom(ctx, name); return -1; }
     burrow_put_field(ctx, obj, name, v);
   }
+  if (is == END) return 0;
+  broken(ctx);
+  return -1;
 }
 
 static void free_document(JSRuntime *rt, JSValueConst v) {

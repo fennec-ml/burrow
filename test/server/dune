@@ -6,6 +6,8 @@
    main.ml
    (run sh %{dep:../main.sh}))))
 
+(copy_files# ../raw/by_hand.ml)
+
 (test
  (name main)
  (package burrow)

@@ -33,7 +33,10 @@ static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvw
 
 static JSValue hex(JSContext *ctx, const uint8_t *at, size_t size) {
   char *s = js_malloc(ctx, 2 * size + 1);
-  for (size_t i = 0; i < size; i++) s[2 * i] = digits[at[i] >> 4], s[2 * i + 1] = digits[at[i] & 15];
+  for (size_t i = 0; i < size; i++) {
+    burrow_passed(i);
+    s[2 * i] = digits[at[i] >> 4], s[2 * i + 1] = digits[at[i] & 15];
+  }
   JSValue v = JS_NewStringLen(ctx, s, 2 * size);
   js_free(ctx, s);
   return v;
@@ -43,6 +46,7 @@ static JSValue base64(JSContext *ctx, const uint8_t *at, size_t size) {
   const size_t all = (size + 2) / 3 * 4;
   char *s = js_malloc(ctx, all + 1);
   for (size_t i = 0, to = 0; i < size; i += 3, to += 4) {
+    burrow_passed(to);
     const uint32_t n = (uint32_t)at[i] << 16 | (i + 1 < size ? (uint32_t)at[i + 1] << 8 : 0) | (i + 2 < size ? at[i + 2] : 0);
     for (int k = 0; k < 4; k++) s[to + (size_t)k] = i + (size_t)k > size ? '=' : letters[n >> (18 - 6 * k) & 63];
   }
@@ -55,6 +59,7 @@ static JSValue base64(JSContext *ctx, const uint8_t *at, size_t size) {
 static ptrdiff_t of_hex(const char *s, size_t size, uint8_t *to) {
   if (size % 2) return -1;
   for (size_t i = 0; i < size; i++) {
+    burrow_passed(i);
     const int c = s[i], n = c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1;
     if (n < 0) return -1;
     to[i / 2] = (uint8_t)(i % 2 ? to[i / 2] | n : n << 4);
@@ -68,6 +73,7 @@ static ptrdiff_t of_base64(const char *s, size_t size, uint8_t *to) {
   if (size % 4) return -1;
   while (end > 0 && size - end < 2 && s[end - 1] == '=') end--;
   for (size_t i = 0; i < end; i++) {
+    burrow_passed(i);
     const char *at = s[i] ? strchr(letters, s[i]) : NULL;
     if (!at) return -1;
     bits = bits << 6 | (uint32_t)(at - letters);
@@ -93,8 +99,9 @@ static JSValue long_of(JSContext *ctx, int argc, JSValueConst *argv) {
     const char *s = JS_ToCStringLen(ctx, &size, argv[0]);
     if (!s) return JS_EXCEPTION;
     errno = 0;
-    const long long n = strtoll(s, &end, 10);
-    const bool is_whole = size > 0 && end == s + size && errno == 0;
+    const bool may_be_one = size > 0 && size < 1024;
+    const long long n = may_be_one ? strtoll(s, &end, 10) : 0;
+    const bool is_whole = may_be_one && end == s + size && errno == 0;
     JS_FreeCString(ctx, s);
     return is_whole ? new_long(ctx, n) : refuse(ctx, 2, "could not convert string to long long");
   }
@@ -186,7 +193,10 @@ static JSValue binary_of(JSContext *ctx, int argc, JSValueConst *argv, enum make
   const char *s = JS_ToCStringLen(ctx, &size, argv[says]);
   if (!s) return JS_EXCEPTION;
   char *plain = js_malloc(ctx, size + 1);
-  for (size_t i = 0; i < size; i++) if (what != NEW_UUID || s[i] != '-') plain[n++] = s[i];
+  for (size_t i = 0; i < size; i++) {
+    burrow_passed(i);
+    if (what != NEW_UUID || s[i] != '-') plain[n++] = s[i];
+  }
   uint8_t *to = js_malloc(ctx, n + 3);
   const ptrdiff_t got = what == NEW_BYTES ? of_base64(plain, n, to) : of_hex(plain, n, to);
   JSValue v = got >= 0 && (says || got == 16) ? bytes_of(ctx, subtype, to, (size_t)got)
@@ -248,7 +258,13 @@ static JSValue about(JSContext *ctx, JSValueConst this, int argc, JSValueConst *
     size_t size;
     const char *s = JS_ToCStringLen(ctx, &size, v);
     if (!s) return JS_EXCEPTION;
-    caml_md5_block(digest, (void *)s, size);
+    struct MD5Context md5;
+    caml_MD5Init(&md5);
+    for (size_t i = 0; i < size; i += 1 << 14) {
+      burrow_passed(i);
+      caml_MD5Update(&md5, (uint8_t *)s + i, size - i < 1 << 14 ? size - i : 1 << 14);
+    }
+    caml_MD5Final(digest, &md5);
     JS_FreeCString(ctx, s);
     return hex(ctx, digest, 16);
   }
