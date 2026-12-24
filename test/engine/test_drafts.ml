@@ -62,12 +62,12 @@ let%test_unit "one that goes on after a write was refused is not committed" =
       (* the second one finds the first in its way *)
       after "a change of many" (fun draft mine -> ignore (change draft mine ~multi:true all (set [ ("v", i 9) ]))))
 
-let%test_unit "who changes the same is told when he does" =
+let%test_unit "who changes the same is told at once" =
   with_docs [ doc 1 [ ("v", i 1) ]; doc 2 [ ("v", i 2) ]; doc 3 [ ("v", i 3) ] ] (fun db c ->
-      let first, his = begun db and second, hers = begun db in
-      put first his 1 10;
-      put second hers 2 20;
-      is_refused "what is open" 112 (fun () -> put second hers 1 11);
+      let first, c1 = begun db and second, c2 = begun db in
+      put first c1 1 10;
+      put second c2 2 20;
+      is_refused "what is open" 112 (fun () -> put second c2 1 11);
       Engine.end_draft second;
       let third, its = begun db in
       commit first;
@@ -87,9 +87,9 @@ let%test_unit "who changes the same is told when he does" =
 
 let%test_unit "a document that is new to both" =
   with_docs [ doc 0 [] ] (fun db c ->
-      let first, his = begun db and second, hers = begun db in
-      ignore (Engine.insert first his (doc 1 []));
-      is_refused "the same id" 112 (fun () -> Engine.insert second hers (doc 1 []));
+      let first, c1 = begun db and second, c2 = begun db in
+      ignore (Engine.insert first c1 (doc 1 []));
+      is_refused "the same id" 112 (fun () -> Engine.insert second c2 (doc 1 []));
       Engine.end_draft second;
       commit first;
       let third, its = begun db in
@@ -104,9 +104,9 @@ let%test_unit "keys that are there once" =
   with_docs [ doc 1 [ ("u", i 1) ]; doc 2 [ ("u", i 2) ] ] (fun db c ->
       index ~unique:true db c [ ("u", up) ];
       let to_ db c n u = ignore (change db c (by_id n) (set [ ("u", i u) ])) in
-      let first, his = begun db and second, hers = begun db in
-      to_ first his 1 7;
-      is_refused "two of them" 112 (fun () -> Engine.insert second hers (doc 3 [ ("u", i 7) ]));
+      let first, c1 = begun db and second, c2 = begun db in
+      to_ first c1 1 7;
+      is_refused "two of them" 112 (fun () -> Engine.insert second c2 (doc 3 [ ("u", i 7) ]));
       Engine.end_draft second;
       let third, its = begun db in
       is_refused "one that another has given up, but not yet for all" 11000 (fun () -> Engine.insert third its (doc 3 [ ("u", i 1) ]));
@@ -152,7 +152,7 @@ let%test_unit "what others do in the database itself is seen at the end at the l
         (fun () ->
           let rec go () = try write 1 12 with Engine.Held holder -> waits := true; Engine.await_end holder; go () in
           go ())
-        (fun () -> Eio.Fiber.yield (); check "he waits" !waits; shows "for its end" (Some 1) (v_of db c 1); commit draft);
+        (fun () -> Eio.Fiber.yield (); check "it waits" !waits; shows "for its end" (Some 1) (v_of db c 1); commit draft);
       shows "and comes after it" (Some 12) (v_of db c 1))
 
 (* The log tells of the change and of the way back, and whoever follows that would lose what somebody else has made of it. *)
@@ -195,8 +195,8 @@ let%test_unit "collections and indexes that it makes" =
       let mine = make draft "new" in
       List.iter (fun n -> ignore (Engine.insert draft mine (doc n [ ("v", i n); ("tags", l [ i n; i 2 ]) ]))) [ 1; 2; 3 ];
       check "nobody knows of it" (Engine.collection_opt db "new" = None);
-      let hers = make other "new" in
-      ignore (Engine.insert other hers (doc 9 [ ("v", i 9) ]));
+      let theirs = make other "new" in
+      ignore (Engine.insert other theirs (doc 9 [ ("v", i 9) ]));
       commit draft;
       let c = Option.get (Engine.collection_opt db "new") in
       check "it is the same one" (Engine.uuid c = Engine.uuid mine);

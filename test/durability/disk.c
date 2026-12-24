@@ -58,7 +58,7 @@ static char watched[PATH_MAX], run[BURROW_RUN];
 static unsigned slow; /* microseconds that the disk may take */
 static int broken, saving, changes; /* how often another directory was watched */
 static int fails, in_a_row;         /* so many times until the disk fails, or 0, and how often then */
-static int there = -1, go_on;       /* whoever waits for the disk next says so there, and has his answer when he hears of the other one */
+static int there = -1, go_on;       /* whoever waits for the disk next says so there, and goes on when the other one has answered */
 
 static int number_of(const char *name) {
   for (int k = all->names - 1; k >= 0; k--) if (strcmp(all->name[k], name) == 0) return k;
@@ -106,7 +106,7 @@ static void begin(void) {
 }
 
 /* Two processes can take turns: the first one does so many steps, then the second one, and after that both go on as they like. Whoever waits for the other
-   does none, so the turn goes on without him after a while. */
+   does none, so after a while the turn is over all the same. */
 enum { A_WHILE = 10000 };
 static int which; /* of the two this process is, or 0 */
 

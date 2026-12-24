@@ -284,7 +284,7 @@ void burrow_syncer_end(burrow_env *b, uint64_t id) {
 /* If this cannot be done now, the next one who writes does it. */
 void burrow_syncer_adopt(burrow_env *b, uint64_t id) {
   if (!atomic_load(&b->shared->syncs)) return;
-  burrow_settle(b, data_file(b), synced(b), 0); /* he may have saved it, and not have come any further */
+  burrow_settle(b, data_file(b), synced(b), 0); /* who has decided may have saved it, and not have come any further */
   pthread_mutex_lock(&b->mutex);
   if (id > synced(b) && id > b->written && !start(b) && !reserve(b, &b->next)) {
     b->written = id;

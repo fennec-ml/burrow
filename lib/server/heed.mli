@@ -8,7 +8,7 @@
 open Burrow
 
 val await : Ask.t -> Engine.holder -> unit
-(** Until his transaction is over, or this command has to end. *)
+(** Until that transaction is over, or this command has to end. *)
 
 val while_used : Ask.t -> string list -> unit
 (** For what changes these collections of the database themselves, or their indexes: waits for the transactions that have read or written in them by

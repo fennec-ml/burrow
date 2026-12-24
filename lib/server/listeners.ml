@@ -1,7 +1,7 @@
 open Burrow
 open Query
 
-(* a part of the log in which there is something for him *)
+(* a part of the log in which there is something for a listener *)
 type part = { first : int; mutable last : Oplog.place }
 
 (* what a listener hears of one log *)
@@ -9,8 +9,8 @@ type ear = {
   listener : listener;
   log : log;
   audience : audience;
-  mutable route : ear Routes.route option; (* none if he is not told any more *)
-  since : Oplog.place; (* up to there he has to look by himself *)
+  mutable route : ear Routes.route option; (* none if it is not told any more *)
+  since : Oplog.place; (* up to there the listener has to look by itself *)
   told : part Queue.t;
   mutable newest : part option; (* the last of these *)
 }
@@ -39,7 +39,7 @@ and listener = {
   stages : Change_stages.t;
   bell : Bell.t;
   mutable ears : ear ref list; (* one for each log *)
-  mutable seen : float; (* when he was here last: [infinity] as long as he is *)
+  mutable seen : float; (* when it was here last: [infinity] as long as it is *)
 }
 
 let make ?(patience = 60.) ~sw () = { sw; patience; logs = Hashtbl.create 8 }
@@ -48,7 +48,7 @@ let make ?(patience = 60.) ~sw () = { sw; patience; logs = Hashtbl.create 8 }
 
 let most_parts = 100
 
-(* One who is slow is not to need more and more room. So what is too much for him gets into the last part, with all that is before it. *)
+(* One that is slow is not to need more and more room. So what is too much gets into the last part, with all that is before it. *)
 let tell ((ear : ear), news) =
   (match ear.newest with
    | Some part when news.last.lsn <= part.last.lsn -> ()
@@ -98,7 +98,7 @@ let rec read_on log (last : Oplog.place) =
        List.iter (find_out log) entries;
        log.reached <- upto
      | None ->
-       (* it is not kept any more, which everybody finds out when he reads it *)
+       (* it is not kept any more, as everybody finds out who reads it *)
        let first = log.reached.lsn + 1 in
        everybody log (fun ear -> Queue.add (ear, { first; last }) log.news);
        log.reached <- last);
@@ -113,7 +113,7 @@ let read_until log (last : Oplog.place) =
     Fun.protect (fun () -> Turns.alone (fun () -> read_on log last)) ~finally:(fun () -> Eio.Mutex.unlock log.turn)
   end
 
-(* Nobody goes on into the middle of a part before he is told of it. *)
+(* Nobody goes on into the middle of a part before being told of it. *)
 let rec tell_until log (saved : Oplog.place) =
   match Queue.peek_opt log.news with
   | Some (_, { last; _ }) when last.lsn <= saved.lsn -> tell (Queue.pop log.news); tell_until log saved
@@ -164,7 +164,7 @@ let let_go_of_absent t log =
   everybody log (fun ear -> if ear.listener.seen < before then absent := ear :: !absent);
   List.iter let_go !absent
 
-(* What is wrong everybody finds out by himself, and can say so. *)
+(* What is wrong all of them find out by themselves, and can say so. *)
 let watch t log =
   let rec go () =
     match Engine.await log.engine ~seconds:t.patience (fun () -> catch_up log ~until:max_int; None) with
@@ -207,7 +207,7 @@ let audience_of log collection options =
     Hashtbl.replace log.audiences collection (audience :: there);
     audience
 
-(* He is told of what comes from now on. What is there already he looks through by himself. *)
+(* It is told of what comes from now on. What is there already it looks through by itself. *)
 let enter l ~db engine =
   let log = log_of l.all ~db engine and selector = Change_stages.selector l.stages in
   let audience = audience_of log l.collection (if Matcher.is_all selector then None else Some l.options) in
@@ -230,7 +230,7 @@ let rec next_part ear ~after =
 
 let earlier (a : Oplog.place) (b : Oplog.place) = if a.lsn <= b.lsn then a else b
 
-(* This waits for the disk only for what was there when he came, and for what another log has something behind. *)
+(* This waits for the disk only for what was there when the listener came, and for what another log has something behind. *)
 let last ear ~after ~until =
   let log = ear.log in
   if after < ear.since.lsn then ignore (Engine.oplog_saved log.engine ~least:ear.since);

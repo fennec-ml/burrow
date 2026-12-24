@@ -32,7 +32,7 @@ let pause = 0.5
 (* A collection nobody observes any more stays in the stream for a while, for opening it anew has a price too. *)
 let keep = 60.
 
-(* How many changes wait for an observer who takes his time. After that his queries are read again when he is done. *)
+(* How many changes wait for an observer that is slow. After that its queries are read again when it is done. *)
 let most = 10_000
 
 let str s = Bson.String s

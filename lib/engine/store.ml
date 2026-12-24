@@ -193,7 +193,7 @@ let reading t =
   | None -> enter t; ( match L.read t.env with txn -> txn | exception e -> leave t; raise e)
   | Some txn -> ( match L.renew t.env txn with () -> txn | exception e -> L.abort txn; leave t; raise e)
 
-(* Who reads for a moment only soon gives his place to another one. *)
+(* Most places are needed for a moment only, and are soon free for another one. *)
 let patience = 30.
 
 let rec with_a_place ?(until = infinity) f x =

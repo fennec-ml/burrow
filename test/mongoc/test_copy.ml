@@ -1,5 +1,5 @@
 (* Who hears of a database by nothing but its change stream can have a copy of it. Here several programs write at once, alone and in transactions,
-   and drop and rename what the others write to, and the one who copies is cut off again and again. In the end he has what there is. *)
+   and drop and rename what the others write to, and the one who copies is cut off again and again. In the end the copy has what there is. *)
 
 open Support
 
@@ -128,7 +128,7 @@ let open_ r client scope from =
 
 let rec first n = function e :: rest when n > 0 -> e :: first (n - 1) rest | _ -> []
 
-(* Until so many databases have said that this is all. Who is cut off has done some of what he was sent last, and goes on behind that. *)
+(* Until so many databases have said that this is all. Who is cut off has done some of what came last, and goes on behind that. *)
 let follow r client scope ~databases ~opened copy =
   let is_all () = Hashtbl.fold (fun (_, name) _ n -> if name = "end" then n + 1 else n) copy 0 = databases in
   (* a stream of the whole deployment does not end with a database, and behind such an end only one of them goes on *)

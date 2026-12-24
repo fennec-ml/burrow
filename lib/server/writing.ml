@@ -97,7 +97,7 @@ type state = {
   left : statement list;
   outcome : outcome;
   runs : Retries.run list;
-  held : Engine.holder option; (* the next one has to wait for him *)
+  held : Engine.holder option; (* for whom the next one has to wait *)
 }
 
 let one (ask : Ask.t) tx state s =

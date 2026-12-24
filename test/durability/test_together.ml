@@ -208,7 +208,7 @@ let many step dbs =
 let fork_until step dir levels work = Children.fork (fun () -> with_all dir levels (work step))
 let some_level () = pick [ Store.Relaxed; Relaxed; Full ]
 
-(* Who goes on writes over the notes that he finds, and over those that somebody was to see to who was killed. *)
+(* Who goes on writes over the notes that are there, and over those that somebody was to see to who was killed. *)
 let some_more _ dbs = for n = 11 to 15 do commit n dbs done
 
 let every_step ?(work = one) ?(go_on = false) ?(at_least = 30) levels ~some ~images =
@@ -304,7 +304,7 @@ let%test_unit "others write at once, and then the power fails" =
   let rec go at = if at <= Array.length events then begin ignore (power_fails dir levels (files, [ 1 ]) events ~at); go (after at ~some:30) end in
   go decided
 
-(* Somebody waits for the disk in b. Another one has read what he has written there, and writes something into a by that. *)
+(* Somebody waits for the disk in b. Another one has read what was written there, and writes something into a by that. *)
 let%test_unit "what was only read is there with what was made of it" =
   Random.init 14;
   let levels = [ ("a", Store.Full); ("b", Store.Full) ] in
@@ -546,7 +546,7 @@ let%test_unit "whoever reads several sees nothing of it before all of them have 
   check "all was well for the second one" (snd (Unix.waitpid [] second) = WEXITED 0);
   List.iter Unix.close [ is_open; opened; is_waiting; waits; is_ready; ready; may_go_on; go_on ]
 
-(* Somebody was killed when it was decided, and something else has spoilt what he had left in b. *)
+(* Somebody was killed when it was decided, and something else has spoilt what was left in b. *)
 let%test_unit "it cannot be read what was decided" =
   Random.init 20;
   let dir = watched (begun a_and_b) and is_open, opened = Unix.pipe () and is_over, over = Unix.pipe () in
@@ -729,7 +729,7 @@ let%test_unit "the disk fails for the one that is to be safe" =
   every [ ("a", Relaxed); ("b", Relaxed) ]
 
 (* The first one is killed in the middle of a commit, and the second one, who has them open, brings that to its end. The disk fails for one of the two, and for
-   the first one it does so just before he is killed. The third one comes while the second one is still there. *)
+   the first one it does so just before that one is killed. The third one comes while the second one is still there. *)
 let%test_unit "the disk fails for who goes on" =
   Random.init 17;
   let levels = [ ("a", some_level ()); ("b", some_level ()) ] in

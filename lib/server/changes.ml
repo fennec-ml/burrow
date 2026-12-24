@@ -167,8 +167,8 @@ let read t batch sources ~now ~pace ~docs =
       tell t batch (check_found t e (events t source e));
       if batch.room > 0 && t.rest = [] && not t.over then go ()
     | None ->
-      (* What came behind the last event was not for this stream. An answer without one says until when nothing has happened: so who waits for
-         something that has not happened after all finds out, too, for he knows a time of the server, and this is later at some time. After
+      (* What came behind the last event was not for this stream. An answer without one says until when nothing has happened. So who waits for
+         something that has not happened after all finds out, too: sooner or later this is behind any time that the server has told before. After
          an event it is no later than what was written, as from a MongoDB server: if that was all, the token is that of the event. *)
       let told = Logs.told logs in
       let until = if batch.events = [] then told else min told (Logs.latest logs) in

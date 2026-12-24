@@ -2,7 +2,7 @@
 
     It has a draft of each database that it uses ({!Burrow.Engine.draft}), and its statements are the ordinary ones, done there. So it sees the
     moment of its first statement and what it has written itself, holds up nobody, and is not held up. Who comes second to change something is told so
-    at once (112), and then his transaction is over. Drivers begin it anew.
+    at once (112), and then that transaction is over. Drivers begin it anew.
 
     {[
       let running = Running.start () and all = Transaction.none ~bytes:1_000_000_000 ~databases:(fun () -> Databases.opened dbs) in

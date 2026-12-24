@@ -187,7 +187,7 @@ static __attribute__((noinline)) int look_at(MDB_cursor *mc, pgno_t pgno, const 
 }
 
 /* This transaction has written it. If a page is in two places of a damaged file, it may have been used for something else after it was given up
-   in the one: then who comes from the other must not find his way going through one page twice, nor write to it if it is given up again. */
+   in the one: then who comes from the other must not go through one page twice on the way, nor write to it if it is given up again. */
 static int is_mine_to_use(const MDB_cursor *mc, const MDB_page *p, int is_root) {
   const unsigned kind = p->mp_flags & (P_BRANCH | P_LEAF | P_OVERFLOW | P_LOOSE);
   for (int level = is_root ? 0 : mc->mc_snum; level > 0; level--) if (mc->mc_pg[level - 1] == p) return 0;

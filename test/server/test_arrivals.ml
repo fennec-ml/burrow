@@ -1,5 +1,5 @@
-(* Many sockets at which something arrives now and then. Whoever waits for one hears of all that comes there and of its end, whether he
-   is the last who has begun to wait or one of many, and also if he had given up waiting before. *)
+(* Many sockets at which something arrives now and then. Whoever waits for one hears of all that comes there and of its end, as the
+   last who has begun to wait or as one of many, and also after having given up before. *)
 
 open Support
 
@@ -28,7 +28,7 @@ let with_arrivals f =
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 60. @@ fun () ->
   Eio.Switch.run @@ fun sw -> List.iter (fun alone -> f (Arrivals.make ~sw ~alone)) [ false; true ]
 
-let%test_unit "each hears what arrives at his own" =
+let%test_unit "each hears what arrives at its own" =
   with_arrivals (fun arrivals ->
       (* the numbers of the sockets come again, and some are high *)
       for round = 1 to 5 do

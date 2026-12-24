@@ -176,7 +176,7 @@ let begin_anew t w name (like : collection) kind =
   Write.command t w c [ ("create", options ~temporary:true w c) ];
   c
 
-(* Nobody is told of the documents: whoever follows the log takes them out of his own. *)
+(* Nobody is told of the documents: whoever follows the log takes them out of its own copy. *)
 let take_documents t w ~from (c : collection) =
   Capped.take t.catalog w c ~from;
   List.iter (fill_index t w c) c.indexes

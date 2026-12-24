@@ -165,8 +165,8 @@ static int go_on(walk *w) {
   return MDB_SUCCESS;
 }
 
-/* In the leaf where the range begins. If all of that is before the range, the next one has to begin in it. Otherwise who goes on behind the last key that he
-   has would come there again and again. */
+/* In the leaf where the range begins. If all of that is before the range, the next one has to begin in it. Otherwise who goes on behind the last key that was
+   there would come there again and again. */
 static int begin(walk *w, uint32_t passed) {
   enter(w, passed, 1);
   if (w->at < w->end || !w->more) return MDB_SUCCESS;

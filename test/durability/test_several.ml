@@ -168,7 +168,7 @@ let%test_unit "one was killed before its record was on the disk" =
 let forgetting = Recorder.[ (Sync_done, Data); (Written, Sync); (Order_done, Sync); (Sync_begun, Sync); (Sync_done, Sync) ]
 
 (* Two that do not care have it alone at first, and one of them is killed when it makes the file unsafe. Then somebody comes who
-   does care, and as soon as he has it open, it is safe. *)
+   does care, and as soon as that one has it open, it is safe. *)
 let someone_cares state ~images =
   let dir = begin_record state ~number:0 in
   let what, file = pick forgetting in

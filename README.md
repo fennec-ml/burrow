@@ -135,7 +135,7 @@ same machine:
 The writes here do not wait for the disk. One that does takes as long as the disk, 4 ms on this one, and with 1000 writers at once it is
 12 µs for each. `dune exec --release bench/databases.exe` and `bench/engine.exe` measure your machine.
 
-The server is one file of 14 MB, answers 21 ms after its start, and idles with 13 MB of memory.
+The server is one file of 16 MB, answers 20 ms after its start, and idles with 13 MB of memory.
 
 ## In the browser
 

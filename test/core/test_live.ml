@@ -7,7 +7,7 @@ let i = Bson.int
 let l = Bson.array
 let check_eq = Hunt_unit.check_eq
 
-(* someone who observes, with what he has been told of. Being told of what cannot be is an error *)
+(* someone who observes, with all that was told there. Being told of what cannot be is an error *)
 type view = { query : Backend.query; shown : (string, Bson.t) Hashtbl.t; told : int ref; stop : unit -> unit }
 
 let by_fields c query =

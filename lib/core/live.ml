@@ -24,7 +24,7 @@ end)
 
 type told = { at : int; moves : Observer.move list }
 
-(* What is not later than [seen] was in what he has read himself. *)
+(* What is not later than [seen] was in what it has read itself. *)
 type listener = { count : int; mutable seen : int; mutable over : bool; hearer : told Hearer.t }
 
 (* One query, and all that observe it. What it shows is changed by one fiber at a time: by the first one that reads it, for which
@@ -117,8 +117,8 @@ let rec read_again t g =
     in
     becomes t g now change { at; moves = Observer.moves g.query ~was ~now }
 
-(* One who had to read for himself may know more than the others, who hear of it later. The first change after his reading finds
-   them as far as he is. From then on he hears what they do. *)
+(* One that had to read for itself may know more than the others, which hear of it later. The first change after its reading finds
+   them as far as it is. From then on it hears what they do. *)
 let line_up t g at =
   if not (List.is_empty g.late) then begin
     let due, now =

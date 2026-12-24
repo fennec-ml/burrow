@@ -159,7 +159,7 @@ let lock t =
   Atomic.incr t.waiting;
   Fun.protect (fun () -> Eio.Mutex.lock t.lock) ~finally:(fun () -> Atomic.decr t.waiting)
 
-(* What goes wrong there does not end the switch, which is the application's: who needs the same finds out himself. *)
+(* What goes wrong there does not end the switch, which is the application's: who needs the same finds that out as well. *)
 let in_background ~sw f = Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw (fun () -> Hearer.contained f (); `Stop_daemon))
 
 let beside t f = if Domain.self () = t.domain && Waiting.in_fiber () then in_background ~sw:t.sw f else Turns.alone (Hearer.contained f)

@@ -92,7 +92,7 @@ that this file is there is the decision. Before that, each database has all page
 meta pages a note: which one it will be, and where the decision is to be looked for. After that the meta pages are put in place, one after the other.
 
 If the process is killed on the way, everything needed to go on lies in each database by itself. The lock file says that a state was made ready, so whoever
-comes next to write or to read looks for the decision. If there is one he puts the meta page in place, and if not, this has never happened. After a power
+comes next to write or to read looks for the decision. If there is one the meta page is put in place, and if not, this has never happened. After a power
 failure whoever opens the database finds the note, and does the same.
 
 For that all of it goes to the disk in this order: the pages and the notes, then the decision, and then whatever one of them saves by itself. The order is all
@@ -106,7 +106,7 @@ A disk can fail instead. If it refuses the pages or the notes, the commit is ref
 be taken back, for the disk may have it after all: it holds as soon as it can be read, whatever the system has said when it was written. So the commit goes
 through, in all of its databases, and nobody sees it in one of them and not in another. But those that are to be safe from a power failure have failed then:
 who waits for them is told so, and nothing more is written there. When they are opened anew, the commit is there in all of them or in none. Whoever finds a
-decision writes it once more, too, before he goes by it. And a system says only once that something was lost: so those who have a file open together ask it
+decision writes it once more, too, before going by it. And a system says only once that something was lost: so those who have a file open together ask it
 one after the other, and nobody asks again after the disk has failed.
 
 When a database has saved its state it needs the decision no longer and puts a mark into that file, and whoever puts the last mark deletes it. Both the file

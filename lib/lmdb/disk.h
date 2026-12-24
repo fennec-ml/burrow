@@ -44,7 +44,7 @@ int burrow_disk_sync(int fd);
 /* The same for the names of the files in a directory, but for macOS: there they are only sent, and on the disk when any file on it is synced after that. */
 int burrow_disk_sync_names(const char *dir);
 
-/* That in three steps, for whoever cannot go back any more when he comes to the second one: only the first one needs another open file. */
+/* That in three steps, for whoever cannot go back any more at the second one: only the first one needs another open file. */
 int burrow_disk_open_names(const char *dir, int *names);
 int burrow_disk_send_names(int names);
 void burrow_disk_close_names(int names);

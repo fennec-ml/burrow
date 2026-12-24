@@ -287,7 +287,7 @@ let%test_unit "only those wake up that something is for" =
       (* and each once more when its time is over *)
       check (Printf.sprintf "%d looks" (looks ())) (looks () < 210))
 
-let%test_unit "who has been away for long is not told any more, and misses nothing if he comes" =
+let%test_unit "who has been away for long is not told any more, and misses nothing after that" =
   with_databases ~patience:0.05 (fun dbs listeners ->
       insert dbs "t" 0;
       let away = open_ dbs listeners (ask ~collection:"c" []) and all = open_ dbs listeners everything in
@@ -298,7 +298,7 @@ let%test_unit "who has been away for long is not told any more, and misses nothi
         while Listeners.listening listeners > 1 do Eio_unix.sleep 0.01 done;
         insert dbs "t" 2;
         same_ids "what was written before and after that" [ 1; 2 ] (look away);
-        check "and he is told again" (Listeners.listening listeners > 1);
+        check "and who comes is told again" (Listeners.listening listeners > 1);
         same_ids "in all databases, too" [ 1; 2 ] (look all);
         insert dbs "t" 3
       in

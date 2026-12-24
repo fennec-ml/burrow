@@ -350,10 +350,10 @@ let%test_unit "that a time is being given is over with who gives it, and with no
   let settled () = Store.settle store (Clock.now ()) and ends pid = check "it ended well" (ended pid = WEXITED 0) in
   let other = spawn dir "gives a time" in
   wait_for_file dir "given";
-  check "what he writes may be earlier" (not (settled ()));
+  check "what it writes may be earlier" (not (settled ()));
   make_file dir "seen";
   ends other;
-  check "he has gone without writing it" (settled ());
+  check "it has gone without writing it" (settled ());
   ignore (Store.give_time store);
   ends (spawn dir "writes nothing");
   check "no other process ends that" (not (settled ()));

@@ -1,5 +1,5 @@
-(* Who reads from a slow disk asks for what he is going to need before he waits for it, and for nothing else. Who finds everything in memory loses no time by
-   looking for it. The disk is the one of recorder.ml, where what was not asked for is far, and each look at the clock says that it took long. *)
+(* Who reads from a slow disk asks for all that will be needed before waiting for any of it, and for nothing else. Who finds everything in memory loses no
+   time by looking for it. The disk is the one of recorder.ml, where what was not asked for is far, and each look at the clock says that it took long. *)
 include Hunt_unit
 
 let () = Recorder.forget ()

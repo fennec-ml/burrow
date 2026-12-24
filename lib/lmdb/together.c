@@ -19,7 +19,7 @@
    With the decision all of them have the commit, also if the disk does not take it: nobody is to see it in one of them and not in another. It holds as soon as
    it can be read, whatever the system has said when it was written. But those that are to be safe have failed then, so nobody is told that it is, and nothing
    more is written there. When they are opened anew they have it or not, as after a power failure. The system may take for written what the disk has refused, so
-   whoever finds a decision writes it again before he goes by it.
+   whoever finds a decision writes it again before going by it.
 
    The next such commits do not wait for that. When one of them has put its pages in order, the disk has the decision before it, which stands for all that
    are older: so it puts the marks for those. But nothing except its note leads to such a file, and if a mark was lost with the power and the note as well,
@@ -423,7 +423,7 @@ static int finish(burrow_env *b, MDB_txn *txn) {
   if (decided && safe && !(rc = write_again(file, path, &d, &names))) {
     const int lost = send(file, names, are_apart(data, path));
     if (lost) burrow_syncer_fail(b, lost);
-    /* He may not have come to the marks for those before it. */
+    /* Who has made it may not have come to the marks for those before it. */
     else if (!burrow_to_disk(b, data, burrow_disk_order)) burrow_settle(b, data, txn->mt_txnid - 1, 1);
   }
   if (decided) close(file);
@@ -452,8 +452,8 @@ static int without_notes(burrow_env *b, int copy) {
 
 int burrow_is_coming(burrow_env *b) { return atomic_load(&b->shared->ready) > burrow_newest(b) && !atomic_load(&b->is_deciding); }
 
-/* Who reads can do that, for nobody opens a file to which he cannot write. He waits for no one: if somebody is alive who does it, he reads what was there
-   before, and the lock of one who is not is his. */
+/* Those who read can do that, for all who open a file can write to it. They wait for no one: if somebody is alive who does it, they read what was there
+   before, and the lock of one who is not is theirs. */
 void burrow_put_in_place(burrow_env *b) {
   const uint32_t holder = atomic_load(&b->shared->writer.holder);
   MDB_txn *txn;

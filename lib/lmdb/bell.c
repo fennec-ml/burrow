@@ -5,7 +5,7 @@
    process waits, and only then writes to the lock file, too: its first byte, as it is.
 
    What is written gets a time, later than all before it, a moment before it can be seen. Whoever wants to know up to which
-   time he has seen everything has to hear of that moment. So the writer says that it gives a time, and gives a later one
+   time everything was seen has to hear of that moment. So the writer says that it gives a time, and gives a later one
    than anybody was told to be settled. */
 
 #define _GNU_SOURCE 1
@@ -64,7 +64,7 @@ void burrow_bell_heard(int queue) {
 #endif
 }
 
-/* The fences: of one who waits and then looks, and one who writes and then looks for him, one sees the other. */
+/* The fences: one says that it waits and then looks, the other writes and then looks who waits. So one of them sees the other. */
 void burrow_bell_wait(burrow_env *b) {
   uint32_t who = 0;
   const uint32_t me = b->writer.me;

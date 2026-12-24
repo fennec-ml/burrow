@@ -1,11 +1,11 @@
 /* A part of lmdb.c: a transaction that writes on from a state that somebody reads, and never comes to the file.
 
-   LMDB has one writer, who changes the newest state, and what he leaves is the next one. A draft is for who wants to see first what his changes
+   LMDB has one writer, which changes the newest state, and what it leaves is the next one. A draft is for who wants to see first what some changes
    lead to. It begins at a state that can be an older one, beside as many others as there are, and waits for none of them. The pages that it writes
    stay in memory, with numbers behind those of all pages that its state has.
 
    All that LMDB knows of a writer is in its environment. So each draft has one of its own, which has the file and its map in common with the other
-   one, but no locks, and nobody sees it there. The reader whose state it is has to stay, for he keeps the pages. */
+   one, but no locks, and nobody sees it there. The reader whose state it is has to stay, for that keeps the pages. */
 
 typedef struct {
   MDB_env env;       /* the first, for this is where it is found from its transaction */

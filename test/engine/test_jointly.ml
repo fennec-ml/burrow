@@ -1,4 +1,4 @@
-(* Whoever comes while somebody is in one of his places waits, and goes with the others who do. *)
+(* Whoever comes while somebody is in one of the same places waits, and goes with the others who do. *)
 open Support
 
 let yields n = for _ = 1 to n do Eio.Fiber.yield () done
@@ -17,7 +17,7 @@ let%test_unit "those who have waited go together" =
       check "the others went at once" (List.sort compare !went = [ [ 1 ]; [ 2; 3; 5 ]; [ 4 ] ]))
 
 (* The first one is in [a], and the second one waits for it. *)
-let%test_unit "nobody goes past one who came before him" =
+let%test_unit "nobody goes past one who came before" =
   eio (fun sw ->
       let all = Jointly.none () and went = ref [] in
       let a = ref 'a' and b = ref 'b' and c = ref 'c' in

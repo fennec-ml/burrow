@@ -92,14 +92,14 @@ let%test_unit "drafts of several, and somebody is in the way of one" =
       Engine.commit_drafts (List.map of_ third) ~by:(d [ ("txnNumber", i 1) ]) ();
       check "what it had claimed is free for the next one" (in_both 3 = (Some 32, Some 32));
       check "which has one time" ((last_of a).time = (last_of b).time);
-      (* who writes into one of those that he has seen changes nothing in the other *)
+      (* who has seen both and writes into one changes nothing in the other *)
       let fourth = begun () and before = (last_of b).lsn in
       List.iter (fun (draft, c) -> ignore (Engine.count draft c all)) fourth;
       put (of_ (List.hd fourth)) (snd (List.hd fourth)) 4 40;
       Engine.commit_drafts (List.map of_ fourth) ~note ();
       check "one alone" (in_both 4 = (Some 40, None) && (last_of b).lsn = before && notes a = 2 && notes b = 1))
 
-(* The first one waits until nobody else writes into [a], and the others for him. *)
+(* The first one waits until nobody else writes into [a], and the others for that one. *)
 let at_the_same_time (a, _) commits =
   let tx = Engine.begin_txn a in
   let result commit () = match commit () with () -> `Done | exception e when refused_with 112 e -> `Refused in
@@ -236,7 +236,7 @@ let%test_unit "of what another process writes there is no half" =
       check "all of it is there" (v_of a in_a 1 = Some 400 && v_of b in_b 3 = Some !mine))
 
 (* so whoever reads can also put in place what somebody has left *)
-let%test_unit "nobody opens files to which he may not write" =
+let%test_unit "nobody opens files that may not be written to" =
   let dir = directory () in
   eio (fun sw -> using ~sw ~dir (fun db -> put db (Engine.collection db "t") 1 1));
   let files = List.map (Filename.concat dir) (Array.to_list (Sys.readdir dir)) in

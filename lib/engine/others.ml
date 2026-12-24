@@ -1,6 +1,6 @@
 type t = { store : Store.t; listeners : int Atomic.t; wanted : Eio.Condition.t; stop : unit Eio.Promise.u }
 
-(* One who is killed between his commit and the bell does not ring it any more. *)
+(* A process that is killed between its commit and the bell does not ring it any more. *)
 let at_the_latest = 10.
 
 (* A process that has as many files open as it may gets no bell. Until it does, it looks by itself. *)
@@ -8,7 +8,7 @@ let now_and_then = 1.
 
 let wanted t = Eio.Condition.loop_no_mutex t.wanted (fun () -> if Atomic.get t.listeners > 0 then Some () else None)
 
-(* Whoever rings does so once for each time that somebody has said that he listens. *)
+(* Whoever rings does so once for each time that somebody has asked for it. *)
 let rec hear t bell ~heard =
   wanted t;
   Store.listen t.store;

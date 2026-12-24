@@ -247,8 +247,8 @@ int burrow_syncer_stop(burrow_env *, int wanted);
 
 /* ---- bell.c ---- */
 
-/* A queue that can be read from after another process has rung. It is for one who has said that he waits, and only once:
-   when he has heard it he says so again, and then looks for what is new. */
+/* A queue that can be read from after another process has rung. It is for those who have said that they wait, and only once:
+   who has heard it says so again, and then looks for what is new. */
 int burrow_bell_open(burrow_env *, int *queue);
 void burrow_bell_heard(int queue);
 void burrow_bell_wait(burrow_env *);

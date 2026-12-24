@@ -61,7 +61,7 @@ external number : int -> unit = "power_number"
 (** this process is the first or the second of two that take turns *)
 
 external take_turns : int -> int -> unit = "power_take_turns"
-(** The first one does so many steps, then the second one, and after that both go on as they like. If one waits for the other his turn is over. *)
+(** The first one does so many steps, then the second one, and after that both go on as they like. If one waits for the other its turn is over. *)
 
 external safe : int -> unit = "power_safe"
 

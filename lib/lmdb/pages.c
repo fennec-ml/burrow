@@ -73,8 +73,8 @@ static ssize_t write_pages(MDB_env *env, const struct iovec *parts, int n, off_t
 enum { A_FEW = 100, A_LOT = 10000 /* pages, that one transaction freed */ };
 
 /* Notes who reads, and the states that a power failure may lead back to. There can be new readers any time, but only of the
-   newest state. Who saves a state reads it until it is recorded, so the readers come first here: this process may be held up
-   between the two, and would find him in neither.
+   newest state. A state that is being saved has a reader until it is recorded, so the readers come first here: this process may be held up
+   between the two, and would find it in neither.
 
    Readers write their places without a lock, and LMDB has them as volatile. If ThreadSanitizer warns of [mr_pid], here or where LMDB
    itself looks for the oldest one, that is no mistake: OCaml's runtime tells it of a volatile write only if that is as large as a register. */
@@ -598,7 +598,7 @@ static void undo_open(burrow_env *b) {
   b->sound = NULL;
 }
 
-/* What is there can be from somebody who does not care for the disk, and he may just be writing more. An empty transaction comes
+/* What is there can be from somebody who does not care for the disk, and may just be writing more. An empty transaction comes
    after that one, and it cannot begin before all is saved. */
 static int make_safe(burrow_env *b) {
   MDB_txn *txn;

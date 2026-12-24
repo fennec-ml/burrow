@@ -56,7 +56,7 @@ let collection_name ask (v : Bson.t option) =
   | Some v -> Refused.refuse 73 "Collection name has invalid type %s" (Schema.type_name v)
   | None -> Fields.missing ask.name "collection"
 
-(* The log of a replica set, which has begun: nobody writes it as he likes. *)
+(* The log of a replica set, which has begun: no client writes to it. *)
 let is_log ask name =
   name = "oplog.rs" && ask.db = "local" && match ask.server.replica_set with Some { configuration = Some _; _ } -> true | _ -> false
 

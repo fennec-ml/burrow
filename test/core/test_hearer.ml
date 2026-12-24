@@ -1,6 +1,6 @@
 open Burrow_core
 
-let%test "what comes before he is ready is kept, in order" =
+let%test "what comes before it is ready is kept, in order" =
   let got = ref [] in
   let h = Hearer.create (fun e -> got := e :: !got) in
   Hearer.tell h 1;
@@ -10,7 +10,7 @@ let%test "what comes before he is ready is kept, in order" =
   Hearer.tell h 3;
   before && List.rev !got = [ 1; 2; 3 ]
 
-let%test "what comes while he is told of it comes after it" =
+let%test "what comes while it is told of something comes after that" =
   let got = ref [] and self = ref None in
   let h = Hearer.create (fun e -> got := e :: !got; if e < 3 then Hearer.tell (Option.get !self) (e + 2)) in
   self := Some h;
