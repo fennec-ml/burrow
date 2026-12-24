@@ -92,21 +92,35 @@ and term scope (e : Bson.t) =
   | Array l -> array (List.map (build scope) l)
   | v -> Constant v
 
-type t = { term : Term.t; size : int }
+type t = { term : Term.t; size : int; spec : Bson.t }
 
 let compile ?(vars = Vars.none) ?(late = false) e =
   let frame = { size = 0; failed = None; used = [] } in
   let term = build { vars = at_one_time vars; locals = []; depth = 0; late; frame; build } e in
   Option.iter raise frame.failed;
-  { term; size = frame.size }
+  { term; size = frame.size; spec = e }
 
 (* a few without a call of C *)
 let slots = function 0 -> [||] | 1 -> [| missing |] | 2 -> [| missing; missing |] | 3 -> [| missing; missing; missing |] | n -> Array.make n missing
-let run { term; size } root = value { root; slots = slots size; turns = 0 } term
+let run { term; size; _ } root = value { root; slots = slots size; turns = 0 } term
 let term t = t.term
 let constant { term; _ } = match term with Constant v -> Some v | Computed _ -> None
 let missing = missing
 let truthy = truthy
 
+let names t =
+  match t.term with
+  | Computed { form = Root; _ } -> Some []
+  | Computed { form = Along (names, Computed { form = Root; _ }); _ } -> Some names
+  | _ -> None
+
+(* what comes to an object is not always written as one: a [$let] can *)
+let parts t =
+  match (t.term, t.spec) with
+  | Computed { form = Object parts; _ }, Document ((name, _) :: _ as specs) when not (Bson.is_operator_key name) ->
+    Some (List.map2 (fun (name, term) (_, spec) -> (name, { t with term; spec })) parts specs)
+  | _ -> None
+
 let paths = Reads.paths
+let reads t = paths t.spec
 let fields e = Option.map Path.tops (paths e)

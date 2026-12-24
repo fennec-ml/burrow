@@ -1,11 +1,11 @@
 #include "group.h"
 
-#include <caml/alloc.h>
-#include <caml/memory.h>
+#include <caml/fail.h>
 
 #include "arena.h"
 #include "order.h"
 #include "state.h"
+#include "told.h"
 #include "total.h"
 
 /* A group is a record: how many documents it has, its keys, the states of its folds, and behind them the bytes of its keys if they are few. So there is
@@ -16,6 +16,8 @@ typedef struct { int64_t documents; uint32_t size, unused; slot keys[]; } record
 typedef union { total total; struct { slot value; uint8_t *own; uint32_t room; }; } state; /* a value whose type is ABSENT is none yet */
 typedef struct { uint32_t hash, place; } entry_of;
 typedef struct { uint8_t *at; size_t used, room; } chunk;
+typedef struct { uint32_t groups, chunk; size_t at; } stand; /* how far somebody is who goes from group to group */
+typedef struct { state *of; uint32_t fold, document; } waits;  /* for what this fold makes of a document, one of those that OCaml has got */
 
 enum { IN_CHUNK = 17 /* bits of a place */, LARGEST_CHUNK = 1 << 20, MOST_CHUNKS = 1 << (32 - IN_CHUNK), FEW_BYTES = 256 /* of a key that lies in its record */ };
 enum { FEW_ROWS = 32 /* a small question has no more in a batch */ };
@@ -38,8 +40,9 @@ struct groups {
   unwritten unwritten; /* values to be compared */
   int others;        /* have some of the groups, */
   buffer firsts;     /* and then this is where the first row of each of them was */
-  uint32_t n_given, given_chunk; /* what OCaml gets next */
-  size_t given;
+  int is_waiting;    /* one of them at least, for its first value */
+  stand asked, given; /* so many are asked for those, and OCaml has got so many */
+  buffer waiting;    /* the waits that OCaml has not ended yet, of all parts in the first one */
 };
 
 static inline record *record_at(const groups *g, uint32_t place) {
@@ -70,6 +73,7 @@ void forget_groups(groups *g) {
   free(g->before);
   free(g->compared.at);
   free(g->firsts.at);
+  free(g->waiting.at);
   if (g->of != g->few) free(g->of);
   forget_unwritten(&g->unwritten);
   forget(g->kept);
@@ -382,6 +386,13 @@ static enum outcome take(groups *g, const batch *b, const uint64_t *rows, const 
     if (f->kind == FIRST && s->value.type != ABSENT) continue;
     slot x = v ? slot_at(v, row) : whole_document(b, row);
     if (x.type == ABSENT) x.type = NOTHING;
+    if (x.type == ODD) {
+      /* it is the document, and that can stay where the values computed of it do not */
+      g->is_waiting = 1;
+      if (b->passing) looked_at += x.size;
+      if (!keep_value(g, s, x, b->passing)) return NO_MEMORY;
+      continue;
+    }
     if (is_end) {
       int c = 0;
       if (x.type == NOTHING || x.type == UNDEFINED) continue;
@@ -457,29 +468,76 @@ static raw shown_key(record *r, slot *key) {
 
 unwritten *unwritten_in(groups *g) { return &g->unwritten; }
 
-static record *next_group(groups *g) {
-  for (;; g->given_chunk++, g->given = 0) {
-    const chunk *c = &g->chunks[g->given_chunk];
-    if (g->given == 0) g->given = 8;
-    if (g->given >= c->used) continue;
-    record *r = (record *)(c->at + g->given);
-    g->given += r->size;
-    g->n_given++;
+static record *next_group(const groups *g, stand *s) {
+  for (;; s->chunk++, s->at = 0) {
+    const chunk *c = &g->chunks[s->chunk];
+    if (s->at == 0) s->at = 8;
+    if (s->at >= c->used) continue;
+    record *r = (record *)(c->at + s->at);
+    s->at += r->size;
+    s->groups++;
     return r;
   }
 }
 
-/* of all that have one left, those whose next group came before the others; or NULL */
-static groups *earliest(groups *const *all, uint32_t n) {
+/* Of all that have one left, those whose next group came before the others; or NULL. It is one that OCaml has not got, or if [that_wait] one that it was not asked
+   for, where there are any that wait. */
+static groups *earliest(groups *const *all, uint32_t n, int that_wait) {
   groups *found = NULL;
   uint64_t first = 0;
   for (uint32_t i = 0; i < n; i++) {
     groups *g = all[i];
-    if (g->n_given == g->count) continue;
-    const uint64_t at = g->others ? ((const uint64_t *)g->firsts.at)[g->n_given] : 0;
+    const uint32_t before = that_wait ? g->asked.groups : g->given.groups;
+    if (before == g->count || (that_wait && !g->is_waiting)) continue;
+    const uint64_t at = g->others ? ((const uint64_t *)g->firsts.at)[before] : 0;
     if (!found || at < first) { found = g; first = at; }
   }
   return found;
+}
+
+int are_waiting(groups *const *all, uint32_t n) { return earliest(all, n, 1) != NULL; }
+
+/* None at all if many come one after the other that do not wait: then the next call goes on. */
+value list_waiting(groups *const *all, uint32_t n_all, const fold *folds) {
+  CAMLparam0();
+  CAMLlocal3(documents, fields, of_one);
+  buffer *asked = &all[0]->waiting;
+  item found[GIVEN];
+  uint32_t n = 0, steps = 0;
+  size_t size = 0;
+  asked->size = 0;
+  for (groups *g; n < GIVEN && size < BYTES && steps < STEPS && (g = earliest(all, n_all, 1)); steps++) {
+    const size_t before = asked->size;
+    state *s = states_of(g, next_group(g, &g->asked));
+    for (uint32_t f = 0; f < g->n_folds; f++) {
+      if (g->folds[f].kind != FIRST || s[f].value.type != ODD) continue;
+      const waits w = { &s[f], f, n };
+      if (!put(asked, &w, sizeof w)) caml_raise_out_of_memory();
+      found[n] = (item){ .document = { s[f].value.size, (void *)s[f].value.at } };
+    }
+    if (asked->size > before) size += found[n++].document.mv_size;
+  }
+  documents = raw_list(found, n);
+  fields = Val_emptylist;
+  heap h;
+  begin(&h, 6 * (size_t)n + 3);
+  const waits *w = (const waits *)asked->at + asked->size / sizeof(waits);
+  while (n-- > 0) {
+    of_one = Val_emptylist;
+    for (; w > (const waits *)asked->at && w[-1].document == n; w--) of_one = cell(&h, Val_long(folds[w[-1].fold].field), of_one, 2 * n);
+    fields = cell(&h, of_one, fields, 2 * n);
+  }
+  CAMLreturn(cell(&h, documents, fields, 0));
+}
+
+int take_firsts(groups *first, value written) {
+  told t = { written, &first->kept };
+  const waits *w = (const waits *)first->waiting.at, *end = w + first->waiting.size / sizeof(waits);
+  for (; w < end; w++) {
+    if (!next_told(&t, &w->of->value)) return 0;
+    if (w->of->value.type == ABSENT) w->of->value.type = NOTHING;
+  }
+  return 1;
 }
 
 /* One can be larger than a piece of the heap, so there is room for one part after the other. */
@@ -489,7 +547,7 @@ value next_groups(groups *const *all, uint32_t n_all) {
   const groups *g = all[0]; /* in all of them a record is made alike */
   record *next[GIVEN];
   uint32_t n = 0;
-  for (groups *from; n < GIVEN && (from = earliest(all, n_all)); n++) next[n] = next_group(from);
+  for (groups *from; n < GIVEN && (from = earliest(all, n_all, 0)); n++) next[n] = next_group(from, &from->given);
   size_t left = n * (OF_GROUP + (size_t)g->n_by * OF_VALUE + (size_t)g->n_folds * OF_STATE);
   heap h = { NULL, NULL, NULL };
   list = Val_emptylist;

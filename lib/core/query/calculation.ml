@@ -8,11 +8,19 @@ type test =
 
 type kind = Total | Least | Greatest | First | Last
 type fold = { kind : kind; field : int }
-type t = { fields : Path.t array; deciding : int; test : test option; by : int array; folds : fold array; elements : Path.t option }
+
+type t = {
+  fields : Path.t array;
+  deciding : int;
+  test : test option;
+  by : int array;
+  folds : fold array;
+  elements : Path.t option;
+  computed : (Formula.t * (int -> Expr.t)) option;
+}
 
 (* Whoever follows a path calls itself for each name, and can have a small stack. *)
-let longest = 100
-let is_long path = let rec go n (path : Path.t) = n > longest || Option.fold ~none:false ~some:(go (n + 1)) path.rest in go 1 path
+let is_long path = let rec go n (path : Path.t) = n > Formula.longest || Option.fold ~none:false ~some:(go (n + 1)) path.rest in go 1 path
 
 (* Each has the number in the order in which they came first. *)
 module Numbered (Of : Map.OrderedType) = struct
@@ -36,6 +44,7 @@ end
 
 module Fields = Numbered (struct type t = Path.t let compare = compare end)
 module Folds = Numbered (struct type t = fold let compare = compare end)
+module Results = Numbered (Int)
 
 (* ---- the test --------------------------------------------------------------------------------------- *)
 
@@ -71,26 +80,50 @@ let beginning ?collation test =
 
 type output = Documents of int | Sum of int | Average of int | Value of int
 
+(* What a group needs of a document: a field, or the expression with this number. *)
+type part = Field_ of int | Computed of int
+
+(* Those that come to the same are one. Of what nobody knows but [Expr.run] that is not said. The numbers that they have then, and what each of these is. *)
+let formula_of number exprs =
+  let made = Formula.compile ~field:number (Array.to_list exprs) and results = Results.none () in
+  let numbers = Array.mapi (fun k node -> Results.number results (if node < 0 then -1 - k else node)) made.results in
+  let nodes = Results.all results in
+  let expr n = exprs.(if nodes.(n) < 0 then -1 - nodes.(n) else Option.get (Array.find_index (Int.equal nodes.(n)) made.results)) in
+  ({ made with results = Array.map (Int.max (-1)) nodes }, numbers, expr)
+
 let of_grouping ?collation ?test (g : Grouping.t) =
-  let paths : Grouping.fold -> Path.t list = function Count _ -> [] | Sum p | Average p -> [ p ] | Min p | Max p | First p | Last p -> Option.to_list p in
-  if List.exists is_long (g.by @ List.concat_map paths g.folds) then None
-  else
-    let test, deciding, number, fields = beginning ?collation test in
-    let by = Array.of_list (List.map number g.by) in
-    let folds = Folds.none () in
-    let fold = Folds.number folds in
-    let value kind path = Value (fold { kind; field = Option.fold ~none:(-1) ~some:number path }) in
-    let output : Grouping.fold -> output = function
-      | Count k -> Documents k
-      | Sum path -> Sum (fold { kind = Total; field = number path })
-      | Average path -> Average (fold { kind = Total; field = number path })
-      | Min path -> value Least path
-      | Max path -> value Greatest path
-      | First path -> value First path
-      | Last path -> value Last path
-    in
-    let outputs = List.map output g.folds in
-    Some ({ fields = Fields.all fields; deciding; test; by; folds = Folds.all folds; elements = None }, outputs)
+  let test, deciding, number, fields = beginning ?collation test in
+  let exprs = Dynarray.create () in
+  let part e =
+    match Expr.names e with
+    | Some (_ :: _ as names) when List.compare_length_with names Formula.longest <= 0 -> Field_ (number (Path.of_names names))
+    | _ -> Dynarray.add_last exprs e; Computed (Dynarray.length exprs - 1)
+  in
+  let value e = if Expr.names e = Some [] then Field_ (-1) else part e in
+  let by = List.map part g.by in
+  let asked (what : Grouping.fold) =
+    match (Grouping.count what, what) with
+    | Some k, _ -> Either.Left k
+    | None, (Sum e | Average e) -> Right (Total, part e)
+    | None, Min e -> Right (Least, value e)
+    | None, Max e -> Right (Greatest, value e)
+    | None, First e -> Right (First, value e)
+    | None, (Last e) -> Right (Last, value e)
+    | None, Other -> assert false
+  in
+  let folds = List.map asked g.folds in
+  let formula, numbers, expr = formula_of number (Dynarray.to_array exprs) in
+  let place = function Field_ n -> n | Computed k -> fields.next + numbers.(k) in
+  let all = Folds.none () in
+  let output (what : Grouping.fold) = function
+    | Either.Left k -> Documents k
+    | Right (kind, part) -> (
+      let n = Folds.number all { kind; field = place part } in
+      match what with Sum _ -> Sum n | Average _ -> Average n | _ -> Value n)
+  in
+  let outputs = List.map2 output g.folds folds in
+  let computed = if Dynarray.length exprs = 0 then None else Some (formula, expr) in
+  ({ fields = Fields.all fields; deciding; test; by = Array.of_list (List.map place by); folds = Folds.all all; elements = None; computed }, outputs)
 
 let times documents k : Bson.t =
   let n = Int64.of_int documents and by = Int64.of_int k in
@@ -105,18 +138,24 @@ let result ~documents ~total ~value = function
 
 (* ---- the values of a field ------------------------------------------------------------------------------ *)
 
-let value t n =
-  match t.elements with
-  | Some path when Array.mem n t.by ->
-    fun doc ->
+type column = { reads : string list option; value : Bson.t -> Bson.t }
+
+let column t n =
+  let of_expr e = { reads = Expr.reads e; value = Expr.run e } in
+  match (t.computed, t.elements) with
+  | Some (_, expr), _ when n >= Array.length t.fields -> of_expr (expr (n - Array.length t.fields))
+  | _, Some path when Array.mem n t.by ->
+    let value doc =
       let all = ref [] in
       Path.keys path doc (function Some v when v != Path.empty -> all := v :: !all | _ -> ());
       Bson.Array (List.rev !all)
-  | _ -> Expr.run (Expr.compile (String ("$" ^ Path.to_string t.fields.(n))))
+    in
+    { reads = Some [ Path.to_string path ]; value }
+  | _ -> of_expr (Expr.compile (String ("$" ^ Path.to_string t.fields.(n))))
 
 let of_values ?collation ?test path =
   if is_long path then None
   else
     let test, deciding, number, fields = beginning ?collation test in
     let by = [| number path |] in
-    Some { fields = Fields.all fields; deciding; test; by; folds = [||]; elements = Some path }
+    Some { fields = Fields.all fields; deciding; test; by; folds = [||]; elements = Some path; computed = None }

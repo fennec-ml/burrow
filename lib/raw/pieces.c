@@ -1,6 +1,6 @@
 /* Documents and arrays, what is in them and what they are made of: what objects.ml, arrays.ml, types.ml and gather.ml of lib/core/query/expr do, without loops. */
 
-#include "frame.h"
+#include "desk.h"
 #include "moments.h"
 
 /* ---- what is made ------------------------------------------------------------------------------------------ */
@@ -27,7 +27,7 @@ static slot written(uint8_t *at, uint8_t *end, int type) {
 }
 
 /* a document without what is missing */
-static slot object_of(frame *f, const node *n, uint64_t i) {
+static slot object_of(desk *f, const node *n, uint64_t i) {
   size_t size = 5;
   for (uint32_t k = 0; k < n->n_parts; k++) size += known_at(f, n->parts[k])[i].size + n->names[k].size + 2;
   uint8_t *at = make_room_at(f, n->level, size), *to = at + 4;
@@ -47,7 +47,7 @@ static uint32_t write_number(char name[10], uint32_t n) {
 }
 
 /* an array, in which what is missing is null */
-static slot array_of(frame *f, const node *n, uint64_t i) {
+static slot array_of(desk *f, const node *n, uint64_t i) {
   size_t size = 5;
   for (uint32_t k = 0; k < n->n_parts; k++) size += known_at(f, n->parts[k])[i].size + 12;
   uint8_t *at = make_room_at(f, n->level, size), *to = at + 4;
@@ -84,7 +84,7 @@ static slot size_in_bytes(const slot *v) {
 
 static raw raw_of(const slot *v) { return (raw){ v->at, v->size, v->type }; }
 
-static slot field_of(frame *f, const slot *name, const slot *v) {
+static slot field_of(desk *f, const slot *name, const slot *v) {
   if (name->type != STRING) return odd_value;
   if (v->type != DOCUMENT) return NOTHINGS & ONE_TYPE(v->type) ? *v : no_value;
   const bytes wanted = text(raw_of(name));
@@ -97,7 +97,7 @@ static slot field_of(frame *f, const slot *name, const slot *v) {
 }
 
 /* How many elements there are, or -1. */
-static int32_t elements_in(frame *f, const slot *v) {
+static int32_t elements_in(desk *f, const slot *v) {
   if (v->type != ARRAY) return -1;
   rest r = inside(raw_of(v));
   field g;
@@ -109,7 +109,7 @@ static int32_t elements_in(frame *f, const slot *v) {
 }
 
 /* From behind, if it is less than zero. */
-static slot element_at(frame *f, const slot *array, int64_t place) {
+static slot element_at(desk *f, const slot *array, int64_t place) {
   if (array->type != ARRAY) return NOTHINGS & ONE_TYPE(array->type) ? null_value : odd_value;
   rest r = inside(raw_of(array));
   field g;
@@ -130,7 +130,7 @@ static int is_place(const slot *v, int64_t *n) {
   return (NUMBERS & ONE_TYPE(v->type)) && *n == (int32_t)*n && (v->type != DOUBLE || (double)*n == v->real);
 }
 
-static slot one_of_elements(frame *f, const slot *array, const slot *place) {
+static slot one_of_elements(desk *f, const slot *array, const slot *place) {
   int64_t n;
   if ((NOTHINGS & ONE_TYPE(array->type)) || (NOTHINGS & ONE_TYPE(place->type))) return null_value;
   return array->type == ARRAY && is_place(place, &n) ? element_at(f, array, n) : odd_value;
@@ -139,7 +139,7 @@ static slot one_of_elements(frame *f, const slot *array, const slot *place) {
 /* ---- of some values one -------------------------------------------------------------------------------------------- */
 
 /* The least or the greatest of them, and of equal ones the first. */
-static slot best_of(frame *f, const node *n, uint64_t i, int sign) {
+static slot best_of(desk *f, const node *n, uint64_t i, int sign) {
   slot best = null_value;
   int c;
   for (uint32_t k = 0; k < n->n_parts; k++) {
@@ -153,14 +153,14 @@ static slot best_of(frame *f, const node *n, uint64_t i, int sign) {
   return best;
 }
 
-static slot sum_of(frame *f, const node *n, uint64_t i) {
+static slot sum_of(desk *f, const node *n, uint64_t i) {
   decimals d = { 0 };
   total t = { 0 };
   for (uint32_t k = 0; k < n->n_parts; k++) add_any(&t, &known_at(f, n->parts[k])[i], &d);
   return total_number(f, n->level, &t, n->operator == AVERAGE);
 }
 
-static slot deviation_of(frame *f, const node *n, uint64_t i) {
+static slot deviation_of(desk *f, const node *n, uint64_t i) {
   moments m = { 0 };
   for (uint32_t k = 0; k < n->n_parts; k++) add_any_moment(&m, &known_at(f, n->parts[k])[i]);
   return deviation_in(&m, n->operator == DEVIATION_OF_SOME);
@@ -168,7 +168,7 @@ static slot deviation_of(frame *f, const node *n, uint64_t i) {
 
 /* ---- all of them ------------------------------------------------------------------------------------------------------- */
 
-static slot piece(frame *f, const node *n, uint64_t i) {
+static slot piece(desk *f, const node *n, uint64_t i) {
   if (n->kind == OBJECT) return object_of(f, n, i);
   const slot *v = n->n_parts ? &known_at(f, n->parts[0])[i] : NULL;
   switch (n->operator) {
@@ -188,7 +188,7 @@ static slot piece(frame *f, const node *n, uint64_t i) {
   }
 }
 
-int compute_piece(frame *f, const node *n, state *s, uint64_t rows) {
+int compute_piece(desk *f, const node *n, state *s, uint64_t rows) {
   arguments a;
   if (!have_arguments(f, n, rows, ~ONE_TYPE(POINTER), 0, &a)) return 0;
   slot *to = room_of(f, s);

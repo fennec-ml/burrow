@@ -1,11 +1,11 @@
-#include "frame.h"
+#include "desk.h"
 
 /* ---- one node ------------------------------------------------------------------------------------------------------- */
 
 /* About so much work is one that somebody computes, beside its rows. */
 enum { A_NODE = 8 };
 
-static inline state *state_of(frame *f, uint32_t which) {
+static inline state *state_of(desk *f, uint32_t which) {
   state *s = &f->states[which];
   if (__builtin_expect(s->turn != *s->now, 0)) {
     s->turn = *s->now;
@@ -15,13 +15,13 @@ static inline state *state_of(frame *f, uint32_t which) {
   return s;
 }
 
-static inline int may_go_on(frame *f, uint64_t rows) {
+static inline int may_go_on(desk *f, uint64_t rows) {
   if (f->work > f->much_work) return stop(f, PAUSE);
   f->work += A_NODE + (uint32_t)__builtin_popcountll(rows);
   return 1;
 }
 
-uint8_t *make_room_at(frame *f, int level, size_t size) {
+uint8_t *make_room_at(desk *f, int level, size_t size) {
   rows_of_level *l = &f->levels[level < 0 ? 0 : level];
   uint8_t *at = NULL;
   if (f->size + size > f->too_much_made) stop(f, TOO_LARGE);
@@ -34,7 +34,7 @@ uint8_t *make_room_at(frame *f, int level, size_t size) {
   return at;
 }
 
-slot decimal_number(frame *f, int level, const decimal *d) {
+slot decimal_number(desk *f, int level, const decimal *d) {
   uint8_t *at = make_room_at(f, level, 16);
   f->work += 16;
   if (!at) return odd_value;
@@ -42,14 +42,14 @@ slot decimal_number(frame *f, int level, const decimal *d) {
   return (slot){ .type = DECIMAL, .size = 16, .at = at };
 }
 
-slot total_number(frame *f, int level, const total *t, int is_mean) {
+slot total_number(desk *f, int level, const total *t, int is_mean) {
   decimal sum;
   if (!t->decimals) return !is_mean ? sum_in(t) : t->numbers ? real_number(double_in(t) / (double)t->numbers) : null_value;
   if (!decimal_sum_in(t, &sum) || (is_mean && !divide_decimals(sum, decimal_of_long((int64_t)(t->numbers + t->decimals->numbers)), &sum))) return odd_value;
   return decimal_number(f, level, &sum);
 }
 
-static int compute_constant(frame *f, const node *n, state *s) {
+static int compute_constant(desk *f, const node *n, state *s) {
   slot *to = room_of(f, s);
   if (!to) return 0;
   for (int i = 0; i < 64; i++) to[i] = n->constant;
@@ -57,7 +57,7 @@ static int compute_constant(frame *f, const node *n, state *s) {
 }
 
 /* An array on the way to a field makes one of all that is in it. */
-static int make_arrays(frame *f, const node *n, state *s, uint64_t rows, const slot *from) {
+static int make_arrays(desk *f, const node *n, state *s, uint64_t rows, const slot *from) {
   slot *to = room_of(f, s);
   if (!to) return 0;
   for_each_bit(i, rows) {
@@ -77,7 +77,7 @@ static int make_arrays(frame *f, const node *n, state *s, uint64_t rows, const s
   return 1;
 }
 
-static int compute_field(frame *f, const node *n, state *s, uint64_t rows) {
+static int compute_field(desk *f, const node *n, state *s, uint64_t rows) {
   const rows_of_level *l = &f->levels[n->level];
   const uint32_t first = 64 * l->word;
   if (n->field < 0 && l->elements) return take_from(f, s, rows, l->elements + first, types_among(l->elements + first, rows));
@@ -104,7 +104,7 @@ static int compute_field(frame *f, const node *n, state *s, uint64_t rows) {
 }
 
 /* A path in a value, as an expression goes along it. */
-static slot along(frame *f, const node *n, const slot *v) {
+static slot along(desk *f, const node *n, const slot *v) {
   value path = n->path;
   raw at = { v->at, v->size, v->type };
   if (v->type != DOCUMENT && v->type != ARRAY) return v->type == ODD ? odd_value : no_value;
@@ -118,7 +118,7 @@ static slot along(frame *f, const node *n, const slot *v) {
   return size ? (slot){ .type = ARRAY, .size = size, .at = to } : odd_value;
 }
 
-static int compute_along(frame *f, const node *n, state *s, uint64_t rows) {
+static int compute_along(desk *f, const node *n, state *s, uint64_t rows) {
   const slot *from = values_of(f, n->parts[0], rows);
   slot *to = from ? room_of(f, s) : NULL;
   if (!to) return 0;
@@ -131,7 +131,7 @@ static int compute_along(frame *f, const node *n, state *s, uint64_t rows) {
   return 1;
 }
 
-static int compute_node(frame *f, const node *n, state *s, uint64_t rows) {
+static int compute_node(desk *f, const node *n, state *s, uint64_t rows) {
   switch (n->kind) {
     case A_CONSTANT: return compute_constant(f, n, s);
     case A_FIELD: return compute_field(f, n, s, rows);
@@ -149,7 +149,7 @@ static int compute_node(frame *f, const node *n, state *s, uint64_t rows) {
 }
 
 /* What is true or false, as a value. */
-static int compute_truth(frame *f, uint32_t which, state *s, uint64_t rows) {
+static int compute_truth(desk *f, uint32_t which, state *s, uint64_t rows) {
   uint64_t yes, unsure;
   if (!decide_by(f, which, rows, &yes, &unsure)) return 0;
   slot *to = room_of(f, s);
@@ -158,7 +158,7 @@ static int compute_truth(frame *f, uint32_t which, state *s, uint64_t rows) {
   return settle(s, rows, ONE_TYPE(BOOL) | put_for(to, unsure, odd_value));
 }
 
-const slot *values_of(frame *f, uint32_t which, uint64_t rows) {
+const slot *values_of(desk *f, uint32_t which, uint64_t rows) {
   state *s = state_of(f, which);
   const uint64_t left = rows & ~s->known;
   if (left) {
@@ -188,7 +188,7 @@ static uint64_t those_that_are_true(const slot *v, uint64_t rows, uint64_t types
   return rows & ~no;
 }
 
-int decide_by(frame *f, uint32_t which, uint64_t rows, uint64_t *yes, uint64_t *unsure) {
+int decide_by(desk *f, uint32_t which, uint64_t rows, uint64_t *yes, uint64_t *unsure) {
   state *s = state_of(f, which);
   const uint64_t left = rows & ~s->decided;
   if (left) {
@@ -205,7 +205,7 @@ int decide_by(frame *f, uint32_t which, uint64_t rows, uint64_t *yes, uint64_t *
   return 1;
 }
 
-int have_arguments(frame *f, const node *n, uint64_t rows, uint64_t usual, int until_null, arguments *a) {
+int have_arguments(desk *f, const node *n, uint64_t rows, uint64_t usual, int until_null, arguments *a) {
   uint64_t left = rows;
   *a = (arguments){ 0 };
   for (uint32_t i = 0; i < n->n_parts && left; i++) {
@@ -229,10 +229,10 @@ int have_arguments(frame *f, const node *n, uint64_t rows, uint64_t usual, int u
 
 /* ---- the whole ------------------------------------------------------------------------------------------------------------ */
 
-frame *frame_of(const formula *p, arena **all) {
-  frame *f = allot(all, sizeof(frame));
+desk *desk_of(const formula *p, arena **all) {
+  desk *f = allot(all, sizeof(desk));
   if (!f) return NULL;
-  *f = (frame){ .formula = p, .all = all, .at_once = 64, .much_work = MUCH_WORK, .much_made = MUCH_MADE, .too_much_made = TOO_MUCH_MADE };
+  *f = (desk){ .formula = p, .all = all, .at_once = 64, .much_work = MUCH_WORK, .much_made = MUCH_MADE, .too_much_made = TOO_MUCH_MADE };
   f->states = allot(all, p->n_nodes * sizeof(state) + 1);
   f->levels = allot(all, p->n_levels * sizeof(rows_of_level));
   f->vectors = allot(all, p->n_results * sizeof(vector) + 1);
@@ -243,16 +243,18 @@ frame *frame_of(const formula *p, arena **all) {
   return f;
 }
 
-void forget_frame(frame *f) {
+void forget_desk(desk *f) {
   if (!f) return;
   for (uint32_t i = 0; i < f->formula->n_levels; i++) forget(f->levels[i].made);
   free(f->room.at);
 }
 
-/* Nothing that was made for the rows of this level is needed any more. */
-static void forget_made(frame *f, rows_of_level *l) {
+/* The values of the documents are done with, but maybe others still have some of them. */
+void end_computing(desk *f) {
+  rows_of_level *l = &f->levels[0];
   f->size -= l->size;
   l->size = 0;
+  if (f->kept) hand_over(&l->made, f->kept);
   forget(l->made);
   l->made = NULL;
 }
@@ -260,7 +262,7 @@ static void forget_made(frame *f, rows_of_level *l) {
 /* Most questions are about few documents. */
 enum { FEW = 64 };
 
-int compute_for(frame *f, const batch *b, const uint64_t *chosen) {
+int compute_for(desk *f, const batch *b, const uint64_t *chosen, arena **kept) {
   rows_of_level *l = &f->levels[0];
   if (b->rows > f->room_for) {
     f->room_for = b->rows <= FEW ? FEW : ROWS;
@@ -270,7 +272,8 @@ int compute_for(frame *f, const batch *b, const uint64_t *chosen) {
       f->vectors[i] = (vector){ .form = SLOTS, .passing = 1, .slots = slots };
     }
   }
-  forget_made(f, l);
+  end_computing(f);
+  f->kept = kept;
   f->batch = b;
   f->chosen = chosen;
   f->finished = 0;
@@ -283,7 +286,7 @@ int compute_for(frame *f, const batch *b, const uint64_t *chosen) {
   return 1;
 }
 
-vector *computed(frame *f, uint32_t expression) { return &f->vectors[expression]; }
+vector *computed(desk *f, uint32_t expression) { return &f->vectors[expression]; }
 
 /* The first so many of them. */
 static uint64_t first_ones(uint64_t rows, uint32_t n) {
@@ -294,7 +297,7 @@ static uint64_t first_ones(uint64_t rows, uint32_t n) {
 }
 
 /* What each expression has for these rows of the word. What one has too much of [alone] only OCaml knows. */
-static int compute_rows(frame *f, uint64_t rows, int alone) {
+static int compute_rows(desk *f, uint64_t rows, int alone) {
   const formula *p = f->formula;
   const uint32_t first = 64 * f->levels[0].word;
   for (uint32_t i = 0; i < p->n_results; i++) {
@@ -310,17 +313,15 @@ static int compute_rows(frame *f, uint64_t rows, int alone) {
 }
 
 /* All that has been made until now can go, and whatever is computed next begins anew. */
-static void empty(frame *f) {
-  forget_made(f, &f->levels[0]);
+static void empty(desk *f) {
+  end_computing(f);
   f->levels[0].turn++;
   f->from = f->until;
 }
 
-enum outcome compute(frame *f, value letters, uint32_t *until) {
+/* The next rows, as many as there is room for. */
+static enum outcome go_on(desk *f) {
   rows_of_level *l = &f->levels[0];
-  f->letters = letters;
-  f->work = 0;
-  f->why = DONE;
   if (f->is_full) empty(f);
   f->is_full = 0;
   while (l->word < words(l->rows) && !f->is_full) {
@@ -345,6 +346,15 @@ enum outcome compute(frame *f, value letters, uint32_t *until) {
     }
     l->turn++;
   }
-  *until = f->until;
   return DONE;
+}
+
+enum outcome compute(desk *f, value letters, uint32_t *until, size_t *steps) {
+  f->letters = letters;
+  f->work = 0;
+  f->why = DONE;
+  const enum outcome o = go_on(f);
+  *until = f->until;
+  *steps += f->work / (MUCH_WORK / STEPS) + 1;
+  return o;
 }

@@ -7,7 +7,11 @@
       total.result ()
     ]} *)
 
+(** What it makes of which values, for who has those of many documents at once: a {!Grouping.fold}. *)
+type what = Sum of Expr.t | Average of Expr.t | Min of Expr.t | Max of Expr.t | First of Expr.t | Last of Expr.t | Other
+
 type t = {
+  what : what;
   take : Bson.t -> Bson.t;  (** what counts of a document *)
   make : Bson.t -> Fold.t;  (** a fresh one for the group with this key, on which the [n] of [$firstN] can depend *)
   slide : unit -> Slide.t;  (** a fresh one for a window that moves on *)

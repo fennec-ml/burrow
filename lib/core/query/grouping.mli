@@ -1,4 +1,5 @@
-(** A [$group] that reads nothing but fields, so that a storage engine can do it where the documents lie.
+(** A [$group] of which a storage engine can do each part where the documents lie: it makes groups of the values of some expressions, and of those of others each
+    group has a sum or the like.
 
     {[
       match Query.Aggregate.grouping pipeline with
@@ -6,25 +7,30 @@
       | None -> Query.Aggregate.run pipeline documents
     ]} *)
 
-type fold =
-  | Count of int  (** a [$sum] of this number: that much for each document *)
-  | Sum of Path.t
-  | Average of Path.t
-  | Min of Path.t option  (** as for the others, [None] is the whole document: [$$ROOT] *)
-  | Max of Path.t option
-  | First of Path.t option
-  | Last of Path.t option
+(** What a group has of the values of an expression.
+    @canonical Burrow_core.Query.Grouping.fold *)
+type fold = Accumulator.what =
+  | Sum of Expr.t  (** of a constant 1, if it counts *)
+  | Average of Expr.t
+  | Min of Expr.t
+  | Max of Expr.t
+  | First of Expr.t  (** which is only computed where a group begins *)
+  | Last of Expr.t
+  | Other  (** none of these *)
 
 type t = private {
-  by : Path.t list;  (** the values that make a group. If it is one, null and a missing value are the same. *)
-  folds : fold list;
+  by : Expr.t list;  (** Those whose values make a group. If it is one, null and a missing value are the same. *)
+  folds : fold list;  (** and none is [Other] *)
   id : Bson.t option list -> Bson.t;  (** from those values *)
   names : string list;
 }
 (** @canonical Burrow_core.Query.Grouping.t *)
 
-val of_group : Bson.t -> t option
-(** From what a [$group] is given that [Group] can read; [None] if it asks for more. *)
+val of_group : Group.t -> t option
+(** [None] if one of its accumulators is [Other], or if it has very many. *)
+
+val count : fold -> int option
+(** That much for each document. *)
 
 val document : t -> by:Bson.t option list -> Bson.t list -> Bson.t
 (** What a group becomes, from the values of [by] and of [folds]. *)
@@ -48,7 +54,7 @@ type single = {
 val of_values : string -> single
 (** Any document for each value of this field, and so for each element of an array. *)
 
-val single : sort:(string * int) list -> Bson.t -> (single * [ `First | `Last ]) option
-(** From what a [$group] is given, if the group is the same for the document of each that counts as for all of them; and whether that is to come
-    to it as the first of its group, or behind the others that are wanted.
+val single : sort:(string * int) list -> Group.t -> (single * [ `First | `Last ]) option
+(** If the group is the same for the document of each that counts as for all of them; and whether that is to come to it as the first of its group, or behind the
+    others that are wanted.
     @param sort the order in which the documents come to it, and [$natural] if they have none *)

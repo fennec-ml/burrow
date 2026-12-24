@@ -218,6 +218,19 @@ let%test_unit "for an expression" =
       let value doc = match Expr.run compiled doc with v when v == Expr.missing -> s "missing" | v -> v in
       (e, Expr.paths e, List.map value))
 
+let%test_unit "for what C does not know of a group" =
+  Random.init 29;
+  enough ~times:6000 ~at_once:20 ~docs:(any 200) (fun () ->
+      let e () = if Random.bool () then field () else e () in
+      let id = pick [ e (); d [ ("x", e ()); ("y", e ()) ] ] and fold () = d [ (pick [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], e ()) ] in
+      let stage = d [ ("$group", d [ ("_id", id); ("a", fold ()); ("b", fold ()) ]) ] in
+      let asked, _ = Calculation.of_grouping (fst (Option.get (Aggregate.grouping (Aggregate.compile [ stage ])))) in
+      let count = Array.length asked.fields + Option.fold ~none:0 ~some:(fun ((f : Formula.t), _) -> Array.length f.results) asked.computed in
+      let n = Random.int count in
+      let column = Calculation.column asked n in
+      let value doc = match column.value doc with v when v == Expr.missing -> s "missing" | v -> v in
+      (Bson.Array [ stage; Int n ], column.reads, List.map value))
+
 let%test_unit "for a projection" =
   Random.init 26;
   let rec one () : string * Bson.t =

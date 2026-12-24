@@ -94,15 +94,16 @@ let%test_unit "what is written small and means much" =
   let formula, _ = compiled [ expression (twice 9) ] in
   check "few nodes, or none" (Array.length formula.nodes <= 2000)
 
-let%test_unit "a path is no work" =
-  let plain json = Option.map Query.Path.to_string (Query.Formula.plain (expression json)) in
-  let is json expected = check_eq json ~show:(Option.value ~default:"none") ~expected ~got:(plain json) in
-  is {|"$a.b"|} (Some "a.b");
-  is {|"$$ROOT.a"|} (Some "a");
-  is {|"$$CURRENT.a.b"|} (Some "a.b");
-  is {|"$$ROOT"|} None;
+let%test_unit "what only lies in the document is no work" =
+  let is json expected =
+    check_eq json ~show:(Option.fold ~none:"none" ~some:(fun names -> "$" ^ String.concat "." names)) ~expected ~got:(Query.Expr.names (expression json))
+  in
+  is {|"$a.b"|} (Some [ "a"; "b" ]);
+  is {|"$$ROOT.a"|} (Some [ "a" ]);
+  is {|"$$CURRENT.a.b"|} (Some [ "a"; "b" ]);
+  is {|"$$ROOT"|} (Some []);
   is {|"a"|} None;
   is {|{"$abs": "$a"}|} None;
   is {|{"$let": {"vars": {"CURRENT": "$b"}, "in": "$a"}}|} None;
   let vars = Query.Vars.make [ ("CURRENT", ref (Bson.doc [ ("a", Int 5) ])) ] in
-  check "of another document" (Query.Formula.plain (Query.Expr.compile ~vars (Bson.str "$a")) = None)
+  check "of another document" (Query.Expr.names (Query.Expr.compile ~vars (Bson.str "$a")) = None)

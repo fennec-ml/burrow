@@ -508,8 +508,3 @@ let one b e =
     -1
 
 let compile ~field exprs = let b = begin_ () in let results = List.map (one b) exprs in finish b ~field results
-
-let plain e =
-  match Expr.term e with
-  | Computed { form = Along (names, Computed { form = Root; _ }); _ } when List.compare_length_with names longest <= 0 -> Some (Path.of_names names)
-  | _ -> None

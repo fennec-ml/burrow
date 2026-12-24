@@ -1,9 +1,10 @@
 #include "portion.h"
 
-#include <caml/alloc.h>
 #include <caml/fail.h>
-#include <caml/memory.h>
 #include <errno.h>
+
+#include "heap.h"
+#include "told.h"
 
 /* ---- documents ------------------------------------------------------------------------------------------- */
 
@@ -99,16 +100,27 @@ static size_t decide(portion *p) {
 
 static const slot nothing = { .type = ABSENT, .at = (bytes) "" };
 
-/* The slots of a field in which something else can be put than its source has there, for as long as the batch is there. NULL without memory. */
-static slot *own_slots(portion *p, uint32_t field) {
-  const uint32_t fields = p->asked->n_fields;
+/* The vectors of the batch, in which something else can be put than its source has there, and behind them there is room for the computed ones. 0 without memory. */
+static int own_vectors(portion *p) {
+  const inquiry *q = p->asked;
   if (!p->slots) {
-    if (!(p->vectors = allot(p->all, fields * sizeof(vector))) || !(p->slots = allot(p->all, fields * sizeof(slot *)))) return NULL;
-    memset(p->slots, 0, fields * sizeof(slot *));
+    if (!(p->vectors = allot(p->all, q->n_columns * sizeof(vector) + 1)) || !(p->slots = allot(p->all, q->n_fields * sizeof(slot *) + 1))) return 0;
+    memset(p->slots, 0, q->n_fields * sizeof(slot *));
   }
-  if (!p->slots[field] && !(p->slots[field] = allot(p->all, ROWS * sizeof(slot)))) return NULL;
-  if (p->now.fields != p->vectors) p->now.fields = memcpy(p->vectors, p->now.fields, fields * sizeof(vector));
+  if (p->now.fields != p->vectors) {
+    memcpy(p->vectors, p->now.fields, q->n_fields * sizeof(vector));
+    p->now.fields = p->vectors;
+  }
+  return 1;
+}
+
+/* The same for the slots of one of them. NULL without memory. */
+static slot *own_slots(portion *p, uint32_t field) {
+  if (!own_vectors(p)) return NULL;
   vector *v = &p->vectors[field];
+  /* those that are computed are nobody else's */
+  if (field >= p->asked->n_fields) return (slot *)v->slots;
+  if (!p->slots[field] && !(p->slots[field] = allot(p->all, ROWS * sizeof(slot)))) return NULL;
   slot *own = p->slots[field];
   if (v->slots == own) return own;
   for_each_row(row, p->chosen, p->now.rows) own[row] = slot_at(v, row);
@@ -137,34 +149,57 @@ static enum outcome make_arrays(portion *p, uint32_t field, size_t *work) {
   return DONE;
 }
 
-/* What only OCaml knows, of all fields at once, for it is slow to read a document and is to do it once. */
-static enum outcome look(portion *p) {
+/* Those of the rows that have an ODD value. */
+static int find_odd(const vector *v, const uint64_t *rows, uint32_t n, uint64_t *odd) {
+  uint64_t any = 0;
+  for (uint32_t w = 0; w < words(n); w++) {
+    slot made[64];
+    odd[w] = rows[w] ? rows[w] & of_types(ONE_TYPE(ODD), word_of(v, w, rows[w], made), rows_in(w, n)) : 0;
+    any |= odd[w];
+  }
+  return any != 0;
+}
+
+/* What only OCaml knows of these rows, in all columns from the first one until the last one at once, for it is slow to read a document and is to do it once. */
+static enum outcome look(portion *p, uint32_t first, uint32_t last, const uint64_t *rows) {
   const uint32_t n = p->now.rows;
   size_t work = 0;
   p->n_odd = 0;
   memset(p->asking, 0, sizeof p->asking);
-  for (uint32_t i = 0; i < p->asked->n_fields; i++) {
+  for (uint32_t i = first; i < last; i++) {
     const uint8_t needs = p->asked->needs[i];
-    uint64_t any = 0, types = needs ? types_in(&p->now.fields[i], p->chosen, n) : 0;
+    uint64_t types = needs & VALUES ? types_in(&p->now.fields[i], rows, n) : 0;
     if (needs & OF_ARRAYS && types & ONE_TYPE(INSIDE)) {
       const enum outcome o = make_arrays(p, i, &work);
       if (o != DONE) return o;
-      types = types_in(&p->now.fields[i], p->chosen, n);
+      types = types_in(&p->now.fields[i], rows, n);
     }
     if (!(types & ONE_TYPE(ODD))) continue;
-    if (!p->odd && !(p->odd = allot(p->all, p->asked->n_fields * sizeof(odd_ones)))) return NO_MEMORY;
+    if (!p->odd && !(p->odd = allot(p->all, p->asked->n_columns * sizeof(odd_ones)))) return NO_MEMORY;
     odd_ones *o = &p->odd[p->n_odd];
-    for (uint32_t w = 0; w < words(n); w++) {
-      slot made[64];
-      o->rows[w] = p->chosen[w] ? p->chosen[w] & of_types(ONE_TYPE(ODD), word_of(&p->now.fields[i], w, p->chosen[w], made), rows_in(w, n)) : 0;
-      p->asking[w] |= o->rows[w];
-      any |= o->rows[w];
-    }
-    if (!any) continue;
-    o->field = i;
+    if (!find_odd(&p->now.fields[i], rows, n, o->rows)) continue;
+    for (uint32_t w = 0; w < words(n); w++) p->asking[w] |= o->rows[w];
+    o->column = i;
     p->n_odd++;
   }
   return p->n_odd > 0 ? ASKS : DONE;
+}
+
+/* See OF_FIRSTS. */
+static int leave_documents(portion *p, const uint64_t *rows) {
+  const inquiry *q = p->asked;
+  for (uint32_t i = q->n_fields; i < q->n_columns; i++) {
+    uint64_t odd[WORDS];
+    if (q->needs[i] != OF_FIRSTS || !find_odd(&p->vectors[i], rows, p->now.rows, odd)) continue;
+    slot *own = own_slots(p, i);
+    const int rc = own ? find_documents(p, odd, SIZE_MAX) : ENOMEM;
+    if (rc != MDB_SUCCESS) return rc;
+    for_each_row(row, odd, p->now.rows) {
+      const raw doc = document(&p->found[row]);
+      own[row] = (slot){ .type = ODD, .size = doc.size, .at = doc.at };
+    }
+  }
+  return MDB_SUCCESS;
 }
 
 static int have_the_same_odd(const portion *p, uint32_t a, uint32_t b) {
@@ -231,14 +266,26 @@ static enum outcome next_ones(portion *p) {
   return DONE;
 }
 
+/* ---- what is computed ------------------------------------------------------------------------------------------------ */
+
+static int begin_computing(portion *p) {
+  const inquiry *q = p->asked;
+  if (!own_vectors(p) || !compute_for(p->desk, &p->now, p->chosen, p->kept)) return 0;
+  for (uint32_t i = q->n_fields; i < q->n_columns; i++) p->vectors[i] = *computed(p->desk, i - q->n_fields);
+  return 1;
+}
+
 /* ---- from one stage to the next ------------------------------------------------------------------------------------- */
 
-static enum stage after_rows(const portion *p) { return p->grouped < p->ready->rows ? KEYS : p->done < p->now.rows ? UNWIND : READ; }
+static enum stage after_rows(const portion *p) {
+  return p->grouped < p->until ? KEYS : p->until < p->ready->rows ? COMPUTE : p->done < p->now.rows ? UNWIND : READ;
+}
 
-/* The rows of a batch are grouped, all or some at once. */
+/* The rows of a batch are grouped, all or some at once, as far as they have all that is asked for. */
 static enum stage begin_rows(portion *p, const batch *b) {
   p->ready = b;
   p->grouped = 0;
+  p->until = p->desk ? 0 : b->rows;
   return after_rows(p);
 }
 
@@ -254,6 +301,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
       if (p->kept) hand_over(&p->made, p->kept);
       forget(p->made);
       p->made = NULL;
+      if (p->desk) end_computing(p->desk);
       *rc = from->next(from, &p->now);
       if (*rc == MDB_NOTFOUND) { *rc = MDB_SUCCESS; p->stage = OVER; break; }
       if (*rc != MDB_SUCCESS) return MORE;
@@ -281,7 +329,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
       p->stage = LOOK;
       break;
     case LOOK:
-      if (!p->is_known) switch (look(p)) {
+      if (!p->is_known) switch (look(p, 0, p->asked->n_fields, p->chosen)) {
         case ASKS: return ODD_VALUES;
         case NO_MEMORY: *rc = ENOMEM; return MORE;
         case PAUSE: return MORE;
@@ -293,7 +341,26 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
       }
       if (p->each) begin_each(p);
       else p->done = p->now.rows;
+      if (p->desk && !begin_computing(p)) { *rc = ENOMEM; return MORE; }
       p->stage = begin_rows(p, p->each ? &p->each->rows : &p->now);
+      break;
+    case COMPUTE: {
+      const enum outcome o = compute(p->desk, letters, &p->until, steps);
+      if (o == NO_MEMORY) *rc = ENOMEM;
+      if (o != DONE) return MORE;
+      p->is_known = 0;
+      p->stage = CHECK;
+      break;
+    }
+    case CHECK:
+      window(p->grouped, p->until - p->grouped, p->now.rows, p->chosen, p->rows);
+      if (!p->is_known) switch (look(p, p->asked->n_fields, p->asked->n_columns, p->rows)) {
+        case ASKS: return ODD_VALUES;
+        case NO_MEMORY: *rc = ENOMEM; return MORE;
+        default: break;
+      }
+      if ((*rc = leave_documents(p, p->rows)) != MDB_SUCCESS) return MORE;
+      p->stage = after_rows(p);
       break;
     case UNWIND: {
       const enum outcome o = next_ones(p);
@@ -304,7 +371,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
       break;
     }
     case KEYS: {
-      const uint32_t left = p->ready->rows - p->grouped;
+      const uint32_t left = p->until - p->grouped;
       p->some = p->together < left ? p->together : left;
       window(p->grouped, p->some, p->ready->rows, p->each ? p->each->all : p->chosen, p->rows);
       if (count_bits(p->rows, p->ready->rows) == 0) { rows_are_grouped(p); break; }
@@ -334,6 +401,7 @@ int begin_portion(portion *p, const inquiry *asked, arena **all) {
   p->keys.n_by = asked->n_by;
   p->own.source = (source){ next_batch, fill_batch, NULL };
   if (!(p->own.gathering = gathering_of(asked->fields, asked->deciding, all))) return 0;
+  if (asked->formula && !(p->desk = desk_of(asked->formula, all))) return 0;
   if (!asked->elements) return 1;
   if (!(p->each = allot(all, sizeof(each)))) return 0;
   *p->each = (each){ .trail = allot(all, size_of_trail(asked->elements)) };
@@ -345,6 +413,7 @@ void forget_portion(portion *p) {
   free(p->found);
   free(p->room.at);
   forget_made_keys(&p->keys);
+  forget_desk(p->desk);
   forget(p->made);
 }
 
@@ -361,46 +430,29 @@ void let_in(portion *p, intnat number) {
   for_each_row(row, p->doubted, p->now.rows) if (number-- == 0) { set_bit(p->chosen, row); return; }
 }
 
-static value pair(value a, value b) {
-  CAMLparam2(a, b);
-  value p = caml_alloc_small(2, 0);
-  Field(p, 0) = a;
-  Field(p, 1) = b;
-  CAMLreturn(p);
-}
-
 value list_odd(portion *p) {
   CAMLparam0();
   CAMLlocal3(documents, fields, of_one);
   uint32_t rows[ROWS], n = 0;
+  heap h;
   const uint32_t all = count_bits(p->asking, p->now.rows);
   documents = list_of_documents(p, p->asking, BYTES);
   fields = of_one = Val_emptylist;
   for_each_row(row, p->asking, p->now.rows) rows[n++] = row;
   p->is_known = n == all;
-  for (uint32_t k = n; k-- > 0; fields = pair(of_one, fields)) {
+  begin(&h, 3 * (size_t)n + 3);
+  for (uint32_t k = n; k-- > 0; fields = cell(&h, of_one, fields, k)) {
     if (k + 1 < n && have_the_same_odd(p, rows[k], rows[k + 1])) continue;
     of_one = Val_emptylist;
-    for (uint32_t i = p->n_odd; i-- > 0;) if (has_bit(p->odd[i].rows, rows[k])) of_one = pair(Val_long(p->odd[i].field), of_one);
+    for (uint32_t i = p->n_odd; i-- > 0;) if (has_bit(p->odd[i].rows, rows[k])) of_one = cell(&h, Val_long(p->odd[i].column), of_one, k);
   }
-  CAMLreturn(pair(documents, fields));
+  CAMLreturn(cell(&h, documents, fields, 0));
 }
 
 int take_known(portion *p, value written) {
-  rest r = inside((raw){ (bytes) "\5\0\0\0", 5, DOCUMENT });
-  for (uint32_t i = 0; i < p->n_odd; i++) if (!own_slots(p, p->odd[i].field)) return 0;
+  told t = { written, &p->made };
+  for (uint32_t i = 0; i < p->n_odd; i++) if (!(p->odd[i].to = own_slots(p, p->odd[i].column))) return 0;
   for_each_row(row, p->asking, p->now.rows)
-    for (uint32_t i = 0; i < p->n_odd; i++) {
-      field f = { .name_size = 1 };
-      if (!has_bit(p->odd[i].rows, row)) continue;
-      while (next(&r, &f) != FOUND && Is_block(written)) {
-        const size_t size = string_size(Field(written, 0));
-        uint8_t *kept = allot(&p->made, size);
-        if (!kept) return 0;
-        r = inside((raw){ memcpy(kept, String_val(Field(written, 0)), size), (uint32_t)size, DOCUMENT });
-        written = Field(written, 1);
-      }
-      p->slots[p->odd[i].field][row] = f.name_size == 0 ? as_slot(f.value) : nothing;
-    }
+    for (uint32_t i = 0; i < p->n_odd; i++) if (has_bit(p->odd[i].rows, row) && !next_told(&t, &p->odd[i].to[row])) return 0;
   return 1;
 }

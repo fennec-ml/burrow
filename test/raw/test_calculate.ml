@@ -10,7 +10,7 @@ let calculated ?collation ?(matches = fun _ -> true) source asked result =
   Fun.protect ~finally:(fun () -> odd := !odd + Calculate.odd t; Calculate.close t) (fun () -> source t; List.of_seq (result t))
 
 let grouped ?collation ?test ?matches source grouping =
-  let asked, outputs = Option.get (Query.Calculation.of_grouping ?collation ?test grouping) in
+  let asked, outputs = Query.Calculation.of_grouping ?collation ?test grouping in
   calculated ?collation ?matches source asked (fun t -> Calculate.groups t grouping outputs)
 
 let values ?collation ?test ?matches source path =
@@ -40,7 +40,7 @@ let scanned txn table ?(certain = false) t =
 let fill_encoded txn table = List.iteri (fun n doc -> L.put txn table (key n) doc)
 let fill txn table docs = fill_encoded txn table (List.map Codec.encode docs)
 
-(* with what of it is a grouping, if it reads nothing but fields *)
+(* with what of it is a grouping, if C can do all that it asks for *)
 let compiled ?vars stages = let pipeline = Query.Aggregate.compile ?vars stages in (pipeline, Option.map fst (Query.Aggregate.grouping pipeline))
 let surely (pipeline, by) = (pipeline, Option.get by)
 
@@ -105,6 +105,79 @@ let%test_unit "random groups, and distinct values, of random documents that pass
         done
       done);
   check (Printf.sprintf "C asked about %d documents and %d values" !doubted !odd) (!doubted > 100 && !odd > 1000)
+
+(* ---- what is computed --------------------------------------------------------------------------------------- *)
+
+let answer f = match f () with v -> Ok v | exception Query.Refused.Refused (code, _) -> Error code
+
+let%test_unit "groups by what is computed, with sums of it" =
+  Random.init 31;
+  let groups = ref 0 and failed = ref 0 and same_failure = ref 0 in
+  odd := 0;
+  with_table (fun txn table ->
+      for round = 1 to 2000 do
+        let vars = vars (Random_bson.pick (None :: None :: None :: None :: collations)) in
+        let stage = Random_expressions.group () in
+        match compiled ~vars [ stage ] with
+        | exception Query.Refused.Refused _ -> ()
+        | _, None -> fail "C can do these"
+        | pipeline, Some by ->
+          let run docs = answer (fun () -> Query.Aggregate.run pipeline (List.to_seq docs)) in
+          (* in most rounds only those that do not fail *)
+          let docs = Random_expressions.documents (if round mod 200 = 0 then 1500 else 1 + Random.int 40) in
+          let docs = if Random.int 5 = 0 then docs else List.filter (fun doc -> Result.is_ok (run [ doc ])) docs in
+          L.clear txn table;
+          fill txn table docs;
+          let from t = match Random.int 3 with 0 -> given (all txn table ()) t | 1 -> passing txn (List.map Codec.encode docs) t | _ -> scanned txn table t in
+          ( match (run docs, answer (fun () -> grouped ?collation:vars.collation from by)) with
+            | Ok expected, Ok got -> groups := !groups + List.length got; same (show stage) ~expected:(Array expected) ~got:(Array got)
+            | Error expected, Error got -> incr failed; if expected = got then incr same_failure
+            | Ok _, Error code -> fail (Printf.sprintf "C refuses it with %d" code)
+            | Error code, Ok _ -> fail (Printf.sprintf "C does not refuse it with %d" code))
+      done);
+  check (Printf.sprintf "%d groups, %d values that C does not know, %d that fail, %d of them with the same number" !groups !odd !failed !same_failure)
+    (!groups > 10_000 && !odd > 20_000 && !failed > 200 && !same_failure > !failed * 9 / 10)
+
+(* A mongod computes what a group begins with for its first document only. *)
+let%test_unit "what cannot be computed is no mistake in documents that nobody asks for" =
+  let docs = List.init 3000 (fun n -> d [ ("g", Int (n mod 700)); ("a", Int n); ("b", Int (if n < 1400 then 1 else 0)); ("l", Bson.Array [ Int n; Int (-n) ]) ]) in
+  with_table (fun txn table ->
+      fill txn table docs;
+      let ask fold e =
+        let stage = d [ ("$group", d [ ("_id", Bson.str "$g"); ("v", d [ (fold, e) ]); ("again", d [ ("$first", e) ]); ("n", d [ ("$sum", Bson.Int 1) ]) ]) ] in
+        let pipeline, by = surely (compiled [ stage ]) in
+        let got = answer (fun () -> Bson.Array (grouped (scanned txn table) by)) in
+        check (show stage) (got = answer (fun () -> Bson.Array (Query.Aggregate.run pipeline (List.to_seq docs))));
+        got
+      in
+      let divided a = d [ ("$divide", Bson.Array [ a; Bson.str "$b" ]) ] in
+      (* that C computes, and that it leaves to OCaml *)
+      List.iter
+        (fun e ->
+          check "the first ones have one" (Result.is_ok (ask "$first" e));
+          List.iter (fun fold -> check fold (ask fold e = Error 2)) [ "$last"; "$sum"; "$max" ])
+        [ divided (Bson.str "$a"); divided (d [ ("$reduce", d [ ("input", Bson.str "$l"); ("initialValue", Int 0); ("in", d [ ("$max", Bson.Array [ Bson.str "$$this"; Bson.str "$$value" ]) ]) ]) ]) ];
+      (* and if the first document of one group has a mistake it is told *)
+      fill txn table (List.mapi (fun n doc -> if n = 650 then d [ ("g", Bson.Int 650); ("a", Int 1); ("b", Int 0) ] else doc) docs);
+      let _, by = surely (compiled [ d [ ("$group", d [ ("_id", Bson.str "$g"); ("v", d [ ("$first", divided (Bson.str "$a")) ]) ]) ] ]) in
+      check "one of 700" (answer (fun () -> grouped (scanned txn table) by) = Error 2))
+
+(* so that the few that wait for OCaml are far apart *)
+let few_wait =
+  let sum = d [ ("$reduce", d [ ("input", Bson.str "$l"); ("initialValue", Bson.Int 0); ("in", d [ ("$add", Bson.Array [ Bson.str "$$this"; Bson.str "$$value" ]) ]) ]) ] in
+  let rare = d [ ("$eq", Bson.Array [ d [ ("$mod", Bson.Array [ Bson.str "$g"; Int 9000 ]) ]; Int 17 ]) ] in
+  d [ ("$group", d [ ("_id", Bson.str "$g"); ("v", d [ ("$first", d [ ("$cond", Bson.Array [ rare; sum; Bson.str "$n" ]) ]) ]); ("last", d [ ("$last", Bson.str "$n") ]) ]) ]
+
+let with_few_that_wait n = List.init n (fun n -> d [ ("g", Bson.Int (n * 7919 mod 30_000)); ("n", Int n); ("l", Bson.Array [ Int n; Int 1 ]) ])
+
+let%test_unit "a few of very many groups wait for OCaml" =
+  let docs = with_few_that_wait 40_000 in
+  with_table (fun txn table ->
+      fill txn table docs;
+      let pipeline, by = surely (compiled [ few_wait ]) in
+      odd := 0;
+      same "groups" ~expected:(Array (Query.Aggregate.run pipeline (List.to_seq docs))) ~got:(Array (grouped (scanned txn table) by));
+      check (Printf.sprintf "%d values" !odd) (!odd = 4))
 
 (* ---- what C does not know ---------------------------------------------------------------------------------- *)
 
@@ -256,7 +329,7 @@ let%test_unit "groups that take a megabyte each" =
   let keys f = List.init 40 (fun k -> (name k, f k)) in
   let folds = List.map (fun kind -> (kind, d [ ("$" ^ kind, Bson.str "$v") ])) [ "sum"; "min"; "max"; "first"; "last" ] in
   let pipeline, by = surely (compiled [ d [ ("$group", d (("_id", d (keys (fun k -> Bson.str ("$" ^ name k)))) :: folds)) ] ]) in
-  let asked, outputs = Option.get (Query.Calculation.of_grouping by) in
+  let asked, outputs = Query.Calculation.of_grouping by in
   let each = Array.length asked.folds and times = 6496 in
   let asked = { asked with folds = Array.concat (List.init times (fun _ -> asked.folds)) } in
   let last : Query.Calculation.output -> Query.Calculation.output = function

@@ -31,7 +31,7 @@ let with_table ?(n = few) f =
 
 (* [then_] is called now and then, once others help *)
 let sums ?(then_ = ignore) (txn, table) =
-  let asked, outputs = Option.get (Query.Calculation.of_grouping by) and pace = ref ignore in
+  let asked, outputs = Query.Calculation.of_grouping by and pace = ref ignore in
   let t = Calculate.begin_ ~pace:(fun () -> !pace ()) ~matches:(Fun.const true) asked in
   pace := (fun () -> if Calculate.was_shared t then then_ ());
   Fun.protect ~finally:(fun () -> Calculate.close t) @@ fun () ->

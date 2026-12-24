@@ -2,11 +2,10 @@ open Query
 
 type t = {
   handle : nativeint;
-  asked : Calculation.t;
   collation : Collation.t option;
   pace : unit -> unit;
   matches : Raw.t -> bool;
-  value : (Bson.t -> Bson.t) Lazy.t array;  (* of each field *)
+  columns : Calculation.column Lazy.t array;
   mutable odd : int;
 }
 
@@ -17,6 +16,10 @@ type state =
 [@@warning "-unused-constructor"]
 
 type group = { documents : int; by : state list; states : state list }
+
+(* What only OCaml knows, as C takes it at once: a number, a text and the like as they are, and all others as the only field of a document. *)
+type told = Nothing | Simple of Bson.t | Written of string
+
 type stage = At_end | More | In_doubt | Odd_values | Unwritten | Too_much_for_one [@@warning "-unused-constructor"]
 
 external begin_ : Calculation.t -> Collation.t option -> nativeint = "burrow_calculate_begin"
@@ -30,15 +33,16 @@ external go_on : nativeint -> Collation.t option -> stage = "burrow_calculate_go
 external doubted : nativeint -> Raw.t list = "burrow_calculate_doubted"
 external let_in : nativeint -> int -> unit = "burrow_calculate_let_in" [@@noalloc]
 external odd : nativeint -> Raw.t list * int list list = "burrow_calculate_odd"
-external known : nativeint -> string list -> unit = "burrow_calculate_known"
+external known : nativeint -> told list -> unit = "burrow_calculate_known"
 external unwritten : nativeint -> state list = "burrow_calculate_unwritten"
 external write : nativeint -> string list -> unit = "burrow_calculate_write"
 external arrived : nativeint -> int = "burrow_calculate_arrived" [@@noalloc]
 external next : nativeint -> group list = "burrow_calculate_next"
 
 let begin_ ?collation ?(pace = Pace.now) ~matches (asked : Calculation.t) =
-  let value = Array.init (Array.length asked.fields) (fun n -> lazy (Calculation.value asked n)) in
-  { handle = begin_ asked collation; asked; collation; pace; matches; value; odd = 0 }
+  let computed = Option.fold ~none:0 ~some:(fun ((f : Formula.t), _) -> Array.length f.results) asked.computed in
+  let columns = Array.init (Array.length asked.fields + computed) (fun n -> lazy (Calculation.column asked n)) in
+  { handle = begin_ asked collation; collation; pace; matches; columns; odd = 0 }
 
 let close t = close t.handle
 let arrived t = arrived t.handle
@@ -48,18 +52,33 @@ let was_shared t = was_shared t.handle
 let missing = function Place { kind = 0; _ } -> true | _ -> false
 let value = function Place { at; size; kind } -> Raw.value ~at ~size ~kind | Total _ -> Null
 
-(* What each of them has in its fields, one behind the other as C reads it: what has a name is no value. *)
-let of_odd t (raws, fields) =
-  let last = ref ([], Raw.decode ~only:[]) in
-  let of_one raw fields =
-    if fst !last != fields then last := (fields, Raw.decode ~only:(List.map (fun n -> Path.to_string t.asked.fields.(n)) fields));
-    let doc = snd !last raw in
-    t.odd <- t.odd + List.length fields;
-    List.map (fun n -> match Lazy.force t.value.(n) doc with v when v == Fold.missing -> ("missing", Bson.Null) | v -> ("", v)) fields
+(* All that they read together, or everything. *)
+let read_by columns =
+  let add all (c : Calculation.column) = match (all, c.reads) with Some all, Some paths -> Some (List.rev_append paths all) | _ -> None in
+  Option.map (List.sort_uniq String.compare) (List.fold_left add (Some []) columns)
+
+let as_told (v : Bson.t) =
+  match v with
+  | _ when v == Fold.missing -> Nothing
+  | Null | Bool _ | Int _ | Int64 _ | Float _ | Date _ -> Simple v
+  | String s when String.length s < 1 lsl 20 -> Simple v
+  | _ -> Written (Codec.encode (Document [ ("", v) ]))
+
+(* What each of them has in its columns, one behind the other. Mostly they are all asked for the same ones. *)
+let of_odd t (raws, columns) =
+  let last = ref ([], [], Fun.const Bson.Null) in
+  let of_one told raw numbers =
+    let known, _, _ = !last in
+    if known != numbers then begin
+      let columns = List.map (fun n -> Lazy.force t.columns.(n)) numbers in
+      last := (numbers, columns, Raw.decode ?only:(read_by columns))
+    end;
+    let _, columns, decode = !last in
+    let doc = decode raw in
+    t.odd <- t.odd + List.length columns;
+    List.fold_left (fun told (c : Calculation.column) -> as_told (c.value doc) :: told) told columns
   in
-  let all = List.concat (List.map2 of_one raws fields) in
-  (* together they can have more bytes than one document can *)
-  try [ Codec.encode (Document all) ] with Refused.Refused (10334, _) -> List.map (fun field -> Codec.encode (Document [ field ])) all
+  List.rev (List.fold_left2 of_one [] raws columns)
 
 let answer t = function
   | At_end | More -> ()

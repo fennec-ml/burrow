@@ -12,7 +12,7 @@
 #include "outside.h"
 
 /* the parts of a Calculation.t, and of a Collation.t */
-enum { FIELDS, DECIDING, TEST, BY, FOLDS, ELEMENTS };
+enum { FIELDS, DECIDING, TEST, BY, FOLDS, ELEMENTS, COMPUTED };
 enum { LETTERS = 2, COLLATION = 3 };
 
 typedef struct {
@@ -29,6 +29,7 @@ typedef struct {
   groups *groups;
   many *many;           /* these have done it instead, or NULL */
   unwritten *unwritten; /* what OCaml was asked for last */
+  int is_at_end;        /* there is nothing left but what groups begin with, if only OCaml knows it */
 } calculation;
 
 #define Calculation_val(v) ((calculation *)Nativeint_val(v))
@@ -54,17 +55,20 @@ static int begin(calculation *c, value asked, value collation) {
   }
   asked = outside(asked, Is_some(collation) ? Some_val(collation) : 0, (value)by, &c->all);
   if (!asked) return 0;
-  const value keys = Field(asked, BY), folds = Field(asked, FOLDS), elements = Field(asked, ELEMENTS), test = Field(asked, TEST);
+  const value keys = Field(asked, BY), folds = Field(asked, FOLDS), elements = Field(asked, ELEMENTS), test = Field(asked, TEST), made = Field(asked, COMPUTED);
   const uint32_t n_folds = c->n_folds = (uint32_t)Wosize_val(folds);
   fold *all = c->folds = allot(&c->all, n_folds * sizeof(fold) + 1);
   q->fields = Field(asked, FIELDS);
   q->n_fields = (uint32_t)Wosize_val(q->fields);
   q->deciding = (uint32_t)Int_val(Field(asked, DECIDING));
+  if (Is_some(made) && !(q->formula = formula_of(Field(Some_val(made), 0), q->fields, &c->all))) return 0;
+  q->n_columns = q->n_fields + (q->formula ? count_results(q->formula) : 0);
+  q->whole = q->formula && needs_documents(q->formula);
   q->n_by = (uint32_t)Wosize_val(keys);
   q->by = allot(&c->all, q->n_by * sizeof(int) + 1);
-  q->needs = allot(&c->all, q->n_fields + 1);
+  q->needs = allot(&c->all, q->n_columns + 1);
   if (!all || !q->by || !q->needs) return 0;
-  memset(q->needs, 0, q->n_fields);
+  memset(q->needs, 0, q->n_columns);
   for (uint32_t i = 0; i < q->n_by; i++) {
     q->by[i] = Int_val(Field(keys, i));
     q->needs[q->by[i]] = VALUES | OF_ARRAYS;
@@ -72,6 +76,7 @@ static int begin(calculation *c, value asked, value collation) {
   for (uint32_t i = 0; i < n_folds; i++) {
     all[i] = (fold){ Int_val(Field(Field(folds, i), 0)), Int_val(Field(Field(folds, i), 1)) };
     if (all[i].field == WHOLE) q->whole = 1;
+    else if (all[i].kind == FIRST && all[i].field >= (int)q->n_fields) q->needs[all[i].field] |= OF_FIRSTS;
     else q->needs[all[i].field] |= all[i].kind == TOTAL ? VALUES : VALUES | OF_ARRAYS;
   }
   if (Is_some(elements)) {
@@ -97,6 +102,7 @@ value burrow_calculate_close(value v) { forget_calculation(Calculation_val(v)); 
 
 static value begin_with(calculation *c, source *from, int64_t times) {
   c->is_used = 1;
+  c->is_at_end = 0;
   c->helpers = 0;
   c->times = times;
   read_from(&c->portion, from);
@@ -163,9 +169,16 @@ value burrow_calculate_rest(value v) {
 
 value burrow_calculate_was_shared(value v) { return Val_bool(Calculation_val(v)->many != NULL); }
 
+static groups *const *groups_of_all(const calculation *c, uint32_t *n) {
+  if (c->many) return groups_in(c->many, n);
+  *n = 1;
+  return &c->groups;
+}
+
 static enum next go_on(calculation *c, value collation, int *rc) {
   const value letters = letters_of(collation);
   enum next todo;
+  if (c->is_at_end) return AT_END;
   if (c->letters) *c->letters = letters;
   if (c->helpers > 0 && c->steps >= STEPS) share(c);
   if (!c->many) {
@@ -182,10 +195,13 @@ static enum next go_on(calculation *c, value collation, int *rc) {
 }
 
 value burrow_calculate_go_on(value v, value collation) {
+  calculation *c = Calculation_val(v);
   int rc = MDB_SUCCESS;
-  const enum next todo = go_on(Calculation_val(v), collation, &rc);
+  uint32_t n;
+  enum next todo = go_on(c, collation, &rc);
   if (rc == ENOMEM) caml_raise_out_of_memory();
   check(rc);
+  if ((c->is_at_end = todo == AT_END)) { groups *const *all = groups_of_all(c, &n); if (are_waiting(all, n)) todo = ODD_VALUES; }
   return Val_int(todo);
 }
 
@@ -197,10 +213,19 @@ static portion *portion_of(value v) {
 
 value burrow_calculate_doubted(value v) { return list_doubted(portion_of(v)); }
 value burrow_calculate_let_in(value v, value number) { let_in(portion_of(v), Long_val(number)); return Val_unit; }
-value burrow_calculate_odd(value v) { return list_odd(portion_of(v)); }
+
+value burrow_calculate_odd(value v) {
+  const calculation *c = Calculation_val(v);
+  uint32_t n;
+  if (!c->is_at_end) return list_odd(portion_of(v));
+  groups *const *all = groups_of_all(c, &n);
+  return list_waiting(all, n, c->folds);
+}
 
 value burrow_calculate_known(value v, value written) {
-  if (!take_known(portion_of(v), written)) caml_raise_out_of_memory();
+  const calculation *c = Calculation_val(v);
+  uint32_t n;
+  if (!(c->is_at_end ? take_firsts(groups_of_all(c, &n)[0], written) : take_known(portion_of(v), written))) caml_raise_out_of_memory();
   return Val_unit;
 }
 
@@ -217,8 +242,7 @@ value burrow_calculate_arrived(value v) {
 }
 
 value burrow_calculate_next(value v) {
-  const calculation *c = Calculation_val(v);
-  uint32_t n = 1;
-  groups *const *all = c->many ? groups_in(c->many, &n) : &c->groups;
+  uint32_t n;
+  groups *const *all = groups_of_all(Calculation_val(v), &n);
   return next_groups(all, n);
 }

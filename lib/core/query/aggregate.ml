@@ -97,7 +97,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     let sets = named spec "as" in
     stage ~kind:(Join { at = List.hd sets; flow }) ~sets reads (flow ~asked:None)
   in
-  let gives_others reads flow = { (stage reads flow) with fate = Fun.const Projection.Goes } in
+  let gives_others ?kind reads flow = { (stage ?kind reads flow) with fate = Fun.const Projection.Goes } in
   match Stage.change ~vars name spec with
   | Some { apply; fate; reads; copied } -> [ { (stage ~kind:(Change copied) reads (Fun.const (Flow.map apply))) with fate } ]
   | None -> (
@@ -115,7 +115,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
       let at = List.hd (Option.get (Expr.paths spec)) in
       [ stage ~kind:(Unwind at) ~sets:(named spec "includeArrayIndex") ~changes:[ at ] (Some [ Path.kind_of at ]) (Fun.const flow) ]
     | "$count" -> [ gives_others (Some []) (Fun.const (Stage.count spec)) ]
-    | "$group" -> [ gives_others (Expr.paths spec) (Fun.const (Group.group ~vars spec)) ]
+    | "$group" -> let group = Group.compile ~vars spec in [ gives_others ~kind:(Group group) (Expr.paths spec) (Fun.const (Group.flow group)) ]
     | "$sortByCount" -> read place "$group" (Group.by_count spec) @ read place "$sort" (Bson.doc [ ("count", Int (-1)) ])
     | "$bucket" ->
       (* a mongod groups by one of two engines, with a number each, and in these it is always the older one *)
@@ -220,24 +220,25 @@ let copied t = match t.stages with [ { kind = Change copied; _ } ] when (not t.s
 let is_near t = match t.stages with { kind = Near _; _ } :: _ -> true | _ -> false
 let check_measurements ~is_measured t = match t.stages with { kind = Near _; spec; _ } :: _ -> Nearby.check_measurements ~is_measured spec | _ -> ()
 
+(* The scores are not where the documents lie. *)
 let grouping t =
   match t.stages with
-  | { name = "$group"; spec; _ } :: rest -> Option.map (fun grouping -> (grouping, { t with stages = rest })) (Grouping.of_group spec)
+  | { kind = Group group; spec; _ } :: rest when not (Scored.is_asked spec) -> Option.map (fun grouping -> (grouping, { t with stages = rest })) (Grouping.of_group group)
   | _ -> None
 
 let single t order =
   let sort = match Sorter.fields order with [] -> [ ("$natural", if Sorter.backwards order then -1 else 1) ] | fields -> fields in
-  match t.stages with { name = "$group"; spec; _ } :: _ -> Grouping.single ~sort spec | _ -> None
+  match t.stages with { kind = Group group; _ } :: _ -> Grouping.single ~sort group | _ -> None
 
 (* This is how drivers count: one group of all documents, and nobody has to look at them for that. *)
 let counting t =
   let from make rest = Some ((fun n -> if n = 0 then [] else [ make n ]), { t with stages = rest }) in
   match t.stages with
   | { name = "$count"; spec = String name; _ } :: rest -> from (fun n -> Bson.doc [ (name, Bson.int n) ]) rest
-  | { name = "$group"; spec; _ } :: rest ->
-    Option.bind (Grouping.of_group spec) (fun (g : Grouping.t) ->
-        let each = List.filter_map (function Grouping.Count k -> Some k | _ -> None) g.folds in
-        if g.by <> [] || List.compare_lengths each g.folds <> 0 then None
+  | { kind = Group group; _ } :: rest ->
+    Option.bind (Grouping.of_group group) (fun (g : Grouping.t) ->
+        let each = List.filter_map Grouping.count g.folds in
+        if not (List.is_empty g.by) || List.compare_lengths each g.folds <> 0 then None
         else from (fun n -> Grouping.document g ~by:[] (List.map (fun k -> Bson.int (k * n)) each)) rest)
   | _ -> None
 

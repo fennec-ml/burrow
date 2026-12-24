@@ -6,21 +6,25 @@
 
 #include "arena.h"
 #include "condition.h"
+#include "formula.h"
 #include "gather.h"
 #include "keys.h"
 #include "scan.h"
 
-/* What the groups need to know of a field: its values, and also what it is where there is an array on the way. */
-enum { VALUES = 1, OF_ARRAYS = 2 };
+/* What the groups need to know of a column: its values, and also what it is where there is an array on the way. OF_FIRSTS: its values, but only those of a document
+   with which a group begins are looked at. So where OCaml would have to say one the row has its document, as an ODD value, and nobody asks before the end. */
+enum { VALUES = 1, OF_ARRAYS = 2, OF_FIRSTS = 4 };
 
 /* A Calculation.t, outside of the heap. */
 typedef struct {
   value fields; /* an array of Path.t, and the first ones decide which rows count */
   uint32_t n_fields, deciding;
-  uint8_t *needs; /* of each field */
+  const formula *formula; /* what is computed of them, or NULL */
+  uint32_t n_columns; /* its results have the numbers behind those of the fields: so many are both together */
+  uint8_t *needs; /* of each of these */
   const condition *condition; /* or NULL: every row counts */
-  int whole;      /* there are folds of the documents themselves */
-  int *by;        /* the rows that are grouped have their keys in these fields */
+  int whole;      /* somebody asks for the documents themselves */
+  int *by;        /* the rows that are grouped have their keys in these columns */
   uint32_t n_by;
   value elements; /* for a distinct, or 0: each value at this path is a row, with this one field, */
   int element;    /* and here the documents have it */
@@ -37,9 +41,9 @@ typedef struct {
   uint64_t first, sure[WORDS];
 } documents;
 
-/* What is to be done next, with all rows of the batch or with those from [done] on. LOOK: for values that only OCaml knows. UNWIND: the next values of a distinct,
-   of which a row can have many. TAKE: the keys of some rows are made, and these can be grouped. */
-enum stage { READ, DECIDE, FILL, LOOK, UNWIND, KEYS, TAKE, OVER };
+/* What is to be done next, with all rows of the batch or with those from [done] on. LOOK: for values that only OCaml knows. CHECK: the same of what has been computed.
+   UNWIND: the next values of a distinct, of which a row can have many. TAKE: the keys of some rows are made, and these can be grouped. */
+enum stage { READ, DECIDE, FILL, LOOK, COMPUTE, CHECK, UNWIND, KEYS, TAKE, OVER };
 
 /* The values at one path, one after the other. */
 typedef struct {
@@ -51,8 +55,8 @@ typedef struct {
   uint64_t all[WORDS];
 } each;
 
-/* The rows of a field of which only OCaml knows what they have there. */
-typedef struct { uint32_t field; uint64_t rows[WORDS]; } odd_ones;
+/* The rows of a column of which only OCaml knows what they have there, and where that is put. */
+typedef struct { uint32_t column; uint64_t rows[WORDS]; slot *to; } odd_ones;
 
 typedef struct {
   const inquiry *asked;
@@ -68,15 +72,16 @@ typedef struct {
   uint64_t chosen[WORDS], doubted[WORDS];
   size_t arrived; /* so many have counted, in all batches */
   int is_known;   /* OCaml has said all of the batch that only it knows */
-  odd_ones *odd;  /* that of each field that has some, */
+  odd_ones *odd;  /* that of each column that has some, */
   uint32_t n_odd;
   uint64_t asking[WORDS]; /* and the rows of which it is asked */
-  vector *vectors; /* those of the batch, with [slots] of fields of which OCaml has said something */
+  vector *vectors; /* Those of the batch, with [slots] of fields of which OCaml has said something. Behind them are the computed ones. */
   slot **slots;
+  desk *desk;   /* or NULL */
   buffer room;
   each *each;     /* or NULL */
   const batch *ready; /* the documents, or values of them */
-  uint32_t grouped, some; /* so many of its rows are, and so many of the next ones have keys, */
+  uint32_t until, grouped, some; /* so many of its rows have all that is asked for, so many are grouped, and so many of the next ones have keys, */
   uint64_t rows[WORDS];   /* those that count */
   keys keys;
 } portion;
@@ -102,7 +107,7 @@ void rows_are_grouped(portion *p);
 value list_doubted(portion *p);
 void let_in(portion *p, intnat number);
 
-/* The documents of which only OCaml knows something, as many as can be read at once, and of each the numbers of the fields where that is: the same list if
+/* The documents of which only OCaml knows something, as many as can be read at once, and of each the numbers of the columns where that is: the same list if
    those are the same as in the next one. What they have there comes back one after the other, as the fields of these documents. One that has a name is no value. */
 value list_odd(portion *p);
 int take_known(portion *p, value written);

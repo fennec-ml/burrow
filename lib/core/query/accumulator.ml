@@ -1,7 +1,8 @@
 open Refused
 open Options
 
-type t = { take : Bson.t -> Bson.t; make : Bson.t -> Fold.t; slide : unit -> Slide.t }
+type what = Sum of Expr.t | Average of Expr.t | Min of Expr.t | Max of Expr.t | First of Expr.t | Last of Expr.t | Other
+type t = { what : what; take : Bson.t -> Bson.t; make : Bson.t -> Fold.t; slide : unit -> Slide.t }
 
 let run e = fun doc -> Expr.run e doc
 let no_key = Bson.Document []
@@ -26,7 +27,7 @@ let first n e =
     let left = ref (n key) and found = Fold.push () in
     { found with add = (fun doc -> if !left > 0 then (decr left; found.add (value doc))) }
   in
-  { take = Fun.id; make; slide = (fun () -> Slide.first (n no_key) value ()) }
+  { what = Other; take = Fun.id; make; slide = (fun () -> Slide.first (n no_key) value ()) }
 
 let last n = Slide.last n Fold.or_null
 
@@ -50,7 +51,8 @@ let ranked ?vars o n ~last =
     let best = if last then Best.make ~later:true (n key) (fun a b -> compare b a) else Best.make (n key) compare in
     { Fold.add = Best.add best; result = (fun () -> Array ((if last then List.rev_map else List.map) output_of (Best.list best))) }
   in
-  { take = (fun doc -> Array (Fold.or_null (Expr.run output doc) :: Sorter.key order doc));
+  { what = Other;
+    take = (fun doc -> Array (Fold.or_null (Expr.run output doc) :: Sorter.key order doc));
     make;
     slide = (fun () -> (if last then Slide.last else Slide.first) ~compare (n no_key) output_of ()) }
 
@@ -72,31 +74,32 @@ let percentiles ?vars op arg =
       | _ -> refuse 7750301 "'p' must be an array of numbers, and not empty"
   in
   if need string o "method" <> "approximate" then refuse 2 "Currently only 'approximate' can be used as a percentile 'method'";
-  { take = run input; make = (fun _ -> Fold.percentiles ps make ()); slide = Slide.percentiles ps make }
+  { what = Other; take = run input; make = (fun _ -> Fold.percentiles ps make ()); slide = Slide.percentiles ps make }
 
 let compile ?vars ?(window = false) op (arg : Bson.t) =
   let collation = Option.bind vars (fun (v : Vars.t) -> v.collation) in
-  let value fold slide = { take = run (Expr.compile ?vars arg); make = (fun _ -> fold ()); slide } in
+  let values what fold slide = let e = Expr.compile ?vars arg in { what = what e; take = run e; make = (fun _ -> fold ()); slide } in
+  let value = values (Fun.const Other) in
   let size = size ?vars ~window in
   let input ~wrong f =
     let o = read op [ "input"; "n" ] arg ~wrong ~unknown:5787901 in
     let n = size (need ~missing:5787906 any o "n") in
     f n (Expr.compile ?vars (need ~missing:5787907 any o "input"))
   in
-  let several fold slide n e = { take = run e; make = (fun key -> fold (n key) ()); slide = (fun () -> slide (n no_key) ()) } in
+  let several fold slide n e = { what = Other; take = run e; make = (fun key -> fold (n key) ()); slide = (fun () -> slide (n no_key) ()) } in
   let ranked ~many ~last =
     let o = read op (if many then [ "n"; "output"; "sortBy" ] else [ "output"; "sortBy" ]) arg ~wrong:5788001 ~unknown:5788002 in
     if many then ranked ?vars o (size (need ~missing:5788003 any o "n")) ~last else alone (ranked ?vars o (Fun.const 1) ~last)
   in
   match op with
-  | "$sum" -> value Fold.sum Slide.sum
-  | "$avg" -> value Fold.average Slide.average
-  | "$min" -> value (Fold.min ?collation) (Slide.min ?collation)
-  | "$max" -> value (Fold.max ?collation) (Slide.max ?collation)
+  | "$sum" -> values (fun e -> Sum e) Fold.sum Slide.sum
+  | "$avg" -> values (fun e -> Average e) Fold.average Slide.average
+  | "$min" -> values (fun e -> Min e) (Fold.min ?collation) (Slide.min ?collation)
+  | "$max" -> values (fun e -> Max e) (Fold.max ?collation) (Slide.max ?collation)
   | "$stdDevPop" -> value (Fold.deviation ~sample:false) (Slide.deviation ~sample:false)
   | "$stdDevSamp" -> value (Fold.deviation ~sample:true) (Slide.deviation ~sample:true)
-  | "$first" -> alone (first (Fun.const 1) (Expr.compile ?vars arg))
-  | "$last" -> { (alone (several Fold.last_n last (Fun.const 1) (Expr.compile ?vars arg))) with make = (fun _ -> Fold.last ()) }
+  | "$first" -> let e = Expr.compile ?vars arg in { (alone (first (Fun.const 1) e)) with what = First e }
+  | "$last" -> let e = Expr.compile ?vars arg in { (alone (several Fold.last_n last (Fun.const 1) e)) with what = Last e; make = (fun _ -> Fold.last ()) }
   | "$push" -> value Fold.push Slide.push
   | "$addToSet" -> value (Fold.add_to_set ?collation) (Slide.add_to_set ?collation)
   | "$concatArrays" -> value Fold.concat Slide.concat
@@ -104,7 +107,7 @@ let compile ?vars ?(window = false) op (arg : Bson.t) =
   | "$mergeObjects" -> value Fold.merge (fun () -> refuse 5461500 "$mergeObjects is not supported with a removable window")
   | "$count" ->
     if arg <> Document [] then refuse (if window then 9 else 14) "$count takes no arguments, i.e. $count:{}";
-    { take = Fun.id; make = (fun _ -> Fold.count ()); slide = Slide.count }
+    { what = Sum (Expr.compile (Int 1)); take = Fun.id; make = (fun _ -> Fold.count ()); slide = Slide.count }
   | "$firstN" -> input ~wrong:5787801 first
   | "$lastN" -> input ~wrong:5787801 (several Fold.last_n last)
   | "$minN" -> input ~wrong:5787900 (several (Fold.min_n ?collation) (Slide.min_n ?collation))

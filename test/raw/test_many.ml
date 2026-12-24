@@ -26,7 +26,7 @@ type outcome = Groups of string | Raised of exn
 
 (* what comes of it, whether others helped, and how many documents were let through *)
 let calculated ?test ?matches ?pace ?(once = how Never) txn records parts by ~helpers =
-  let asked, outputs = Option.get (Query.Calculation.of_grouping ?test by) in
+  let asked, outputs = Query.Calculation.of_grouping ?test by in
   let t = Calculate.begin_ ?pace ~matches:(Option.value matches ~default:(fun _ -> true)) asked in
   Fun.protect ~finally:(fun () -> Calculate.close t) (fun () ->
       let scan = Scan.open_ txn ~records once ~at_once:256 parts in
@@ -130,6 +130,32 @@ let%test_unit "values that only OCaml knows" =
     with_tables (fill (List.init 1200 (fun _ -> large [ Test_calculate.odd_one () "a"; Test_calculate.odd_one () "b" ]))) (fun txn records _ ->
         for _ = 1 to 12 do same_group txn records [ Support.records records [ everything ] ] (Test_calculate.odd_group ()) done)
   done
+
+let%test_unit "what is computed, or fails" =
+  Random.init 18;
+  counted @@ fun () ->
+  let failed = ref 0 in
+  for _ = 1 to 3 do
+    (* without the few that have very long lists: a key can have the whole document for each element *)
+    let docs = List.filter (fun doc -> String.length (Codec.encode doc) < 4000) (Random_expressions.documents 10_000) in
+    for _ = 1 to 16 do
+      let stage = Random_expressions.group () in
+      match Query.Aggregate.compile [ stage ] with
+      | exception Query.Refused.Refused _ -> ()
+      | pipeline ->
+        let fails docs = match Query.Aggregate.run pipeline (List.to_seq docs) with _ -> false | exception Query.Refused.Refused _ -> true in
+        (* if some do it is late, when others are already there to help *)
+        let docs = List.filteri (fun n doc -> n > 6000 || not (fails [ doc ])) docs in
+        if fails docs then incr failed;
+        with_tables (fill (List.map Codec.encode docs)) (fun txn records _ -> same_group txn records [ Support.records records [ everything ] ] stage)
+    done
+  done;
+  check (Printf.sprintf "%d fail" !failed) (!failed > 10 && !failed < 40)
+
+let%test_unit "a few of very many groups wait for OCaml" =
+  counted @@ fun () ->
+  with_tables (fill (List.map Codec.encode (Test_calculate.with_few_that_wait 60_000))) (fun txn records _ ->
+      for _ = 1 to 3 do same_group txn records [ Support.records records [ everything ] ] Test_calculate.few_wait done)
 
 let%test_unit "documents that only OCaml can tell of" =
   Random.init 14;

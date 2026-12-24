@@ -562,9 +562,7 @@ let calculated (w : _ Catalog.work) ?collation ?passing selector beginning ~aske
   Option.map calculate (asked ?test ())
 
 let grouped w ?(collation : Collation.t option) ?passing selector by beginning ~give =
-  let asked ?test () =
-    Option.map (fun (asked, outputs) -> (asked, fun t -> Calculate.groups t by outputs)) (Calculation.of_grouping ?collation ?test by)
-  in
+  let asked ?test () = let asked, outputs = Calculation.of_grouping ?collation ?test by in Some (asked, fun t -> Calculate.groups t by outputs) in
   calculated w ?collation ?passing selector beginning ~asked ~give
 
 let values w ?(collation : Collation.t option) ?passing selector path beginning ~give =

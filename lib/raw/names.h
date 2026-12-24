@@ -89,10 +89,13 @@
 #define gather_others burrow_gather_others
 #define gathering_of burrow_gathering_of
 /* group.h */
+#define are_waiting burrow_are_waiting
 #define forget_groups burrow_forget_groups
 #define group_rows burrow_group_rows
 #define groups_of burrow_groups_of
+#define list_waiting burrow_list_waiting
 #define next_groups burrow_next_groups
+#define take_firsts burrow_take_firsts
 #define unwritten_in burrow_unwritten_in
 /* helpers.h */
 #define are_too_many burrow_are_too_many
@@ -125,19 +128,21 @@
 #define values_at burrow_values_at
 #define values_in_part burrow_values_in_part
 #define values_inside burrow_values_inside
-/* formula.h, frame.h */
+/* desk.h, formula.h */
 #define compute burrow_compute
 #define compute_choice burrow_compute_choice
 #define compute_for burrow_compute_for
 #define compute_number burrow_compute_number
 #define compute_piece burrow_compute_piece
 #define computed burrow_computed
+#define count_results burrow_count_results
 #define decide_by burrow_decide_by
 #define decide_truth burrow_decide_truth
 #define decimal_number burrow_decimal_number
-#define forget_frame burrow_forget_frame
+#define desk_of burrow_desk_of
+#define end_computing burrow_end_computing
+#define forget_desk burrow_forget_desk
 #define formula_of burrow_formula_of
-#define frame_of burrow_frame_of
 #define have_arguments burrow_have_arguments
 #define make_room_at burrow_make_room_at
 #define needs_documents burrow_needs_documents

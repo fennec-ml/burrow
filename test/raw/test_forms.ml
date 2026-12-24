@@ -20,7 +20,7 @@ let%test_unit "documents that are large" =
   let encoded = List.init 24 (fun k -> By_hand.(document [ array ([ y (text k); y (Bson.int k) ] @ if k mod 2 = 0 then [ pointer "a" ] else []) "x" ])) in
   let pipeline = Query.Aggregate.compile [ d [ ("$group", d [ ("_id", Bson.str "$x.y"); ("last", d [ ("$last", Bson.str "$x.y") ]) ]) ] ] in
   let by = fst (Option.get (Query.Aggregate.grouping pipeline)) in
-  let compiled, outputs = Option.get (Query.Calculation.of_grouping by) in
+  let compiled, outputs = Query.Calculation.of_grouping by in
   let expected = Query.Aggregate.run pipeline (List.to_seq (List.map Codec.decode encoded)) in
   with_table (fun txn table ->
       List.iteri (fun n doc -> L.put txn table (key n) doc) encoded;
@@ -64,7 +64,7 @@ let%test_unit "every form of every field, for conditions and groups" =
             Calculate.close t;
             Array.iteri (fun form n -> given.(form) <- given.(form) + n) (close source)
           in
-          let compiled, outputs = Option.get (Query.Calculation.of_grouping ?collation ~test:(Raw.test m) by) in
+          let compiled, outputs = Query.Calculation.of_grouping ?collation ~test:(Raw.test m) by in
           ask (show stage) compiled ~expected:(Query.Aggregate.run pipeline (List.to_seq matching)) (fun t -> List.of_seq (Calculate.groups t by outputs));
           let name = Random_bson.pick Random_rows.fields in
           let path = Query.Path.parse name and in_order = List.sort (Query.Collation.compare collation) in

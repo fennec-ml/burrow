@@ -136,6 +136,8 @@ const formula *formula_of(value made, value fields, arena **all) {
   return p;
 }
 
+uint32_t count_results(const formula *p) { return p->n_results; }
+
 int needs_documents(const formula *p) {
   for (uint32_t i = 0; i < p->n_nodes; i++) if (p->nodes[i].kind == A_FIELD && p->nodes[i].level == 0 && p->nodes[i].field < 0) return 1;
   return 0;

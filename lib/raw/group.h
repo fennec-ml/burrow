@@ -18,11 +18,18 @@ groups *groups_of(const int *by, uint32_t n_by, const fold *folds, uint32_t n_fo
 void forget_groups(groups *g);
 
 /* Adds these rows in their order, of which there is one at least and each stands for so many documents. Their keys are made. [letters] are those of the
-   collation, or 0. No value is INSIDE, but for that of a TOTAL, where it does not count, and none is ODD. It ASKS for two values that only OCaml can compare. */
+   collation, or 0. No value is INSIDE, but for that of a TOTAL, where it does not count. That of a FIRST can be ODD and is the document
+   then, which waits until the end; no other one is. It ASKS for two values that only OCaml can compare. */
 enum outcome group_rows(groups *g, const batch *b, const keys *made, const uint64_t *rows, int64_t times, value letters);
 unwritten *unwritten_in(groups *g);
 
-/* The next groups for OCaml, in the order of their first rows, wherever they are: a list of Calculate.group, which is empty at the end. */
+/* When all rows are there: whether some groups wait for what they begin with. Then these are the next ones of them in the order of their first rows, wherever they
+   are: their documents, and of each the fields as these [folds] have them, see list_odd. What is there comes back in the same way. */
+int are_waiting(groups *const *all, uint32_t n);
+value list_waiting(groups *const *all, uint32_t n, const fold *folds);
+int take_firsts(groups *first, value written);
+
+/* The next groups for OCaml, in the same order: a list of Calculate.group, which is empty at the end. None waits any more. */
 value next_groups(groups *const *all, uint32_t n);
 
 #endif

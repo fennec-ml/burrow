@@ -35,11 +35,41 @@
 => [{"_id":{"a":{"$numberInt":"1"}},"ids":[{"$numberInt":"2"},{"$numberInt":"3"}]},{"_id":{"a":null},"ids":[{"$numberInt":"5"}]},{"_id":{},"ids":[{"$numberInt":"6"}]},{"_id":{"a":{"x":{"$numberInt":"1"},"y":{"$numberInt":"2"}},"x":{"$numberInt":"1"}},"ids":[{"$numberInt":"12"}]}]
 {"from":"keys","ask":[{"$match":{"_id":99}},{"$group":{"_id":null,"n":{"$sum":1}}}]}
 => []
+# By one name there is null in place of nothing, whatever that comes from. By several, further inside, and in what an expression makes, it is left out.
+{"from":"gaps","ask":[{"$group":{"_id":{"x":"$$REMOVE"},"n":{"$sum":1}}}]}
+=> [{"_id":{"x":null},"n":{"$numberInt":"3"}}]
+{"from":"gaps","ask":[{"$group":{"_id":{"x":{"$ifNull":["$zz","$$REMOVE"]}},"n":{"$sum":"$_id"}}}]}
+=> [{"_id":{"x":null},"n":{"$numberInt":"6"}}]
+{"from":"gaps","ask":[{"$group":{"_id":{"x":{"$ifNull":["$a","$$REMOVE"]}},"n":{"$sum":"$_id"}}},{"$sort":{"_id":1}}]}
+=> [{"_id":{"x":null},"n":{"$numberInt":"3"}},{"_id":{"x":{"$numberInt":"2"}},"n":{"$numberInt":"3"}}]
+{"from":"gaps","ask":[{"$group":{"_id":{"x":"$a","y":"$$REMOVE"},"n":{"$sum":"$_id"}}},{"$sort":{"n":1}}]}
+=> [{"_id":{"x":null},"n":{"$numberInt":"1"}},{"_id":{},"n":{"$numberInt":"2"}},{"_id":{"x":{"$numberInt":"2"}},"n":{"$numberInt":"3"}}]
+{"from":"gaps","ask":[{"$group":{"_id":{"x":{"y":"$a"}},"n":{"$sum":"$_id"}}},{"$sort":{"n":1}}]}
+=> [{"_id":{"x":{"y":null}},"n":{"$numberInt":"1"}},{"_id":{"x":{}},"n":{"$numberInt":"2"}},{"_id":{"x":{"y":{"$numberInt":"2"}}},"n":{"$numberInt":"3"}}]
+{"from":"gaps","ask":[{"$group":{"_id":{"$cond":["$_id",{"x":"$a"},1]},"n":{"$sum":"$_id"}}},{"$sort":{"n":1}}]}
+=> [{"_id":{"x":null},"n":{"$numberInt":"1"}},{"_id":{},"n":{"$numberInt":"2"}},{"_id":{"x":{"$numberInt":"2"}},"n":{"$numberInt":"3"}}]
+{"from":"gaps","ask":[{"$group":{"_id":{"$cond":[true,{"x":"$a","y":"$_id"},1]},"n":{"$sum":"$_id"}}},{"$sort":{"n":1}}]}
+=> [{"_id":{"x":null,"y":{"$numberInt":"1"}},"n":{"$numberInt":"1"}},{"_id":{"y":{"$numberInt":"2"}},"n":{"$numberInt":"2"}},{"_id":{"x":{"$numberInt":"2"},"y":{"$numberInt":"3"}},"n":{"$numberInt":"3"}}]
+{"from":"gaps","ask":[{"$group":{"_id":["$a"],"n":{"$sum":"$_id"}}},{"$sort":{"_id":1}}]}
+=> [{"_id":[null],"n":{"$numberInt":"3"}},{"_id":[{"$numberInt":"2"}],"n":{"$numberInt":"3"}}]
+{"from":"gaps","ask":[{"$group":{"_id":"$$ROOT","n":{"$sum":"$_id"}}},{"$sort":{"n":1}}]}
+=> [{"_id":{"_id":{"$numberInt":"1"},"a":null},"n":{"$numberInt":"1"}},{"_id":{"_id":{"$numberInt":"2"}},"n":{"$numberInt":"2"}},{"_id":{"_id":{"$numberInt":"3"},"a":{"$numberInt":"2"}},"n":{"$numberInt":"3"}}]
+{"from":"gaps","ask":[{"$group":{"_id":{},"n":{"$sum":"$_id"}}}]}
+=> [{"_id":{},"n":{"$numberInt":"6"}}]
+{"from":"gaps","ask":[{"$group":{"_id":"$$REMOVE","n":{"$sum":"$_id"}}}]}
+=> [{"_id":null,"n":{"$numberInt":"6"}}]
+# Groups by what is computed, with folds of what is computed.
+{"from":"amounts","ask":[{"$sort":{"_id":1}},{"$group":{"_id":{"$mod":["$_id",2]},"sum":{"$sum":{"$multiply":["$v","$_id"]}},"avg":{"$avg":{"$subtract":["$v",1]}},"least":{"$min":{"$divide":["$v","$_id"]}},"most":{"$max":{"$concat":["v",{"$type":"$v"}]}},"last":{"$last":{"id":"$_id","v":"$v"}}}},{"$sort":{"_id":1}}]}
+=> [{"_id":{"$numberInt":"0"},"sum":{"$numberLong":"58"},"avg":{"$numberDouble":"2.6666666666666665"},"least":{"$numberDouble":"0.5"},"most":"vlong","last":{"id":{"$numberInt":"6"},"v":{"$numberLong":"8"}}},{"_id":{"$numberInt":"1"},"sum":{"$numberDouble":"39.0"},"avg":{"$numberDouble":"2.0"},"least":{"$numberDouble":"0.3333333333333333"},"most":"vint","last":{"id":{"$numberInt":"5"},"v":{"$numberInt":"7"}}}]
+{"from":"keys","ask":[{"$sort":{"_id":1}},{"$group":{"_id":{"type":{"$type":"$a"},"large":{"$gt":["$a",1]}},"ids":{"$sum":"$_id"},"n":{"$sum":{"$cond":[{"$isNumber":"$a"},"$a",0]}}}},{"$sort":{"ids":1}}]}
+=> [{"_id":{"type":"long","large":false},"ids":{"$numberInt":"1"},"n":{"$numberLong":"1"}},{"_id":{"type":"decimal","large":false},"ids":{"$numberInt":"4"},"n":{"$numberDecimal":"1"}},{"_id":{"type":"null","large":false},"ids":{"$numberInt":"5"},"n":{"$numberInt":"0"}},{"_id":{"type":"missing","large":false},"ids":{"$numberInt":"6"},"n":{"$numberInt":"0"}},{"_id":{"type":"array","large":true},"ids":{"$numberInt":"7"},"n":{"$numberInt":"0"}},{"_id":{"type":"int","large":false},"ids":{"$numberInt":"11"},"n":{"$numberInt":"1"}},{"_id":{"type":"object","large":true},"ids":{"$numberInt":"25"},"n":{"$numberInt":"0"}},{"_id":{"type":"double","large":false},"ids":{"$numberInt":"32"},"n":{"$numberDouble":"NaN"}}]
 # What a name means is up to the variables around it.
 {"from":"pairs","ask":[{"$limit":1},{"$lookup":{"from":"gaps","let":{"CURRENT":{"a":5,"d":7}},"pipeline":[{"$group":{"_id":"$a","n":{"$sum":1},"m":{"$sum":"$d"}}}],"as":"l"}}]}
 => [{"_id":{"$numberInt":"1"},"a":{"$numberInt":"2"},"b":{"$numberInt":"1"},"l":[{"_id":{"$numberInt":"5"},"n":{"$numberInt":"3"},"m":{"$numberInt":"21"}}]}]
 {"from":"pairs","ask":[{"$limit":1},{"$lookup":{"from":"gaps","let":{"CURRENT":{"a":5,"d":7}},"pipeline":[{"$sortByCount":"$a"}],"as":"l"}}]}
 => [{"_id":{"$numberInt":"1"},"a":{"$numberInt":"2"},"b":{"$numberInt":"1"},"l":[{"_id":{"$numberInt":"5"},"count":{"$numberInt":"3"}}]}]
+{"from":"pairs","ask":[{"$sort":{"_id":1}},{"$lookup":{"from":"gaps","let":{"v":"$a"},"pipeline":[{"$group":{"_id":{"$gt":["$_id","$$v"]},"m":{"$sum":{"$multiply":["$_id","$$v"]}}}},{"$sort":{"_id":1}}],"as":"l"}}]}
+=> [{"_id":{"$numberInt":"1"},"a":{"$numberInt":"2"},"b":{"$numberInt":"1"},"l":[{"_id":false,"m":{"$numberInt":"6"}},{"_id":true,"m":{"$numberInt":"6"}}]},{"_id":{"$numberInt":"2"},"a":{"$numberInt":"1"},"b":{"$numberInt":"1"},"l":[{"_id":false,"m":{"$numberInt":"1"}},{"_id":true,"m":{"$numberInt":"5"}}]},{"_id":{"$numberInt":"3"},"a":{"$numberInt":"3"},"b":{"$numberInt":"0"},"l":[{"_id":false,"m":{"$numberInt":"18"}}]}]
 # $unwind: the index is a long, or null for what is no array.
 {"from":"branches","ask":[{"$unwind":{"path":"$a.b","includeArrayIndex":"a.i"}},{"$sort":{"_id":1,"a.i":1}}]}
 => [{"_id":{"$numberInt":"1"},"a":{"b":{"$numberInt":"7"},"c":{"$numberInt":"1"},"i":{"$numberLong":"0"}}},{"_id":{"$numberInt":"1"},"a":{"b":null,"c":{"$numberInt":"1"},"i":{"$numberLong":"1"}}},{"_id":{"$numberInt":"1"},"a":{"b":[{"$numberInt":"8"}],"c":{"$numberInt":"1"},"i":{"$numberLong":"2"}}},{"_id":{"$numberInt":"5"},"a":{"b":"x","i":null}}]

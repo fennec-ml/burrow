@@ -124,5 +124,5 @@ type t = {
 val compile : field:(Path.t -> int) -> Expr.t list -> t
 (** @param field gives a number to each field of the documents that is needed, always the same for the same path *)
 
-val plain : Expr.t -> Path.t option
-(** The path, if it is nothing but one: then nothing has to be computed. *)
+val longest : int
+(** So many names a path may have here. *)

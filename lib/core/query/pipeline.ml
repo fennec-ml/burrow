@@ -16,6 +16,7 @@ and kind =
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
   | Union of (asked:string list option -> host -> Flow.stage)
   | Unwind of string
+  | Group of Group.t
   | Other
 
 and stage = {

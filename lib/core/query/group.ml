@@ -45,18 +45,20 @@ let by ?(sorted = false) ?collation key outputs : Flow.stage =
 
 (* A field alone is null where it is missing. Of several, what is missing is left out, and that is another key than null. *)
 let key ?vars (id : Bson.t) =
-  let id : Bson.t =
+  let is_constant = function _, (Bson.Int _ | Int64 _ | Float _ | Decimal128 _ | Bool _) -> true | _ -> false in
+  let empty : Bson.t =
     match id with
-    | Document ((name, e) :: rest as fields) when not (Bson.is_operator_key name) ->
-      if List.exists (function _, (Bson.Int _ | Int64 _ | Float _ | Decimal128 _ | Bool _) -> true | _ -> false) fields then
-        refuse 17390 "$group does not support inclusion-style expressions";
-      if List.is_empty rest then Document [ (name, Document [ ("$ifNull", Array [ e; Null ]) ]) ] else id
-    | _ -> id
+    | Document ((name, _) :: others as fields) when not (Bson.is_operator_key name) ->
+      if List.exists is_constant fields then refuse 17390 "$group does not support inclusion-style expressions";
+      Document (if List.is_empty others then [ (name, Null) ] else [])
+    | _ -> Document []
   in
   let e = Expr.compile ?vars id in
-  fun doc -> Fold.or_null (Expr.run e doc)
+  (e, fun doc -> match Expr.run e doc with Document [] -> empty | v -> Fold.or_null v)
 
-let group ?vars (spec : Bson.t) =
+type t = { spec : Bson.t; id : Expr.t; key : Bson.t -> Bson.t; outputs : outputs; collation : Collation.t option }
+
+let compile ?vars (spec : Bson.t) =
   let fields = match spec with Document fields -> fields | _ -> refuse 15947 "a group's fields must be specified in an object" in
   (* in the order in which they stand, so that of several mistakes the first is found *)
   let id = ref None in
@@ -66,7 +68,9 @@ let group ?vars (spec : Bson.t) =
     else (id := Some (key ?vars e); None)
   in
   let outputs = Array.of_list (List.filter_map output fields) in
-  match !id with Some key -> by ?collation:(collation vars) key outputs | None -> refuse 15955 "a group specification must include an _id"
+  match !id with Some (id, key) -> { spec; id; key; outputs; collation = collation vars } | None -> refuse 15955 "a group specification must include an _id"
+
+let flow t = by ?collation:t.collation t.key t.outputs
 
 (* ---- $bucket ------------------------------------------------------------------------------ *)
 

@@ -5,7 +5,7 @@
 #include <caml/memory.h>
 
 #include "collate.h"
-#include "frame.h"
+#include "desk.h"
 #include "outside.h"
 
 /* The type and the bytes of each value, for the last document first and of each the last expression first, and how often it has stopped: since it had worked for long
@@ -19,8 +19,9 @@ value burrow_test_compute(value from, value made, value fields, value collation,
   made = outside(made, 0, 0, &kept);
   fields = outside(fields, 0, 0, &kept);
   const formula *p = formula_of(made, fields, &kept);
-  frame *f = p ? frame_of(p, &kept) : NULL;
+  desk *f = p ? desk_of(p, &kept) : NULL;
   uint32_t pauses = 0, parts = 0;
+  size_t steps = 0;
   batch b;
   int rc;
   if (!f) caml_failwith("no memory");
@@ -32,9 +33,9 @@ value burrow_test_compute(value from, value made, value fields, value collation,
       for_each_row(row, b.chosen, b.rows) s->document(s, row, &documents[row]);
       b.documents = documents;
     }
-    if (!compute_for(f, &b, b.chosen)) caml_failwith("no memory");
+    if (!compute_for(f, &b, b.chosen, NULL)) caml_failwith("no memory");
     while (next < b.rows) {
-      const enum outcome o = compute(f, letters_of(collation), &until);
+      const enum outcome o = compute(f, letters_of(collation), &until, &steps);
       if (o == PAUSE) { pauses++; continue; }
       if (o != DONE || until <= next || until > b.rows) caml_failwith("it does not go on");
       if (until < b.rows) parts++;
@@ -55,7 +56,7 @@ value burrow_test_compute(value from, value made, value fields, value collation,
       }
     }
   }
-  forget_frame(f);
+  forget_desk(f);
   forget(kept);
   free(documents);
   if (rc != MDB_NOTFOUND) caml_failwith("the source failed");

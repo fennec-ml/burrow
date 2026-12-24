@@ -3,8 +3,8 @@
    It computes for the 64 rows of a word at a time. What is known of a node by then stays: so whoever needs it once more finds it, and whoever has had to stop
    in the middle of something begins again at the top and soon is where that was. */
 
-#ifndef BURROW_FRAME_H
-#define BURROW_FRAME_H
+#ifndef BURROW_DESK_H
+#define BURROW_DESK_H
 
 #include "node.h"
 #include "total.h"
@@ -29,7 +29,7 @@ typedef struct {
   size_t size;           /* so many bytes */
 } rows_of_level;
 
-struct frame {
+struct desk {
   const formula *formula;
   arena **all;
   state *states;         /* of each node */
@@ -42,6 +42,7 @@ struct frame {
   uint64_t never;        /* the turn of what is constant */
   const batch *batch;
   const uint64_t *chosen;
+  arena **kept;          /* what was made for them goes there, or NULL */
   uint32_t from, until;  /* the rows whose values are there */
   uint64_t finished;     /* rows of the word */
   uint32_t at_once;      /* no more of them than that */
@@ -56,24 +57,24 @@ enum { MUCH_WORK = 1 << 18, MUCH_MADE = 1 << 24, TOO_MUCH_MADE = 1 << 26 };
 /* ---- what the operators ask for ------------------------------------------------------------------------------- */
 
 /* The values of a node for these rows of the word, and maybe for others; or NULL, and it has to stop. */
-const slot *values_of(frame *f, uint32_t which, uint64_t rows);
+const slot *values_of(desk *f, uint32_t which, uint64_t rows);
 
 /* For which of these rows it is true, and of whom only OCaml knows that. False if it has to stop. */
-int decide_by(frame *f, uint32_t which, uint64_t rows, uint64_t *yes, uint64_t *unsure);
+int decide_by(desk *f, uint32_t which, uint64_t rows, uint64_t *yes, uint64_t *unsure);
 
-static inline const node *node_at(const frame *f, uint32_t which) { return &f->formula->nodes[which]; }
+static inline const node *node_at(const desk *f, uint32_t which) { return &f->formula->nodes[which]; }
 /* what is known of it by now, and of which types that is */
-static inline const slot *known_at(const frame *f, uint32_t which) { return f->states[which].at; }
-static inline uint64_t types_at(const frame *f, uint32_t which) { return f->states[which].types; }
+static inline const slot *known_at(const desk *f, uint32_t which) { return f->states[which].at; }
+static inline uint64_t types_at(const desk *f, uint32_t which) { return f->states[which].types; }
 
-static inline int stop(frame *f, enum outcome why) { f->why = why; return 0; }
+static inline int stop(desk *f, enum outcome why) { f->why = why; return 0; }
 
 /* ---- what they do with it ---------------------------------------------------------------------------------------- */
 
 static inline uint32_t lanes(uint64_t rows) { return rows ? 64 - (uint32_t)__builtin_clzll(rows) : 0; }
 
 /* Room for the values of a node, with those that are known by now. NULL if it has to stop. */
-static inline slot *room_of(frame *f, state *s) {
+static inline slot *room_of(desk *f, state *s) {
   if (!s->own) {
     if (!(s->own = allot(f->all, 64 * sizeof(slot)))) { stop(f, NO_MEMORY); return NULL; }
     memset(s->own, 0, 64 * sizeof(slot));
@@ -101,7 +102,7 @@ static inline int settle_truth(state *s, uint64_t rows, uint64_t yes, uint64_t u
 }
 
 /* They have those of another node. */
-static inline int take_from(frame *f, state *s, uint64_t rows, const slot *from, uint64_t types) {
+static inline int take_from(desk *f, state *s, uint64_t rows, const slot *from, uint64_t types) {
   if (s->known) {
     slot *to = room_of(f, s);
     if (!to) return 0;
@@ -152,13 +153,13 @@ static inline uint64_t put_for(slot *to, uint64_t rows, slot v) {
 }
 
 /* So many bytes for a value of this level, which are there for as long as its rows. NULL if it has to stop. */
-uint8_t *make_room_at(frame *f, int level, size_t size);
+uint8_t *make_room_at(desk *f, int level, size_t size);
 
 /* A decimal as a value of this level; if that is ODD it has to stop, or a decimal is not known. */
-slot decimal_number(frame *f, int level, const decimal *d);
+slot decimal_number(desk *f, int level, const decimal *d);
 
 /* What a total comes to, or its mean. */
-slot total_number(frame *f, int level, const total *t, int is_mean);
+slot total_number(desk *f, int level, const total *t, int is_mean);
 
 /* What the arguments of a node are to the rows: one is null or missing, only OCaml knows one, or neither, and then there can be some that are not [usual] among
    them. And all types that there are. */
@@ -166,17 +167,17 @@ typedef struct { uint64_t nulls, odd, usual, others, types; } arguments;
 
 /* Computes them. [until_null]: from the first one that is null on nobody asks for the others, and also not whether they fail. Whether one before it does is to be
    asked, so if that is not usual the row is among the others. False if it has to stop. */
-int have_arguments(frame *f, const node *n, uint64_t rows, uint64_t usual, int until_null, arguments *a);
+int have_arguments(desk *f, const node *n, uint64_t rows, uint64_t usual, int until_null, arguments *a);
 
 /* ---- the operators, by their files ----------------------------------------------------------------------------------- */
 
 /* These compute the values of a node for rows that have none yet. False if they have to stop. */
-int compute_number(frame *f, const node *n, state *s, uint64_t rows);
-int compute_choice(frame *f, const node *n, state *s, uint64_t rows);
-int compute_piece(frame *f, const node *n, state *s, uint64_t rows);
+int compute_number(desk *f, const node *n, state *s, uint64_t rows);
+int compute_choice(desk *f, const node *n, state *s, uint64_t rows);
+int compute_piece(desk *f, const node *n, state *s, uint64_t rows);
 
 /* The same for one that is true or false. */
-int decide_truth(frame *f, const node *n, state *s, uint64_t rows);
+int decide_truth(desk *f, const node *n, state *s, uint64_t rows);
 
 static inline int is_truth(const node *n) {
   if (n->kind != CALL) return 0;

@@ -5,9 +5,8 @@
 
     {[
       let of_shops = Bson.doc [ ("$group", Bson.doc [ ("_id", Bson.str "$shop"); ("sum", Bson.doc [ ("$sum", Bson.str "$amount") ]) ]) ] in
-      match Query.Aggregate.grouping (Query.Aggregate.compile [ of_shops ]) with
-      | Some (grouping, _) -> Query.Calculation.of_grouping ~test:(Query.Matcher.test selector) grouping
-      | None -> None
+      let grouping, _ = Option.get (Query.Aggregate.grouping (Query.Aggregate.compile [ of_shops ])) in
+      Query.Calculation.of_grouping ~test:(Query.Matcher.test selector) grouping
     ]}
 
     lib/raw does it, in C, which knows the order of the constructors and fields here. *)
@@ -36,6 +35,9 @@ type t = {
   by : int array;  (** the fields whose values make a group. If it is one, null and a missing value are the same. *)
   folds : fold array;
   elements : Path.t option;  (** each value at this path is a group: that of the only field, or each element if there are arrays *)
+  computed : (Formula.t * (int -> Expr.t)) option;
+      (** What is computed of the fields. The results of the formula are more fields, with the numbers behind those of the others, and each is also there as it is
+          for one document. *)
 }
 (** @canonical Burrow_core.Query.Calculation.t *)
 
@@ -49,17 +51,20 @@ type output =
   | Average of int
   | Value of int
 
-val of_grouping : ?collation:Collation.t -> ?test:Selector.test -> Grouping.t -> (t * output list) option
-(** With an output for each of its folds. [None] if a path is so long that it is better followed elsewhere.
+val of_grouping : ?collation:Collation.t -> ?test:Selector.test -> Grouping.t -> t * output list
+(** With an output for each of its folds.
     @param collation the one by which the test was compiled *)
 
 val result : documents:int -> total:(int -> Total.t) -> value:(int -> Bson.t) -> output -> Bson.t
 (** For a group of so many documents. *)
 
-val value : t -> int -> Bson.t -> Bson.t
+type column = { reads : string list option;  (** of a document, as {!Expr.paths} has it *) value : Bson.t -> Bson.t }
+
+val column : t -> int -> column
 (** What a document has in the field with this number, as an expression finds it: an array on the way makes one of all that is in it, and {!Fold.missing}
     is for nothing. With [elements] it is an array of all these. *)
 
 (** {2 A distinct} *)
 
 val of_values : ?collation:Collation.t -> ?test:Selector.test -> Path.t -> t option
+(** [None] if the path is so long that it is better followed elsewhere. *)

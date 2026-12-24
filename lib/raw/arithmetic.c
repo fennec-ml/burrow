@@ -2,7 +2,7 @@
 
 #include <math.h>
 
-#include "frame.h"
+#include "desk.h"
 
 /* ---- numbers of all types --------------------------------------------------------------------------------------------- */
 
@@ -40,7 +40,7 @@ static int milliseconds(const slot *v, int64_t *ms) {
 }
 
 /* One after the other, for a row in which there is more than doubles and whole numbers. A null is the end, but only if nothing was wrong before it. */
-static slot sum_with_others(frame *f, const node *n, uint64_t i) {
+static slot sum_with_others(desk *f, const node *n, uint64_t i) {
   slot sum = small_number(0);
   int is_long = 0;
   decimal d;
@@ -70,7 +70,7 @@ static slot sum_with_others(frame *f, const node *n, uint64_t i) {
 enum { A_REAL = 1, A_LONG = 2 };
 
 /* A sum begins with a whole zero, and is one as long as no double has come and it has room. */
-static void add_up(const frame *f, const node *n, uint64_t rows, int together, uint64_t types, slot *to) {
+static void add_up(const desk *f, const node *n, uint64_t rows, int together, uint64_t types, slot *to) {
   double real[64];
   int64_t whole[64];
   uint8_t is[64];
@@ -101,7 +101,7 @@ static void add_up(const frame *f, const node *n, uint64_t rows, int together, u
 /* ---- products ----------------------------------------------------------------------------------------------------------------- */
 
 /* As long as there are only whole numbers and they have room, a product is exact. With a double among them it is that of all as doubles, from the left. */
-static slot product_with_others(frame *f, const node *n, uint64_t i) {
+static slot product_with_others(desk *f, const node *n, uint64_t i) {
   slot product = small_number(1);
   double real = 1;
   int is_long = 0;
@@ -127,7 +127,7 @@ static slot product_with_others(frame *f, const node *n, uint64_t i) {
   return product.type == INT32 ? whole_number(product.whole, is_long) : product;
 }
 
-static void multiply_all(const frame *f, const node *n, uint64_t rows, int together, uint64_t types, slot *to) {
+static void multiply_all(const desk *f, const node *n, uint64_t rows, int together, uint64_t types, slot *to) {
   double real[64];
   int64_t whole[64];
   uint8_t is[64];
@@ -159,7 +159,7 @@ static void multiply_all(const frame *f, const node *n, uint64_t rows, int toget
 
 static slot date(int64_t ms) { return (slot){ .type = DATE, .size = 8, .whole = ms }; }
 
-static slot subtract(frame *f, const node *n, const slot *a, const slot *b) {
+static slot subtract(desk *f, const node *n, const slot *a, const slot *b) {
   int64_t ms;
   if (a->type == DATE && b->type == DATE) return whole_number((int64_t)((uint64_t)a->whole - (uint64_t)b->whole), 1);
   if (a->type == DATE && is_a_number(b)) {
@@ -184,14 +184,14 @@ static int is_zero(const slot *v) {
   return d.kind == FINITE && d.digits == 0;
 }
 
-static slot divide(frame *f, const node *n, const slot *a, const slot *b) {
+static slot divide(desk *f, const node *n, const slot *a, const slot *b) {
   decimal d;
   if (!is_a_number(a) || !is_a_number(b) || is_zero(b)) return odd_value;
   if (a->type != DECIMAL && b->type != DECIMAL) return real_number(real_of(a) / real_of(b));
   return divide_decimals(decimal_in(a), decimal_in(b), &d) ? decimal_number(f, n->level, &d) : odd_value;
 }
 
-static slot rest_of_division(frame *f, const node *n, const slot *a, const slot *b) {
+static slot rest_of_division(desk *f, const node *n, const slot *a, const slot *b) {
   decimal d;
   if (!is_a_number(a) || !is_a_number(b) || is_zero(b)) return odd_value;
   if (a->type == DECIMAL || b->type == DECIMAL) return rest_of_decimals(decimal_in(a), decimal_in(b), &d) ? decimal_number(f, n->level, &d) : odd_value;
@@ -229,7 +229,7 @@ static double half_to_even(double x) {
   return fabs(x - trunc(x)) == 0.5 ? 2 * round(x / 2) : rounded;
 }
 
-static slot absolute(frame *f, const node *n, const slot *v) {
+static slot absolute(desk *f, const node *n, const slot *v) {
   if (v->type == DOUBLE) return real_number(fabs(v->real));
   if (v->type == DECIMAL) {
     decimal d = decimal_at(v->at);
@@ -277,13 +277,13 @@ static slot function_of(enum operator operator, const slot *v) {
 }
 
 /* It is not a number any more if there is no room for all digits before the point. */
-static slot whole_decimal(frame *f, const node *n, const slot *v, enum rounding how) {
+static slot whole_decimal(desk *f, const node *n, const slot *v, enum rounding how) {
   decimal d = decimal_to_places(decimal_at(v->at), 0, how);
   if (d.kind != FINITE || d.power != 0) d = (decimal){ .kind = NOT_A_NUMBER };
   return decimal_number(f, n->level, &d);
 }
 
-static slot of_one(frame *f, const node *n, const slot *v) {
+static slot of_one(desk *f, const node *n, const slot *v) {
   if (!is_a_number(v)) return odd_value;
   switch (n->operator) {
     case ABS: return absolute(f, n, v);
@@ -348,7 +348,7 @@ static slot double_to_places(double x, int places, int to_even) {
   return fabs(scaled) < 0x1p53 ? real_number(copysign(exactly(size, places, unit, to_even), x)) : to_even ? real_number(x) : odd_value;
 }
 
-static slot rounded_to_places(frame *f, const node *n, const slot *v, const slot *to) {
+static slot rounded_to_places(desk *f, const node *n, const slot *v, const slot *to) {
   const int to_even = n->operator == ROUND;
   int64_t places = 0;
   if (!is_a_number(v)) return odd_value;
@@ -374,7 +374,7 @@ static slot arc_of(const slot *y, const slot *x) {
   return real_number(atan2(real_of(y), real_of(x)));
 }
 
-static slot of_two(frame *f, const node *n, const slot *a, const slot *b) {
+static slot of_two(desk *f, const node *n, const slot *a, const slot *b) {
   switch (n->operator) {
     case SUBTRACT: return subtract(f, n, a, b);
     case DIVIDE: return divide(f, n, a, b);
@@ -386,7 +386,7 @@ static slot of_two(frame *f, const node *n, const slot *a, const slot *b) {
   }
 }
 
-static slot of_some(frame *f, const node *n, uint64_t i) {
+static slot of_some(desk *f, const node *n, uint64_t i) {
   if (n->operator == ADD) return sum_with_others(f, n, i);
   if (n->operator == MULTIPLY) return product_with_others(f, n, i);
   const slot *v = &known_at(f, n->parts[0])[i];
@@ -395,7 +395,7 @@ static slot of_some(frame *f, const node *n, uint64_t i) {
 }
 
 /* Many at once: numbers that are no decimals. False if this operator is not for it. */
-static int do_many(const frame *f, const node *n, uint64_t rows, int together, uint64_t types, slot *to) {
+static int do_many(const desk *f, const node *n, uint64_t rows, int together, uint64_t types, slot *to) {
   const slot *a = known_at(f, n->parts[0]), *b = n->n_parts > 1 ? known_at(f, n->parts[1]) : NULL;
   switch (n->operator) {
     case ADD: add_up(f, n, rows, together, types, to); return 1;
@@ -421,7 +421,7 @@ static int do_many(const frame *f, const node *n, uint64_t rows, int together, u
   }
 }
 
-int compute_number(frame *f, const node *n, state *s, uint64_t rows) {
+int compute_number(desk *f, const node *n, state *s, uint64_t rows) {
   const int until_null = n->operator == ADD || n->operator == MULTIPLY || n->operator == ROUND || n->operator == TRUNC || n->operator == ATAN2;
   arguments a;
   if (!have_arguments(f, n, rows, NUMBERS, until_null, &a)) return 0;

@@ -32,6 +32,7 @@ and kind =
       (** puts documents of another collection at a path, and is given which paths in them the stages behind it ask for *)
   | Union of (asked:string list option -> host -> Flow.stage)  (** lets others follow *)
   | Unwind of string  (** takes the array at this path apart *)
+  | Group of Group.t
   | Other
 
 and stage = {

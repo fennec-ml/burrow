@@ -40,6 +40,9 @@ static inline value block(heap *h, size_t words, int tag) {
   return (value)(b + 1);
 }
 
+/* a tuple of two, or one more in front of a list; both are roots, for room may have to be made first */
+#define cell(h, a, b, left) (room(h, 3, 3 * ((size_t)(left) + 1)), block2(h, 0, a, b))
+
 static inline value block1(heap *h, int tag, value a) { value v = block(h, 1, tag); Field(v, 0) = a; return v; }
 static inline value block2(heap *h, int tag, value a, value b) { value v = block(h, 2, tag); Field(v, 0) = a; Field(v, 1) = b; return v; }
 static inline value number(heap *h, double f) { value v = block(h, 1, Double_tag); memcpy((void *)v, &f, 8); return v; }

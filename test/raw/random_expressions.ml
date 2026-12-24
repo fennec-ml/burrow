@@ -185,3 +185,18 @@ and list vars depth =
   | _ -> call (pick [ "$concatArrays"; "$slice" ]) [ one List; (if Random.bool () then one List else Int 2) ]
 
 let expression () = expression [] (pick (Number :: Number :: Truth :: kinds)) (1 + Random.int 4)
+
+(* by expressions, and with folds of some, which can come to anything *)
+let group () =
+  let any = expression in
+  let id =
+    match Random.int 9 with
+    | 0 -> Bson.Null
+    | 1 -> d [ ("x", any ()) ]
+    | 2 | 3 -> d [ ("x", any ()); ("y", s "$s") ]
+    | 4 -> d [ ("x", d [ ("y", any ()) ]) ]
+    | 5 -> d [ ("x", any ()); ("y", any ()); ("z", any ()) ]
+    | _ -> any ()
+  in
+  let fold n = (Printf.sprintf "f%d" n, d [ (pick [ "$sum"; "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], any ()) ]) in
+  d [ ("$group", d (("_id", id) :: List.init (1 + Random.int 4) fold)) ]

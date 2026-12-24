@@ -90,9 +90,8 @@ let%test_unit "orders, groups and entries of too many levels are left to OCaml" 
           in
           List.iter one docs
         in
-        Option.iter
-          (fun (asked, outputs) -> compare_all asked (fun doc -> Query.Aggregate.run pipeline (Seq.return doc)) (fun t -> Calculate.groups t grouping outputs))
-          (Query.Calculation.of_grouping grouping);
+        let asked, outputs = Query.Calculation.of_grouping grouping in
+        compare_all asked (fun doc -> Query.Aggregate.run pipeline (Seq.return doc)) (fun t -> Calculate.groups t grouping outputs);
         let path = Query.Path.parse field in
         Option.iter (fun asked -> compare_all asked (fun doc -> Query.Distinct.values path (Seq.return doc)) Calculate.values) (Query.Calculation.of_values path)
       in

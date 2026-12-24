@@ -1,12 +1,12 @@
 /* What is true, and what is chosen by that: what logic.ml and comparison.ml of lib/core/query/expr do, and what they have to know of types. */
 
 #include "alike.h"
-#include "frame.h"
+#include "desk.h"
 
 /* ---- how two values are to each other --------------------------------------------------------------------- */
 
 /* As Term.compare has it: what is missing comes before null, and only the least key of all before that. 0 if only OCaml knows. */
-static int compare_values(frame *f, const slot *a, const slot *b, int *c) {
+static int compare_values(desk *f, const slot *a, const slot *b, int *c) {
   if (are_numbers(a, b)) { *c = compare_numbers(a, b); return 1; }
   if (a->type == ABSENT || b->type == ABSENT) {
     const int is_first = a->type == ABSENT, other = is_first ? b->type : a->type;
@@ -17,7 +17,7 @@ static int compare_values(frame *f, const slot *a, const slot *b, int *c) {
 }
 
 /* Of texts it is enough to know how long they are, if they are not the same. */
-static int is_same(frame *f, const slot *a, const slot *b, int *c) {
+static int is_same(desk *f, const slot *a, const slot *b, int *c) {
   if (a->type != STRING || b->type != STRING || f->letters) return compare_values(f, a, b, c);
   *c = a->size != b->size || !same_bytes(a->at, b->at, a->size);
   return 1;
@@ -48,7 +48,7 @@ static void relate_wholes(const slot *a, const slot *b, uint64_t rows, relation 
 }
 
 /* Both arguments of a node. False if it has to stop. */
-static int relate(frame *f, const node *n, uint64_t rows, relation *r) {
+static int relate(desk *f, const node *n, uint64_t rows, relation *r) {
   static const uint64_t kinds[] = { REALS, ONE_TYPE(INT32) | ONE_TYPE(INT64), ONE_TYPE(DATE) };
   const int only_same = n->operator == EQUAL || n->operator == DIFFERENT;
   *r = (relation){ 0 };
@@ -82,7 +82,7 @@ static int is_one_of(const among *a, const slot *v) {
 }
 
 /* 1, 0, or -1 if only OCaml knows. */
-static int is_in(frame *f, const slot *v, const slot *array) {
+static int is_in(desk *f, const slot *v, const slot *array) {
   if (array->type != ARRAY) return -1;
   rest r = inside((raw){ array->at, array->size, array->type });
   field g;
@@ -99,7 +99,7 @@ static int is_in(frame *f, const slot *v, const slot *array) {
 /* More of them are not gone through for each row: OCaml has a table for all. */
 enum { A_LIST = 32 };
 
-static int decide_among(frame *f, const node *n, state *s, uint64_t rows) {
+static int decide_among(desk *f, const node *n, state *s, uint64_t rows) {
   const int by_keys = n->among && !f->letters;
   if (!by_keys && n->n_among > A_LIST) return settle_truth(s, rows, 0, rows);
   if (!values_of(f, n->parts[0], rows) || (!by_keys && !values_of(f, n->parts[1], rows))) return 0;
@@ -121,7 +121,7 @@ static int decide_among(frame *f, const node *n, state *s, uint64_t rows) {
 /* ---- true or false ---------------------------------------------------------------------------------------------------- */
 
 /* All parts are true, or one of them is: the later ones are not asked where the first ones have decided it. */
-static int decide_together(frame *f, const node *n, state *s, uint64_t rows) {
+static int decide_together(desk *f, const node *n, state *s, uint64_t rows) {
   const int all = n->operator == BOTH;
   uint64_t yes, unsure;
   for (uint32_t k = 0; k < n->n_parts && rows; k++) {
@@ -133,7 +133,7 @@ static int decide_together(frame *f, const node *n, state *s, uint64_t rows) {
   return settle_truth(s, rows, all ? rows : 0, 0);
 }
 
-int decide_truth(frame *f, const node *n, state *s, uint64_t rows) {
+int decide_truth(desk *f, const node *n, state *s, uint64_t rows) {
   relation r;
   uint64_t yes, unsure = 0;
   switch (n->operator) {
@@ -164,19 +164,19 @@ int decide_truth(frame *f, const node *n, state *s, uint64_t rows) {
 
 /* ---- what is chosen ------------------------------------------------------------------------------------------------------ */
 
-static int is_odd(frame *f, state *s, uint64_t rows) {
+static int is_odd(desk *f, state *s, uint64_t rows) {
   slot *to = rows ? room_of(f, s) : NULL;
   return !rows || (to && settle(s, rows, put_for(to, rows, odd_value)));
 }
 
 /* These rows have the values of another node. */
-static int take(frame *f, state *s, uint32_t which, uint64_t rows) {
+static int take(desk *f, state *s, uint32_t which, uint64_t rows) {
   const slot *v = values_of(f, which, rows);
   return v && take_from(f, s, rows, v, types_among(v, rows));
 }
 
 /* a test, the value if it is true, and so on, and at the end the value if none is */
-static int choose(frame *f, const node *n, state *s, uint64_t rows) {
+static int choose(desk *f, const node *n, state *s, uint64_t rows) {
   uint64_t yes, unsure;
   uint32_t k = 0;
   for (; k + 1 < n->n_parts && rows; k += 2) {
@@ -186,7 +186,7 @@ static int choose(frame *f, const node *n, state *s, uint64_t rows) {
   return !rows || take(f, s, n->parts[k], rows);
 }
 
-static int first_there(frame *f, const node *n, state *s, uint64_t rows) {
+static int first_there(desk *f, const node *n, state *s, uint64_t rows) {
   uint32_t k = 0;
   for (; k + 1 < n->n_parts && rows; k++) {
     const slot *v = values_of(f, n->parts[k], rows);
@@ -199,7 +199,7 @@ static int first_there(frame *f, const node *n, state *s, uint64_t rows) {
 }
 
 /* What the others have is not needed here, only that none of them has failed. */
-static int after(frame *f, const node *n, state *s, uint64_t rows) {
+static int after(desk *f, const node *n, state *s, uint64_t rows) {
   uint32_t k = 0;
   for (; k + 1 < n->n_parts && rows; k++) {
     const slot *v = values_of(f, n->parts[k], rows);
@@ -211,7 +211,7 @@ static int after(frame *f, const node *n, state *s, uint64_t rows) {
   return !rows || take(f, s, n->parts[k], rows);
 }
 
-int compute_choice(frame *f, const node *n, state *s, uint64_t rows) {
+int compute_choice(desk *f, const node *n, state *s, uint64_t rows) {
   relation r;
   slot *to;
   switch (n->operator) {
