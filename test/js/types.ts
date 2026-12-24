@@ -2,7 +2,7 @@
 
 import {
   aggregate, applyUpdate, Collection, compare, Database, Decimal128, EJSON, find, matcher, matches, MongoError, ObjectId, project, sort,
-  type Cursor, type Filter, type UpdateFilter, type WithId,
+  type Cursor, type Document, type Filter, type UpdateFilter, type WithId,
 } from "@fennec-ml/burrow";
 
 type Same<A, B> = (<X>() => X extends A ? 1 : 2) extends <X>() => X extends B ? 1 : 2 ? true : false;
@@ -68,6 +68,11 @@ people.find({ age: { $greater: 1 } });
 people.find({ tags: 1 });
 // @ts-expect-error a name is always there
 people.find({ name: null });
+people.find({ "friends.name": "Grace", "tags.0": "math" });
+// @ts-expect-error a path begins with a field
+people.find({ "adress.city": "London" });
+type Shape = { kind: "circle"; middle: { x: number } } | { kind: "line"; ends: { x: number }[] };
+new Collection<Shape>("shapes").find({ $or: [{ "middle.x": 1 }, { "ends.x": 1 }] });
 const adults: Filter<Person> = { age: { $gte: 18 } };
 people.find(adults);
 
@@ -104,6 +109,10 @@ people.updateOne({}, { $push: { name: "x" } });
 people.updateOne({}, { $push: { tags: 1 } });
 // @ts-expect-error a whole document is for replaceOne
 people.updateOne({}, { name: "Ada" });
+// @ts-expect-error a path begins with a field
+people.updateOne({}, { $set: { "adress.city": "London" } });
+// @ts-expect-error an update has no groups
+people.updateOne({}, [{ $group: { _id: null } }]);
 const birthday: UpdateFilter<Person> = { $inc: { age: 1 } };
 people.updateOne("ada", birthday);
 is<{ age: number; _id: string } | null>()(people.findOneAndUpdate("ada", birthday, { returnDocument: "after", projection: { age: 1 } }));
@@ -125,6 +134,13 @@ is<string>()(people.find().explain().queryPlanner.winningPlan.stage);
 
 const byCity = people.aggregate<{ _id: string; n: number }>([{ $group: { _id: "$address.city", n: { $sum: 1 } } }]);
 is<{ _id: string; n: number }[]>()(byCity.toArray());
+const made = [{ $match: { age: { $gt: 1 } } }, { $sort: { age: -1 } }, { $limit: 5 }, { $unwind: "$tags" }], given: Document[] = made;
+for (const pipeline of [made, given, [...(ada.age ? [{ $skip: 1 }] : []), { $facet: { all: made } }]]) people.aggregate(pipeline);
+people.aggregate([{ $lookup: { from: "cities", localField: "address.city", foreignField: "_id", as: "city" } }, { $count: "n" }] as const);
+// @ts-expect-error there is no such stage
+people.aggregate([{ $grup: { _id: null } }]);
+// @ts-expect-error a group is by something
+people.aggregate([{ $group: { n: { $sum: 1 } } }]);
 const db = new Database({ useBigInt64: true });
 is<Collection<Person>>()(db.collection<Person>("people"));
 is<number>()(db.transaction(() => db.collection("a").countDocuments()));

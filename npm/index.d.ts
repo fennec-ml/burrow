@@ -14,8 +14,9 @@ export type WithId<T> = T extends { _id: {} } ? T : WithoutId<T> & { _id: IdOf<T
 /** A document as it goes into a collection, which makes an `_id` where there is none. */
 export type Insert<T> = WithoutId<T> & (IdOf<T> extends string | object ? { _id?: IdOf<T> } : { _id: IdOf<T> });
 
-/** Fields inside of others: `"address.city"`, `"tags.0"`, `"items.$[x].done"`. */
-type Paths<V = any> = { [path: `${string}.${string}`]: V };
+type Names<T> = T extends unknown ? keyof T & string : never;
+/** Fields inside of others: `"address.city"`, `"tags.0"`, `"items.$[x].done"`. Only the first name is checked. */
+type Paths<T, V = any> = { [path in `${Names<T>}.${string}`]: V };
 
 type Num = number | bigint | Double | Decimal128;
 type Element<V> = V extends readonly (infer E)[] ? E : never;
@@ -69,7 +70,7 @@ type ElementFilter<E> = [E] extends [never] ? never : E extends object ? Filter<
 export type Condition<V> = Operand<V> | Pattern<V> | Operators<V> | (undefined extends V ? null : never);
 
 /** Which documents: `{ age: { $gte: 18 }, "address.city": "Bonn" }`. The fields are checked, and what is inside of them is not. */
-export type Filter<T> = { [K in keyof T]?: Condition<T[K]> } & { _id?: Condition<IdOf<T>> } & Paths & {
+export type Filter<T> = { [K in keyof T]?: Condition<T[K]> } & { _id?: Condition<IdOf<T>> } & Paths<T> & {
     $and?: readonly Filter<T>[];
     $or?: readonly Filter<T>[];
     $nor?: readonly Filter<T>[];
@@ -85,34 +86,77 @@ export type Selector<T> = Filter<T> | IdOf<T> | null | undefined;
 
 // ---- Updates ----------------------------------------------------------------------------------------
 
-type Values<T> = { readonly [K in keyof T]?: T[K] } & Paths;
-type Numbers<T> = { readonly [K in keyof FieldsOf<T, Num>]?: Num } & Paths<Num>;
+type Values<T> = { readonly [K in keyof T]?: T[K] } & Paths<T>;
+type Numbers<T> = { readonly [K in keyof FieldsOf<T, Num>]?: Num } & Paths<T, Num>;
 
 export interface UpdateFilter<T> {
   $set?: Values<T>;
   /** Only when an upsert inserts. */
   $setOnInsert?: Values<T>;
-  $unset?: { readonly [K in keyof T]?: "" | true | 1 } & Paths<"" | true | 1>;
+  $unset?: { readonly [K in keyof T]?: "" | true | 1 } & Paths<T, "" | true | 1>;
   $inc?: Numbers<T>;
   $mul?: Numbers<T>;
   $min?: Values<T>;
   $max?: Values<T>;
-  $rename?: { readonly [K in keyof T]?: string } & Paths<string>;
-  $currentDate?: { readonly [K in keyof T]?: true | { $type: "date" | "timestamp" } } & Paths<true | { $type: "date" | "timestamp" }>;
-  $bit?: { readonly [K in keyof FieldsOf<T, Num>]?: { and?: number | bigint; or?: number | bigint; xor?: number | bigint } } & Paths;
+  $rename?: { readonly [K in keyof T]?: string } & Paths<T, string>;
+  $currentDate?: { readonly [K in keyof T]?: true | { $type: "date" | "timestamp" } } & Paths<T, true | { $type: "date" | "timestamp" }>;
+  $bit?: { readonly [K in keyof FieldsOf<T, Num>]?: { and?: number | bigint; or?: number | bigint; xor?: number | bigint } } & Paths<T>;
   $push?: {
     readonly [K in keyof Arrays<T>]?:
       | Element<Arrays<T>[K]>
       | { $each: readonly Element<Arrays<T>[K]>[]; $slice?: number; $position?: number; $sort?: 1 | -1 | { [field: string]: 1 | -1 } };
-  } & Paths;
-  $addToSet?: { readonly [K in keyof Arrays<T>]?: Element<Arrays<T>[K]> | { $each: readonly Element<Arrays<T>[K]>[] } } & Paths;
-  $pop?: { readonly [K in keyof Arrays<T>]?: 1 | -1 } & Paths<1 | -1>;
-  $pull?: { readonly [K in keyof Arrays<T>]?: ElementFilter<Element<Arrays<T>[K]>> | Element<Arrays<T>[K]> } & Paths;
-  $pullAll?: { readonly [K in keyof Arrays<T>]?: readonly Element<Arrays<T>[K]>[] } & Paths<readonly any[]>;
+  } & Paths<T>;
+  $addToSet?: { readonly [K in keyof Arrays<T>]?: Element<Arrays<T>[K]> | { $each: readonly Element<Arrays<T>[K]>[] } } & Paths<T>;
+  $pop?: { readonly [K in keyof Arrays<T>]?: 1 | -1 } & Paths<T, 1 | -1>;
+  $pull?: { readonly [K in keyof Arrays<T>]?: ElementFilter<Element<Arrays<T>[K]>> | Element<Arrays<T>[K]> } & Paths<T>;
+  $pullAll?: { readonly [K in keyof Arrays<T>]?: readonly Element<Arrays<T>[K]>[] } & Paths<T, readonly any[]>;
 }
 
 /** Operators such as `$set`, or a pipeline, which the lite edition does not have. */
-export type Update<T> = UpdateFilter<T> | readonly Document[];
+export type Update<T> = UpdateFilter<T> | readonly Pick<Stage, "$set" | "$addFields" | "$unset" | "$project" | "$replaceRoot" | "$replaceWith">[];
+
+// ---- Pipelines ----------------------------------------------------------------------------------------
+
+/** One step of a pipeline. The names are checked, and what is an expression or a selector is not. */
+export interface Stage {
+  $match?: Document;
+  $project?: Document;
+  $set?: Document;
+  $addFields?: Document;
+  $unset?: string | readonly string[];
+  $replaceRoot?: { newRoot: any };
+  $replaceWith?: any;
+  $redact?: any;
+  $unwind?: string | { path: string; includeArrayIndex?: string; preserveNullAndEmptyArrays?: boolean };
+  $sort?: Document;
+  $skip?: Num;
+  $limit?: Num;
+  $sample?: { size: Num };
+  /** The `_id` is what the documents of a group have in common. With `null` all are one group. */
+  $group?: { _id: any; [field: string]: any };
+  $bucket?: { groupBy: any; boundaries: readonly any[]; default?: any; output?: Document };
+  $bucketAuto?: { groupBy: any; buckets: Num; granularity?: string; output?: Document };
+  $sortByCount?: any;
+  /** The name of the field that has the number. */
+  $count?: string;
+  $facet?: { [name: string]: Pipeline };
+  $setWindowFields?: { partitionBy?: any; sortBy?: Document; output: Document };
+  $densify?: { field: string; partitionByFields?: readonly string[]; range: Document };
+  $fill?: { partitionBy?: any; partitionByFields?: readonly string[]; sortBy?: Document; output: Document };
+  $lookup?: { from?: string; localField?: string; foreignField?: string; let?: Document; pipeline?: Pipeline; as: string };
+  $graphLookup?: {
+    from: string; startWith: any; connectFromField: string; connectToField: string; as: string;
+    maxDepth?: Num; depthField?: string; restrictSearchWithMatch?: Document;
+  };
+  $unionWith?: string | { coll?: string; pipeline?: Pipeline };
+  $geoNear?: Document;
+  /** Documents that are written down here, as the first stage in a `$lookup` or `$unionWith` without a collection. */
+  $documents?: any;
+  $out?: string | { db?: string; coll: string };
+  $merge?: string | Document;
+}
+
+export type Pipeline = readonly Stage[];
 
 // ---- Options ------------------------------------------------------------------------------------------
 
@@ -120,7 +164,7 @@ export type Direction = 1 | -1 | "asc" | "desc" | "ascending" | "descending";
 
 /** `{ age: -1, name: 1 }`, `"name"`, `["name", "age"]`, `["age", "desc"]` or `[["age", "desc"], ["name", "asc"]]`. */
 export type Sort<T = Document> =
-  | ({ [K in keyof T]?: Direction } & { _id?: Direction } & Paths<Direction>)
+  | ({ [K in keyof T]?: Direction } & { _id?: Direction } & Paths<T, Direction>)
   | string
   | readonly (string | readonly [field: string, direction: Direction])[];
 
@@ -302,9 +346,9 @@ export class Collection<T extends Document = Document> {
   countDocuments(selector?: Selector<T>, options?: Pick<FindOptions<T>, "skip" | "limit">): number;
   estimatedDocumentCount(): number;
   distinct<K extends keyof WithId<T> & string>(field: K, selector?: Selector<T>): (WithId<T>[K] extends readonly (infer E)[] ? E : WithId<T>[K])[];
-  distinct(path: `${string}.${string}`, selector?: Selector<T>): any[];
+  distinct(path: `${Names<T>}.${string}`, selector?: Selector<T>): any[];
   /** Runs a pipeline. `$lookup`, `$unionWith`, `$out` and `$merge` know the other collections of its {@link Database}. */
-  aggregate<R = Document>(pipeline: readonly Document[]): Results<R>;
+  aggregate<R = Document>(pipeline: Pipeline): Results<R>;
 
   /** Returns the `_id`. The document that you give is not changed. */
   insert(doc: Insert<T>): IdOf<T>;
@@ -375,7 +419,7 @@ export function sort<T>(docs: Iterable<T>, order: Sort<T>): T[];
 export function project<T extends object, const P extends Projection<T>>(doc: T, projection: P, options?: { selector?: Selector<T> } & Big): Projected<T, P>;
 
 /** Runs a pipeline over an array. The `collections` are for `$lookup` and its like. */
-export function aggregate<R = Document>(docs: Iterable<object>, pipeline: readonly Document[], options?: { collections?: { [name: string]: readonly object[] } } & Big): R[];
+export function aggregate<R = Document>(docs: Iterable<object>, pipeline: Pipeline, options?: { collections?: { [name: string]: readonly object[] } } & Big): R[];
 
 /** MongoDB's order of two values, for `Array.prototype.sort`: null, numbers, strings, objects, arrays, bytes, ids, booleans, dates. */
 export function compare(a: unknown, b: unknown): number;

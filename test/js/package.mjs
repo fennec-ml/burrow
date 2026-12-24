@@ -86,6 +86,9 @@ await test("its examples for several collections, for what is kept, for plain ob
     [products[1], products[0]],
     { ...products[0], tags: ["new", "red", "sale"], price: 8 },
     [{ _id: "new", count: 2 }, { _id: "red", count: 1 }],
+    { price: 10 },
+    [products[1], products[0]],
+    [null, 2, 10, "ten"],
   ]);
 
   file("lite.js", `${example("burrow/lite")}\nconsole.log(new Collection().find().count());`);

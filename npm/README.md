@@ -8,6 +8,7 @@ npm install @fennec-ml/burrow
 ```
 
 ```js
+// people.mjs
 import { Collection } from "@fennec-ml/burrow";
 
 const people = new Collection("people");
@@ -44,7 +45,8 @@ with these collections, unless it calls `then` or `catch` instead.
 | indexes | `createIndex` `createIndexes` `dropIndex` `indexes` |
 
 `find` returns a cursor, with `sort`, `skip`, `limit` and `project` as methods or as options. It can be iterated, and has `fetch` or `toArray`,
-`forEach`, `map` and `count`. Each time that you read it, it says what is there now.
+`forEach`, `map` and `count`. Each time that you read it, it says what is there now. Wherever a selector goes, an `_id` by itself does too:
+`people.findOne(id)`.
 
 An index serves what it serves in MongoDB: equality, ranges, `$in`, `$or`, the beginning of a string, and sorting. It can be `unique`,
 `sparse`, partial, `2dsphere`, `2d` or `hashed`, or be on every path with `$**`. Up to some thousand documents you will hardly notice that
@@ -144,16 +146,19 @@ the collection again, and only when its window can have changed.
 ## Plain objects
 
 ```js
-import { aggregate, applyUpdate, find, matcher, matches, project, sort } from "@fennec-ml/burrow";
+import { aggregate, applyUpdate, compare, find, matcher, matches, project, sort } from "@fennec-ml/burrow";
 
 matches({ tags: "new", price: { $lt: 10 } }, { tags: ["new", "red"], price: 7 }); // true
 products.filter(matcher({ "stock.count": { $gt: 0 } }));                          // compiled once
 find(products, { tags: "new" }, { sort: { price: 1 }, limit: 5 });                // your own objects
 applyUpdate(product, { $push: { tags: "sale" }, $mul: { price: 0.8 } });          // a new object
 aggregate(products, [{ $unwind: "$tags" }, { $sortByCount: "$tags" }]);
+project(product, { price: 1 });                                                   // { price: 10 }
+sort(products, { price: 1 });                                                     // the same objects in a new array
+["ten", 10, null, 2].sort(compare);                                               // [ null, 2, 10, "ten" ]
 ```
 
-`sort` and `compare` use MongoDB's order, which has one for values of different types too, and `project` what a projection leaves.
+`sort` and `compare` use MongoDB's order, which has one for values of different types too.
 
 ## Values
 
@@ -216,7 +221,8 @@ them are 18 MB.
 
 `new Collection<Person>("people")` checks fields and their types in selectors, updates, sorting and projections, and
 `findOne(id, { projection: { name: 1 } })` has the type `{ _id: string; name: string } | null`. The documents have an `_id` of type string
-unless `Person` says otherwise.
+unless `Person` says otherwise. Of a path such as `"address.city"` only the first name is checked, and of a pipeline the stages. What comes out
+of one you say yourself: `aggregate<{ _id: string; n: number }>([…])`.
 
 ## What is different
 
