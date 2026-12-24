@@ -75,8 +75,11 @@ let tried (w : _ Catalog.work) records scan ~entries ~steps : Plan.reads =
 
 let about (i : Catalog.index) : Plan.about = { spec = i.spec; arrays = i.arrays; cut = i.cut }
 
+(* To open a bucket of a time series is more work than to come to it, on whichever way. *)
+let opened = 100
+
 let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.collection =
-  let by_id = Place.by_id w c in
+  let by_id = Place.by_id w c and opened = if Option.is_some (Catalog.series w c) then opened else 0 in
   { collation = c.collation;
     indexes = List.filter (fun i -> Catalog.usable w i && Catalog.is_settled w i) c.indexes;
     insisted = false;
@@ -89,7 +92,7 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.co
     documents = Store.entries w.txn records;
     estimate = estimate w records;
     tried = tried w records;
-    costs = { lying = 5; tested = 4; fetched = 20; placed = 0; compared = 3; sorted = 40 } }
+    costs = { lying = 5 + opened; tested = 4; fetched = 20 + opened; placed = 0; compared = 3; sorted = 40 } }
 
 (* ---- an index that somebody insists on ---------------------------------------------------------------- *)
 

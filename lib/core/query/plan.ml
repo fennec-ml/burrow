@@ -435,13 +435,14 @@ let sum f (way : _ way) = List.fold_left (fun n scan -> n + f scan) 0 way.throug
 let asked scan = List.fold_left (fun n v -> if v.within = [] then n else n + 1) 0 scan.values
 let is_asked (way : _ way) = List.exists (fun scan -> asked scan > 0) way.through
 
-(* So many entries lead to as many documents. But where only the fields before the paths are looked at, each document is there with all of its paths. *)
+(* So many entries lead to as many documents, but to no more than there are. Where only the fields before the paths are looked at, each document is there with
+   all of its paths. *)
 let documents_of t scan fit =
   match scan.source with
   | Entries i when (match Key.part (t.about i).spec with Some { view = Beginning; _ } -> true | _ -> false) ->
     let all = t.estimate { scan with runs = [ run [ everything ] ] } in
     Int.min fit ((fit * t.documents / Int.max 1 all) + 1)
-  | _ -> fit
+  | _ -> Int.min fit t.documents
 
 (* what is asked of a later value is thought to leave one entry in four *)
 let guessed t scan =

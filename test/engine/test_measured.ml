@@ -144,3 +144,20 @@ let%test_unit "only a pipeline can ask for what is near" =
       refused 291 of_the_meta;
       index db c [ ("m.p", s "2dsphere") ];
       check "all of a bucket are as far away as their meta" (List.map (fun doc -> Bson.get doc "far") (of_the_meta ()) = [ Some (Bson.Float 0.) ]))
+
+let%test_unit "it is taken whenever fewer buckets are opened so" =
+  Random.init 9;
+  with_series (fun db c ->
+      let sensors = 1500 in
+      let measure k = d [ ("t", at (k mod 7)); ("m", i (k mod sensors)); ("state", s (if k mod sensors mod 3 = 0 then "off" else "on")); ("v", Bson.Float (Random.float 1.)) ] in
+      insert_all db c (List.init (4 * sensors) measure);
+      List.iter (index db c) [ [ ("state", up) ]; [ ("v", up) ] ];
+      let reads what buckets q ~by_index =
+        let effort = Effort.make () in
+        ignore (Engine.find db ~effort c (d [ q ]));
+        number what buckets (Effort.documents effort);
+        let is_by_index (look : Effort.look) = List.for_all (fun (scan : _ Query.Plan.scan) -> scan.source <> Records) look.plan.scans in
+        check (what ^ ", by an index or not") (List.for_all is_by_index (Effort.looks effort) = by_index)
+      in
+      reads "a third" (sensors / 3) ("state", s "off") ~by_index:true;
+      reads "in nearly each of them" sensors ("v", d [ ("$gt", Bson.Float 0.3) ]) ~by_index:false)
