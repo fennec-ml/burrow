@@ -257,3 +257,14 @@
 => [{"_id":{"$numberInt":"1"},"j":[{"_id":{"$numberInt":"9"},"a":{"$numberInt":"2"},"b":{"$numberInt":"1"},"v":{"$numberInt":"5"}},{"_id":{"$numberInt":"3"},"a":{"$numberInt":"3"},"v":{"$numberInt":"5"}}]},{"_id":{"$numberInt":"2"},"j":[{"_id":{"$numberInt":"9"},"a":{"$numberInt":"2"},"b":{"$numberInt":"1"},"v":{"$numberInt":"6"}},{"_id":{"$numberInt":"3"},"a":{"$numberInt":"3"},"v":{"$numberInt":"6"}}]},{"_id":{"$numberInt":"3"},"j":[{"_id":{"$numberInt":"9"},"a":{"$numberInt":"2"},"b":{"$numberInt":"1"},"v":{"$numberInt":"7"}},{"_id":{"$numberInt":"3"},"a":{"$numberInt":"3"},"v":{"$numberInt":"7"}}]},{"_id":{"$numberInt":"4"},"j":[{"_id":{"$numberInt":"9"},"a":{"$numberInt":"2"},"b":{"$numberInt":"1"},"v":{"$numberInt":"8"}},{"_id":{"$numberInt":"3"},"a":{"$numberInt":"3"},"v":{"$numberInt":"8"}}]}]
 {"from":"pairs","ask":[{"$sort":{"_id":1}},{"$limit":2},{"$unionWith":{"coll":"parts","pipeline":[{"$project":{"v":1}}]}},{"$limit":3}]}
 => [{"_id":{"$numberInt":"1"},"a":{"$numberInt":"2"},"b":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"a":{"$numberInt":"1"},"b":{"$numberInt":"1"}},{"_id":{"$numberInt":"1"},"v":{"$numberInt":"3"}}]
+# What the pipeline is given, and what a graph begins with, is computed for each document as it is written. So a mistake in it is none where there is no document.
+{"from":"target","ask":[{"$lookup":{"from":"target","let":{"z":{"$let":{"vars":{"y":{"$divide":[1,"$k"]}},"in":1}}},"pipeline":[{"$match":{"_id":1}}],"as":"j"}}]}
+=> {"error":{"$numberInt":"14"}}
+{"from":"target","ask":[{"$lookup":{"from":"target","let":{"z":{"$divide":[1,0]}},"pipeline":[{"$match":{"_id":1}}],"as":"j"}}]}
+=> {"error":{"$numberInt":"2"}}
+{"from":"target","ask":[{"$match":{"_id":-1}},{"$lookup":{"from":"target","let":{"z":{"$divide":[1,0]}},"pipeline":[{"$match":{"_id":1}}],"as":"j"}}]}
+=> []
+{"from":"target","ask":[{"$graphLookup":{"from":"target","startWith":{"$let":{"vars":{"y":{"$divide":[1,"$k"]}},"in":1}},"connectFromField":"n","connectToField":"n","as":"j"}}]}
+=> {"error":{"$numberInt":"14"}}
+{"from":"target","ask":[{"$match":{"_id":-1}},{"$graphLookup":{"from":"target","startWith":{"$divide":[1,0]},"connectFromField":"n","connectToField":"n","as":"j"}}]}
+=> []

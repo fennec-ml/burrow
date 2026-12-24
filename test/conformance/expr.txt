@@ -754,3 +754,14 @@
 => {"error":{"$numberInt":"241"}}
 {"$deserializeEJSON":{"input":{"$arrayToObject":{"$literal":[["$numberLong","x"]]}},"onError":"$word"}}
 => {"v":"w","t":"string"}
+# A variable that nothing uses is not computed. But some expressions are left as they are written, and there it is.
+{"$let":{"vars":{"y":{"$divide":[1,"$word"]}},"in":"one"}}
+=> {"v":"one","t":"string"}
+{"$getField":{"field":{"$let":{"vars":{"y":{"$divide":[1,"$word"]}},"in":"x"}},"input":"$obj"}}
+=> {"error":{"$numberInt":"14"}}
+{"$getField":{"field":"x","input":{"$let":{"vars":{"y":{"$divide":[1,"$word"]}},"in":"$obj"}}}}
+=> {"error":{"$numberInt":"14"}}
+{"$setField":{"field":"x","input":"$obj","value":{"$add":[1,{"$let":{"vars":{"y":{"$divide":[1,"$word"]}},"in":1}}]}}}
+=> {"error":{"$numberInt":"14"}}
+{"$getField":{"field":"x","input":{"$let":{"vars":{"y":{"$divide":[1,"$one"]}},"in":"$obj"}}}}
+=> {"v":{"$numberInt":"1"},"t":"int"}

@@ -101,7 +101,8 @@ let switch c =
     in
     Computed { form; run = (fun env -> choose env branches) }
 
-(* A variable that is a constant is replaced by it, and one that nothing uses is not computed. *)
+(* A variable that is a constant is replaced by it, and one that nothing uses is not computed. But MongoDB leaves some expressions as they are written, and in
+   those it computes all of them. *)
 let let_ c =
   let parts = unread c ~needed:[ (16876, "vars"); (16877, "in") ] ~not_object:16874 ~unknown:16875 [ "vars"; "in" ] in
   let given =
@@ -122,7 +123,7 @@ let let_ c =
   let inner, vars = List.fold_left add (c.scope, []) given in
   List.iter (fun (name, _) -> check_name name) given;
   let body = c.scope.build inner (get "in" parts) in
-  let vars = List.filter (fun (variable, part, _) -> keep_error c part; is_used c variable) (List.rev vars) in
+  let vars = List.filter (fun (variable, part, _) -> keep_error c part; c.scope.late || is_used c variable) (List.rev vars) in
   List.iter (fun (_, part, _) -> ignore (keep c part)) vars;
   if vars = [] then body
   else

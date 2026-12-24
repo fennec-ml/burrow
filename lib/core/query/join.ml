@@ -268,7 +268,7 @@ let graph context spec =
   let o = read name known spec ~wrong:9 ~unknown:40104 in
   let needed at = need ~missing:40105 (field ~wrong:40103) o at in
   let as_ = Path.names (needed "as") and out = Path.parse (needed "connectFromField") and into = needed "connectToField" in
-  let start = Expr.compile ~vars:context.vars (need ~missing:40105 any o "startWith") in
+  let start = Expr.compile ~vars:context.vars ~late:true (need ~missing:40105 any o "startWith") in
   let depth_field = path ~wrong:40103 o "depthField" in
   let max_depth =
     match number ~wrong:40100 o "maxDepth" with

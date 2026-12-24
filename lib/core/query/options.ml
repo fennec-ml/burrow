@@ -70,6 +70,7 @@ type lets = { named : (string * Bson.t ref) list; bind : Bson.t -> unit }
 
 let lets ?(vars = Vars.none) given =
   (* the rules for the names are those of $let *)
-  ignore (Expr.compile ~vars (Document [ ("$let", Document [ ("vars", given); ("in", Null) ]) ]));
-  let lets = List.map (fun (name, e) -> ((name, ref Bson.Null), Expr.compile ~vars e)) (Bson.fields given) in
+  let compile = Expr.compile ~vars ~late:true in
+  ignore (compile (Document [ ("$let", Document [ ("vars", given); ("in", Null) ]) ]));
+  let lets = List.map (fun (name, e) -> ((name, ref Bson.Null), compile e)) (Bson.fields given) in
   { named = List.map fst lets; bind = (fun doc -> List.iter (fun ((_, value), e) -> value := Expr.run e doc) lets) }
