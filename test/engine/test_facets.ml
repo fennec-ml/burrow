@@ -132,6 +132,18 @@ let%test_unit "two arrays cannot be sorted, whoever asks" =
       ask [ ("n", [ stage "$count" (s "n") ]); ("some", [ stage "$limit" (i 3) ]) ];
       refused 2 (fun () -> Engine.aggregate db c [ facet [ ("n", [ stage "$count" (s "n") ]); ("some", [ sort; stage "$limit" (i 3) ]) ] ]))
 
+(* This is on purpose. What a part of its own asks for is one question with the condition in front, and there what is simple is asked first, as of two [$match]
+   one behind the other: so nobody tells of a document for which an expression fails if the other condition leaves it out. Who needs all of them does. *)
+let%test_unit "a part of its own answers as two conditions one behind the other" =
+  let docs = List.init 2000 (fun k -> d [ ("_id", i k); ("kind", i (k mod 50)); ("a", if k = 700 then s "none" else i (-k)) ]) in
+  with_docs docs (fun db c ->
+      index db c [ ("kind", up) ];
+      let far = stage "$match" (d [ ("$expr", d [ ("$gt", l [ stage "$abs" (s "$a"); i 1000 ]) ]) ]) and total = [ stage "$count" (s "n") ] in
+      let of_one = stage "$match" (d [ ("kind", i 3) ]) :: total in
+      check_docs "one behind the other" [ d [ ("n", i 20) ] ] (Engine.aggregate db c (far :: of_one));
+      check_docs "a part" [ d [ ("one", l [ d [ ("n", i 20) ] ]) ] ] (Engine.aggregate db c [ far; facet [ ("one", of_one) ] ]);
+      refused 28765 (fun () -> Engine.aggregate db c [ far; facet [ ("one", of_one); ("all", total) ] ]))
+
 let%test_unit "what a stage in front makes up it makes up once" =
   let docs = List.init 1500 (fun k -> d [ ("_id", i k); ("a", i (k mod 7)) ]) in
   with_docs docs (fun db c ->
