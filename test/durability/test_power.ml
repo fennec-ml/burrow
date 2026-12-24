@@ -95,8 +95,10 @@ let content ?tx db = together (Engine.find db ?tx (documents db) ~sort:(one 1) a
 let same = List.equal Bson.same
 
 let indexes db =
-  let index of_ name keys () = Engine.ensure_index db (of_ db) ~name ~keys:(d keys) ~unique:false ~sparse:false in
+  let index ?options of_ name keys () = Engine.ensure_index db (of_ db) ~name ~keys:(d keys) ~unique:false ~sparse:false ?options in
+  let some_fields = [ ("wildcardProjection", d [ ("a", i 1); ("b", i 1); ("t", i 1) ]) ] in
   [ (fun () -> Engine.create_collection db (documents db) ()); index documents "a" [ ("a", i 1) ]; index documents "b_a" [ ("b", i (-1)); ("a", i 1) ];
+    index documents "columns" [ ("$**", Bson.str "columnstore") ] ~options:some_fields;
     (fun () -> Engine.create_collection db (series db) ~kind:(Kind.series ~meta:"place" "at") ()); index series "v" [ ("v", i 1) ] ]
 
 let promise run p = run.promises <- (Recorder.position (), p) :: run.promises
@@ -231,6 +233,8 @@ let session run ~steps ~images =
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
   let level = pick [ Store.Relaxed; Relaxed; Relaxed; Full; Full; No_sync ] in
+  (* sometimes each commit packs what is written of the index of columns, and sometimes there are notes for long *)
+  Catalog.some_notes := pick [ 0; 5; 40; 1024 ];
   run.begun <- Recorder.position ();
   if level = No_sync then promise run (Written (match promised run max_int with Safe n | Written n -> n));
   let db = open_ ~sw run level in
