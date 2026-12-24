@@ -40,6 +40,43 @@ let%test_unit "documents that are large" =
         ignore (close source)
       done)
 
+(* Whether there is a value, whether it is null and of which type it is: 64 rows are asked at once by their types, or one by one if few are left. *)
+let%test_unit "what is asked of types" =
+  Random.init 23;
+  let of_each_type =
+    (fun _ -> "") :: By_hand.pointer "a" :: (fun name -> By_hand.element 0x06 name "")
+    :: List.map By_hand.of_value
+         [ Bson.Null; Min_key; Max_key; Float 1.5; Int 3; Int64 5_000_000_000L; Decimal128 "1.5"; Bool false; Date 5L; Timestamp { t = 1; i = 1 }; String "a";
+           Symbol "a"; Object_id "65550f0a0102030405060708"; Binary { subtype = 0; data = "a" }; Regex { pattern = "a"; options = "" }; Code "f";
+           Code_with_scope ("f", []); d []; Bson.array []; Bson.array [ Null ]; Bson.array [ Int 1; Min_key ] ]
+  in
+  let of_types codes = d [ ("a", d [ ("$type", Bson.array (List.map Bson.int codes)) ]) ] and codes = -1 :: 127 :: List.init 19 succ in
+  let conditions =
+    List.map Ejson.of_string
+      [ {|{"a": null}|}; {|{"a": {"$ne": null}}|}; {|{"a": {"$exists": true}}|}; {|{"a": {"$exists": false}}|}; {|{"a": {"$in": [null]}}|};
+        {|{"$expr": {"$eq": ["$a", null]}}|}; {|{"$expr": {"$ne": ["$a", null]}}|}; {|{"$expr": {"$gt": ["$a", null]}}|} ]
+    @ List.map (fun code -> of_types [ code ]) codes
+    @ [ of_types [ -1; 127 ]; of_types [ 127; 10 ]; of_types [ 1; 16; 18; 19 ]; of_types [ -1; 3; 9 ] ]
+  in
+  let by = Option.get (group_of (Query.Aggregate.compile [ Ejson.of_string {|{"$group": {"_id": null}}|} ])) in
+  with_table (fun txn table ->
+      for round = 1 to 40 do
+        let kinds = if round mod 2 = 0 then of_each_type else List.init 3 (fun _ -> Random_bson.pick of_each_type) in
+        let encoded = List.init (Random_bson.pick [ 12; 300 ]) (fun n -> By_hand.(document [ of_value (Bson.Int n) "n"; Random_bson.pick kinds "a" ])) in
+        L.clear txn table;
+        List.iteri (fun n doc -> L.put txn table (key n) doc) encoded;
+        let raws = all txn table () in
+        List.iter
+          (fun condition ->
+            let few = d [ ("$and", Bson.array [ d [ ("n", d [ ("$lt", Bson.Int 9) ]) ]; condition ]) ] in
+            let selector = if Random.bool () then condition else few in
+            let m = Query.Matcher.compile selector in
+            let compiled = of_group ~test:(Raw.test m) by and matches raw = Query.Matcher.matches m (Raw.decode raw) in
+            let _, arrived, _ = recoded ~matches compiled raws (List.map (fun _ -> 1) raws) round in
+            check_eq (show selector) ~show:string_of_int ~expected:(List.length (List.filter matches raws)) ~got:arrived)
+          conditions
+      done)
+
 let%test_unit "every form of every field, for conditions and groups" =
   Random.init 17;
   let asked = ref 0 and passed = ref 0 and odd = ref 0 in

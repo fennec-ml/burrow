@@ -46,6 +46,8 @@ let near docs name =
   | Some (Array _ | Regex _) | None -> value (Random.int kinds)
   | Some v -> if Random.int 3 = 0 then value (Random.int kinds) else v
 
+let types = [ "double"; "int"; "long"; "decimal"; "number"; "date"; "bool"; "string"; "null"; "object"; "array"; "objectId"; "minKey"; "maxKey" ]
+
 let selector ?(fields = fields) docs =
   let condition name =
     let some () = near docs name in
@@ -53,7 +55,9 @@ let selector ?(fields = fields) docs =
     | 0 -> some ()
     | 1 -> d [ ("$in", Bson.array (List.init (pick [ 1; 3; 12 ]) (fun _ -> some ()))) ]
     | 2 -> d [ ("$ne", some ()) ]
-    | 3 -> d [ ("$exists", Bool (Random.bool ())) ]
+    | 3 ->
+      let some = List.init 2 (fun _ -> Bson.str (pick types)) in
+      pick [ Bson.Null; d [ ("$ne", Null) ]; d [ ("$exists", Bool (Random.bool ())) ]; d [ ("$type", Bson.array some) ] ]
     | 4 -> let a = some () in d [ ("$gte", a); ("$lt", some ()) ]
     | 5 -> d [ ("$not", d [ (pick [ "$gt"; "$lte" ], some ()) ]) ]
     | _ -> d [ (pick [ "$gt"; "$gte"; "$lt"; "$lte"; "$eq" ], some ()) ]

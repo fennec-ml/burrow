@@ -10,8 +10,10 @@
 /* Calculation.test */
 enum { Of_field, All, Any, Not_all, None_of };
 /* Selector.condition, as far as it is asked here, and the parts of Selector.At and Selector.Value; filter.c knows all of them */
-enum { Is, Lt, Lte, Gt, Gte, In };
+enum { Is, Lt, Lte, Gt, Gte, In, Type = 7 };
 enum { At = 0, AT_CONDITION = 4, VALUE_CONDITION = 3 };
+#define Exists Val_int(0)
+#define Null Val_int(0)
 
 /* Most questions are about numbers and dates between two others, or values that are one of a few. Those are asked here, and filter.c is asked about all the
    others, and about every value that is not just one: that decides. */
@@ -21,7 +23,7 @@ struct condition {
   const condition *parts, *next;
   int field;
   value test;
-  enum { ASKED, RANGE, ONE_OF } quick;
+  enum { ASKED, RANGE, ONE_OF, BY_TYPE } quick;
   int without;      /* whether a row passes that has no such field */
   slot bound;       /* RANGE: what comes before it, after it, or is the same */
   int before, after, same;
@@ -29,7 +31,11 @@ struct condition {
   double least, most; /* the doubles in there, */
   int64_t from, to;   /* and the whole numbers, or dates; there are none if [to] comes before [from] */
   among among;        /* ONE_OF */
+  uint64_t types;     /* BY_TYPE: of all that pass */
 };
+
+/* What is several values, or not to be known here is left to filter.c, and all that is of another type than what is asked for does not pass. */
+#define FOR_FILTER (ONE_TYPE(INSIDE) | ONE_TYPE(ODD) | ONE_TYPE(ARRAY) | ONE_TYPE(POINTER))
 
 /* ---- constants ------------------------------------------------------------------------------------------------------- */
 
@@ -170,6 +176,25 @@ static int is_one_of(condition *c, value first, const value *others, mlsize_t n,
   return among_of(&c->among, keys, (uint32_t)n, all);
 }
 
+/* ---- of a type --------------------------------------------------------------------------------------------------------------- */
+
+/* Whether there is a value, whether it is null, and [$type]: for that nobody looks at the value itself. */
+static int passes_by_type(const condition *c, int type) {
+  size_t work = 0;
+  return passes_with(c->test, &(slot){ .type = (uint8_t)type, .at = (bytes)"" }, &work) == YES;
+}
+
+/* 0 if it is none of these, or if only one of the two passes that have one bit in a set. */
+static int is_by_type(condition *c, value asked) {
+  const int is_null = Is_block(asked) && Tag_val(asked) == Is && Argument(asked) == Null;
+  if (!is_null && asked != Exists && (Is_long(asked) || Tag_val(asked) != Type)) return 0;
+  const int least = passes_by_type(c, MIN_KEY), most = passes_by_type(c, MAX_KEY);
+  c->types = (c->without ? ONE_TYPE(ABSENT) : 0) | (least ? ONE_TYPE(MIN_KEY) : 0);
+  for (int type = DOUBLE; type <= DECIMAL; type++)
+    if (!(FOR_FILTER & ONE_TYPE(type)) && (!is_null || type == NOTHING || type == UNDEFINED) && passes_by_type(c, type)) c->types |= ONE_TYPE(type);
+  return least == most;
+}
+
 /* ---- what is asked --------------------------------------------------------------------------------------------------------------- */
 
 static void begin_quickly(condition *c, arena **all) {
@@ -177,6 +202,7 @@ static void begin_quickly(condition *c, arena **all) {
   size_t work = 0;
   c->without = passes_with(c->test, &(slot){ .type = ABSENT }, &work) == YES;
   c->quick = ASKED;
+  if (is_by_type(c, asked)) { c->quick = BY_TYPE; return; }
   if (Is_long(asked) || Tag_val(asked) > In) return;
   const value x = Argument(asked);
   slot bound;
@@ -224,12 +250,10 @@ const condition *condition_of(value test, arena **all) {
 
 /* ---- asking -------------------------------------------------------------------------------------------------------------------------- */
 
-/* What is several values, or not to be known here is left to filter.c, and all that is of another type than what is asked for does not pass. */
-#define FOR_FILTER (ONE_TYPE(INSIDE) | ONE_TYPE(ODD) | ONE_TYPE(ARRAY))
-
 static inline enum answer answer_of(const condition *c, const slot *s, size_t *work) {
   if (s->type == ABSENT) return c->without ? YES : NO;
   if (c->quick == ASKED || FOR_FILTER & ONE_TYPE(s->type)) return passes_with(c->test, s, work);
+  if (c->quick == BY_TYPE) return c->types & ONE_TYPE(s->type) ? YES : NO;
   if (c->quick == RANGE) switch (s->type) {
     case DOUBLE: return !c->of_dates && s->real >= c->least && s->real <= c->most ? YES : NO;
     case INT32: case INT64: return !c->of_dates && s->whole >= c->from && s->whole <= c->to ? YES : NO;
@@ -275,6 +299,17 @@ static uint64_t slots_between(const condition *c, const slot *s, uint32_t n, uin
   return bits;
 }
 
+/* The same for a set of types. Numbers and dates that lie side by side have that of their form. */
+static uint64_t rows_of_types(uint64_t types, const vector *v, uint32_t w, uint32_t n, uint64_t *others) {
+  if (v->form == SLOTS) {
+    *others = of_types(FOR_FILTER, v->slots + 64 * w, n);
+    return of_types(types, v->slots + 64 * w, n) & ~*others;
+  }
+  const uint64_t ints = v->form == DOUBLES && v->ints ? v->ints[w] : 0, own = types & ONE_TYPE(v->form == DOUBLES ? DOUBLE : v->type) ? ~ints : 0;
+  *others = v->others ? v->others[w] : 0;
+  return (own | (types & ONE_TYPE(INT32) ? ints : 0)) & ~*others;
+}
+
 /* a value by itself takes about four times as long as one of 64 */
 static inline int is_most(uint64_t bits) { return __builtin_popcountll(bits) > 16; }
 
@@ -295,7 +330,10 @@ static void of_field(const condition *c, const vector *v, uint32_t rows, const u
     for (uint32_t w = 0; w < words(rows); w++) {
       const uint32_t n = rows_in(w, rows);
       uint64_t others = open[w];
-      if (c->quick == RANGE && v->form == SLOTS) {
+      if (c->quick == BY_TYPE && (v->form != SLOTS || is_most(open[w]))) {
+        passed[w] = open[w] & rows_of_types(c->types, v, w, n, &others);
+        others &= open[w];
+      } else if (c->quick == RANGE && v->form == SLOTS) {
         if (is_most(open[w])) { passed[w] = open[w] & slots_between(c, v->slots + 64 * w, n, &others); others &= open[w]; }
       } else if (c->quick == RANGE) {
         others = v->others ? v->others[w] & open[w] : 0;
