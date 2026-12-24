@@ -1006,6 +1006,8 @@ let sharing (w : _ Catalog.work) c records ~vars ~find ?sort (q : Observer.query
   in
   { parts; together; going }
 
+let without_hint (w : _ Catalog.work) f = if w.hint = None then f () else Catalog.accompanied w ?pace:w.pace ?effort:w.effort (fun _ -> f ())
+
 let rec aggregate_over ?most ?into (w : _ Catalog.work) docs pipeline =
   (* nothing may be written once it reads *)
   Catalog.write_texts w;
@@ -1020,7 +1022,8 @@ and host w =
   in
   { run = other w; by_value = asked_by_value w; indexes = indexes_of; view = (fun name -> Option.fold ~none:[] ~some:snd (below name)); pace = w.pace }
 
-(* One collation is for all that is read, whatever the other collections have. And each says of its own documents what is asked of any. *)
+(* One collation is for all that is read, whatever the other collections have. And each says of its own documents what is asked of any. An index that somebody
+   insists on is for what the pipeline begins with, also if this is the same collection once more. *)
 and other w ~(vars : Vars.t) name =
   let vars = { vars with meta = Scored.among (List.map fst vars.meta) Scored.of_records } in
   match Option.map (Views.below w) (Catalog.find w name) with
@@ -1029,14 +1032,16 @@ and other w ~(vars : Vars.t) name =
       let pipeline = Aggregate.part ?asked ~vars stages in
       if Aggregate.is_near pipeline then Nearby.no_collection name else if Aggregate.is_by_text pipeline then without_texts name;
       ignore (aggregate_over ~into w Seq.empty pipeline)
-  | Some (c, []) -> fun ?asked conditions stages into -> ignore (aggregate ~is_part:true ~vars ~conditions ~into w c (Aggregate.part ?asked ~vars stages))
+  | Some (c, []) ->
+    fun ?asked conditions stages into ->
+      without_hint w (fun () -> ignore (aggregate ~is_part:true ~vars ~conditions ~into w c (Aggregate.part ?asked ~vars stages)))
   | Some (c, view) ->
     let view = Aggregate.compile ~vars ~indexes:(indexes w c) ~wanted:(List.map fst vars.meta) view in
     fun ?asked conditions stages into ->
       let own = Aggregate.part ~vars stages in
       if Aggregate.is_near own then Nearby.not_first ();
       if Aggregate.is_by_text own || List.exists Text_index.is_asked_in conditions then Text_index.not_first ();
-      ignore (aggregate ~is_part:true ~vars ~into w c (Aggregate.part ?asked ~after:(view, conditions) ~vars stages))
+      without_hint w (fun () -> ignore (aggregate ~is_part:true ~vars ~into w c (Aggregate.part ?asked ~after:(view, conditions) ~vars stages)))
 
 (* Who has which value there: for many together, and for one by a query of its own. Each asks a view or a time series alone. So it does if an index can know
    something of the other conditions, for that can be better for some of the values. *)
@@ -1057,8 +1062,8 @@ and by_value w ~(vars : Vars.t) name ~at ?asked conditions =
   let below = Option.map (Views.below w) (Catalog.find w name) in
   match (below, Option.bind below (fun (c, _) -> Catalog.table w c)) with
   | Some (c, []), Some records when Option.is_none (Catalog.series w c) && not (Option.fold ~none:false ~some:(is_known c) own) ->
-    let plan v = planned w c records (query (Document [ (at, Document [ ("$eq", v) ]) ] :: conditions)) in
-    let alone values = List.concat (List.of_seq (found w c (query (Aggregate.who_has at values :: conditions)))) in
+    let plan v = without_hint w (fun () -> planned w c records (query (Document [ (at, Document [ ("$eq", v) ]) ] :: conditions))) in
+    let alone values = without_hint w (fun () -> List.concat (List.of_seq (found w c (query (Aggregate.who_has at values :: conditions))))) in
     Some (By_value.make w c records ?collation:vars.collation ?only:asked ?meets:(Option.map (meets w) own) ~plan (), alone)
   | _ -> None
 

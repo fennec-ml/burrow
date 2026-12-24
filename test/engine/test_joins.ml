@@ -348,6 +348,29 @@ let%test_unit "a value that no _id can be" =
       is "by another field and a variable" [ [ 2 ]; [ 7 ]; []; []; []; [ 3 ]; []; []; []; [] ] (by_variable "a");
       check "and none is found by it" (Engine.get db its above_2 = None && Engine.get db its (l [ i 1 ]) = None && Engine.get db its pattern = None))
 
+(* It can know less than all of the collection, and then what the others bring would not be all of it, either. *)
+let%test_unit "an index that somebody insists on is for what the pipeline begins with" =
+  with_db (fun db ->
+      let c = Engine.collection db "c" in
+      let docs = [ [ ("_id", 1); ("b", 1); ("x", 2) ]; [ ("_id", 2); ("k", 5) ]; [ ("_id", 3); ("b", 3); ("x", 1); ("k", 5) ] ] in
+      ignore (Engine.insert_many db c (List.map (fun doc -> d (List.map (fun (name, n) -> (name, i n)) doc)) docs));
+      index ~sparse:true db c [ ("b", up) ];
+      index db c [ ("k", up) ];
+      let by name fields = [ d [ (name, d (("from", s "c") :: ("as", s "found") :: fields)) ] ] in
+      let number doc = match Bson.get doc "_id" with Some (Int n) -> n | _ -> 0 in
+      let is what expected stages =
+        let of_ doc = (number doc, List.sort compare (List.map number (Option.value ~default:[] (Bson.get_list doc "found")))) in
+        let show l = String.concat ", " (List.map (fun (id, found) -> String.concat " " (Printf.sprintf "%d:" id :: List.map string_of_int found)) l) in
+        check_eq what ~show ~expected ~got:(List.map of_ (Engine.aggregate db ~hint:"b_1" c stages));
+        check_eq (what ^ ", as bytes") ~show ~expected ~got:(List.map (fun doc -> of_ (Codec.decode doc)) (Engine.aggregate_encoded db ~hint:"b_1" c stages))
+      in
+      is "by _id" [ (1, [ 2 ]); (3, [ 1 ]) ] (by "$lookup" [ ("localField", s "x"); ("foreignField", s "_id") ]);
+      is "by an index" [ (1, [ 1 ]); (3, [ 2; 3 ]) ] (by "$lookup" [ ("localField", s "k"); ("foreignField", s "k") ]);
+      is "by a pipeline" [ (1, [ 2; 3 ]); (3, [ 2; 3 ]) ] (by "$lookup" [ ("pipeline", l [ d [ ("$match", d [ ("k", i 5) ]) ] ]) ]);
+      is "from one to the next" [ (1, [ 2 ]); (3, [ 1; 2 ]) ]
+        (by "$graphLookup" [ ("startWith", s "$x"); ("connectFromField", s "x"); ("connectToField", s "_id") ]);
+      is "all of them once more" [ (1, []); (1, []); (2, []); (3, []); (3, []) ] [ d [ ("$unionWith", s "c") ]; d [ ("$sort", d [ ("_id", up) ]) ] ])
+
 (* What many ask together costs no more than what each asks alone would, also where there is much for some of them or another index is better. *)
 let%test_unit "who asks together, and who alone" =
   let look ~often ~name =
