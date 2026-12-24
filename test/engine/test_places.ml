@@ -6,7 +6,7 @@ let sphere = s "2dsphere"
 let plane = s "2d"
 
 (* the collection in memory answers without an index, and test/conformance has what MongoDB says to that *)
-type both = { db : Engine.t; c : Engine.collection; plain : Minimongo.t }
+type both = { db : Engine.t; c : Engine.collection; plain : Minimongo.t; indexes : (string * Bson.t) list list }
 
 let with_both docs indexes f =
   with_db (fun db ->
@@ -18,7 +18,7 @@ let with_both docs indexes f =
       List.iter (fun (keys, partial) -> index db c ?partial keys) indexes;
       insert (drop half docs);
       List.iter (fun x -> ignore (Minimongo.insert plain x)) docs;
-      f { db; c; plain })
+      f { db; c; plain; indexes = List.map fst indexes })
 
 (* An index on a plane has all the pairs that are in a value, by whatever name. A selector does not see them all, and it counts. *)
 let on_plane ~points at =
@@ -52,7 +52,7 @@ let in_index i =
   let c = ("c", up) and p = ("a.p", sphere) and m = ("m", plane) in
   List.nth
     [ [ ([ p ], None); ([ m ], None) ]; [ ([ c; p ], None); ([ m; c ], None); ([ m ], None); ([ p ], None) ]; [ ([ p; ("c", down); ("r", up) ], None); ([ m; ("r", down) ], None) ];
-      [ ([ ("s", up); p ], None); ([ p ], None); ([ m ], None) ] ]
+      [ ([ ("s", up); p ], None); ([ p ], None); ([ m ], None) ]; [ ([ c; ("r", up); p ], None); ([ ("r", down); c; p ], None); ([ m; c; ("r", up) ], None) ] ]
     i
 
 let each_kind f =
@@ -61,21 +61,28 @@ let each_kind f =
       Random.init (kind + if points then 10 else 20);
       let towns = towns 8 in
       with_both (documents 400 ~points towns) (in_index kind) (f towns))
-    (List.concat_map (fun kind -> [ (kind, true); (kind, false) ]) [ 0; 1; 2; 3 ])
+    (List.concat_map (fun kind -> [ (kind, true); (kind, false) ]) [ 0; 1; 2; 3; 4 ])
 
-let compare_areas times towns { db; c; plain } =
+(* each index is insisted on as well, for the one that is chosen can hide what another does wrong *)
+let compare_areas times towns { db; c; plain; indexes } =
   for _ = 1 to times do
     let at = somewhere towns in
-    let q = d (beside_it () @ [ (if Random.bool () then ("a.p", on_earth at) else ("m", on_map_only at)) ]) in
+    let ((place, _) as where) = if Random.bool () then ("a.p", on_earth at) else ("m", on_map_only at) in
+    let q = d (beside_it () @ [ where ]) in
     let expected = List.sort compare (ids (Minimongo.fetch (Minimongo.find plain ~selector:q ()))) in
-    check_eq (Bson.to_string q) ~show:(String.concat ",") ~expected ~got:(List.sort compare (ids (Engine.find db c q)));
-    check_eq ("how many: " ^ Bson.to_string q) ~show:string_of_int ~expected:(List.length expected) ~got:(Engine.count db c q)
+    let through hint =
+      let what = Printf.sprintf "%s by %s" (Bson.to_string q) (Option.value hint ~default:"what is chosen") in
+      check_eq what ~show:(String.concat ",") ~expected ~got:(List.sort compare (ids (Engine.find db ?hint c q)));
+      check_eq ("how many: " ^ what) ~show:string_of_int ~expected:(List.length expected) ~got:(Engine.count db ?hint c q)
+    in
+    through None;
+    List.iter (fun keys -> if List.mem_assoc place keys then through (Some (name_of keys))) indexes
   done
 
 let%test_unit "what is in an area" = each_kind (compare_areas 80)
 
 let%test_unit "what has moved is where it is now" =
-  each_kind (fun towns ({ db; c; plain } as both) ->
+  each_kind (fun towns ({ db; c; plain; _ } as both) ->
       let elsewhere () = place (somewhere towns) in
       let change () =
         match Random.int 5 with
@@ -138,7 +145,7 @@ let by order docs = List.map (fun x -> String.concat " " (List.map (fun (name, _
 let show = String.concat ","
 
 let%test_unit "what is in an area, in parts and in an order" =
-  in_a_town (fun town { db; c; plain } ->
+  in_a_town (fun town { db; c; plain; _ } ->
       let indexed = Minimongo.create () in
       List.iter (fun x -> ignore (Minimongo.insert indexed x)) (Minimongo.fetch (Minimongo.find plain ()));
       List.iter
@@ -164,7 +171,7 @@ let%test_unit "what is in an area, in parts and in an order" =
       done)
 
 let%test_unit "what is in an area, in parts, while some of it goes away" =
-  in_a_town (fun town { db; c; plain } ->
+  in_a_town (fun town { db; c; plain; _ } ->
       for _ = 1 to 25 do
         let q = of_areas town and order = one_of orders and size = one_of [ 1; 2; 10; 101 ] in
         let all = Minimongo.fetch (Minimongo.find plain ~selector:q ()) in
@@ -191,7 +198,7 @@ let distances selector docs = List.map (Query.Matcher.distance (Option.get (Quer
 let as_far a b = List.equal (fun a b -> Float.abs (a -. b) <= 1e-9 *. Float.max 1. (Float.abs a)) a b
 
 let%test_unit "what is near, whole and in parts" =
-  each_kind (fun towns { db; c; plain } ->
+  each_kind (fun towns { db; c; plain; _ } ->
       for _ = 1 to 60 do
         let at = somewhere towns in
         let near = match Random.int 4 with 0 -> ("a.p", near at) | 1 -> ("a.p", near_on_sphere at) | 2 -> ("m", near_on_sphere at) | _ -> ("m", near_on_map at) in

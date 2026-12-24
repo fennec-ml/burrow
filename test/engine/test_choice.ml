@@ -18,8 +18,6 @@ let indexes =
   [ [ ("user", up); ("at", down) ]; [ ("state", up); ("at", down); ("total", up) ]; [ ("city", up); ("state", up); ("total", up) ]; [ ("at", up) ]; [ ("total", up) ];
     [ ("tags", up); ("at", down) ]; [ ("user", up); ("state", up); ("city", up); ("at", up) ] ]
 
-let name_of keys = String.concat "_" (List.map (fun (field, v) -> field ^ "_" ^ Bson.to_string v) keys)
-
 let query () =
   let range top =
     let from = Random.int top in

@@ -40,10 +40,10 @@ let with_docs ?log docs f = with_db ?log (fun db -> let c = Engine.collection db
 let take n l = List.filteri (fun k _ -> k < n) l
 let drop n l = List.filteri (fun k _ -> k >= n) l
 
+let name_of keys = String.concat "_" (List.map (fun (field, v) -> field ^ "_" ^ Bson.to_string v) keys)
+
 let index ?(unique = false) ?(sparse = false) ?partial ?expire_after db c keys =
-  let keys = d keys in
-  let name = String.concat "_" (List.map (fun (n, v) -> n ^ "_" ^ Bson.to_string v) (Bson.fields keys)) in
-  let name = if partial = None then name else name ^ "_partial" in
+  let name = if partial = None then name_of keys else name_of keys ^ "_partial" and keys = d keys in
   Engine.ensure_index db c ~name ~keys ~unique ~sparse ?partial ?expire_after
 
 let logged = Oplog.usual

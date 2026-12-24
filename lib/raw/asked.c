@@ -130,7 +130,11 @@ answer fits(const questions *q, uint32_t first, uint32_t last, MDB_val values, i
     if (a->place) {
       answer b = is_there(a->place, p, next);
       cells = 1;
-      if (b == NO) return NO;
+      if (b == NO) {
+        /* and not where a value before it says that one can go on, which is behind all that has that value */
+        *to = (border){ 0, NULL, 1 };
+        return NO;
+      }
       if (b == MAYBE) all = MAYBE;
     }
     if (a->at == a->end) continue;
