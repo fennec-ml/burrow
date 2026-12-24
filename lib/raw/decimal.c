@@ -360,13 +360,15 @@ static decimal nearest(wide kept, wide left, wide half, int power, int is_negati
   return (decimal){ kept, power, (uint8_t)is_negative, FINITE };
 }
 
+/* What the program has for its locale says how a point is written, so the digits behind it are found from the other end. */
 static decimal by_text(double f, int is_negative) {
-  char s[KEPT + 16];
-  wide digits = 0;
+  char s[KEPT + 8 + MB_LEN_MAX];
   snprintf(s, sizeof s, "%.*e", KEPT - 1, f);
-  for (int i = 0; i <= KEPT; i++) if (i != 1) digits = digits * 10 + (wide)(s[i] - '0');
+  const char *behind = strrchr(s, 'e');
+  wide digits = (wide)(s[0] - '0');
+  for (const char *p = behind - (KEPT - 1); p < behind; p++) digits = digits * 10 + (wide)(*p - '0');
   const wide by = tens[KEPT - SHOWN], kept = digits / by;
-  return nearest(kept, digits - kept * by, by / 2, atoi(s + KEPT + 2) - SHOWN + 1, is_negative);
+  return nearest(kept, digits - kept * by, by / 2, atoi(behind + 1) - SHOWN + 1, is_negative);
 }
 
 decimal decimal_of_double(double f) {

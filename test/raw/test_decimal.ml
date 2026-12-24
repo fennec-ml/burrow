@@ -7,6 +7,7 @@ external multiply : string -> string -> string = "burrow_test_multiply_decimals"
 external divide : string -> string -> string = "burrow_test_divide_decimals"
 external rest : string -> string -> string = "burrow_test_rest_of_decimals"
 external of_double : float -> string = "burrow_test_decimal_of_double"
+external write_numbers_as_in : string -> bool = "burrow_test_write_numbers_as_in"
 external compare_them : string -> string -> int = "burrow_test_compare_decimals"
 external compare_float : string -> float -> int = "burrow_test_compare_with_double"
 external of_text : string -> string = "burrow_test_decimal_of_text"
@@ -78,23 +79,31 @@ let%test_unit "products, quotients and rests have the same digits" =
   check (Printf.sprintf "%d products were rounded, %d quotients were exact, and %d were left" !rounded !exact !left)
     (!rounded > 50_000 && !exact > 10_000 && !left < 60_000)
 
-let%test_unit "a double has 15 digits as a decimal" =
-  Random.init 48;
-  let near f = f *. (1. +. (Random.float 1e-14 -. 5e-15)) in
-  let one () =
-    match Random.int 5 with
-    | 0 -> Random_numbers.float ()
-    | 1 -> Float.of_string (Printf.sprintf "%d.%02d" (Random.int 1_000_000) (Random.int 100))
-    | 2 -> near (10. ** float_of_int (Random.int 100 - 50))
-    (* halfway between two of them *)
-    | 3 -> Float.of_string (Printf.sprintf "%d5e%d" (100_000_000_000_000 + Random.full_int 900_000_000_000_000) (Random.int 50 - 25))
-    | _ -> Float.ldexp (float_of_int (Random.bits ())) (Random.int 200 - 130)
-  in
-  for _ = 1 to 500_000 do
+let same_of_doubles n one =
+  for _ = 1 to n do
     let f = one () in
     let d = Decimal.of_float f in
     if of_double f <> bytes d then fail (Printf.sprintf "%.40g is not %s" f (text d))
   done
+
+let%test_unit "a double has 15 digits as a decimal" =
+  Random.init 48;
+  let near f = f *. (1. +. (Random.float 1e-14 -. 5e-15)) in
+  same_of_doubles 500_000 @@ fun () ->
+  match Random.int 5 with
+  | 0 -> Random_numbers.float ()
+  | 1 -> Float.of_string (Printf.sprintf "%d.%02d" (Random.int 1_000_000) (Random.int 100))
+  | 2 -> near (10. ** float_of_int (Random.int 100 - 50))
+  (* halfway between two of them *)
+  | 3 -> Float.of_string (Printf.sprintf "%d5e%d" (100_000_000_000_000 + Random.full_int 900_000_000_000_000) (Random.int 50 - 25))
+  | _ -> Float.ldexp (float_of_int (Random.bits ())) (Random.int 200 - 130)
+
+(* A point has two bytes where one writes Persian or Arabic, and C's library writes the largest and the smallest doubles. *)
+let%test_unit "whatever the program has for its locale" =
+  Random.init 49;
+  Fun.protect ~finally:(fun () -> ignore (write_numbers_as_in "C")) @@ fun () ->
+  [ "de_DE.UTF-8"; "fa_IR.UTF-8"; "fa_IR"; "ar_SA"; "zh_CN.GB2312" ]
+  |> List.iter (fun name -> if write_numbers_as_in name then same_of_doubles 2_000 (fun () -> Float.ldexp (1. +. Random.float 1.) (Random.int 2090 - 1070)))
 
 let%test_unit "they are in the same order, among themselves and among doubles" =
   Random.init 43;

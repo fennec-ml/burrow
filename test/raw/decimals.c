@@ -1,5 +1,7 @@
 /* Decimals in C, for test_decimal.ml. They come and go as the 16 bytes that BSON has for them. */
 
+#include <locale.h>
+
 #include <caml/alloc.h>
 #include <caml/memory.h>
 
@@ -22,6 +24,9 @@ value burrow_test_multiply_decimals(value a, value b) { decimal d; const int is_
 value burrow_test_divide_decimals(value a, value b) { decimal d; const int is_known = divide_decimals(decimal_in(a), decimal_in(b), &d); return bytes_if(is_known, &d); }
 value burrow_test_rest_of_decimals(value a, value b) { decimal d; const int is_known = rest_of_decimals(decimal_in(a), decimal_in(b), &d); return bytes_if(is_known, &d); }
 value burrow_test_decimal_of_double(value f) { const decimal d = decimal_of_double(Double_val(f)); return bytes_of(&d); }
+
+/* Whether there is a locale of this name, which then says how C's library writes numbers. */
+value burrow_test_write_numbers_as_in(value name) { return Val_bool(setlocale(LC_NUMERIC, String_val(name)) != NULL); }
 
 value burrow_test_compare_decimals(value a, value b) { return Val_int(compare_decimals(decimal_in(a), decimal_in(b))); }
 value burrow_test_compare_with_double(value a, value f) { const decimal d = decimal_in(a); return Val_int(compare_with_double(&d, Double_val(f))); }
