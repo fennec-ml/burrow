@@ -26,6 +26,13 @@ let known path (sign : Comparison.sign) v condition =
   else if sign = Equal then Some (Field (path, Eq Null))
   else None
 
+(* the test that all pass, and the one that nobody does *)
+let always = All [] and never = Any []
+
+(* One of these decides wherever it stands, so that nobody comes to what is a mistake beside it, and those that say nothing are left out. *)
+let joined tests ~decides ~says_nothing make =
+  if List.memq decides tests then decides else match List.filter (( != ) says_nothing) tests with [] -> says_nothing | tests -> make tests
+
 let read vars e =
   let compares path sign v =
     let expr sign = Expr.compile ~vars (Comparison.expression path sign v) in
@@ -36,10 +43,20 @@ let read vars e =
       if sign = Different then (Not_all [ test Equal ], None) else (test sign, known path sign v condition)
   in
   let rec go : Bson.t Comparison.t -> _ = function
-    | Other e -> (Asks (Expr.compile ~vars e), None)
+    | Other e -> (
+      let e = Expr.compile ~vars e in
+      match Expr.constant e with
+      | None -> (Asks e, None)
+      | Some v -> if Expr.truthy v then (always, Some (And [])) else (never, Some (Or [])))
     | Compares (path, sign, v) -> compares path sign v
-    | All l -> let tests, known = List.split (List.map go l) in (All tests, Some (And (List.filter_map Fun.id known)))
-    | Any l -> let tests, known = List.split (List.map go l) in (Any tests, if List.mem None known then None else Some (Or (List.filter_map Fun.id known)))
+    | All l ->
+      let tests, known = List.split (List.map go l) in
+      (joined tests ~decides:never ~says_nothing:always (fun l -> All l), Some (And (List.filter_map Fun.id known)))
+    | Any l ->
+      let tests, known = List.split (List.map go l) in
+      (joined tests ~decides:always ~says_nothing:never (fun l -> Any l), if List.mem None known then None else Some (Or (List.filter_map Fun.id known)))
   in
-  let test, known = go (Comparison.read (fun e -> Expr.constant (Expr.compile ~vars e)) e) in
-  (test, Option.map simplify known)
+  match go (Comparison.read (fun e -> Expr.constant (Expr.compile ~vars e)) e) with
+  | All [], _ -> And []
+  | Any [], _ -> Or []
+  | test, known -> Doc { reads = Expr.paths e; test; known = Option.map simplify known }

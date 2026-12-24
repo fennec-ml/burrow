@@ -190,7 +190,7 @@ and clause ~nested vars (name, (v : Bson.t)) =
   | "$nor" -> let l = list () in if List.exists (fun node -> texts node <> []) l then refuse 2 "text expression not allowed in nor" else Nor l
   | "$expr" | "$where" | "$text" | "$sampleRate" when nested -> refuse 2 "%s can only be applied to the top-level document" name
   (* it may ask for a score, but gets none *)
-  | "$expr" -> let test, known = Expr_condition.read (Expr.at_one_time { vars with meta = Scored.lost }) v in Doc { reads = Expr.paths v; test; known }
+  | "$expr" -> Expr_condition.read (Expr.at_one_time { vars with meta = Scored.lost }) v
   | "$jsonSchema" -> whole (Json_schema.compile v)
   | "$comment" -> And []
   | "$alwaysTrue" | "$alwaysFalse" ->

@@ -223,6 +223,21 @@
 => [{"$numberInt":"1"},{"$numberInt":"3"},{"$numberInt":"6"},{"$numberInt":"7"}]
 {"q":{"$nor":[{"$expr":{"$gt":[{"$abs":"$age"},26]}},{"name":{"$regex":"^f"}}]}}
 => [{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"8"}]
+# but a constant decides, wherever it stands
+{"q":{"$and":[{"$expr":{"$gt":[{"$abs":"$age"},26]}},{"$expr":false}]}}
+=> []
+{"q":{"$or":[{"$expr":{"$gt":[{"$abs":"$age"},26]}},{"$expr":{"$gt":[2,1]}}]}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"8"}]
+{"q":{"$nor":[{"$expr":{"$gt":[{"$abs":"$age"},26]}},{"$expr":true}]}}
+=> []
+{"q":{"$expr":{"$and":[{"$gt":[{"$abs":"$age"},26]},{"$gt":[1,2]}]}}}
+=> []
+{"q":{"$expr":{"$or":[{"$gt":[{"$abs":"$age"},26]},{"$and":[true,{"$literal":5}]}]}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"8"}]
+{"q":{"$expr":{"$and":[{"$gt":["$age",26]},true]}}}
+=> [{"$numberInt":"1"},{"$numberInt":"3"},{"$numberInt":"6"},{"$numberInt":"7"}]
+{"q":{"$expr":null}}
+=> []
 {"q":{"$comment":"x","age":25}}
 => [{"$numberInt":"2"}]
 {"q":{"age":{"$eq":30,"$gt":5}}}

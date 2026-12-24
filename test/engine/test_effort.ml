@@ -28,6 +28,11 @@ let%test_unit "what was read" =
         (find [ ("$expr", d [ ("$and", l [ d [ ("$eq", l [ s "$a"; i 3 ]) ]; d [ ("$lt", l [ i 900; s "$c" ]) ] ]) ]) ]);
       costs "without an index" (0, 1000) (find [ ("x", i 1) ]);
       costs "what nothing can match" (0, 0) (find [ ("x", d [ ("$in", l []) ]) ]);
+      let constant b = ("$expr", d [ ("$gt", l [ i 1; i (if b then 0 else 2) ]) ]) and wrong = ("$expr", d [ ("$abs", s "$_id") ]) in
+      costs "a constant that nobody meets" (0, 0) (find [ ("a", i 3); constant false ]);
+      costs "beside another expression" (0, 0) (find [ wrong; ("$and", l [ d [ constant false ] ]) ]);
+      costs "a constant that all meet" (100, 100) (find [ ("a", i 3); constant true ]);
+      costs "one of two that nobody meets" (100, 100) (find [ ("$or", l [ d [ ("a", i 3) ]; d [ constant false ] ]) ]);
       costs "counted in an index" (100, 0) (fun effort -> ignore (Engine.count db ~effort c (d [ ("a", i 3) ])));
       costs "no further than needed" (5, 0) (fun effort -> ignore (Engine.count db ~effort ~most:5 c (d [ ("a", i 3) ])));
       costs "all counted" (0, 0) (fun effort -> ignore (Engine.count db ~effort c all));
