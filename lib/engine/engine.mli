@@ -83,10 +83,11 @@ val transaction_held_for : t -> float option
 val others_wait : t -> bool
 (** Whether somebody waits to write. *)
 
-val together : t -> ?alone:bool -> (session -> 'a) -> 'a
+val together : t -> ?alone:bool -> ?heeds:bool -> (session -> 'a) -> 'a
 (** All that a function writes as one, along with what others write at this moment, which costs less than a transaction. The
     function must not wait for anything, and may be called twice. If it raises, nothing of it is written.
-    @param alone is needed if it may write into a collection that does not exist yet *)
+    @param alone is needed if it may write into a collection that does not exist yet
+    @param heeds stops ({!Held}) where a {!draft} has changed the same, which is refused at its end otherwise *)
 
 val part : session -> (session -> 'a) -> 'a
 (** What the function writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
@@ -105,6 +106,54 @@ val unchecked : session -> (session -> 'a) -> 'a
 
 val verbatim : session -> (session -> 'a) -> 'a
 (** An empty timestamp in a new document stays one. Otherwise it stands for the time of this moment, as in MongoDB. *)
+
+(** {3 Many at a time}
+
+    Who takes his time between one write and the next must not have all others wait. For him there is a database of his own, which begins as
+    this one is now, and whose changes come into this one at the end.
+
+    {[
+      let move db amount ~from ~into =
+        let draft = Engine.draft db in
+        let accounts = Engine.collection draft "accounts" in
+        let add n id =
+          Engine.update draft accounts ~multi:false ~upsert:false (Bson.doc [ ("_id", id) ]) (Bson.doc [ ("$inc", Bson.doc [ ("amount", Bson.int n) ]) ])
+        in
+        match add (-amount) from, add amount into with
+        | _ -> Engine.commit_draft draft ()
+        | exception e -> Engine.end_draft draft; raise e
+    ]} *)
+
+val draft : t -> t
+(** All that reads and writes documents, and that makes collections and indexes, can be used with it, and with collections that it was asked for.
+    It waits for nobody, nobody waits for it, and any number of them can be open. What it writes stays in memory, up to a gigabyte.
+
+    Of two that change the same document the second is refused (112) when it does so, and so is one that comes after somebody has changed the
+    document in the database itself. The same holds for a key of a unique index. What a draft only reads may change meanwhile. After a write was
+    refused, for whatever reason, there is only {!end_draft}. *)
+
+val commit_draft : t -> ?by:Bson.t -> ?pace:(unit -> unit) -> ?note:(t -> session -> unit) -> unit -> unit
+(** From now on everybody sees what it has changed, beside all that others have done meanwhile. It takes as long as there are changes. Whether it
+    succeeds or fails, the draft is over.
+    @param by as in {!commit_txn}
+    @param pace is called now and then
+    @param note may write more in the same transaction, into the database that it is given. It is not called if nothing has changed.
+    @raise Query.Refused.Refused (112) if somebody has changed the same who did not heed it *)
+
+val end_draft : t -> unit
+(** Nothing of it has ever been there. Of one that is over, it is nothing. *)
+
+type holder
+(** Who has a draft open. *)
+
+exception Held of holder
+(** Is raised in {!together} for who heeds them. *)
+
+val await_end : holder -> unit
+(** Until that draft is over. *)
+
+val holders : t -> string list -> holder list
+(** Those that have asked for one of these collections, and found it there. *)
 
 (** {2 Collections} *)
 

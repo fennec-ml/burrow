@@ -232,6 +232,19 @@ let copy t txn (e : entry) =
   Store.put txn t.table (key e.lsn) (Codec.assemble own);
   { from = e.lsn + 1; next = e.lsn + 1; head = []; copied = e.time }
 
+(* ---- in a draft *)
+
+let of_draft t draft =
+  let table name = match Store.existing draft name with Some table -> table | None -> raise Store.Damaged in
+  let own = { t with meta = table "meta"; table = table "_oplog" } in
+  reload own draft;
+  own
+
+let bring t txn added ~from:(its, draft, { from; next; head; _ }) =
+  let copy k = Store.put txn t.table (key (added.from + k)) (Option.get (Store.get draft its.table (key (from + k)))) in
+  for k = 1 to next - from - 1 do copy k done;
+  { added with next = added.from + next - from; head }
+
 (* No number and no time is given twice. Whoever was at the end of an old log has missed what came after it, and so there is a gap in
    the numbers. *)
 let keep t txn reach ~empty =

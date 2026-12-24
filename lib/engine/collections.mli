@@ -21,6 +21,10 @@ val create :
 val modify : t -> work -> Catalog.collection -> Bson.t -> unit
 (** With options as [collMod] has them. *)
 
+val make_like : t -> work -> Catalog.collection -> unit
+(** One that is not there gets the name, the UUID, the options and the indexes of this one, which is of the catalog of a {!Draft}. It has no
+    documents yet, and the log is not told. *)
+
 val drop : t -> work -> Catalog.collection -> unit
 val drop_all : t -> work -> unit
 

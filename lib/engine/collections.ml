@@ -136,6 +136,15 @@ let create t w (c : collection) ?uuid ?collation ?storage validation ~images kin
   else if not (is_alike ()) then Refused.refuse 48 "%s already exists, but with different options" c.name
   else if not (Bson.same (Validation.all validation) (Validation.all c.validation)) then modify t w c (Validation.all validation)
 
+(* ---- one of another catalog --------------------------------------------------------------------------------------- *)
+
+let make_like t w (other : collection) =
+  let c = Catalog.collection t.catalog other.name in
+  Catalog.set_uuid w c other.uuid;
+  make t w c ~collation:other.collation ?storage:other.storage other.validation ~images:other.images other.kind;
+  let add (i : Catalog.index) = if Catalog.index_named c i.spec.name = None then ignore (Catalog.add_index t.catalog w c i.shown ~ready:true) in
+  List.iter add other.indexes
+
 (* ---- another name ------------------------------------------------------------------------------------------------ *)
 
 let give_name t w (c : collection) (into : collection) =

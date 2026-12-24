@@ -309,6 +309,23 @@ let%test_unit "without an index" =
       refused 27 "remove" (fun () -> remove c (of_json tea));
       refused 27 "a collection that is not there" (fun () -> find (collection db "nope") (query tea)))
 
+let%test_unit "in a transaction beside others" =
+  with_engine (fun db ->
+      let c = Engine.collection db "mails" in
+      List.iter (fun mail -> ignore (Engine.insert db c (of_json mail))) mails;
+      Engine.ensure_index db c ~name:"words" ~keys:(of_json {|{"subject": "text", "body": "text"}|}) ~unique:false ~sparse:false;
+      let draft = Engine.draft db in
+      let mine = Engine.collection draft "mails" in
+      let found db c word = List.sort compare (ids (Engine.find db c (of_json (Printf.sprintf {|{"$text": {"$search": "%s"}}|} word)))) in
+      ignore (Engine.update draft mine ~multi:false ~upsert:false (of_json {|{"_id": 4}|}) (of_json {|{"$set": {"body": "biscuits"}}|}));
+      ignore (Engine.insert draft mine (of_json {|{"_id": 5, "subject": "More biscuits"}|}));
+      ignore (Engine.remove draft mine (of_json {|{"_id": 2}|}));
+      ignore (Engine.insert db c (of_json {|{"_id": 6, "body": "biscuits for all"}|}));
+      check "in it" (found draft mine "biscuits" = [ 4; 5 ] && found draft mine "tea" = [ 1; 3 ]);
+      check "outside" (found db c "biscuits" = [ 6 ] && found db c "tea" = [ 1; 2; 3 ]);
+      Engine.commit_draft draft ();
+      check "at the end" (found db c "biscuits" = [ 4; 5; 6 ] && found db c "tea" = [ 1; 3 ] && Burrow.Check.is_sound (Engine.check db c)))
+
 (* as a program is that does not call [Burrow_text.install] *)
 let without_library f =
   let library = Query.Text_index.library in

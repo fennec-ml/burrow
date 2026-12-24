@@ -102,6 +102,12 @@ val added : t -> _ Store.txn -> added
 val append : t -> [ `W ] Store.txn -> added -> ns:string -> uuid:string -> id:Bson.t -> ?before:string -> what -> added
 (** If a part of a transaction is given up, the rest goes on from what there was before that. *)
 
+val of_draft : t -> [ `W ] Store.txn -> t
+(** What is added there gets numbers that go on from the state of the draft. *)
+
+val bring : t -> [ `W ] Store.txn -> added -> from:t * [ `W ] Store.txn * added -> added
+(** All that was added in a draft, here, where nothing has been added yet. *)
+
 val copy : t -> [ `W ] Store.txn -> entry -> added
 (** One that was written elsewhere, with its number and its time. *)
 

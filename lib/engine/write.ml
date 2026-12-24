@@ -57,6 +57,7 @@ type found = { key : string; doc : Bson.t; size : int; score : float option }
 let found ?score (raw : Raw.t) = { key = Raw.key raw; doc = Raw.decode raw; size = raw.size; score }
 
 let replace t (w : work) c ~before:({ key; doc = before; size; _ } : found) ?delta doc =
+  Catalog.claim w c key;
   let encoded = Limits.encode Update doc in
   validate w c ~before (Lazy.from_val doc);
   let entries = Entries.of_change w c ~check:true ~id:key ~before ~after:doc () in
@@ -67,6 +68,7 @@ let replace t (w : work) c ~before:({ key; doc = before; size; _ } : found) ?del
   Catalog.changed w c (Live.written ~before ~after:doc)
 
 let delete t (w : work) c { key; doc; size; _ } =
+  Catalog.claim w c key;
   Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
   Entries.write t.catalog w c ~id:key (Entries.of_change w c ~check:false ~id:key ~before:doc ());
   Capped.grown t.catalog w c (-size);
@@ -80,7 +82,8 @@ let enter t (w : work) (c : Catalog.collection) ~id ~key ~encoded doc =
   validate w c doc;
   let there () = Option.is_some (Reader.get w c id ~give:ignore) in
   let twice () = Entries.duplicate w (Key.id_in c.collation) [ id ] in
-  let entries = try Entries.of_new w c ~id:key doc ~encoded with Refused.Refused (11000, _) when there () -> twice () in
+  if Option.is_some w.guard && not (there ()) then Catalog.claim w c key;
+  let entries = try Entries.of_new w c ~check:true ~id:key doc ~encoded with Refused.Refused (11000, _) when there () -> twice () in
   let records = records t w c in
   if not (Store.add w.txn records key encoded) then begin Entries.forget entries; twice () end;
   if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
@@ -190,7 +193,31 @@ let merge t w c merging =
   in
   Output.merge_into { collation = c.collation; indexes = Reader.indexes w c; insert = (fun d -> ignore (insert t w c d)); update } merging
 
-(* ---- replay --------------------------------------------------------------------------------------- *)
+(* ---- what was written elsewhere ------------------------------------------------------------------------- *)
+
+type copy = { size : int; encoded : string Lazy.t; bson : Bson.t Lazy.t }
+
+let copy_of (raw : Raw.t) = { size = raw.size; encoded = lazy (Raw.document raw); bson = lazy (Raw.decode raw) }
+
+let put_in_place t (w : work) (c : Catalog.collection) ~key before after =
+  let bson = Option.map (fun copy -> Lazy.force copy.bson) and size = Option.fold ~none:0 ~some:(fun copy -> copy.size) in
+  let entries =
+    match (before, after) with
+    | None, Some { encoded; bson; _ } -> Entries.of_new w c ~check:false ~id:key bson ~encoded:(Lazy.force encoded)
+    | _ when c.indexes = [] -> Entries.none
+    | _ -> Entries.of_change w c ~check:false ~id:key ?before:(bson before) ?after:(bson after) ()
+  in
+  (match after with
+   | Some { encoded; _ } ->
+     Store.put w.txn (Catalog.create t.catalog w c) key (Lazy.force encoded);
+     if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
+     if before = None then Capped.entered t.catalog w c (size after) else Capped.grown t.catalog w c (size after - size before)
+   | None ->
+     Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
+     Capped.grown t.catalog w c (-size before));
+  Entries.write t.catalog w c ~id:key entries;
+  if before <> None || after <> None then Catalog.changed w c (fun () -> Live.written ?before:(bson before) ?after:(bson after) ());
+  entries
 
 let measured w (c : Catalog.collection) id before rows =
   match Catalog.series w c with
@@ -201,26 +228,16 @@ let measured w (c : Catalog.collection) id before rows =
 let replay t (w : work) (e : Oplog.entry) =
   let c = Catalog.collection t.catalog e.ns in
   let before = Reader.get w c e.id ~give:found in
+  let made doc = let encoded = Codec.encode doc in Some { size = String.length encoded; encoded = lazy encoded; bson = lazy doc } in
   let after =
     match (e.what, before) with
     | (Deleted | Command _), _ -> None
-    | (Inserted doc | Replaced doc), _ -> Some (Codec.decode doc)
-    | Measured rows, _ -> Some (measured w c e.id (Option.map (fun it -> it.doc) before) rows)
-    | Changed delta, Some it -> Some (Delta.apply delta it.doc)
+    | (Inserted doc | Replaced doc), _ -> made (Codec.decode doc)
+    | Measured rows, _ -> made (measured w c e.id (Option.map (fun it -> it.doc) before) rows)
+    | Changed delta, Some it -> made (Delta.apply delta it.doc)
     | Changed _, None -> Refused.refuse 47 "the log changes a document that is not here: %s in %s" (Bson.to_string e.id) e.ns
   in
   let key = match before with Some it -> it.key | None -> Place.next t.catalog w c e.id in
-  let old = Option.map (fun it -> it.doc) before and size = Option.fold ~none:0 ~some:(fun it -> it.size) before in
-  let entries = Entries.of_change w c ~check:false ~id:key ?before:old ?after () in
-  (match after with
-   | Some doc ->
-     let encoded = Codec.encode doc in
-     Store.put w.txn (Catalog.create t.catalog w c) key encoded;
-     if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
-     if before = None then Capped.entered t.catalog w c (String.length encoded) else Capped.grown t.catalog w c (String.length encoded - size)
-   | None ->
-     Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
-     Capped.grown t.catalog w c (-size));
-  Entries.write t.catalog w c ~id:key entries;
-  if before <> None || after <> None then Catalog.changed w c (Live.written ?before:old ?after);
+  let was (it : found) = { size = it.size; encoded = lazy (Codec.encode it.doc); bson = lazy it.doc } in
+  ignore (put_in_place t w c ~key (Option.map was before) after);
   w.log <- Oplog.copy t.log w.txn e

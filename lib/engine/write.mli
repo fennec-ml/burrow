@@ -44,6 +44,15 @@ val make_room : t -> work -> Catalog.collection -> unit
 val replay : t -> work -> Oplog.entry -> unit
 (** Of a document, not a command; without the checks, which it has passed where it was written. *)
 
+type copy = { size : int; encoded : string Lazy.t; bson : Bson.t Lazy.t }
+(** A document that lies somewhere else. *)
+
+val copy_of : Raw.t -> copy
+
+val put_in_place : t -> work -> Catalog.collection -> key:string -> copy option -> copy option -> Entries.t
+(** The collection has the second one under this key from now on, if that is one, and not the first any more. That is all: it is not
+    checked, and the log is not told. *)
+
 (** {2 Piece by piece}
 
     For {!Packing}, which writes the buckets of a time series. *)

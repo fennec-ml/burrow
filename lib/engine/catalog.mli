@@ -43,6 +43,9 @@ exception Other_format of string
 val open_ : bell:Bell.t -> Store.t -> t
 (** @param bell is rung for all collections *)
 
+val of_draft : [ `W ] Store.txn -> t
+(** That of a {!Store.draft}, which is one's own: it changes with what is written there, and nobody else sees that. *)
+
 (** {2 Working in a transaction} *)
 
 type hint = {
@@ -56,6 +59,11 @@ type hint = {
 type late = { enter : Bson.t -> unit; pack : unit -> unit }
 (** Measurements of a time series that wait for their buckets, for each time a bucket is written it is written as a whole: one more of
     them, and all of them to their places. *)
+
+type guard = {
+  document : collection -> string -> unit;  (** is asked before the document under this key is written, or goes *)
+  value : collection -> index -> string -> unit;  (** and for each key that it gains in an index that has each only once *)
+}
 
 type +'m work = {
   txn : 'm Store.txn;
@@ -81,6 +89,7 @@ type +'m work = {
   mutable misfit : (Bson.t -> unit) option;  (** who wants to know of those that it took all the same *)
   mutable unchecked : bool;  (** documents are written without validation *)
   mutable verbatim : bool;  (** empty timestamps in them stay empty *)
+  mutable guard : guard option;  (** who may have something against what is written *)
   mutable written : int;  (** documents, since somebody has read *)
   mutable gathered : (index * Filling.t) list;  (** see {!val:gathered} *)
 }
@@ -89,6 +98,11 @@ type +'m work = {
 val work : ?log:Oplog.added -> 'm Store.txn -> 'm work
 val keep_pace : _ work -> unit
 (** For each document that is written, and each batch that is read. *)
+
+val claim : _ work -> collection -> string -> unit
+(** Asks the [guard], if there is one, for a document. *)
+
+val claim_value : _ work -> collection -> index -> string -> unit
 
 val changed : [ `W ] work -> collection -> (unit -> Live.written) -> unit
 (** For those who observe the collection or wait for something in it. They hear of it when it is committed. If there are none, nobody asks what it is. *)
@@ -169,6 +183,9 @@ val all : t -> collection list
 val named : t -> collection list
 (** Also those that are not there, but that somebody has asked for. *)
 
+val asked : t -> collection list
+(** In a draft, only what somebody has asked for. *)
+
 val create : t -> [ `W ] work -> collection -> Store.db
 (** Its table, made now if it is not listed. It is once the transaction is committed. *)
 
@@ -180,6 +197,18 @@ val rename : t -> [ `W ] work -> collection -> collection -> unit
 
 val lies : t -> _ Store.txn -> collection -> Store.db option
 (** Where its documents were in a state that this catalog has gone through. *)
+
+val numbered : t -> int -> Store.db option
+(** The table of the documents of a collection, by the number that it had in such a state. *)
+
+val is_own : collection -> bool
+(** Whether it is one that a draft has made, or that is not there. *)
+
+val is_same : t -> _ Store.txn -> _ Store.txn -> bool
+(** Whether nothing about any collection has changed between two states. *)
+
+val definition : t -> _ Store.txn -> string -> Bson.t option
+(** What a collection was made with, its indexes among it, to be compared with that of another state. *)
 
 val set_collation : t -> [ `W ] work -> collection -> Query.Collation.t option -> unit
 (** When it is made, before anything else: its [_id]s and its validation go by it. *)

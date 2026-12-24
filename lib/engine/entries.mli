@@ -6,12 +6,21 @@ type work = [ `W ] Catalog.work
 type t
 (** What one document gains there and loses. *)
 
-val of_new : work -> Catalog.collection -> id:string -> Bson.t Lazy.t -> encoded:string -> t
+val none : t
+
+val of_new : work -> Catalog.collection -> check:bool -> id:string -> Bson.t Lazy.t -> encoded:string -> t
 (** [id] is the key under which it is going to lie. Often its bytes are enough.
+    @param check whether another document may have a key already
     @raise Query.Refused.Refused if an index cannot have it, or has its key already and may have that only once *)
 
 val of_change : work -> Catalog.collection -> check:bool -> id:string -> ?before:Bson.t -> ?after:Bson.t -> unit -> t
-(** @param check whether another document may have a key already *)
+(** The same of one that is not new. *)
+
+val guarded : t -> (Catalog.index * string) list
+(** The keys that it gains where each may be there only once. *)
+
+val with_key : work -> Catalog.index -> string -> string Seq.t
+(** The ids of the documents that have it. *)
 
 val write : Catalog.t -> work -> Catalog.collection -> id:string -> t -> unit
 val forget : t -> unit

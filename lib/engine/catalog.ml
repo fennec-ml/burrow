@@ -33,16 +33,21 @@ type collection = {
 module Names = Map.Make (String)
 module Numbers = Map.Make (Int)
 
+(* That of a draft: it reads each collection when it is asked for, and gives numbers to tables that no other can have. *)
+type own = { draft : [ `W ] Store.txn; mutable given : int }
+
 type t = {
   meta : Store.db;
   bell : Bell.t;
   collections : collection Names.t Atomic.t; (* looking up one takes no lock: the map is replaced, never changed *)
   mutable tables : Store.db Numbers.t; (* all that have had documents since this was opened *)
   mutable generation : string;
+  own : own option;
 }
 
 type hint = { on : string; index : string; min : Bson.t option; max : Bson.t option; collation : Query.Collation.t option }
 type late = { enter : Bson.t -> unit; pack : unit -> unit }
+type guard = { document : collection -> string -> unit; value : collection -> index -> string -> unit }
 
 type +'m work = {
   txn : 'm Store.txn;
@@ -65,6 +70,7 @@ type +'m work = {
   mutable misfit : (Bson.t -> unit) option;
   mutable unchecked : bool;
   mutable verbatim : bool;
+  mutable guard : guard option;
   mutable written : int;
   mutable gathered : (index * Filling.t) list;
 }
@@ -72,7 +78,11 @@ type +'m work = {
 
 let work ?(log = Oplog.nothing) txn =
   { txn; created = []; gone = []; kinds = []; built = []; late = []; log; touched = []; kept = 0; texts = Text_writer.none; undo = []; after = [];
-    pace = None; effort = None; hint = None; clash = None; invalid = None; misfit = None; unchecked = false; verbatim = false; written = 0; gathered = [] }
+    pace = None; effort = None; hint = None; clash = None; invalid = None; misfit = None; unchecked = false; verbatim = false; guard = None; written = 0;
+    gathered = [] }
+
+let claim w c key = match w.guard with None -> () | Some guard -> guard.document c key
+let claim_value w c index key = match w.guard with None -> () | Some guard -> guard.value c index key
 
 (* ---- what has changed -------------------------------------------------------------------------------- *)
 
@@ -210,22 +220,6 @@ let nothing t name =
   { name; records = None; number = 0; listed = false; life = 0; long_ids = false; indexes = []; collation = None; validation = None; kind = Kind.ordinary;
     images = false; storage = None; uuid = new_uuid (); live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0 }
 
-let existing ?within t name =
-  let is_there c = match within with Some w -> is_there w c | None -> c.listed in
-  Option.bind (Names.find_opt name (Atomic.get t.collections)) (fun c -> if is_there c then Some c else None)
-
-let rec collection t name =
-  let known = Atomic.get t.collections in
-  match Names.find_opt name known with
-  | Some c -> c
-  | None ->
-    let c = nothing t name in
-    if Atomic.compare_and_set t.collections known (Names.add name c known) then c else collection t name
-
-let passing t name = nothing t name
-let named t = List.map snd (Names.bindings (Atomic.get t.collections))
-let all t = List.filter (fun c -> c.listed) (named t)
-
 let forget c =
   if c.listed then c.life <- c.life + 1;
   c.listed <- false;
@@ -251,51 +245,72 @@ let filling ~ready = if ready then None else Some (Filling.create ())
 (* What has to be there, for it was written together with what leads to it. *)
 let there = function Some v -> v | None -> raise Store.Damaged
 
+let flag doc name = Bson.get_bool doc name = Some true
+let under t txn prefix = Store.entries_of txn t.meta { lo = prefix ^ "\000"; hi = Some (prefix ^ "\001") }
+let name_in key = String.sub key 2 (String.length key - 2)
+
+let read_index txn kind data =
+  let doc = Codec.decode data in
+  let part name = Option.value ~default:Bson.Null (Bson.get doc name) and number = number_in doc in
+  let shown = Query.Key.of_description ~stored:true (part "spec") and flags = part "flags" in
+  let table = there (Store.existing txn (entries_table number)) and spec = laid_out kind shown in
+  let arrays = List.map (function Bson.Int n -> n | _ -> -1) (there (Bson.get_list flags "arrays")) and ready = flag flags "ready" in
+  if List.compare_lengths arrays spec.fields <> 0 then raise Store.Damaged;
+  { spec; shown; table; number; arrays; cut = flag flags "cut"; ready; building = filling ~ready }
+
+(* [c] as it is in the file, which says this of it *)
+let read t txn c data =
+  let doc = Codec.decode data in
+  let table = there (Store.existing txn (documents_table (number_in doc))) in
+  let uuid = match Bson.get doc "uuid" with Some (Binary { data; _ }) -> data | _ -> c.uuid in
+  (* somebody else can have dropped it and made it again *)
+  if c.listed && uuid <> c.uuid then c.life <- c.life + 1;
+  c.uuid <- uuid;
+  c.number <- number_in doc;
+  c.records <- Some table;
+  know t c.number table;
+  c.long_ids <- flag doc "longIds";
+  c.collation <- Create_options.collation doc;
+  c.validation <- Option.map (Validation.collated c.collation) (Validation.of_options doc);
+  c.kind <- Kind.of_options doc;
+  c.images <- Create_options.has_images doc;
+  c.storage <- Create_options.storage doc;
+  c.indexes <- List.map (fun (_, data) -> read_index txn c.kind data) (List.of_seq (under t txn ("i\000" ^ c.name)));
+  c.listed <- true
+
+(* An index that is still being built is nothing to a draft: when it is brought where all are, its documents get the entries of those that there are then. *)
+let read_own t c { draft; _ } =
+  Option.iter (read t draft c) (Store.get draft t.meta (collection_key c.name));
+  c.indexes <- List.filter (fun i -> i.ready) c.indexes
+
+let rec collection t name =
+  let known = Atomic.get t.collections in
+  match Names.find_opt name known with
+  | Some c -> c
+  | None ->
+    let c = nothing t name in
+    Option.iter (read_own t c) t.own;
+    if Atomic.compare_and_set t.collections known (Names.add name c known) then c else collection t name
+
+let passing t name = nothing t name
+
+let existing ?within t name =
+  let is_there c = match within with Some w -> is_there w c | None -> c.listed in
+  let found = if Option.is_none t.own then Names.find_opt name (Atomic.get t.collections) else Some (collection t name) in
+  Option.bind found (fun c -> if is_there c then Some c else None)
+
+let asked t = List.map snd (Names.bindings (Atomic.get t.collections))
+
+let named t =
+  Option.iter (fun { draft; _ } -> Seq.iter (fun (key, _) -> ignore (collection t (name_in key))) (under t draft "c")) t.own;
+  asked t
+
+let all t = List.filter (fun c -> c.listed) (named t)
+
 let load t txn =
-  let flag doc name = Bson.get_bool doc name = Some true in
-  let entries prefix = Store.entries_of txn t.meta { lo = prefix ^ "\000"; hi = Some (prefix ^ "\001") } in
-  let after n s = String.sub s n (String.length s - n) in
-  let listed =
-    Seq.map
-      (fun (key, data) ->
-        let c = collection t (after 2 key) and doc = Codec.decode data in
-        let table = there (Store.existing txn (documents_table (number_in doc))) in
-        let uuid = match Bson.get doc "uuid" with Some (Binary { data; _ }) -> data | _ -> c.uuid in
-        (* somebody else can have dropped it and made it again *)
-        if c.listed && uuid <> c.uuid then c.life <- c.life + 1;
-        c.uuid <- uuid;
-        c.number <- number_in doc;
-        c.records <- Some table;
-        know t c.number table;
-        c.long_ids <- flag doc "longIds";
-        c.collation <- Create_options.collation doc;
-        c.validation <- Option.map (Validation.collated c.collation) (Validation.of_options doc);
-        c.kind <- Kind.of_options doc;
-        c.images <- Create_options.has_images doc;
-        c.storage <- Create_options.storage doc;
-        (c, ref []))
-      (entries "c")
-    |> List.of_seq
-  in
-  Seq.iter
-    (fun (key, data) ->
-      let doc = Codec.decode data in
-      let part name = Option.value ~default:Bson.Null (Bson.get doc name) in
-      let coll = after 2 key in
-      let coll = String.sub coll 0 (there (String.index_opt coll '\000')) in
-      match List.find_opt (fun (c, _) -> c.name = coll) listed with
-      | None -> ()
-      | Some (c, indexes) ->
-        let shown = Query.Key.of_description ~stored:true (part "spec") and flags = part "flags" in
-        let number = number_in doc in
-        let table = there (Store.existing txn (entries_table number)) in
-        let spec = laid_out c.kind shown and arrays = List.map (function Bson.Int n -> n | _ -> -1) (there (Bson.get_list flags "arrays")) in
-        if List.compare_lengths arrays spec.fields <> 0 then raise Store.Damaged;
-        let ready = flag flags "ready" in
-        indexes := { spec; shown; table; number; arrays; cut = flag flags "cut"; ready; building = filling ~ready } :: !indexes)
-    (entries "i");
-  List.iter (fun (c, indexes) -> c.indexes <- List.rev !indexes) listed;
-  Names.iter (fun _ c -> if List.exists (fun (l, _) -> l == c) listed then c.listed <- true else forget c) (Atomic.get t.collections);
+  let one there (key, data) = let c = collection t (name_in key) in read t txn c data; Names.add c.name c there in
+  let there = List.fold_left one Names.empty (List.of_seq (under t txn "c")) in
+  Names.iter (fun name c -> if not (Names.mem name there) then forget c) (Atomic.get t.collections);
   t.generation <- generation t.meta txn
 
 let reload = load
@@ -308,12 +323,30 @@ let open_ ~bell store =
    | Some f -> raise (Other_format (Printf.sprintf "the database has format %s, and this Burrow reads format %s" f format))
    | None when Store.entries txn meta = 0 -> Store.put txn meta "format" format
    | None -> raise (Other_format "the database is from before Burrow 0.1, which cannot read it"));
-  let t = { meta; bell; collections = Atomic.make Names.empty; tables = Numbers.empty; generation = "" } in
+  let t = { meta; bell; collections = Atomic.make Names.empty; tables = Numbers.empty; generation = ""; own = None } in
   load t txn;
   t
 
+(* the tables of others have small numbers, for each takes the first that is free *)
+let first_own = 1_000_000_000
+
+let of_draft draft =
+  { meta = there (Store.existing draft "meta"); bell = Bell.make (); collections = Atomic.make Names.empty; tables = Numbers.empty; generation = "";
+    own = Some { draft; given = first_own } }
+
+let is_own c = c.number >= first_own || not c.listed
+let numbered t number = Numbers.find_opt number t.tables
+let is_same t a b = String.equal (generation t.meta a) (generation t.meta b)
+
+(* What has become of it since is not in there: whether there are arrays, say. *)
+let definition t txn name =
+  let without flags doc = Bson.Document (List.filter (fun (name, _) -> not (List.mem name flags)) (Bson.fields doc)) in
+  let index (_, data) = without [ "flags" ] (Codec.decode data) in
+  let of_ data = Bson.Array (without [ "longIds" ] (Codec.decode data) :: List.map index (List.of_seq (under t txn ("i\000" ^ name)))) in
+  Option.map of_ (Store.get txn t.meta (collection_key name))
+
 (* The first number that none has, given those of one collection. What this transaction drops has its own still: the tables are free when it is over. *)
-let another t w numbers =
+let first_free t w numbers =
   let add taken c = List.rev_append (numbers c) taken in
   let created = List.fold_left (fun taken (c, _) -> add taken c) [] w.created in
   let taken = Names.fold (fun _ c taken -> if c.listed then add taken c else taken) (Atomic.get t.collections) created in
@@ -321,6 +354,8 @@ let another t w numbers =
   let there = Bytes.make (List.length taken + 2) '\000' in
   List.iter (fun n -> if n > 0 && n < Bytes.length there then Bytes.set there n '\001') taken;
   Bytes.index_from there 1 '\000'
+
+let another t w numbers = match t.own with Some own -> own.given <- own.given + 1; own.given | None -> first_free t w numbers
 
 let create t w c =
   match table w c with

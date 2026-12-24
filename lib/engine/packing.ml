@@ -4,6 +4,7 @@ let no fmt = Refused.refuse 72 fmt
 
 let put (t : Write.t) (w : Write.work) c ?before (bucket : Bucket.t) what =
   let doc = Bucket.document bucket and key = Index.id bucket.id in
+  Catalog.claim w c key;
   let encoded = Codec.encode doc and entries = Entries.of_change w c ~check:false ~id:key ?before ~after:doc () in
   Store.put w.txn (Write.records t w c) key encoded;
   Entries.write t.catalog w c ~id:key entries;

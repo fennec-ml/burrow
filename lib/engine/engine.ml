@@ -7,13 +7,15 @@ type updated = Write.updated = { matched : int; modified : int; upserted : Bson.
    opened in a child. *)
 type job = Job : { alone : bool; body : Write.work -> 'a; reply : ('a * Clock.time, exn) result -> unit } -> job
 
+exception Held = Claims.Held
+
 type t = {
   name : string;
   store : Store.t;
   catalog : Catalog.t;
   log : Oplog.t;
   write : Write.t;
-  notes : Store.db;
+  notes : Store.db Lazy.t;
   most : int option;
   sw : Eio.Switch.t;
   domain : Domain.id; (* where [sw] is *)
@@ -35,6 +37,10 @@ type t = {
   mutable expiring : bool;
   mutable passes : int; (* how often it was looked for what has expired *)
   mutable expired : int;
+  claims : Claims.t; (* what the open drafts have changed *)
+  drafts : Draft.t list Atomic.t;
+  latest : Snapshot.t option Atomic.t; (* the state that the last of them began with *)
+  draft : (Draft.t * t) option; (* this is one of them, of that engine *)
 }
 
 (* ---- transactions ---------------------------------------------------------------------------------- *)
@@ -119,7 +125,7 @@ let inside (w : Write.work) body =
   let child =
     { (Catalog.work ~log:w.log txn) with
       created = w.created; gone = w.gone; kinds = w.kinds; built = w.built; touched = w.touched; kept = w.kept; texts = Text_writer.within w.texts txn;
-      pace = w.pace; effort = w.effort; hint = w.hint; misfit = w.misfit; unchecked = w.unchecked; verbatim = w.verbatim }
+      pace = w.pace; effort = w.effort; hint = w.hint; misfit = w.misfit; unchecked = w.unchecked; verbatim = w.verbatim; guard = w.guard }
   in
   match let v = body child in Catalog.settle child; v with
   | exception e -> w.clash <- child.clash; w.invalid <- child.invalid; give_up child; raise e
@@ -219,7 +225,7 @@ let at time = if time > Clock.none && Waiting.in_fiber () then Option.iter (fun 
 
 (* Whoever finds nobody else writing does it at once, which saves the way through the queue. Where many write they all go
    through it, and so do those who come while somebody waits for the disk: they will wait for it together. *)
-let submit t ~alone body =
+let to_the_file t ~alone body =
   if Atomic.get t.closed then raise Closed;
   let free () = (not t.crowded) && Domain.self () = t.domain && Eio.Stream.length t.queue = 0 && not (Store.saving t.store) in
   let result =
@@ -240,6 +246,8 @@ let submit t ~alone body =
     end
   in
   match result with Ok (v, time) -> at time; v | Error e -> raise e
+
+let submit t ~alone body = match t.draft with Some (draft, _) -> Draft.write draft body | None -> to_the_file t ~alone body
 
 (* [turn] says whether the catalog is still the one of that moment. *)
 type session = Writing of Write.work | Reading of { at : [ `R ] Store.txn; turn : int }
@@ -265,7 +273,18 @@ let writing t ?tx ?pace ?effort ?hint (c : collection) body =
 (* what changes the catalog has a transaction to itself, or is part of an open one *)
 let change t ?tx body = match tx with Some tx -> body (to_write tx) | None -> submit t ~alone:true body
 
-let together t ?(alone = false) f = submit t ~alone (fun w -> f (Writing w))
+(* What an open draft has changed stops who writes for himself, if he heeds it. *)
+let heeding t (w : Write.work) f =
+  if Claims.is_empty t.claims || Option.is_some t.draft then f w
+  else begin
+    let before = w.guard and check what = Option.iter (fun holder -> raise (Held holder)) (Claims.holder t.claims what) in
+    w.guard <- Some { document = (fun c key -> check (Claims.document c key)); value = (fun c index key -> check (Claims.value c index key)) };
+    Fun.protect (fun () -> f w) ~finally:(fun () -> w.guard <- before)
+  end
+
+let together t ?(alone = false) ?(heeds = false) f =
+  let f w = f (Writing w) in
+  submit t ~alone (if heeds then fun w -> heeding t w f else f)
 let part tx f = inside (to_write tx) (fun w -> f (Writing w))
 let clash tx = (to_write tx).clash
 let invalid tx = (to_write tx).invalid
@@ -295,19 +314,23 @@ let begin_writing t =
   | exception e -> Eio.Mutex.unlock t.lock; raise e
 
 (* The catalog in memory has to be the one on disk, as in [reading]. *)
-let rec begin_reading t =
+let rec begin_reading t begin_ ~read ~end_ =
   if Atomic.get t.closed then raise Closed;
   let turn = Atomic.get t.turn in
-  let txn = Store.begin_read t.store in
-  match turn land 1 = 0 && (Store.id txn = t.seen || Catalog.fresh t.catalog txn) with
-  | true when Atomic.get t.turn = turn -> Reading { at = txn; turn }
-  | exception e -> Store.end_read t.store txn; raise e
+  let it = begin_ t.store in
+  match turn land 1 = 0 && read it (fun txn -> Store.id txn = t.seen || Catalog.fresh t.catalog txn) with
+  | true when Atomic.get t.turn = turn -> (it, turn)
+  | exception e -> end_ it; raise e
   | _ ->
-    Store.end_read t.store txn;
+    end_ it;
     if Atomic.get t.turn = turn then submit t ~alone:true ignore else Domain.cpu_relax ();
-    begin_reading t
+    begin_reading t begin_ ~read ~end_
 
-let begin_txn ?(snapshot = false) t = if snapshot then begin_reading t else begin_writing t
+let begin_snapshot t =
+  let at, turn = begin_reading t (fun store -> Store.begin_read store) ~read:(fun txn look -> look txn) ~end_:(Store.end_read t.store) in
+  Reading { at; turn }
+
+let begin_txn ?(snapshot = false) t = if snapshot then begin_snapshot t else begin_writing t
 
 let end_txn t f =
   Fun.protect f ~finally:(fun () -> t.held <- None; Eio.Mutex.unlock t.lock)
@@ -328,6 +351,54 @@ let moment = function Writing w -> Store.id w.txn - 1 | Reading { at; _ } -> Sto
 let transaction_held_for t = Option.map (fun (since, _) -> Unix.gettimeofday () -. since) t.held
 let others_wait t = Atomic.get t.waiting > 0 || Eio.Stream.length t.queue > 0
 
+(* ---- many at a time *)
+
+(* those that begin in the same state have one reader for it *)
+let newest_state t =
+  let is_newest state = Snapshot.id state = Store.newest t.store in
+  match Option.bind (Atomic.get t.latest) (fun state -> if is_newest state then Snapshot.share_if_used state else None) with
+  | Some state -> state
+  | None ->
+    let state, _ = begin_reading t (fun store -> Snapshot.take store) ~read:Snapshot.read ~end_:Snapshot.release in
+    Atomic.set t.latest (Some state);
+    state
+
+let rec change_list list f = let l = Atomic.get list in if not (Atomic.compare_and_set list l (f l)) then change_list list f
+
+let draft t =
+  let state = newest_state t in
+  match Draft.begin_ ~name:t.name t.write t.claims state with
+  | exception e -> Snapshot.release state; raise e
+  | draft ->
+    change_list t.drafts (List.cons draft);
+    let notes = lazy (Draft.read draft (fun w -> Option.get (Store.existing w.txn "_notes"))) and own = Draft.own draft in
+    { t with catalog = own.catalog; log = own.log; write = own; notes; draft = Some (draft, t) }
+
+let of_draft t = match t.draft with Some it -> it | None -> invalid_arg "Engine: this is no draft"
+
+let end_draft t =
+  let draft, real = of_draft t in
+  change_list real.drafts (List.filter (( != ) draft));
+  Draft.end_ draft
+
+(* What it has claimed is free as soon as others can see it, and not only when it is on the disk. *)
+let bring t draft ?by ?pace note =
+  lock t;
+  Fun.protect ~finally:(fun () -> Eio.Mutex.unlock t.lock) (fun () ->
+      let w = begin_ t in
+      (match Catalog.accompanied w ?pace (Draft.bring draft); note t (Writing w) with () -> () | exception e -> give_up w; raise e);
+      let committed = Eio.Cancel.protect (fun () -> commit t ?by w) in
+      Draft.let_go draft;
+      committed)
+
+type holder = Claims.owner
+
+let await_end = Claims.await
+
+let holders t names =
+  let uses draft = List.exists (fun name -> List.mem name names) (Draft.names draft) in
+  List.map Draft.owner (List.filter uses (Atomic.get t.drafts))
+
 (* What a reader finds in memory has to fit the state that it sees on disk. Its number tells whether the catalog there is
    the one that was last known, and [turn] whether that changed meanwhile, which another domain may do. *)
 let rec within t ~using f =
@@ -347,9 +418,9 @@ let rec within t ~using f =
 
 (* What the catalog says alone needs no transaction if nobody has written since the last one that is known here, as is nearly always so. *)
 let at_hand t look =
-  let turn = Atomic.get t.turn in
-  let undisturbed () = turn land 1 = 0 && Atomic.get t.turn = turn in
-  match if undisturbed () && Store.newest t.store = t.seen then Some (look ()) else None with
+  let turn = Atomic.get t.turn and is_own = Option.is_some t.draft in
+  let undisturbed () = is_own || (turn land 1 = 0 && Atomic.get t.turn = turn) in
+  match if undisturbed () && (is_own || Store.newest t.store = t.seen) then Some (look ()) else None with
   | found -> if undisturbed () then found else None
   | exception e -> if undisturbed () then raise e else None
 
@@ -359,7 +430,7 @@ let reading t ?tx ?pace ?effort ?hint (f : [ `R | `W ] Catalog.work -> 'a) : 'a 
   let own w = accompany w pace effort hint; f w in
   match tx with
   | None ->
-    let read () = within t ~using:(Store.read t.store) own in
+    let read () = match t.draft with Some (draft, _) -> Draft.read draft own | None -> within t ~using:(Store.read t.store) own in
     if pace = None then read () else Elsewhere.able read
   | Some (Writing w) -> going_on w.txn; Catalog.settle w; accompanied (w :> [ `R | `W ] Catalog.work) ?pace ?effort ?hint f
   | Some (Reading { at; turn }) -> (
@@ -372,14 +443,19 @@ let reading t ?tx ?pace ?effort ?hint (f : [ `R | `W ] Catalog.work -> 'a) : 'a 
 
 (* ---- collections and documents -------------------------------------------------------------------------- *)
 
+(* a draft reads there what is new to it *)
+let in_catalog t f = match t.draft with Some (draft, _) -> Draft.using draft f | None -> f ()
+
 let collection t name =
   if name = "" || String.length name > 255 || String.contains name '\000' || String.contains name '$' then Query.Refused.refuse 73 "Invalid collection name: %S" name;
-  Catalog.collection t.catalog name
+  in_catalog t (fun () -> Catalog.collection t.catalog name)
 
 let collection_opt t ?tx name =
-  match tx with Some (Writing w) -> Catalog.existing ~within:w t.catalog name | Some (Reading _) | None -> Catalog.existing t.catalog name
+  match tx with
+  | Some (Writing w) -> Catalog.existing ~within:w t.catalog name
+  | Some (Reading _) | None -> in_catalog t (fun () -> Catalog.existing t.catalog name)
 
-let collection_names t = List.map (fun (c : collection) -> c.name) (Catalog.all t.catalog)
+let collection_names t = List.map (fun (c : collection) -> c.name) (in_catalog t (fun () -> Catalog.all t.catalog))
 let name (c : collection) = c.name
 
 (* Another process can have made the collection, and only within a transaction it is sure that this is known here. *)
@@ -830,12 +906,19 @@ let expiring (c : collection) =
   in
   by_kind @ List.filter_map by_index c.indexes
 
+(* What an open transaction has changed stays until the next pass. *)
+let heeded t f = try Some (submit t ~alone:false (fun w -> heeding t w f)) with Held _ -> None
+
 (* some of them, and whether these were the last *)
 let expire_some t c old =
-  let found = find t c ~limit:at_a_time ~fields:(Bson.doc [ ("_id", Bson.int 1) ]) old in
-  let these = Bson.doc [ ("_id", Bson.doc [ ("$in", Bson.array (List.filter_map (fun d -> Bson.get d "_id") found)) ]) ] in
-  let gone = if found = [] then 0 else remove t c (Bson.doc [ ("$and", Bson.array [ these; old ]) ]) in
-  (gone, List.compare_length_with found at_a_time < 0)
+  let ids = List.filter_map (fun d -> Bson.get d "_id") (find t c ~limit:at_a_time ~fields:(Bson.doc [ ("_id", Bson.int 1) ]) old) in
+  let remove ids =
+    let these = Bson.doc [ ("_id", Bson.doc [ ("$in", Bson.array ids) ]) ] in
+    heeded t (fun w -> Write.remove t.write w c ~multi:true (Bson.doc [ ("$and", Bson.array [ these; old ]) ]))
+  in
+  match if ids = [] then Some 0 else remove ids with
+  | Some gone -> (gone, List.compare_length_with ids at_a_time < 0)
+  | None -> (List.fold_left (fun gone id -> gone + Option.value ~default:0 (remove [ id ])) 0 ids, true)
 
 let expire t =
   let now = Unix.gettimeofday () in
@@ -843,7 +926,7 @@ let expire t =
     let before = Int64.of_float ((now -. seconds) *. 1000.) in
     let some () =
       match c.kind with
-      | Series series -> writing t c (fun w -> Packing.expire t.write w c series ~before ?of_these ())
+      | Series series -> Option.value ~default:(0, true) (heeded t (fun w -> Packing.expire t.write w c series ~before ?of_these ()))
       | _ -> expire_some t c (Bson.doc [ ("$and", Bson.array (Bson.doc [ (field, Bson.doc [ ("$lt", Date before) ]) ] :: Option.to_list of_these)) ])
     in
     (* others write in between *)
@@ -864,7 +947,7 @@ let expired (t : t) = { passes = t.passes; documents = t.expired }
 
 (* begun by the first collection that needs it *)
 let watch_expiry t =
-  if (not t.expiring) && List.exists (fun c -> expiring c <> []) (Catalog.all t.catalog) then begin
+  if Option.is_none t.draft && (not t.expiring) && List.exists (fun c -> expiring c <> []) (Catalog.all t.catalog) then begin
     t.expiring <- true;
     in_background ~sw:t.sw (fun () ->
         while not (Atomic.get t.closed) do
@@ -872,6 +955,16 @@ let watch_expiry t =
           if not (Atomic.get t.closed) then expire t
         done)
   end
+
+let commit_draft t ?by ?pace ?(note = fun _ _ -> ()) () =
+  let draft, real = of_draft t in
+  let committed () = if Draft.has_written draft then Some (bring real draft ?by ?pace note) else None in
+  match Fun.protect committed ~finally:(fun () -> end_draft t) with
+  | None -> ()
+  | Some committed ->
+    Eio.Cancel.protect (fun () -> after real committed);
+    at committed.time;
+    watch_expiry real
 
 let size (w : Write.work) c = Option.fold ~none:0 ~some:(Store.entries w.txn) (Catalog.table w c)
 
@@ -884,7 +977,7 @@ let new_ones (c : collection) wanted =
 
 let build t ?tx ?pace c wanted ~logged =
   let add w ~few (spec : Query.Key.spec) =
-    let at_once = few || spec.unique || tx <> None in
+    let at_once = few || spec.unique || tx <> None || Option.is_some t.draft in
     let index = Catalog.add_index t.catalog w c spec ~ready:at_once in
     if at_once then Build.fill t.write (Build.within w) c index;
     index
@@ -902,7 +995,7 @@ let build t ?tx ?pace c wanted ~logged =
       let told = if size = 0 then List.map (fun index -> [ index ]) made else [ made ] in
       if List.for_all (Catalog.usable w) made then begin if logged then List.iter (tell_of_indexes t w c) told; [] end else made
   in
-  let is_logged () = logged in
+  let is_logged () = logged and at_once = tx <> None || Option.is_some t.draft in
   let make () =
     if new_ones c wanted <> [] then begin
       (match change t ?tx (fun w -> accompanied w ?pace begin_) with [] -> () | made -> finish t c made ~is_logged);
@@ -910,7 +1003,7 @@ let build t ?tx ?pace c wanted ~logged =
     end
   in
   if new_ones c wanted = [] && unfinished c.indexes = [] then ()
-  else if tx <> None then make ()
+  else if at_once then make ()
   else begin
     let names = List.map (fun (s : Query.Key.spec) -> s.name) wanted in
     building t c names (fun () -> finish_begun t c names ~is_logged; make ())
@@ -992,10 +1085,13 @@ let rebuild_indexes t ?pace (c : collection) which =
 
 (* ---- notes -------------------------------------------------------------------------------------------------------- *)
 
-let write_note (w : Write.work) t key = function Some v -> Store.put w.txn t.notes key v | None -> ignore (Store.del w.txn t.notes key)
+let write_note (w : Write.work) t key v =
+  let notes = Lazy.force t.notes in
+  match v with Some v -> Store.put w.txn notes key v | None -> ignore (Store.del w.txn notes key)
+
 let note t ?tx key v = match tx with Some tx -> write_note (to_write tx) t key v | None -> submit t ~alone:false (fun w -> write_note w t key v)
-let noted t ?tx key = reading t ?tx (fun w -> Store.get w.txn t.notes key)
-let notes t f = reading t (fun w -> List.of_seq (Seq.filter_map (fun (key, v) -> f key v) (Store.entries_of w.txn t.notes Store.everything)))
+let noted t ?tx key = reading t ?tx (fun w -> Store.get w.txn (Lazy.force t.notes) key)
+let notes t f = reading t (fun w -> List.of_seq (Seq.filter_map (fun (key, v) -> f key v) (Store.entries_of w.txn (Lazy.force t.notes) Store.everything)))
 
 (* ---- the log ------------------------------------------------------------------------------------------------------ *)
 
@@ -1105,10 +1201,11 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
     let commits = Commits.make ~bell store catalog log in
     let heard = ref ignore in
     let t =
-      { name = Option.value ~default:(Filename.basename dir) name; store; catalog; log; notes; write = { store; catalog; log }; most = query_limit; sw;
-        domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0; queue = Eio.Stream.create 4096; closed = Atomic.make false; ended;
-        crowded = false; at_once = 0; seen; elsewhere = 0; turn = Atomic.make 0; commits;
-        others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; builds = Atomic.make []; expiring = false; passes = 0; expired = 0 }
+      { name = Option.value ~default:(Filename.basename dir) name; store; catalog; log; notes = Lazy.from_val notes; write = { store; catalog; log };
+        most = query_limit; sw; domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0; queue = Eio.Stream.create 4096;
+        closed = Atomic.make false; ended; crowded = false; at_once = 0; seen; elsewhere = 0; turn = Atomic.make 0; commits;
+        others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; builds = Atomic.make []; expiring = false; passes = 0; expired = 0;
+        claims = Claims.none (); drafts = Atomic.make []; latest = Atomic.make None; draft = None }
     in
     heard := Hearer.contained (fun () -> catch_up t);
     in_background ~sw (fun () -> Fun.protect (fun () -> write_all t) ~finally:(Eio.Promise.resolve ending));
@@ -1119,7 +1216,12 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
     let look (c : collection) = List.iter (fun (i : Catalog.index) -> go_on c [ i.shown.name ]) (unfinished c.indexes) in
     List.iter look (Catalog.all catalog);
     (* a transaction that is still there then has nobody any more who would end it *)
-    Eio.Switch.on_release sw (fun () -> if not (Atomic.exchange t.closed true) then begin Option.iter (fun (_, w) -> give_up w) t.held; Store.close t.store end);
+    Eio.Switch.on_release sw (fun () ->
+        if not (Atomic.exchange t.closed true) then begin
+          Option.iter (fun (_, w) -> give_up w) t.held;
+          Store.close t.store;
+          List.iter Draft.end_ (Atomic.get t.drafts)
+        end);
     t
 
 let is_closed t = Atomic.get t.closed
@@ -1133,7 +1235,10 @@ let ended t ~already close_store =
     Others.stop t.others;
     (* who waits for something new finds out *)
     Bell.ring t.bell;
-    Eio.Mutex.use_rw ~protect:true t.lock (fun () -> close_store t.store)
+    let there = Eio.Mutex.use_rw ~protect:true t.lock (fun () -> close_store t.store) in
+    (* nobody is in them any more *)
+    List.iter Draft.end_ (Atomic.get t.drafts);
+    there
   end
 
 let close t = ended t ~already:() Store.close

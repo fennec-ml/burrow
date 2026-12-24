@@ -14,6 +14,10 @@ val take : ?wait:bool -> Store.t -> t
 (** The newest, see {!Store.begin_read}. *)
 
 val share : t -> t
+
+val share_if_used : t -> t option
+(** For who does not know whether it is still there. *)
+
 val release : t -> unit
 
 val id : t -> int

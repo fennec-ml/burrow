@@ -6,11 +6,13 @@ let duplicate (w : work) (spec : Key.spec) key =
   w.clash <- Some (spec, key);
   Key.duplicate spec key
 
-let check_alone (w : work) (index : Catalog.index) ~id doc =
+let with_key (w : work) index key = Seq.map snd (Store.entries_of w.txn (Catalog.to_read w index) (Plan.point key))
+
+let check_alone (w : work) c (index : Catalog.index) ~id doc =
   List.iter (fun key ->
-      let same = Store.entries_of w.txn (Catalog.to_read w index) (Plan.point key) in
-      if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
-        duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key)))
+      if Seq.exists (fun other -> not (String.equal other id)) (with_key w index key) then
+        duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key));
+      Catalog.claim_value w c index key)
 
 let note catalog (w : work) c index (e : Index.entries) =
   Catalog.note w catalog c index ~arrays:e.arrays ~cut:e.cut;
@@ -27,6 +29,8 @@ type move =
 
 type t = move list
 
+let none = []
+
 (* After a few documents there will be more, and then their entries wait for each other. But whether a key is in a unique index
    has to be known before the next document, and an index that is being built hears of each by itself. Texts wait elsewhere. *)
 let waits (w : work) (index : Catalog.index) = w.written >= 8 && index.building = None && index.spec.text = None && not (Key.guards index.spec)
@@ -34,7 +38,7 @@ let most_bytes = 16 lsl 20
 
 let forget = List.iter (function Waiting (_, entries) -> Filling.back entries | Found _ -> ())
 
-let of_new (w : work) (c : Catalog.collection) ~id doc ~encoded =
+let of_new (w : work) (c : Catalog.collection) ~check ~id doc ~encoded =
   let taken index = if waits w index then Some (Catalog.gathered w index) else None in
   let one moves (index : Catalog.index) =
     match taken index with
@@ -43,7 +47,7 @@ let of_new (w : work) (c : Catalog.collection) ~id doc ~encoded =
       match
         let doc = Lazy.force doc in
         let now = Index.entries index.spec doc and texts = Texts.of_change index ~id ~after:doc () in
-        if Key.guards index.spec then check_alone w index ~id doc now.keys;
+        if check && Key.guards index.spec then check_alone w c index ~id doc now.keys;
         (now, texts)
       with
       | now, texts -> Found { index; now; lost = []; gained = now.keys; texts } :: moves
@@ -59,9 +63,13 @@ let of_change (w : work) (c : Catalog.collection) ~check ~id ?before ?after () =
       | _ ->
         let old, now = Index.change index.spec before after in
         let gained = Key.minus now.keys old.keys in
-        if check && Key.guards index.spec then Option.iter (fun doc -> check_alone w index ~id doc gained) after;
+        if check && Key.guards index.spec then Option.iter (fun doc -> check_alone w c index ~id doc gained) after;
         Some (Found { index; now; lost = Key.minus old.keys now.keys; gained; texts = Texts.of_change index ~id ?before ?after () }))
     c.indexes
+
+let guarded moves =
+  let one = function Found { index; gained; _ } when Key.guards index.spec -> List.map (fun key -> (index, key)) gained | Found _ | Waiting _ -> [] in
+  List.concat_map one moves
 
 let write_one catalog (w : work) c ~id = function
   | Waiting (index, entries) ->
@@ -94,7 +102,7 @@ let write catalog (w : work) c ~id moves =
 (* ---- of documents that are there ---------------------------------------------------------------------------- *)
 
 let enter_all catalog (w : work) c (index : Catalog.index) (id, doc, (e : Index.entries)) =
-  if Key.is_unique index.spec then check_alone w index ~id doc e.keys;
+  if Key.is_unique index.spec then check_alone w c index ~id doc e.keys;
   note catalog w c index e;
   List.iter (enter w index ~id) e.keys;
   Texts.enter w index ~id doc
