@@ -27,7 +27,7 @@ typedef struct {
 } run;
 
 /* The runs at..end merged. [certain]: what they lead to is let through, unless a key is in doubt about its place. */
-typedef struct { int index, certain; uint32_t at, end; } part;
+typedef struct { int index /* one of them is */, certain; uint32_t at, end; } part;
 
 struct scan {
   MDB_txn *txn;
@@ -213,8 +213,12 @@ static int in_part(scan *s, entry *into, uint32_t most, uint32_t *n) {
   if (s->live == 0) return MDB_NOTFOUND;
   while (*n < most && s->live > 0) {
     run *r = s->next[0];
-    if (r->first < r->last) into[(*n)++] = r->entries[r->first++];
-    else {
+    if (r->first < r->last) {
+      into[*n] = r->entries[r->first++];
+      /* beside the entries of an index a record is known by its key alone, and looked up with what they lead to */
+      if (r->index != s->part->index) into[*n].data = (MDB_val){ 0, NULL };
+      ++*n;
+    } else {
       int rc = fill(s, r);
       if (rc == MDB_NOTFOUND) r = s->next[--s->live];
       else if (rc != MDB_SUCCESS) return rc;
@@ -249,7 +253,7 @@ static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch, 
       const int again = s->once == ALWAYS || (s->once == IF_SEVERAL && is_several(e)), counts = passed && e->sure;
       if (!counts || again) {
         /* an index leads to the keys of records */
-        if (index && (e->key = id_of(e)).mv_size == 0) return MDB_CORRUPTED;
+        if (index && e->data.mv_data && (e->key = id_of(e)).mv_size == 0) return MDB_CORRUPTED;
         const int new = again ? is_new(&s->seen, &e->key) : 1;
         if (new < 0) return ENOMEM;
         if (!new) continue;

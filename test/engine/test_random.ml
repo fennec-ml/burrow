@@ -77,12 +77,23 @@ let rec expression depth : Bson.t =
     let operator = pick [ "$eq"; "$eq"; "$ne"; "$lt"; "$lte"; "$gt"; "$gte" ] and other = constant (if Random.int 4 = 0 then value () else scalar ()) in
     d [ (operator, l (if Random.bool () then [ path; other ] else [ other; path ])) ]
 
+(* The collection itself is an index as well: of the ids. *)
+let some_ids () : Bson.t =
+  let one () = i (Random.int (!next + 1)) in
+  match Random.int 5 with
+  | 0 -> one ()
+  | 1 -> d [ ("$in", l (List.init (Random.int 5) (fun _ -> one ()))) ]
+  | 2 -> d [ ("$gt", one ()) ]
+  | 3 -> d [ ("$lte", one ()) ]
+  | _ -> d [ ("$gte", one ()); ("$lt", one ()) ]
+
 let rec selector depth : Bson.t =
-  match if depth = 0 then Random.int 7 else Random.int 9 with
+  match if depth = 0 then Random.int 8 else Random.int 10 with
   | 0 -> d [ ("$expr", expression 1) ]
   | 1 -> d [ (field (), condition ()); ("$expr", expression 1) ]
-  | 7 -> d [ ("$or", l (List.init (1 + Random.int 3) (fun _ -> selector (depth - 1)))) ]
-  | 8 -> d [ ("$and", l [ selector (depth - 1); selector (depth - 1) ]) ]
+  | 2 -> d (("_id", some_ids ()) :: if Random.bool () then [] else [ (field (), condition ()) ])
+  | 8 -> d [ ("$or", l (List.init (1 + Random.int 3) (fun _ -> selector (depth - 1)))) ]
+  | 9 -> d [ ("$and", l [ selector (depth - 1); selector (depth - 1) ]) ]
   | _ -> d (uniq (List.init (1 + Random.int 3) (fun _ -> (field (), condition ()))))
 
 let change () =
@@ -96,7 +107,7 @@ let change () =
 
 (* with the id last, so that there is only one right order *)
 let sort () =
-  let names = List.sort_uniq compare (List.init (1 + Random.int 2) (fun _ -> pick [ "a"; "b"; "c"; "a.k"; "b.k"; "b.m" ])) in
+  let names = List.sort_uniq compare (List.init (Random.int 6 / 2) (fun _ -> pick [ "a"; "b"; "c"; "a.k"; "b.k"; "b.m" ])) in
   d (List.map (fun n -> (n, pick [ up; down ])) (if Random.bool () then names else List.rev names) @ [ ("_id", pick [ up; down ]) ])
 
 (* The next page of a sorted list, as programs ask for it: what comes behind in the first field, or is the same there and comes

@@ -18,7 +18,7 @@ let indexes =
   [ [ ("user", up); ("at", down) ]; [ ("state", up); ("at", down); ("total", up) ]; [ ("city", up); ("state", up); ("total", up) ]; [ ("at", up) ]; [ ("total", up) ];
     [ ("tags", up); ("at", down) ]; [ ("user", up); ("state", up); ("city", up); ("at", up) ] ]
 
-let query () =
+let rec query () =
   let range top =
     let from = Random.int top in
     d (pick [ [ ("$gt", i from) ]; [ ("$lt", i from) ]; [ ("$gte", i from); ("$lt", i (from + (top / 100))) ]; [ ("$gte", i from); ("$lt", i (from + (top / 5))) ] ])
@@ -29,12 +29,16 @@ let query () =
     | "state" -> pick [ state (); state (); d [ ("$ne", state ()) ]; among state ]
     | "city" -> pick [ city (); city (); among city ]
     | "at" -> range (n * 10)
+    | "_id" -> pick [ i (Random.int n); range n; range n; among (fun () -> i (Random.int n)) ]
     | "total" -> pick [ i (Random.int 500); range 500 ]
     | _ -> i (Random.int 20)
   in
-  let fields = List.sort_uniq compare (List.init (1 + Random.int 3) (fun _ -> pick [ "user"; "state"; "city"; "at"; "total"; "tags" ])) in
-  let sort = pick [ None; Some (d [ (pick [ "at"; "total"; "user" ], pick [ up; down ]); ("_id", up) ]); Some (d [ ("at", pick [ up; down ]) ]) ] in
-  (d (List.map (fun field -> (field, condition field)) fields), sort, pick [ None; Some 10; Some 100 ])
+  let fields = List.sort_uniq compare (List.init (1 + Random.int 3) (fun _ -> pick [ "user"; "state"; "city"; "at"; "total"; "tags"; "_id" ])) in
+  let either () = d [ ("$or", l (List.init (2 + Random.int 2) (fun _ -> let q, _, _ = query () in q))) ] in
+  let sort =
+    pick [ None; Some (d [ (pick [ "at"; "total"; "user" ], pick [ up; down ]); ("_id", up) ]); Some (d [ ("at", pick [ up; down ]) ]); Some (d [ ("_id", pick [ up; down ]) ]) ]
+  in
+  ((if Random.int 4 = 0 then either () else d (List.map (fun field -> (field, condition field)) fields)), sort, pick [ None; Some 10; Some 100 ])
 
 (* What it takes, in documents that are looked up. Those that are read as they lie are a quarter of the work, an entry is a fifth, and to sort one is
    twice as much. *)
@@ -59,7 +63,7 @@ let shown (q, sort, limit) =
   let beside what show = Option.fold ~none:"" ~some:(fun x -> what ^ show x) in
   Bson.to_string q ^ beside " sort " Bson.to_string sort ^ beside " limit " string_of_int limit
 
-let with_orders f =
+let with_orders ?(n = n) f =
   with_db (fun db ->
       let c = Engine.collection db "orders" and docs = List.init n order in
       ignore (Engine.insert_many db c docs);
@@ -125,3 +129,24 @@ let%test_unit "an index is good for its second field too" =
       check (Printf.sprintf "%d found, for the work of %.0f documents" found one) (found = 4 && one < 50.);
       let found, some = looked_at (d [ ("number", d [ ("$gte", i 100); ("$lt", i 110) ]) ]) in
       check (Printf.sprintf "%d found, for the work of %.0f documents" found some) (found = 40 && some < 150.))
+
+(* What an index has of one value is in the order of the _id, and so is the collection itself. *)
+let%test_unit "each branch of an $or by a way of its own, in one order" =
+  Random.init 5;
+  with_orders ~n:3000 (fun db c docs ->
+      let branches =
+        [ ("_id", i 1700); ("_id", d [ ("$in", l [ i 5; i 2900; i 1701 ]) ]); ("_id", d [ ("$gte", i 2800) ]); ("_id", d [ ("$gt", i 40); ("$lt", i 90) ]);
+          ("user", i 7); ("total", i 250); ("total", d [ ("$in", l [ i 3; i 4 ]) ]); ("tags", i 3); ("at", d [ ("$lt", i 2000) ]) ]
+      and sorts = [ None; Some (d [ ("_id", up) ]); Some (d [ ("_id", down) ]); Some (d [ ("at", down); ("_id", down) ]) ] in
+      let merged = ref 0 in
+      let ask a b sort =
+        let q = d [ ("$or", l [ d [ a ]; d [ b ] ]) ] in
+        List.iter (fun limit -> let asked = (q, sort, limit) in check (shown asked) (is_right docs asked (Engine.find db ?sort ?limit c q))) [ None; Some 7 ];
+        match Engine.plan db ?sort ~limit:7 c q with
+        | Some { merged = true; scans; _ } ->
+          let lying, by_index = List.partition (fun (scan : _ Query.Plan.scan) -> scan.source = Records) scans in
+          if lying <> [] && by_index <> [] then incr merged
+        | _ -> ()
+      in
+      List.iter (fun a -> List.iter (fun b -> List.iter (ask a b) sorts) branches) branches;
+      check (Printf.sprintf "%d of them with both kinds of ways" !merged) (!merged >= 20))
