@@ -106,14 +106,15 @@ let rec is_of_keys : Bson.t -> bool = function
     List.for_all compares all
   | _ -> true
 
-(* What a condition asks of the documents before a stage, if it can be asked of them. The key of a group is null where they have nothing. *)
+(* What a condition asks of the documents before a stage, if it can be asked of them. The key of a group is null where they have nothing. Who draws by
+   chance does so where that was written: behind an [$unwind] those are elements, and not documents. *)
 let rec asked_before ?vars stage (condition : Bson.t) : Bson.t option =
   let is_group = match stage.kind with Group _ -> true | _ -> false in
   let each conditions =
     let asked = List.filter_map (asked_before ?vars stage) conditions in
     if List.compare_lengths asked conditions = 0 then Some asked else None
   in
-  if (not is_group) && all_stay stage (matching ?vars [ condition ]).reads then Some condition
+  if (not is_group) && all_stay stage (matching ?vars [ condition ]).reads && Options.is_steady condition then Some condition
   else
     match condition with
     | Document [ (("$and" | "$or" | "$nor") as op, Array l) ] -> Option.map (fun l -> Bson.Document [ (op, Array l) ]) (each l)

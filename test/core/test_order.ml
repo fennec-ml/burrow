@@ -44,6 +44,13 @@ let%test_unit "what goes before a stage, and what does not" =
   waits {|{"o.l.t": 1}|} apart;
   waits {|{"o": {"$type": "object"}}|} apart;
   waits {|{"o.t": 1}|} numbered;
+  (* who draws by chance does so where that was written, but others go by *)
+  let chance = {|{"$expr": {"$lt": [{"$rand": {}}, 0.5]}}|} in
+  List.iter
+    (fun stages -> List.iter (fun condition -> waits condition stages) [ {|{"$sampleRate": 0.5}|}; chance; Printf.sprintf {|{"$or": [{"a": 1}, %s]}|} chance ];
+      is "in part" {|{"a": 1}|} {|{"a": 1, "$sampleRate": 0.5}|} stages)
+    [ apart; hidden; made; [ {|{"$sort": {"b": 1}}|} ]; [ {|{"$lookup": {"from": "others", "localField": "a", "foreignField": "a", "as": "f"}}|} ] ];
+  goes {|{"a": 1}|} [ {|{"$set": {"r": {"$rand": {}}}}|} ];
   waits {|{"o.t": 1}|} [ {|{"$lookup": {"from": "others", "localField": "a", "foreignField": "a", "as": "o.found"}}|} ];
   (* where a field was that has got another name *)
   let was expected condition stage = is "before" expected condition [ stage ] in
