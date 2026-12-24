@@ -32,3 +32,6 @@ val now : unit -> time
 val next : after:time -> time
 (** For what is written now: later than [after], and than all that this process has written before. If the clock of the system is
     set back, this one waits for it and counts on meanwhile. *)
+
+val take : int -> after:time -> time
+(** So many at once, of which this is the last. *)

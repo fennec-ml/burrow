@@ -23,7 +23,9 @@ let last = Atomic.make none
 (* the clock can still show the same when something is written next *)
 let now () = max (Atomic.get last) (read () - 1)
 
-let rec next ~after =
+let rec take many ~after =
   let seen = Atomic.get last in
-  let given = max (read ()) (1 + max seen after) in
-  if Atomic.compare_and_set last seen given then given else next ~after
+  let given = max (read ()) (max 1 many + max seen after) in
+  if Atomic.compare_and_set last seen given then given else take many ~after
+
+let next ~after = take 1 ~after

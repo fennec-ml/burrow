@@ -9,13 +9,14 @@ type t = {
   durability : Store.durability;
   asked : Engine.t Names.t Atomic.t; (* those that were asked for here *)
   found : found option Atomic.t;
+  heed : (Engine.t -> unit) list Atomic.t;
 }
 
 (* for whatever happens in any of them, and for when one comes or goes *)
 let bell = Bell.make ()
 let another = Bell.make ~above:bell ()
 
-let at ~sw ?(durability = Store.Full) dir = { sw; dir; durability; asked = Atomic.make Names.empty; found = Atomic.make None }
+let at ~sw ?(durability = Store.Full) dir = { sw; dir; durability; asked = Atomic.make Names.empty; found = Atomic.make None; heed = Atomic.make [] }
 
 (* directories bear these names, and on some disks a name is text and nothing else *)
 let valid_name name =
@@ -95,6 +96,13 @@ let rec alone dir change =
     let engine = match before with Some (Open engine) when not (Engine.is_closed engine) -> Some engine | _ -> None in
     match change engine with after -> settle after; after | exception e -> settle engine; raise e)
 
+let rec change_heed t f = let before = Atomic.get t.heed in if not (Atomic.compare_and_set t.heed before (f before)) then change_heed t f
+
+let whenever_opened t f =
+  let f engine = f engine in
+  change_heed t (List.cons f);
+  fun () -> change_heed t (List.filter (( != ) f))
+
 let rec remember t name engine =
   let asked = Atomic.get t.asked in
   if not (Atomic.compare_and_set t.asked asked (Names.update name (fun _ -> engine) asked)) then remember t name engine
@@ -115,6 +123,7 @@ let to_open name f =
 
 let directory t name = to_open name (fun () -> Store.directory (path t name))
 let open_in t ?log name dir = to_open name (fun () -> Engine.open_ ~sw:t.sw ~name ~durability:t.durability ~above:bell ?log dir)
+let to_stay t engine = List.iter (fun f -> f engine) (Atomic.get t.heed); engine
 
 (* the one whose log says what one that is made later has *)
 let home = "admin"
@@ -126,7 +135,7 @@ let rec get t name =
     check_new t name;
     let log = if is_there t name then None else logs t in
     let dir = directory t name in
-    Option.get (change t name dir (function None -> Some (open_in t ?log name dir) | found -> found))
+    Option.get (change t name dir (function None -> Some (to_stay t (open_in t ?log name dir)) | found -> found))
 
 and logs t = if is_there t home then Engine.log (get t home) else None
 
@@ -136,14 +145,14 @@ let at_its_place t name f = match Unix.realpath (path t name) with dir -> change
 let find t name =
   match open_already t name with
   | None when exists t name ->
-    at_its_place t name (function None when exists t name -> Some (open_in t name (directory t name)) | found -> found)
+    at_its_place t name (function None when exists t name -> Some (to_stay t (open_in t name (directory t name))) | found -> found)
   | found -> found
 
 let look_into t name =
   let for_a_moment = function
     | None when exists t name ->
       let engine = open_in t name (directory t name) in
-      if Engine.is_at_work engine then Some engine else begin Engine.close engine; None end
+      if Engine.is_at_work engine then Some (to_stay t engine) else begin Engine.close engine; None end
     | found -> found
   in
   if exists t name && Option.is_none (open_already t name) then ignore (at_its_place t name for_a_moment : Engine.t option)

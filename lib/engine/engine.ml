@@ -69,19 +69,17 @@ let follow t follows (w : Write.work) =
 (* [known]: nobody else has written anything before it that is not known here *)
 type committed = { id : int; time : Clock.time; known : bool }
 
-let commit t ?by (w : Write.work) =
-  let place, id =
-    match
-      Catalog.pack w;
-      Catalog.write_texts w;
-      if Oplog.follows t.log && Oplog.is_own w.log then follow t false w;
-      let place = Oplog.close t.log w.txn ?session:by w.log in
-      Catalog.settle w;
-      (place, Store.commit w.txn)
-    with
-    | done_ -> done_
-    | exception e -> give_up w; raise e
-  in
+(* the last that is written, and where the log ends then *)
+let close t ?by ?share ?time (w : Write.work) =
+  Catalog.pack w;
+  Catalog.write_texts w;
+  if Oplog.follows t.log && Oplog.count w.log > 0 then follow t false w;
+  let place = Oplog.close t.log w.txn ?session:by ?share ?time w.log in
+  Catalog.settle w;
+  place
+
+(* with the lock still held, as soon as others see it *)
+let seen t (w : Write.work) (place : Oplog.place) id =
   if w.after <> [] then begin
     Atomic.incr t.turn;
     List.iter (fun after -> after ()) (List.rev w.after);
@@ -93,6 +91,11 @@ let commit t ?by (w : Write.work) =
     Oplog.committed t.log ~id place;
     { id; time = place.time; known = Commits.add t.commits { id; place } w.touched }
   end
+
+let commit t ?by (w : Write.work) =
+  match let place = close t ?by w in (place, Store.commit w.txn) with
+  | place, id -> seen t w place id
+  | exception e -> give_up w; raise e
 
 let lock t =
   Atomic.incr t.waiting;
@@ -354,6 +357,73 @@ let moment = function Writing w -> Store.id w.txn - 1 | Reading { at; _ } -> Sto
 let transaction_held_for t = Option.map (fun (since, _) -> Unix.gettimeofday () -. since) t.held
 let others_wait t = Atomic.get t.waiting > 0 || Eio.Stream.length t.queue > 0
 
+(* ---- several databases *)
+
+(* odd while a commit is there in some of them and not yet in others *)
+let passing = Atomic.make 0
+let one_passes = Mutex.create ()
+
+let entries (_, (w : Write.work)) = Oplog.count w.log
+
+(* What each has of a transaction for who reads their logs as one, where they are in the order of their names. *)
+let shares works =
+  let all = List.fold_left (fun n it -> n + entries it) 0 works in
+  let share ahead ((t, _) as it) = (ahead + entries it, (t, { Oplog.ahead; all })) in
+  snd (List.fold_left_map share 0 (List.sort (fun (a, _) (b, _) -> String.compare a.name b.name) works))
+
+(* All of these are over then. Of one that is decided and could not be put in place, that is done by whoever writes there next. What a client has done in
+   one transaction has one time. Otherwise the times are in the order of these, for who follows several logs. *)
+let commit_all ?by works =
+  let has_written ((_, (w : Write.work)) as it) = Store.writes w.txn > 0 || entries it > 0 in
+  let written, others = List.partition has_written works in
+  List.iter (fun (_, w) -> give_up w) others;
+  match written with
+  | [] -> []
+  | [ (t, w) ] -> [ (t, commit t ?by w) ]
+  | _ -> (
+    let decided () =
+      let latest = List.fold_left (fun time (t, _) -> max time (Oplog.latest t.log)) Clock.none written in
+      let next works = Clock.take (List.fold_left (fun n it -> n + entries it) 0 works) ~after:latest in
+      let close =
+        if by = None then fun ((t, w) as it) -> close t ~time:(next [ it ]) w
+        else let shares = shares written and time = next written in fun (t, w) -> close t ?by ~share:(List.assq t shares) ~time w
+      in
+      let places = List.map close written in
+      Store.decide (List.map (fun (t, (w : Write.work)) -> (t.store, w.txn)) written);
+      List.combine written places
+    in
+    let put_in_place ((t, (w : Write.work)), place) =
+      match Store.commit w.txn with id -> Some (t, seen t w place id) | exception _ -> give_up w; None
+    in
+    match decided () with
+    | exception e -> List.iter (fun (_, w) -> give_up w) written; raise e
+    | all ->
+      Mutex.protect one_passes (fun () ->
+          Atomic.incr passing;
+          Fun.protect (fun () -> List.filter_map put_in_place all) ~finally:(fun () -> Atomic.incr passing)))
+
+let in_order ts = List.sort_uniq (fun a b -> String.compare (Store.dir a.store) (Store.dir b.store)) ts
+
+let write_into ts ?by ?(pace = ignore) ?(seen = ignore) f =
+  let rec locking f = function [] -> f () | t :: rest -> lock t; Fun.protect ~finally:(fun () -> Eio.Mutex.unlock t.lock) (fun () -> locking f rest) in
+  let each = in_order ts and works = ref [] in
+  let body () =
+    pace ();
+    List.iter (fun t -> works := (t, begin_ t) :: !works) each;
+    f (fun t -> Writing (List.assq t !works))
+  in
+  let as_given () = List.fold_left (fun all t -> if List.mem_assq t all then all else (t, List.assq t !works) :: all) [] ts |> List.rev in
+  locking (fun () ->
+      match body () with
+      | exception e -> List.iter (fun (_, w) -> give_up w) !works; raise e
+      | v -> let committed = Eio.Cancel.protect (fun () -> commit_all ?by (as_given ())) in seen (); (v, committed)) each
+
+let told committed =
+  Eio.Cancel.protect (fun () -> List.iter (fun (t, it) -> after t it) committed);
+  List.iter (fun (_, it) -> at it.time) committed
+
+let in_all ts ?by f = let v, committed = write_into ts ?by f in told committed; v
+
 (* ---- many at a time *)
 
 (* those that begin in the same state have one reader for it *)
@@ -367,10 +437,33 @@ let newest_state t =
     Atomic.set t.latest (Some state);
     state
 
+type state = Snapshot.t
+
+let forget = Snapshot.release
+
+(* In a copy what is still to come may have been written long ago. *)
+let is_settled t now = Store.settle t.store now && not (Oplog.follows t.log)
+
+(* Who is just ending his transaction may have an earlier time for it. *)
+let whole_until time (t, state) =
+  match is_settled t time && Store.newest t.store = Snapshot.id state with
+  | true -> time
+  | false -> Snapshot.read state (fun txn -> (Oplog.last t.log txn).time)
+  | exception _ -> time
+
+(* If each is still the newest after all were taken, nobody has written in between. One that is just being closed has none. *)
+let rec now ts =
+  let before = Atomic.get passing and time = Clock.now () in
+  let states = List.filter_map (fun t -> match newest_state t with state -> Some (t, state) | exception _ -> None) ts in
+  let is_newest (t, state) = match Store.newest t.store = Snapshot.id state && not (Store.is_coming t.store) with it -> it | exception _ -> true in
+  if List.compare_length_with states 1 <= 0 || (before land 1 = 0 && List.for_all is_newest states && Atomic.get passing = before) then
+    (List.fold_left (fun least it -> min least (whole_until time it)) time states, states)
+  else begin List.iter (fun (_, state) -> forget state) states; Waiting.a_moment (); now ts end
+
 let rec change_list list f = let l = Atomic.get list in if not (Atomic.compare_and_set list l (f l)) then change_list list f
 
-let draft t =
-  let state = newest_state t in
+let draft ?at t =
+  let state = match at with Some state -> state | None -> newest_state t in
   match Draft.begin_ ~name:t.name t.write t.claims state with
   | exception e -> Snapshot.release state; raise e
   | draft ->
@@ -387,17 +480,6 @@ let end_draft t =
   let draft, real = of_draft t in
   change_list real.drafts (List.filter (( != ) draft));
   Draft.end_ draft
-
-(* What it has claimed is free as soon as others can see it, and not only when it is on the disk. *)
-let bring t draft ?by ?pace note =
-  lock t;
-  Fun.protect ~finally:(fun () -> Eio.Mutex.unlock t.lock) (fun () ->
-      Option.iter (fun pace -> pace ()) pace;
-      let w = begin_ t in
-      (match Catalog.accompanied w ?pace (Draft.bring draft); note t (Writing w) with () -> () | exception e -> give_up w; raise e);
-      let committed = Eio.Cancel.protect (fun () -> commit t ?by w) in
-      Draft.let_go draft;
-      committed)
 
 type holder = Claims.owner
 
@@ -959,15 +1041,21 @@ let watch_expiry t =
 
 let is_at_work t = t.expiring || List.exists (fun (c : collection) -> unfinished c.indexes <> []) (Catalog.all t.catalog)
 
-let commit_draft t ?by ?pace ?(note = fun _ _ -> ()) () =
-  let draft, real = of_draft t in
-  let committed () = if Draft.has_written draft then Some (bring real draft ?by ?pace note) else None in
-  match Fun.protect committed ~finally:(fun () -> end_draft t) with
-  | None -> ()
-  | Some committed ->
-    Eio.Cancel.protect (fun () -> after real committed);
-    at committed.time;
-    watch_expiry real
+(* What they have claimed is free as soon as others can see it, and not only when it is on the disk. *)
+let commit_drafts ts ?by ?pace ?(note = fun _ _ -> ()) () =
+  let written = List.filter (fun (draft, _) -> Draft.has_written draft) (List.map of_draft ts) in
+  let bring session (draft, real) =
+    let tx = session real in
+    Catalog.accompanied (to_write tx) ?pace (Draft.bring draft);
+    note real tx
+  in
+  let let_go () = List.iter (fun (draft, _) -> Draft.let_go draft) written in
+  let all () = write_into (List.map snd written) ?by ?pace ~seen:let_go (fun session -> List.iter (bring session) written) in
+  let (), committed = Fun.protect (fun () -> if written = [] then ((), []) else all ()) ~finally:(fun () -> List.iter end_draft ts) in
+  told committed;
+  List.iter (fun (_, real) -> watch_expiry real) written
+
+let commit_draft t = commit_drafts [ t ]
 
 let size (w : Write.work) c = Option.fold ~none:0 ~some:(Store.entries w.txn) (Catalog.table w c)
 
@@ -1110,7 +1198,7 @@ let keep_log t reach =
 
 let sure t = catch_up t; Commits.sure t.commits
 
-let oplog_last ?tx t = match tx with Some _ -> reading t ?tx (fun w -> Oplog.last t.log w.txn) | None -> (sure t).place
+let oplog_last ?tx t = if tx <> None || Option.is_some t.draft then reading t ?tx (fun w -> Oplog.last t.log w.txn) else (sure t).place
 
 let oplog_saved ?least t =
   catch_up t;
@@ -1135,9 +1223,6 @@ let oplog_at t time =
   reading t (fun w -> Oplog.at t.log w.txn time)
 
 let oplog_transaction t time = reading t (fun w -> Oplog.transaction t.log w.txn time)
-
-(* In a copy what is still to come may have been written long ago. *)
-let is_settled t now = Store.settle (store t) now && not (Oplog.follows t.log)
 
 let oplog_known t ~(upto : Oplog.place) ~now =
   let settled = is_settled t now in

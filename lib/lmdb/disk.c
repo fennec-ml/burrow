@@ -231,6 +231,8 @@ int burrow_disk_sync_names(const char *dir) {
   return rc;
 }
 
+void burrow_disk_remove(const char *path) { unlink(path); }
+
 /* ---- reading -------------------------------------------------------------------------------------------------------- */
 
 /* Linux reads no more for one call than it takes to be good for the disk, and that is 128 KB or more. */

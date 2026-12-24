@@ -1,8 +1,11 @@
 type what = Inserted of string | Replaced of string | Changed of Query.Delta.t | Measured of string | Deleted | Command of Bson.t
 
+type share = { ahead : int; all : int }
+
 type entry = {
   lsn : int;
   index : int;
+  share : share option;
   time : Clock.time;
   session : Bson.t option;
   ns : string;
@@ -11,6 +14,8 @@ type entry = {
   before : string option;
   what : what;
 }
+
+let nth (e : entry) = match e.share with Some { ahead; _ } -> ahead + e.index | None -> e.index
 
 type place = { lsn : int; time : Clock.time }
 type reach = { bytes : int; seconds : float; at_least : float }
@@ -31,10 +36,13 @@ let field d name = Option.value ~default:Bson.Null (Bson.get d name)
 let number d name = Option.value ~default:0 (Bson.get_int d name)
 let time d = match Bson.get d "t" with Some (Timestamp { t; i }) -> Clock.make t i | _ -> Clock.none
 
-(* The first entry of a transaction has its time and its session, and those after it say how many there are before them. *)
-let as_first ~time ?session fields =
+(* The first entry of a transaction has its time, its session and its share, and those after it say how many there are before them. *)
+let as_first ~time ?session ?share fields =
   let session = Option.fold ~none:[] ~some:(fun s -> [ ("s", Codec.Value s) ]) session in
-  (("t", Codec.Value (Clock.timestamp time)) :: session) @ fields
+  let share = Option.fold ~none:[] ~some:(fun { ahead; all } -> [ ("n", Codec.Value (Array [ Bson.int ahead; Bson.int all ])) ]) share in
+  (("t", Codec.Value (Clock.timestamp time)) :: session) @ share @ fields
+
+let share d = match Bson.get d "n" with Some (Array [ Int ahead; Int all ]) -> Some { ahead; all } | _ -> None
 
 let as_later ~index fields = ("i", Codec.Value (Bson.int index)) :: fields
 
@@ -53,7 +61,7 @@ let fields ~ns ~uuid ~id ?before what =
   in
   (v "c" (String ns) :: uuid) @ before @ what
 
-let of_bytes bytes ~lsn ~index ~time ~session =
+let of_bytes bytes ~lsn ~index ~share ~time ~session =
   let d = Codec.decode_fields [ "c"; "u"; "id"; "update"; "delete"; "command" ] bytes in
   let id_of doc = field (Codec.decode_fields [ "_id" ] doc) "_id" in
   let id, what =
@@ -66,15 +74,15 @@ let of_bytes bytes ~lsn ~index ~time ~session =
     | None, None, None, None, None -> (field d "delete", Deleted)
   in
   let uuid = match field d "u" with Binary { data; _ } -> data | _ -> "" in
-  { lsn; index; time; session; ns = Option.value ~default:"" (Bson.get_string d "c"); uuid; id; before = Codec.within "b" bytes; what }
+  { lsn; index; share; time; session; ns = Option.value ~default:"" (Bson.get_string d "c"); uuid; id; before = Codec.within "b" bytes; what }
 
 let encode (e : entry) =
   let own = as_later ~index:e.index (fields ~ns:e.ns ~uuid:e.uuid ~id:e.id ?before:e.before e.what) in
-  Codec.assemble (("lsn", Codec.Value (long e.lsn)) :: as_first ~time:e.time ?session:e.session own)
+  Codec.assemble (("lsn", Codec.Value (long e.lsn)) :: as_first ~time:e.time ?session:e.session ?share:e.share own)
 
 let decode bytes =
-  let d = Codec.decode_fields [ "lsn"; "t"; "s"; "i" ] bytes in
-  of_bytes bytes ~lsn:(number d "lsn") ~index:(number d "i") ~time:(time d) ~session:(Bson.get d "s")
+  let d = Codec.decode_fields [ "lsn"; "t"; "s"; "n"; "i" ] bytes in
+  of_bytes bytes ~lsn:(number d "lsn") ~index:(number d "i") ~share:(share d) ~time:(time d) ~session:(Bson.get d "s")
 
 (* ---- where they lie ------------------------------------------------------------------------------- *)
 
@@ -137,9 +145,9 @@ let using t txn ~after ~upto f =
   Fun.protect ~finally:close (fun () -> f (batches scan ~most:1))
 
 (* what the first entry says for all of its transaction *)
-type heading = { from : int; time : Clock.time; session : Bson.t option }
+type heading = { from : int; time : Clock.time; session : Bson.t option; share : share option }
 
-let heading raw = let d = Raw.decode ~only:[ "t"; "s" ] raw in { from = lsn_of raw; time = time d; session = Bson.get d "s" }
+let heading raw = let d = Raw.decode ~only:[ "t"; "s"; "n" ] raw in { from = lsn_of raw; time = time d; session = Bson.get d "s"; share = share d }
 
 let gather heading_ ~after ~ns ~bytes most raws =
   let rec go n bytes all h last raws =
@@ -150,7 +158,7 @@ let gather heading_ ~after ~ns ~bytes most raws =
       let h = if Bson.get own "i" = None then heading raw else h in
       let wanted = match ns with Some ns -> field own "c" = String ns || Bson.get own "command" <> None | None -> true in
       if wanted then
-        let entry = of_bytes (Raw.document raw) ~lsn ~index:(lsn - h.from) ~time:h.time ~session:h.session in
+        let entry = of_bytes (Raw.document raw) ~lsn ~index:(lsn - h.from) ~share:h.share ~time:h.time ~session:h.session in
         go (n - 1) (bytes - raw.size) (entry :: all) h lsn raws
       else go (n - 1) bytes all h lsn raws
   in
@@ -228,7 +236,7 @@ let append t txn added ~ns ~uuid ~id ?before what =
 
 let copy t txn (e : entry) =
   let own = fields ~ns:e.ns ~uuid:e.uuid ~id:e.id ?before:e.before e.what in
-  let own = if e.index = 0 then as_first ~time:e.time ?session:e.session own else as_later ~index:e.index own in
+  let own = if e.index = 0 then as_first ~time:e.time ?session:e.session ?share:e.share own else as_later ~index:e.index own in
   Store.put txn t.table (key e.lsn) (Codec.assemble own);
   { from = e.lsn + 1; next = e.lsn + 1; head = []; copied = e.time }
 
@@ -267,7 +275,7 @@ let follow t txn follows =
   save t txn;
   fun () -> t.follows <- was
 
-let is_own added = added.next > added.from
+let count added = added.next - added.from
 
 let open_ ?new_with store =
   Store.write store @@ fun txn ->
@@ -304,13 +312,17 @@ let trim t txn { bytes; seconds; at_least } ~time ~added =
   in
   go (at_once + (2 * added))
 
-let close t txn ?session ({ from; next; head; copied } as added) =
+(* What is written next has to be later. *)
+let latest t = max t.last.time (Store.give_time t.store)
+
+let close t txn ?session ?share ?time ({ from; next; head; copied } as added) =
   match t.reach with
   | None -> start
   | Some _ when next = from && copied = Clock.none -> t.last
   | Some reach ->
-    let time = if is_own added then Clock.next ~after:(max t.last.time (Store.give_time t.store)) else copied in
-    if is_own added then Store.put txn t.table (key from) (Codec.assemble (as_first ~time ?session head));
+    let is_copy = count added = 0 in
+    let time = match time with _ when is_copy -> copied | Some time -> time | None -> Clock.take (count added) ~after:(latest t) in
+    if not is_copy then Store.put txn t.table (key from) (Codec.assemble (as_first ~time ?session ?share head));
     t.at <- -1;
     trim t txn reach ~time ~added:(next - 1 - t.last.lsn);
     { lsn = next - 1; time }

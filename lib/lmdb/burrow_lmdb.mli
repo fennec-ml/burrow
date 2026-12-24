@@ -36,6 +36,9 @@ external env_destroy : env -> next:int -> bool = "burrow_env_destroy"
 external newest : env -> int = "burrow_env_newest"
 (** The number of the last transaction that wrote something. *)
 
+external coming : env -> bool = "burrow_env_coming" [@@noalloc]
+(** Another process is about to {!prepare} or to commit one of several databases here, and the others may be further. That is over in a moment. *)
+
 external wait : env -> int -> unit = "burrow_env_wait"
 (** Until this transaction is on the disk, and all before it. *)
 
@@ -85,6 +88,11 @@ external draft : env -> txn -> txn = "burrow_txn_draft"
 
 external drafted : txn -> int = "burrow_txn_drafted" [@@noalloc]
 (** The bytes of memory that it has for what it has written. *)
+
+external prepare : txn array -> string -> unit = "burrow_txn_prepare"
+(** What these have written, each into another database, is there from now on in all of them, or in none if this raises: then all are over. What is left is
+    to {!commit} them one after the other, and if this process is killed before it could, another one does. If one of the databases is to be safe from a
+    power failure this waits for the disk. The name must not be that of any other commit, ever. *)
 
 external commit : txn -> int = "burrow_txn_commit"
 (** Its number, or 0 if it wrote nothing: then the next one has that number. The disk is not waited for. *)

@@ -38,6 +38,9 @@ int burrow_disk_sync(int fd);
 /* The same for the names of the files in a directory. */
 int burrow_disk_sync_names(const char *dir);
 
+/* Deletes a file. Until the names are synced it can be there again after a power failure. */
+void burrow_disk_remove(const char *path);
+
 /* The file is read where it is mapped, and who comes to a part that is not in memory waits for it. This one is needed soon: the disk is told, and
    nobody waits here. */
 void burrow_disk_expect(int fd, off_t at, size_t size);

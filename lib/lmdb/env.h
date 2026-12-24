@@ -34,6 +34,9 @@ typedef struct {
   _Atomic uint32_t waits;       /* the process that wants to hear of more; see bell.c */
   _Atomic uint32_t giving;      /* the process that is giving a time to what it writes */
   _Atomic uint64_t settled;     /* and it is later than this */
+  /* The state that a commit of several databases has made ready here, as long as its decision is needed; see together.c. Everybody who reads looks at
+     it, and hardly anybody ever changes it: so it is not beside what each commit changes. */
+  _Alignas(128) _Atomic uint64_t prepared;
 } burrow_shared;
 
 enum { BURROW_WANTED = 1, BURROW_SAFE };
@@ -120,7 +123,7 @@ int burrow_empty(MDB_txn *, MDB_dbi);
 
 /* ---- pages.c ---- */
 
-/* The file can grow to [most] bytes. */
+/* The file can grow to [most] bytes. The directory is named from the root on. */
 int burrow_open(const char *dir, size_t most, unsigned max_dbs, unsigned max_readers, int syncs, burrow_env **);
 
 /* It is closed also if something comes back: then what was written last is not saved. */
@@ -169,6 +172,26 @@ int burrow_state_none(int data);
 /* Whether the last state can be one of this file, before anything is read because of it: MDB_CORRUPTED if not. */
 int burrow_state_look(int data, size_t most);
 
+/* ---- together.c ---- */
+
+/* What these transactions of several databases have written is there from now on, in all of them, or it is in none. Each only has to be committed, and if
+   this process cannot do that any more, another one does. It waits for the disk if one of them is to be safe from a power failure. No other commit has
+   this name. If something comes back, all of them are over, and nothing has happened. */
+int burrow_prepare(MDB_txn **, int n, const char *name);
+
+/* Before somebody reads: what a process that was killed has left to do is done. */
+void burrow_put_in_place(burrow_env *);
+static inline void burrow_look(burrow_env *b) { if (atomic_load_explicit(&b->shared->prepared, memory_order_relaxed)) burrow_put_in_place(b); }
+
+/* Another process is about to change this database together with others, and may have changed those already. */
+int burrow_is_coming(burrow_env *);
+
+/* When the file is opened after a power failure: [last] is the last state that was saved here, and becomes the one that was decided later, if there is one. */
+int burrow_decided(burrow_env *, int data, burrow_state *last);
+
+/* This state, or a later one, is safe here by itself. If that is the one that was decided last, the decision is needed no longer. */
+int burrow_settle(burrow_env *, int data, uint64_t id);
+
 /* 64 bits of FNV-1a, begun with [BURROW_SUM] */
 #define BURROW_SUM 0xcbf29ce484222325u
 uint64_t burrow_sum(uint64_t sum, const void *data, size_t size);
@@ -188,8 +211,14 @@ void burrow_syncer_close(burrow_env *);
 int burrow_syncer_begin(burrow_env *, uint64_t newest, int wait);
 void burrow_syncer_end(burrow_env *, uint64_t id);
 
+/* This state is from another process, which may be gone. It is saved like one of ours, for those who have seen it count on it. */
+void burrow_syncer_adopt(burrow_env *, uint64_t id);
+
 /* until this state is on the disk */
 int burrow_syncer_wait(burrow_env *, uint64_t id);
+
+/* The disk has failed: nothing is written any more before the file is opened anew. */
+void burrow_syncer_fail(burrow_env *, int rc);
 
 /* Ends the thread, after it has saved what this process has written if that is still wanted. */
 int burrow_syncer_stop(burrow_env *, int wanted);

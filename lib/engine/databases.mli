@@ -45,6 +45,9 @@ val all : t -> (string * Engine.t) list
 val opened : t -> (string * Engine.t) list
 (** Those that were asked for already, by their names. *)
 
+val whenever_opened : t -> (Engine.t -> unit) -> unit -> unit
+(** Calls this with each database that is opened from now on and stays open, before anybody else has it. What comes back ends that. *)
+
 val names : t -> string list
 
 val remove : t -> string -> bool

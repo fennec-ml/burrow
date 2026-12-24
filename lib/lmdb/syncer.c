@@ -120,6 +120,7 @@ static int save(burrow_env *b) {
     rc = burrow_disk_order(data_file(b));
     if (!rc) rc = record_state(b, &r);
   }
+  if (!rc) burrow_settle(b, data_file(b), synced(b)); /* if it cannot now, it can the next time */
   pthread_mutex_lock(&b->mutex);
   if (!rc && b->pinned) burrow_pin(b->pin, r.state.id);
   pthread_mutex_unlock(&b->mutex);
@@ -129,7 +130,7 @@ static int save(burrow_env *b) {
 
 /* When the disk has failed, nobody knows which pages it has. So no more is written, and who opens the file next goes back
    to the last state that was saved. */
-static void fail(burrow_env *b, int rc) {
+void burrow_syncer_fail(burrow_env *b, int rc) {
   memset(b->shared->run, 0, sizeof b->shared->run);
   atomic_store(&b->shared->error, (uint32_t)rc);
 }
@@ -184,7 +185,7 @@ static void *syncing(void *env) {
       pthread_mutex_unlock(&b->mutex);
       const int rc = save(b);
       pthread_mutex_lock(&b->mutex);
-      if (rc) { fail(b, rc); b->written = b->wanted = 0; }
+      if (rc) { burrow_syncer_fail(b, rc); b->written = b->wanted = 0; }
     }
   }
   pthread_mutex_unlock(&b->mutex);
@@ -247,7 +248,11 @@ int burrow_syncer_begin(burrow_env *b, uint64_t newest, int wait) {
   burrow_shared *s = b->shared;
   int rc = failed(b);
   if (rc) return rc;
-  if (!atomic_load(&s->syncs)) return atomic_load(&s->recorded[0]) || atomic_load(&s->recorded[1]) ? forget(b, data_file(b)) : 0;
+  if (!atomic_load(&s->syncs)) {
+    if (atomic_load(&s->recorded[0]) || atomic_load(&s->recorded[1])) rc = forget(b, data_file(b));
+    if (!rc) burrow_settle(b, data_file(b), newest);
+    return rc;
+  }
   pthread_mutex_lock(&b->mutex);
   if (b->pinned || !(rc = pin(b, newest, wait))) b->writing = 1;
   pthread_mutex_unlock(&b->mutex);
@@ -261,6 +266,18 @@ void burrow_syncer_end(burrow_env *b, uint64_t id) {
   if (id) b->written = id;
   if (id && b->asleep) pthread_cond_signal(&b->wake);
   unpin(b);
+  pthread_mutex_unlock(&b->mutex);
+}
+
+/* If this cannot be done now, the next one who writes does it. */
+void burrow_syncer_adopt(burrow_env *b, uint64_t id) {
+  if (!atomic_load(&b->shared->syncs)) return;
+  burrow_settle(b, data_file(b), synced(b)); /* he may have saved it, and not have come any further */
+  pthread_mutex_lock(&b->mutex);
+  if (id > synced(b) && id > b->written && !start(b) && !reserve(b, &b->next)) {
+    b->written = id;
+    pthread_cond_signal(&b->wake);
+  }
   pthread_mutex_unlock(&b->mutex);
 }
 
@@ -322,13 +339,20 @@ static int is_recorded(burrow_env *b, uint64_t id) {
 static int come_back(burrow_env *b, int data, const char run[BURROW_RUN]) {
   burrow_shared *s = b->shared;
   record last;
-  const int k = last_saved(b, data, &last);
-  if (k < 0) return forget(b, data);
-  if (run[0] && memcmp(run, s->run, BURROW_RUN) == 0) return !synced(b) || is_recorded(b, synced(b)) ? 0 : forget(b, data);
-  const int rc = burrow_state_restore(data, &last.state);
-  atomic_store(&s->synced, last.state.id);
-  atomic_store(&s->recorded[k], last.state.id);
-  atomic_store(&s->recorded[!k], 0);
+  int rc = 0;
+  const int k = last_saved(b, data, &last), goes_on = run[0] && memcmp(run, s->run, BURROW_RUN) == 0;
+  if (goes_on) return k < 0 || (synced(b) && !is_recorded(b, synced(b))) ? forget(b, data) : 0;
+  atomic_store(&s->prepared, 0);
+  if (k < 0) { rc = forget(b, data); last.state.id = UINT64_MAX; /* there is no way back from what the file has */ }
+  else {
+    atomic_store(&s->synced, last.state.id);
+    atomic_store(&s->recorded[k], last.state.id);
+    atomic_store(&s->recorded[!k], 0);
+  }
+  if (!rc) rc = burrow_decided(b, data, &last.state);
+  if (!rc && k >= 0) rc = record_state(b, &last);
+  if (!rc && k >= 0) rc = burrow_state_restore(data, &last.state);
+  if (!rc) burrow_settle(b, data, last.state.id);
   return rc;
 }
 

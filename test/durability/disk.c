@@ -25,17 +25,24 @@
 /* ---- the record ------------------------------------------------------------------------------------------------------ */
 
 /* as in recorder.ml */
-enum { WRITTEN, ORDER_BEGUN, ORDER_DONE, SYNC_BEGUN, SYNC_DONE, NAMES_DONE, SAFE };
-enum { DATA, NEW, SYNC, OTHER };
+enum { WRITTEN, ORDER_BEGUN, ORDER_DONE, SYNC_BEGUN, SYNC_DONE, NAMES_DONE, REMOVED, SAFE };
+enum { DATA, NEW, SYNC, DECISION, OTHER };
+
+/* A file of one of the databases in the watched directory, or of the one that it is itself. Its name is from there on. */
+typedef struct { int kind, name; } file;
+enum { NAMES = 1 << 13, A_NAME = 64 };
 
 /* This process has the record in common with those that it forks. What is done and that it is noted is one thing: only one thread
    of one process is at it, and nobody is killed meanwhile. */
-typedef struct { int what, file; off_t at; size_t size, from; } event;
+typedef struct { int what; file file; off_t at; size_t size, from; } event;
 typedef struct {
   _Atomic int busy;
   _Atomic int killer; /* who comes to this moment next is killed then */
+  _Atomic size_t last; /* and who does the one with this number, if it is not 0 */
   _Atomic size_t number;
   size_t used;
+  int names;
+  char name[NAMES][A_NAME];
   event events[1 << 22];
   char data[(size_t)1 << 32];
 } record;
@@ -46,21 +53,35 @@ static char watched[PATH_MAX], run[BURROW_RUN];
 static unsigned slow; /* microseconds that the disk may take */
 static int broken, saving, changes; /* how often another directory was watched */
 
-static int file_of(int fd) {
+static int number_of(const char *name) {
+  for (int k = all->names - 1; k >= 0; k--) if (strcmp(all->name[k], name) == 0) return k;
+  if (all->names == NAMES || strlen(name) >= A_NAME) { fprintf(stderr, "no room for the name of %s\n", name); abort(); }
+  strcpy(all->name[all->names], name);
+  return all->names++;
+}
+
+static file file_at(const char *path) {
+  static const char *const names[] = { "data.mdb", "new.mdb", "sync.mdb" };
+  const size_t dir = strlen(watched);
+  const char *last = strrchr(path, '/');
+  file f = { OTHER, 0 };
+  if (!dir || strncmp(path, watched, dir) || path[dir] != '/') return f;
+  for (int k = 0; k < DECISION; k++) if (strcmp(last + 1, names[k]) == 0) f.kind = k;
+  if (strncmp(last + 1, "commit-", 7) == 0) f.kind = DECISION;
+  if (f.kind != OTHER) f.name = number_of(path + dir + 1);
+  return f;
+}
+
+static file file_of(int fd) {
   char path[PATH_MAX] = "";
 #ifdef __APPLE__
-  if (fcntl(fd, F_GETPATH, path)) return OTHER;
+  if (fcntl(fd, F_GETPATH, path)) *path = 0;
 #else
   char link[64];
   snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
-  if (readlink(link, path, sizeof path - 1) < 0) return OTHER;
+  if (readlink(link, path, sizeof path - 1) < 0) *path = 0;
 #endif
-  const size_t dir = strlen(watched);
-  if (!dir || strncmp(path, watched, dir) || path[dir] != '/') return OTHER;
-  const char *name = path + dir + 1;
-  static const char *const names[] = { "data.mdb", "new.mdb", "sync.mdb" };
-  for (int k = 0; k < OTHER; k++) if (strcmp(name, names[k]) == 0) return k;
-  return OTHER;
+  return file_at(path);
 }
 
 static void begin(void) {
@@ -89,18 +110,21 @@ static void die(void) {
 
 static int moment(int what, int file) { return 1 + 4 * what + file; }
 
-static void note(int what, int file, off_t at, const void *data, size_t size) {
-  if (file == OTHER) return;
+/* Which one it is. */
+static size_t note(int what, file file, off_t at, const void *data, size_t size) {
   const size_t number = atomic_load(&all->number);
+  if (file.kind == OTHER) return number;
   all->events[number] = (event){ what, file, at, size, all->used };
   if (size) memcpy(all->data + all->used, data, size);
   all->used += size;
   atomic_store(&all->number, number + 1);
-  int killer = moment(what, file);
-  if (atomic_compare_exchange_strong(&all->killer, &killer, 0)) die();
+  int killer = moment(what, file.kind);
+  size_t last = number + 1;
+  if (atomic_compare_exchange_strong(&all->killer, &killer, 0) || atomic_compare_exchange_strong(&all->last, &last, 0)) die();
+  return number;
 }
 
-static int put(int fd, int file, const void *data, size_t size, off_t at) {
+static int put(int fd, file file, const void *data, size_t size, off_t at) {
   if (pwrite(fd, data, size, at) != (ssize_t)size) return errno ? errno : EIO;
   note(WRITTEN, file, at, data, size);
   return 0;
@@ -130,7 +154,7 @@ void *burrow_disk_place(burrow_disk *d, size_t size, off_t at) { (void)d; (void)
 int burrow_disk_write(burrow_disk *d, const struct iovec *parts, int n, size_t size, off_t at) {
   int rc = 0;
   enter();
-  const int file = file_of(d->fd);
+  const file file = file_of(d->fd);
   for (int k = 0; k < n && !rc; at += (off_t)parts[k++].iov_len) rc = put(d->fd, file, parts[k].iov_base, parts[k].iov_len, at);
   leave();
   (void)size;
@@ -146,18 +170,19 @@ int burrow_disk_publish(burrow_disk *d, const void *meta, size_t size, off_t at)
   return rc ? rc : burrow_disk_put(d->fd, from + rest, sizeof none, at + (off_t)rest);
 }
 
-/* Several processes may be at it at the same time, and each has its own beginning and end. */
+/* Several may be at it at the same time, and each end says which beginning is its own. */
 static int take_time(int fd, int begun, int done) {
   enter();
-  const int file = file_of(fd), change = changes;
-  note(begun, file, getpid(), NULL, 0);
-  if (begun == SYNC_BEGUN && file == SYNC) saving = 1;
+  const file file = file_of(fd);
+  const int change = changes;
+  const size_t from = note(begun, file, 0, NULL, 0);
+  if (begun == SYNC_BEGUN && file.kind == SYNC) saving = 1;
   const unsigned time = slow ? (unsigned)rand() % slow : 0;
   leave();
   usleep(time);
   enter();
   const int rc = broken ? EIO : 0;
-  if (!rc && change == changes) note(done, file, getpid(), NULL, 0);
+  if (!rc && change == changes) note(done, file, (off_t)from, NULL, 0);
   if (change == changes) saving = 0;
   leave();
   return rc;
@@ -166,11 +191,21 @@ static int take_time(int fd, int begun, int done) {
 int burrow_disk_order(int fd) { return take_time(fd, ORDER_BEGUN, ORDER_DONE); }
 int burrow_disk_sync(int fd) { return take_time(fd, SYNC_BEGUN, SYNC_DONE); }
 
+/* It is known by its data file. */
 int burrow_disk_sync_names(const char *dir) {
+  char path[PATH_MAX];
   enter();
-  if (strcmp(dir, watched) == 0) note(NAMES_DONE, DATA, 0, NULL, 0);
+  snprintf(path, sizeof path, "%s/data.mdb", dir);
+  note(NAMES_DONE, file_at(path), 0, NULL, 0);
   leave();
   return 0;
+}
+
+void burrow_disk_remove(const char *path) {
+  enter();
+  unlink(path);
+  note(REMOVED, file_at(path), 0, NULL, 0);
+  leave();
 }
 
 /* What the disk is asked for is noted, and nothing else of the file is in memory if it is FAR. Except for a QUICK one, each look at the clock says that it took
@@ -254,10 +289,11 @@ value power_go_on(value unit) { leave(); return unit; }
 value power_saving(value unit) { (void)unit; return Val_bool(saving); }
 value power_position(value unit) { (void)unit; return Val_long(atomic_load(&all->number)); }
 value power_kill(value what, value file) { atomic_store(&all->killer, moment(Int_val(what), Int_val(file))); return Val_unit; }
+value power_kill_after(value n) { atomic_store(&all->last, n == Val_int(0) ? 0 : atomic_load(&all->number) + (size_t)Long_val(n)); return Val_unit; }
 value power_killed(value unit) { (void)unit; return Val_bool(!atomic_load(&all->killer)); }
 value power_safe(value change) {
   enter();
-  note(SAFE, DATA, Long_val(change), NULL, 0);
+  note(SAFE, (file){ DATA, number_of("") }, Long_val(change), NULL, 0);
   leave();
   return Val_unit;
 }
@@ -265,17 +301,19 @@ value power_safe(value change) {
 /* those that are there by now */
 value power_events(value unit) {
   CAMLparam1(unit);
-  CAMLlocal3(found, one, data);
+  CAMLlocal4(found, one, data, name);
   const size_t number = atomic_load(&all->number);
   found = caml_alloc(number, 0);
   for (size_t k = 0; k < number; k++) {
     const event *e = all->events + k;
     data = caml_alloc_initialized_string(e->size, all->data + e->from);
-    one = caml_alloc_tuple(4);
+    name = caml_copy_string(all->name[e->file.name]);
+    one = caml_alloc_tuple(5);
     Store_field(one, 0, Val_int(e->what));
-    Store_field(one, 1, Val_int(e->file));
-    Store_field(one, 2, Val_long(e->at));
-    Store_field(one, 3, data);
+    Store_field(one, 1, Val_int(e->file.kind));
+    Store_field(one, 2, name);
+    Store_field(one, 3, Val_long(e->at));
+    Store_field(one, 4, data);
     Store_field(found, k, one);
   }
   CAMLreturn(found);

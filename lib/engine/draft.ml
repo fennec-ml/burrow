@@ -39,7 +39,7 @@ let using d f =
   Fun.protect ~finally:leave (fun () -> if Atomic.get d.is_over then invalid_arg "Engine: this transaction is over"; f ())
 
 let read d f = using d (fun () -> f (Catalog.work (d.txn :> [ `R | `W ] Store.txn)))
-let has_written d = d.touched <> [] || Oplog.is_own d.log
+let has_written d = d.touched <> [] || Oplog.count d.log > 0
 
 let names d =
   if Atomic.get d.is_over then []

@@ -73,7 +73,12 @@ value burrow_env_destroy(value v, value next) {
   return Val_true;
 }
 
-value burrow_env_newest(value env) { return Val_long((intnat)burrow_newest(Env_val(env))); }
+value burrow_env_newest(value env) {
+  burrow_look(Env_val(env));
+  return Val_long((intnat)burrow_newest(Env_val(env)));
+}
+
+value burrow_env_coming(value env) { return Val_bool(burrow_is_coming(Env_val(env))); }
 
 value burrow_env_wait(value v, value id) {
   burrow_env *env = Env_val(v);
@@ -145,12 +150,14 @@ value burrow_time_seen(value env, value time) { return Val_bool(burrow_time_sett
 
 value burrow_txn_read(value env) {
   MDB_txn *txn = NULL;
+  burrow_look(Env_val(env));
   check(burrow_begin_read(Env_val(env), &txn));
   return handle(txn);
 }
 
 value burrow_txn_renew(value env, value v) {
   MDB_txn *txn = Txn_val(v);
+  burrow_look(Env_val(env));
   check(burrow_begin_read(Env_val(env), &txn));
   return Val_unit;
 }
@@ -191,6 +198,20 @@ value burrow_txn_draft(value env, value reader) {
 }
 
 value burrow_txn_drafted(value txn) { return Val_long((intnat)burrow_drafted(Txn_val(txn))); }
+
+value burrow_txn_prepare(value v, value of) {
+  const int n = (int)Wosize_val(v);
+  MDB_txn **txns = caml_stat_alloc((size_t)n * sizeof *txns);
+  char *name = caml_stat_strdup(String_val(of));
+  for (int k = 0; k < n; k++) txns[k] = Txn_val(Field(v, k));
+  caml_enter_blocking_section();
+  int rc = burrow_prepare(txns, n, name);
+  caml_leave_blocking_section();
+  caml_stat_free(name);
+  caml_stat_free(txns);
+  check(rc);
+  return Val_unit;
+}
 
 value burrow_txn_commit(value v) {
   MDB_txn *txn = Txn_val(v);

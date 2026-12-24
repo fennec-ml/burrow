@@ -85,8 +85,8 @@ static void who_reads(burrow_env *b, uint64_t newest) {
     if (info->mti_readers[k].mr_pid && at < newest) b->older.at[b->older.n++] = at;
   }
   atomic_thread_fence(memory_order_seq_cst);
-  for (int k = 0; k < 2; k++) {
-    const uint64_t at = atomic_load(&b->shared->recorded[k]);
+  for (int k = 0; k < 3; k++) {
+    const uint64_t at = atomic_load(k < 2 ? &b->shared->recorded[k] : &b->shared->prepared);
     if (at && at >= synced && at < newest) b->older.at[b->older.n++] = at;
   }
 }
@@ -289,9 +289,13 @@ static int leave_freed(burrow_env *b, MDB_txn *txn) {
 
 int burrow_begin_write(burrow_env *b, int wait, MDB_txn **txn) {
   int rc;
-  in_a_hurry = !wait;
-  do rc = mdb_txn_begin(b->lmdb, NULL, 0, txn); while (rc == MDB_MAP_RESIZED && !(rc = follow(b)));
-  in_a_hurry = 0;
+  do {
+    in_a_hurry = !wait;
+    do rc = mdb_txn_begin(b->lmdb, NULL, 0, txn); while (rc == MDB_MAP_RESIZED && !(rc = follow(b)));
+    in_a_hurry = 0;
+    if (rc) return rc;
+    /* before a page is taken that may belong to a state that is not there yet */
+  } while (atomic_load(&b->shared->prepared) >= (*txn)->mt_txnid && !(rc = finish(b, *txn)));
   if (rc) return rc;
   if ((rc = burrow_syncer_begin(b, (*txn)->mt_txnid - 1, wait))) mdb_txn_abort(*txn);
   else if ((rc = take_freed(b, *txn))) burrow_abort(*txn);
@@ -315,15 +319,17 @@ int burrow_commit_child(MDB_txn *txn) {
 int burrow_commit(MDB_txn *txn, uint64_t *id) {
   burrow_env *b = txn->mt_env->me_userctx;
   if (b->is_draft) { *id = 0; end_draft(txn); return EINVAL; }
-  *id = wrote(txn) ? txn->mt_txnid : 0;
+  const int is_ready = txn->mt_flags & MDB_TXN_PREPARE; /* see together.c */
+  *id = is_ready || wrote(txn) ? txn->mt_txnid : 0;
   const uint64_t state = *id ? *id : txn->mt_txnid - 1;
-  int rc = *id && !(txn->mt_flags & MDB_TXN_ERROR) ? BURROW_WATCHED(txn, leave_freed(b, txn)) : 0;
+  int rc = *id && !is_ready && !(txn->mt_flags & MDB_TXN_ERROR) ? BURROW_WATCHED(txn, leave_freed(b, txn)) : 0;
   if (rc) mdb_txn_abort(txn);
   else rc = burrow_commit_child(txn);
   if (rc) *id = b->freed.by = 0;
   else txn->mt_records = state; /* LMDB keeps the transaction for the next one */
   burrow_time_given(b);
   burrow_syncer_end(b, *id);
+  if (is_ready && !rc && !atomic_load(&b->shared->syncs)) burrow_settle(b, b->lmdb->me_fd, *id);
   return rc;
 }
 
@@ -332,6 +338,7 @@ void burrow_abort(MDB_txn *txn) {
   const int writer = !txn->mt_parent && !(txn->mt_flags & MDB_TXN_RDONLY);
   if (writer && b->is_draft) { end_draft(txn); return; }
   if (writer) burrow_time_given(b);
+  if (writer && txn->mt_flags & MDB_TXN_PREPARE) atomic_store(&b->shared->prepared, 0);
   mdb_txn_abort(txn);
   if (writer) burrow_syncer_end(b, 0);
 }
@@ -539,7 +546,7 @@ static int open_with(burrow_env *b, size_t map, unsigned max_dbs, unsigned max_r
   if ((rc = mdb_reader_check(env, NULL)) || (rc = burrow_begin_read(b, &b->hold))) return rc;
   mdb_txn_reset(b->hold);
   env->me_maxfree_1pg = A_FEW / 2; /* the small parts */
-  b->older.at = malloc((max_readers + 2) * sizeof *b->older.at);
+  b->older.at = malloc((max_readers + 3) * sizeof *b->older.at);
   b->kept = mdb_midl_alloc(256);
   b->disk = burrow_disk_open(env->me_fd);
   return b->older.at && b->kept && b->disk ? 0 : ENOMEM;
@@ -588,6 +595,7 @@ int burrow_open(const char *dir, size_t most, unsigned max_dbs, unsigned max_rea
   for (; rc == ENOMEM && map > SMALLEST; map /= 2, rc = open_with(b, map, max_dbs, max_readers)) undo_open(b);
   burrow_syncer_leave(b);
   if (!rc && syncs) rc = make_safe(b);
+  if (!rc) burrow_syncer_adopt(b, burrow_newest(b));
   *out = b;
   if (rc) burrow_close(b);
   return rc;
@@ -630,7 +638,9 @@ int burrow_destroy(burrow_env *b, uint64_t next) {
   l.l_whence = SEEK_SET;
   l.l_len = 1;
   const int stays = burrow_newest(b) >= next || fcntl(b->lmdb->me_lfd, F_SETLK, &l);
-  int rc = burrow_syncer_stop(b, stays);
+  int rc = stays ? 0 : settled(b); /* other databases may need the decision that lies here */
+  const int over = burrow_syncer_stop(b, stays);
+  if (!rc) rc = over;
   if (!rc) rc = stays ? EBUSY : delete_files(b->dir);
   close_all(b);
   return rc;
@@ -652,6 +662,7 @@ static int complete(int copy) {
 int burrow_copy(burrow_env *b, const char *dir, int compact) {
   char path[PATH_MAX];
   MDB_txn *reader = NULL;
+  burrow_look(b);
   int rc = burrow_begin_read(b, &reader); /* then there is room for the one that LMDB begins now */
   if (rc) return rc;
   rc = mdb_env_copy2(b->lmdb, dir, compact ? MDB_CP_COMPACT : 0);
@@ -660,7 +671,7 @@ int burrow_copy(burrow_env *b, const char *dir, int compact) {
   snprintf(path, sizeof path, "%s/data.mdb", dir);
   const int copy = open(path, O_RDWR | O_CLOEXEC);
   if (copy < 0) return errno;
-  if (compact) rc = complete(copy);
+  rc = compact ? complete(copy) : without_note(b, copy);
   if (!rc) rc = burrow_disk_sync_names(dir);
   if (!rc) rc = burrow_disk_sync(copy);
   close(copy);

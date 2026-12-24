@@ -77,6 +77,24 @@ LMDB does not use a page again as long as somebody reads a state that is older t
 tenth of a second of small writes writes the same few pages thousands of times. So `pages.c` knows when a page was written as well, and those that came
 and went after the last one who reads are used again at once.
 
+## One commit of several databases
+
+Each database is a file of its own, and no two files change in the same moment. So a commit of several (`Engine.in_all`, `together.c`) has one more file, and
+that this file is there is the decision. Before that, each database has all pages of its new state, but not the meta page that leads to them, and beside the
+meta pages a note: which one it will be, and where the decision is to be looked for. After that the meta pages are put in place, one after the other.
+
+If the process is killed on the way, everything needed to go on lies in each database by itself. The lock file says that a state was made ready, so whoever
+comes next to write or to read looks for the decision. If there is one he puts the meta page in place, and if not, this has never happened. After a power
+failure whoever opens the database finds the note, and does the same.
+
+For that all of it goes to the disk in this order, whether the databases are `Full` or `Relaxed`: the pages and the notes, and then the decision, for which the
+commit waits. Until it is there nobody else writes to these databases. Then each of them saves its state like any other, by itself. When it has, it needs
+the decision no longer and puts a mark into that file, and whoever puts the last mark deletes it. The file lies in the directory of the first database, and
+if that is dropped meanwhile it stays there until the others are done.
+
+A copy of a directory has the note as well. If it lies beside the others it finds the decision, but its mark does not count, for it is not the one that is
+waited for. If it lies anywhere else it finds none, and is as it was before that commit. What `Engine.backup` writes has no note.
+
 ## What a damaged file does
 
 LMDB follows whatever number it finds in a page. In a file that a disk or another program has changed, that leads to where there is nothing, or round in a
@@ -132,6 +150,11 @@ A commit brings what has changed, and not what was asked. The state in which the
 pages in common, so what differs is found without reading the rest (`Between`). That is written into the newest state. Where others have written in the same
 table, each of these documents is compared with what it was. So a commit takes as long as there are changes, however large the table is, however long the
 client has thought, and whatever others have done meanwhile.
+
+A client's transaction has a draft of each database that it uses, and all of them begin in one moment (`Transaction`). Which ones it will use is not known at
+its first statement, so the states of all that are open are kept then (`Engine.now`), which costs next to nothing. Where there are more than a few, that are
+those that were used together before. Another one is as it was if its log has nothing since, and else the transaction has to be begun anew (246). In the end
+one commit brings what there is in all drafts, and in the logs of all of them it has one time, so whoever reads these as one finds one transaction.
 
 ## A read
 
@@ -298,7 +321,8 @@ log), which one has gone, or what became of a collection. How a document was bef
 has become too old or too much.
 
 All that a transaction has written has one time, later than all before it. This time and the place in the transaction are the token of a change stream. So
-tokens sort like what they stand for, are good after a restart as well, and the server has to remember nothing of who has one.
+tokens sort like what they stand for, are good after a restart as well, and the server has to remember nothing of who has one. If a client has written in
+several databases with it, the log of each says how much of it the databases before this one have, in the order of their names (`Oplog.share`).
 
 - **Each stream reads for itself.** `Logs` goes through the log from where a stream was, and `Changes` makes the events of it that the stream asks for. So one
   who is slow holds up nobody and takes no memory, and hears it if the log does not reach back that far any more.

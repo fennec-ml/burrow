@@ -129,9 +129,11 @@ let confirm t id = if t.durability = Full then within t (fun () -> save t id)
 let is_saved t id = t.durability <> Relaxed || Atomic.get t.saved >= id
 
 let durability t = t.durability
+let dir t = t.dir
 let saving t = t.durability = Full && Atomic.get t.saving <> None
 
 let newest t = within t (fun () -> L.newest t.env)
+let is_coming t = within t (fun () -> L.coming t.env)
 let bell t = within t (fun () -> guarded L.bell t.env)
 let listen t = within t (fun () -> L.listen t.env)
 let ring t = try within t (fun () -> L.ring t.env) with Closed -> ()
@@ -246,6 +248,13 @@ let commit txn =
   end_ txn;
   let commit () = guarded L.commit txn.raw in
   if txn.writes > 1000 then Waiting.aside commit else commit ()
+
+(* Nothing is left to be written then. *)
+let decide all =
+  let ready (_, txn) = end_ txn; txn.writes <- 0; txn.raw in
+  let all_ready = Array.of_list (List.map ready all) in
+  Waiting.aside (fun () -> not_failed (guarded (L.prepare all_ready)) (Query.Id.object_id ()));
+  List.iter (fun (t, txn) -> Atomic.set t.saved (L.id txn.raw)) all
 
 let write t f =
   let txn = begin_write t in

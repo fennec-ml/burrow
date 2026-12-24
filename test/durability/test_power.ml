@@ -25,7 +25,7 @@ type promise =
 
 type run = {
   mutable dir : string;
-  mutable before : Recorder.files; (* what the disk had when the record began *)
+  mutable before : (string * string) list; (* what the disk had when the record began *)
   mutable system : int; (* how many times it was started *)
   states : (int, Bson.t list) Hashtbl.t; (* the documents after each transaction, by the number of its last change *)
   mutable promises : (int * promise) list; (* from which place in the record on; the latest first *)
@@ -37,7 +37,7 @@ let begin_run () =
   Recorder.slow 0;
   let dir = directory () in
   Recorder.watch dir;
-  { dir; before = { data = None; sync = None }; system = 1; states = Hashtbl.create 256; promises = []; begun = 0 }
+  { dir; before = []; system = 1; states = Hashtbl.create 256; promises = []; begun = 0 }
 
 let end_run run = Recorder.watch ""; remove run.dir
 
@@ -149,13 +149,13 @@ let elsewhere = lazy (directory ())
 (* Opens these files where nothing is recorded, after the system was started so many times; 0 if that cannot be found out. *)
 let look_after run ~least ~system files what =
   let dir = Lazy.force elsewhere in
-  Recorder.write dir files;
+  Recorder.write_all dir files;
   Recorder.run (if system = 0 then "" else string_of_int system);
   look_at run ~least dir what
 
 let fail_at ?(how = `Any) run events place =
   let how, least = match promised run place with Safe n -> (how, n) | Written n -> (`Best, n) in
-  let files = Recorder.after_power_failure how run.before (Array.sub events 0 place) in
+  let files = Recorder.left_of how run.before (Array.sub events 0 place) in
   let files = if Random.bool () then Recorder.with_memory_of run.dir files else files in
   let what = Printf.sprintf "a power failure at %d of %d" place (Array.length events) in
   (files, look_after run ~least ~system:(if Random.int 8 = 0 then 0 else run.system + 1) files what)
@@ -174,7 +174,7 @@ let failures run ~images =
 let leave run db files =
   let old = run.dir in
   run.dir <- directory ();
-  Recorder.write run.dir files;
+  Recorder.write_all run.dir files;
   Recorder.watch run.dir;
   fun () -> Engine.close db; remove old
 
@@ -191,7 +191,7 @@ let end_by_killing run db =
   let limit = Unix.gettimeofday () +. Random.float 0.2 in
   Recorder.stop ();
   while (not (Recorder.saving ())) && Unix.gettimeofday () < limit do Recorder.go_on (); Unix.sleepf 0.0001; Recorder.stop () done;
-  let files = Recorder.read run.dir in
+  let files = Recorder.read_all run.dir in
   let let_go = leave run db files in
   Recorder.go_on ();
   let_go ();
@@ -273,13 +273,13 @@ let%test_unit "a disk that fails is told, and what it had is there again" =
 
 let%test_unit "a data file in the place of another" =
   let run = begin_run () in
-  let data () = (Recorder.read run.dir).data in
+  let data () = List.assoc "data.mdb" (Recorder.read_all run.dir) in
   let docs () = Option.fold ~none:0 ~some:List.length (List.assoc_opt "t" (snd (Whole.check run.dir))) in
   let write n = with_db run (fun db -> insert db n; Engine.close db) in
   write 1;
   let old = data () in
   write 2;
-  let put data = Recorder.write run.dir { (Recorder.read run.dir) with data } in
+  let put data = Recorder.write_all run.dir (("data.mdb", data) :: List.remove_assoc "data.mdb" (Recorder.read_all run.dir)) in
   let newer = data () in
   put old;
   is "an older one" 1 (docs ());
@@ -288,7 +288,7 @@ let%test_unit "a data file in the place of another" =
   run.system <- 2;
   Recorder.run "2";
   is "a newer one, and the system was started anew" 2 (docs ());
-  put (Some "");
+  put "";
   is "an empty one" 0 (docs ());
   end_run run
 

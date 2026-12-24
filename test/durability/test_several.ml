@@ -1,23 +1,13 @@
 (* The power fails while several processes have the database open. Some of them were killed before that, at the worst moments:
    each time right after a certain thing was done to one of the files. The others went on, and new ones came. *)
 include Hunt_unit
+open Children
 
 let d = Bson.doc
 let i = Bson.int
 let pick = Recorder.pick
 
 module Id = Query.Id
-
-let rec remove path =
-  if Sys.is_directory path then begin
-    Array.iter (fun f -> remove (Filename.concat path f)) (Sys.readdir path);
-    Unix.rmdir path
-  end
-  else Sys.remove path
-
-let me = Unix.getpid ()
-let home = lazy (let dir = Unix.realpath (Filename.temp_dir "burrow-several" "") in at_exit (fun () -> if Unix.getpid () = me then remove dir); dir)
-let directory name = let dir = Filename.concat (Lazy.force home) name in if not (Sys.file_exists dir) then Unix.mkdir dir 0o700; dir
 
 (* ---- a process that writes until it is killed ------------------------------------------------------------------------------ *)
 
@@ -68,48 +58,15 @@ let writes dir ?(pause = 0.0005) (level : Store.durability) =
     if Random.int 3 = 0 then Unix.sleepf (Random.float pause)
   done
 
-let end_with_parent () = ignore (Thread.create (fun () -> while Unix.getppid () = me do Unix.sleepf 0.1 done; Unix._exit 3) ())
-
-let fork f =
-  let seed = Random.bits () in
-  match Unix.fork () with
-  | 0 -> Random.init seed; end_with_parent (); (try f () with e -> Printf.eprintf "%s\n%!" (Printexc.to_string e)); Unix._exit 1
-  | pid -> pid
-
-(* Until it is gone some of its threads go on, and one that begins to write then would keep the record to itself for ever. *)
-let kill pid = Recorder.at_rest (fun () -> Unix.kill pid Sys.sigkill; ignore (Unix.waitpid [] pid))
 let begin_ dir level = fork (fun () -> writes dir level)
 
 (* ---- several of them ----------------------------------------------------------------------------------------------------------- *)
 
-let wait_for what f =
-  let limit = Unix.gettimeofday () +. 120. in
-  while not (f ()) do if Unix.gettimeofday () > limit then fail ("it takes too long: " ^ what); Unix.sleepf 0.0005 done
-
-let was_killed = function Unix.WSIGNALED s when s = Sys.sigkill -> () | _ -> fail "one ended by itself"
-
 (* moments between which a process must not think that the others know what it has done *)
 let moments = Recorder.[ (Written, Data); (Order_begun, Data); (Order_done, Data); (Written, Sync); (Written, Sync); (Sync_begun, Sync); (Sync_done, Sync) ]
 
-(* On a busy machine a process does not go on for a while, wherever it is just then. *)
-let hold_up pid = Unix.kill pid Sys.sigstop; Unix.sleepf (Random.float 0.03); Unix.kill pid Sys.sigcont
-
 (* The last of them does not want to be safe from anything. As long as one of the others has it open, too, it is all the same. *)
-let some_die dir ~times =
-  let processes = ref (List.map (fun level -> let pid = begin_ dir level in (pid, level)) [ Store.Relaxed; Relaxed; Full; No_sync ]) in
-  let replace pid = processes := List.map (fun (p, level) -> if p = pid then (begin_ dir level, level) else (p, level)) !processes in
-  Fun.protect ~finally:(fun () -> List.iter (fun (pid, _) -> kill pid) !processes) @@ fun () ->
-  for _ = 1 to times do
-    Unix.sleepf (Random.float 0.03);
-    if Random.bool () then hold_up (fst (pick !processes));
-    let what, file = pick moments in
-    Recorder.kill what file;
-    wait_for "the moment" Recorder.killed;
-    let pid, status = Unix.waitpid [] (-1) in
-    was_killed status;
-    replace pid
-  done;
-  Unix.sleepf (Random.float 0.03)
+let some_die dir ~times = some_die (begin_ dir) [ Store.Relaxed; Relaxed; Full; No_sync ] ~moments ~times
 
 (* ---- what is left of it -------------------------------------------------------------------------------------------------------- *)
 
@@ -126,19 +83,19 @@ let power_fails ?(from = 0) ?until dir (files, before) events =
   let until = Option.value ~default:(Array.length events) until in
   let place = from + Random.int (until - from + 1) in
   let until = Array.sub events 0 place in
-  let left = Recorder.after_power_failure `Any files until in
+  let left = Recorder.left_of `Any files until in
   let left = if Random.bool () then Recorder.with_memory_of dir left else left in
   let elsewhere = directory "elsewhere" in
-  Recorder.write elsewhere left;
+  Recorder.write_all elsewhere left;
   Recorder.run "a new start";
   let least = safe until ~before in
   (left, look elsewhere ~least (Printf.sprintf "a power failure at %d of %d" place (Array.length events)))
 
-let nothing = ({ Recorder.data = None; sync = None }, 0)
+let nothing = ([], 0)
 
 let begin_record state ~number =
   let dir = directory (string_of_int number) in
-  Recorder.write dir (fst state);
+  Recorder.write_all dir (fst state);
   Recorder.forget ();
   Recorder.watch dir;
   Recorder.run (Printf.sprintf "start %d" number);
@@ -227,6 +184,38 @@ let%test_unit "whoever wants it safe saves what others have written who do not" 
   let state = session nothing ~number:1 ~times:0 ~images:0 in
   someone_cares nothing ~images:10;
   for _ = 1 to 12 do someone_cares state ~images:10 done
+
+(* Others may have read since then what the dead one has written, and nobody writes any more. *)
+let%test_unit "what a dead one has left is saved by the next one" =
+  Random.init 4;
+  let dir = begin_record nothing ~number:0 in
+  let last = Filename.concat (directory "last") "number" in
+  let write () =
+    Eio_main.run @@ fun _ ->
+    Eio.Switch.run @@ fun sw ->
+    let db = Engine.open_ ~sw ~durability:Relaxed dir in
+    Engine.keep_log db (Some Oplog.usual);
+    let write () = ignore (Engine.insert db (Engine.collection db "t") (doc (key ()))) in
+    write ();
+    Engine.sync db;
+    write ();
+    Out_channel.with_open_bin last (fun out -> output_string out (string_of_int (Engine.oplog_last db).lsn));
+    Unix.kill (Unix.getpid ()) Sys.sigkill
+  in
+  check "one is killed" (is_killed (snd (Unix.waitpid [] (fork write))));
+  let least = int_of_string (Option.get (Recorder.read_file last)) in
+  let left () =
+    let elsewhere = directory "elsewhere" in
+    Recorder.write_all elsewhere (Recorder.left_of `Worst [] (Recorder.events ()));
+    Recorder.run "a new start";
+    fst (Whole.check ~logged:true elsewhere)
+  in
+  check_eq "its last write is not safe" ~show:string_of_int ~expected:(least - 1) ~got:(left ());
+  Recorder.run "start 0";
+  let open_ () = Eio_main.run @@ fun _ -> Eio.Switch.run @@ fun sw -> Engine.close (Engine.open_ ~sw ~durability:Relaxed dir) in
+  check "the next one opens it" (not (is_killed (snd (Unix.waitpid [] (fork open_)))));
+  Recorder.watch "";
+  check_eq "and then it is" ~show:string_of_int ~expected:least ~got:(left ())
 
 (* ---- ids ------------------------------------------------------------------------------------------------------------------------- *)
 

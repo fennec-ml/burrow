@@ -115,6 +115,29 @@ val unchecked : session -> (session -> 'a) -> 'a
 val verbatim : session -> (session -> 'a) -> 'a
 (** An empty timestamp in a new document stays one. Otherwise it stands for the time of this moment, as in MongoDB. *)
 
+(** {3 Several databases}
+
+    Each has files of its own, and yet they can change in the same moment.
+
+    {[
+      let order shop stock n =
+        let orders = Engine.collection shop "orders" and items = Engine.collection stock "items" in
+        Engine.in_all [ shop; stock ] (fun session ->
+            ignore (Engine.insert shop ~tx:(session shop) orders (Bson.doc [ ("item", Bson.int n) ]));
+            let one_less = Bson.doc [ ("$inc", Bson.doc [ ("left", Bson.int (-1)) ]) ] in
+            ignore (Engine.update stock ~tx:(session stock) items ~multi:false ~upsert:false (Bson.doc [ ("_id", Bson.int n) ]) one_less))
+    ]} *)
+
+val in_all : t list -> ?by:Bson.t -> ((t -> session) -> 'a) -> 'a
+(** What the function writes is there in all of these databases from one moment on or, if it raises, in none, and neither the end of this process nor a
+    power failure can part them. Meanwhile nobody else writes there. If it has written into more than one, this waits for the disk, whether they are
+    [Full] or [Relaxed].
+    @param by as in {!commit_txn}. Then it has one time in all of their logs, and otherwise they come one after the other there, as they are given. *)
+
+val in_order : t list -> t list
+(** Each once. Whoever holds the transactions of several databases at a time ({!begin_txn}) begins them in this order, as {!in_all} does it: then no two
+    wait for one another. *)
+
 (** {3 Many at a time}
 
     Whoever takes their time between one write and the next must not make all others wait. A draft is for that: a database of one's own, which
@@ -132,13 +155,17 @@ val verbatim : session -> (session -> 'a) -> 'a
         | exception e -> Engine.end_draft draft; raise e
     ]} *)
 
-val draft : t -> t
+type state
+(** What is in a database at some moment. *)
+
+val draft : ?at:state -> t -> t
 (** All that reads and writes documents, and that makes collections and indexes, can be used with it, and with collections that it was asked for.
     It waits for nobody, nobody waits for it, and any number of them can be open. What it writes stays in memory, up to a gigabyte.
 
     Of two that change the same document the second is refused (112) when it does so, and so is one that comes after somebody has changed the
     document in the database itself. The same holds for a key of a unique index. What a draft only reads may change meanwhile. After a write was
-    refused, for whatever reason, there is only {!end_draft}. *)
+    refused, for whatever reason, there is only {!end_draft}.
+    @param at what it begins with, instead of what is there now; it lets go of that at its end *)
 
 val commit_draft : t -> ?by:Bson.t -> ?pace:(unit -> unit) -> ?note:(t -> session -> unit) -> unit -> unit
 (** From now on everybody sees what it has changed, beside all that others have done meanwhile. It takes as long as there are changes. Whether it
@@ -148,11 +175,23 @@ val commit_draft : t -> ?by:Bson.t -> ?pace:(unit -> unit) -> ?note:(t -> sessio
     @param note may write more in the same transaction, into the database that it is given. It is not called if nothing has changed.
     @raise Query.Refused.Refused (112) if somebody has changed the same who did not heed it *)
 
+val commit_drafts : t list -> ?by:Bson.t -> ?pace:(unit -> unit) -> ?note:(t -> session -> unit) -> unit -> unit
+(** The same for drafts of several databases: all of it is there from one moment on, or nothing, as with {!in_all}. *)
+
 val end_draft : t -> unit
 (** Nothing of it has ever been there. Of one that is over, it is nothing. *)
 
 val drafted : t -> int
 (** The bytes of memory that a draft has for what it has written. *)
+
+val now : t list -> Clock.time * (t * state) list
+(** What is there in each of these databases, all at the same moment: nothing that was written into one of them later than something that the state of
+    another one does not have, and no half of a commit. Drafts can begin there at any time. One that is just being closed is left out.
+
+    All that was written until the time is there. *)
+
+val forget : state -> unit
+(** For each that no draft has begun with. The files grow as long as it is kept. *)
 
 val states : t -> int
 (** How many states of the database the drafts of it have begun in that are open. Each has a place among those who read, and there are 1024. *)

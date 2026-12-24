@@ -13,6 +13,7 @@ external env_open : string -> map_size:int -> max_dbs:int -> max_readers:int -> 
 external env_close : env -> unit = "burrow_env_close"
 external env_destroy : env -> next:int -> bool = "burrow_env_destroy"
 external newest : env -> int = "burrow_env_newest"
+external coming : env -> bool = "burrow_env_coming" [@@noalloc]
 external wait : env -> int -> unit = "burrow_env_wait"
 external env_copy : env -> string -> compact:bool -> unit = "burrow_env_copy"
 external env_usage : env -> int64 * int64 * int64 * int64 = "burrow_env_usage"
@@ -31,6 +32,7 @@ external write_waiting : env -> txn = "burrow_txn_write_waiting"
 external child : txn -> txn = "burrow_txn_child"
 external draft : env -> txn -> txn = "burrow_txn_draft"
 external drafted : txn -> int = "burrow_txn_drafted" [@@noalloc]
+external prepare : txn array -> string -> unit = "burrow_txn_prepare"
 external commit : txn -> int = "burrow_txn_commit"
 external commit_child : txn -> unit = "burrow_txn_commit_child"
 external abort : txn -> unit = "burrow_txn_abort"

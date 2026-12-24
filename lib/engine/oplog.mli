@@ -23,9 +23,14 @@ type what =
   | Deleted
   | Command of Bson.t  (** a change of the catalog: what was done, with its options or names *)
 
+type share = { ahead : int; all : int }
+(** What a transaction has written in one of its databases: so many entries come before that, in databases with smaller names, and so many
+    there are in all. *)
+
 type entry = {
   lsn : int;  (** counts from 1 *)
   index : int;  (** which of its transaction it is, from 0 *)
+  share : share option;  (** if a client has written in several databases with it *)
   time : Clock.time;  (** of its transaction *)
   session : Bson.t option;  (** what change streams tell of the transaction, if a client has begun it: [txnNumber] and [lsid] *)
   ns : string;  (** the collection, or nothing if it is about all of them *)
@@ -34,6 +39,9 @@ type entry = {
   before : string option;  (** the document as it was, if its collection keeps that *)
   what : what;
 }
+
+val nth : entry -> int
+(** Which it is, from 0, in all databases of its transaction together. *)
 
 val encode : entry -> string
 (** By itself, for another machine. *)
@@ -129,11 +137,15 @@ val keep : t -> [ `W ] Store.txn -> reach option -> empty:bool -> added * (unit 
 val follow : t -> [ `W ] Store.txn -> bool -> unit -> unit
 (** From now on, or not any more. That is written in the database, too, and it says how to take it back. *)
 
-val is_own : added -> bool
-(** There is something, and it was not written elsewhere. *)
+val count : added -> int
+(** How many entries, but for those that were written elsewhere. *)
 
-val close : t -> [ `W ] Store.txn -> ?session:Bson.t -> added -> place
-(** Gives them their time, and drops old ones. The transaction is to be committed now. *)
+val latest : t -> Clock.time
+(** What is written next gets a later time. This too is only for a transaction that is to be committed now. *)
+
+val close : t -> [ `W ] Store.txn -> ?session:Bson.t -> ?share:share -> ?time:Clock.time -> added -> place
+(** Gives them their time, and drops old ones. The transaction is to be committed now.
+    @param time later than {!latest}, for one that is written into several databases *)
 
 val committed : t -> id:int -> place -> unit
 (** With what {!close} gave, and the number of the transaction. *)

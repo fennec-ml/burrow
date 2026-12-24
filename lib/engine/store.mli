@@ -76,6 +76,9 @@ val is_saved : t -> int -> bool
 
 val durability : t -> durability
 
+val dir : t -> string
+(** Named from the root on, without links. *)
+
 val saving : t -> bool
 (** Whether somebody waits for the disk as each write does, which is so with [Full] only. *)
 
@@ -85,6 +88,9 @@ val saving : t -> bool
 
 val newest : t -> int
 (** The number of the last transaction that wrote something, in whatever process. *)
+
+val is_coming : t -> bool
+(** Another process is about to change this database together with others, and may have changed those already. It is over in a moment. *)
 
 val bell : t -> Unix.file_descr
 (** Can be read from once another process has written something, after this one said that it would {!listen}. To be closed. *)
@@ -158,6 +164,11 @@ val writes : _ txn -> int
 
 val commit : [ `W ] txn -> int
 (** From now on everybody sees it, but see {!confirm}. Gives its number, or 0 if it wrote nothing and leaves it to the next. *)
+
+val decide : (t * [ `W ] txn) list -> unit
+(** What these have written, each into a database of its own, is there from now on in all of them, whatever becomes of this process, or in none if it raises.
+    It is on the disk then, too, if any of them is to be safe from a power failure. What is left to do is to {!commit} each: that waits for nothing, and
+    who reads meanwhile sees some of them as they were. *)
 
 val abort : [ `W ] txn -> unit
 (** As {!end_read}. *)
