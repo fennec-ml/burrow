@@ -59,6 +59,26 @@ let%test_unit "what a question holds is given back once it is over, and not only
       Engine.end_draft draft;
       List.iter (Engine.abort_txn db) [ tx; snapshot ])
 
+let%test_unit "some ask in the same transaction at once, and one that is through closes nothing of the others" =
+  with_docs (List.init 500 (fun n -> doc n [])) (fun db c ->
+      let few_and_many = [ 100; 200; 300; 400; 500 ] in
+      let all_have_theirs what db ?tx c =
+        let one n = Engine.aggregate_encoded db ?tx ~pace:Eio.Fiber.yield c [ d [ ("$match", d [ ("_id", d [ ("$lt", i n) ]) ]) ] ] in
+        let found = Eio.Fiber.List.map (fun n -> List.length (one n)) few_and_many in
+        check_eq what ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected:few_and_many ~got:found
+      in
+      let tx = Engine.begin_txn db and snapshot = Engine.begin_txn ~snapshot:true db and draft = Engine.draft db in
+      all_have_theirs "in a session" db ~tx c;
+      all_have_theirs "in a snapshot" db ~tx:snapshot c;
+      all_have_theirs "in a draft" draft (Engine.collection draft "t");
+      let held = Store.held () in
+      let end_ () = Engine.abort_txn db snapshot in
+      count "whoever is in the middle of a snapshot comes to the end of that" 500 (List.length (Engine.find db ~tx:snapshot ~pace:end_ c all));
+      count "which holds nothing then" held (Store.held ());
+      check_raises "and it is over" (function Invalid_argument _ -> true | _ -> false) (fun () -> ignore (Engine.find db ~tx:snapshot c all));
+      Engine.end_draft draft;
+      Engine.abort_txn db tx)
+
 let%test_unit "a session that is over is not used again" =
   with_docs [ d [ ("_id", i 1) ] ] (fun db c ->
       let insert ?tx n = ignore (Engine.insert db ?tx c (d [ ("_id", i n) ])) in

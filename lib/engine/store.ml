@@ -241,7 +241,19 @@ let usage t =
       { used_bytes; free_bytes = Int64.of_int (L.free_bytes txn.raw); map_bytes; disk_bytes; disk_free_bytes })
 
 let begin_read ?(wait = true) t = let txn = fresh t (if wait then with_a_place reading t else reading t) in push t.kept txn.raw; txn
-let go_on t txn f = within t (fun () -> using txn (fun () -> f txn))
+(* Many can be in the middle of a question in the same state. What each has opened is its own, and the state is given back after the last of them. *)
+let go_on t txn f =
+  if txn.over then invalid_arg "Store: this state was given back";
+  within t (fun () ->
+      let own = { txn with held = []; users = 0 } in
+      let leave () =
+        let_go own;
+        txn.users <- txn.users - 1;
+        if txn.over && txn.users = 0 then recycle t txn
+      in
+      txn.users <- txn.users + 1;
+      match f own with x -> leave (); x | exception e -> leave (); raise e)
+
 let stay t = enter t; let left = Atomic.make false in fun () -> if not (Atomic.exchange left true) then leave t
 
 let rec take_one kept txn =
@@ -249,7 +261,7 @@ let rec take_one kept txn =
   List.memq txn l && (Atomic.compare_and_set kept l (List.filter (fun other -> other != txn) l) || take_one kept txn)
 
 (* one that [close] has ended is not there any more *)
-let end_read t txn = if take_one t.kept txn.raw then recycle t txn
+let end_read t txn = if take_one t.kept txn.raw then begin if txn.users = 0 then recycle t txn else txn.over <- true end
 
 let id txn = L.id txn.raw
 let writes txn = txn.writes
@@ -359,7 +371,8 @@ let hold txn release =
 let briefly txn f =
   let before = txn.held in
   txn.held <- [];
-  Fun.protect f ~finally:(fun () -> let_go txn; txn.held <- before)
+  let close () = if txn.users > 1 then txn.held <- List.rev_append txn.held before else begin let_go txn; txn.held <- before end in
+  Fun.protect f ~finally:close
 
 let estimate txn table range =
   let begun =

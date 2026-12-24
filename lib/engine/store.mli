@@ -147,13 +147,13 @@ val begin_read : ?wait:bool -> t -> [ `R ] txn
     @raise Query.Refused.Refused (365) if there was none in this time *)
 
 val go_on : t -> [ `R ] txn -> ([ `R ] txn -> 'a) -> 'a
-(** To read in it, which {!close} waits for. *)
+(** To read in it, which {!close} waits for. Many can do that at once: what one of them opens is closed when that one is through. *)
 
 val stay : t -> unit -> unit
 (** The same for what is not one function: {!close} waits until the one is called that comes back. *)
 
 val end_read : t -> [ `R ] txn -> unit
-(** Of one that is over already, it is nothing. *)
+(** Who is in the middle of something in it comes to the end of that. Of one that is over already, it is nothing. *)
 
 val using : _ txn -> (unit -> 'a) -> 'a
 (** For each question in one that goes on after it. A scan stays where it is once there is enough, and the memory of all these is given back as soon as nobody
@@ -312,4 +312,5 @@ val hold : _ txn -> (unit -> unit) -> unit -> unit
 (** The same for anything else that has to be released: what it is given is called once. *)
 
 val briefly : _ txn -> (unit -> 'a) -> 'a
-(** Closes at its end what was opened in it, whether that was read to its own end or not. *)
+(** Closes at its end what was opened in it, whether that was read to its own end or not. If somebody else is in the middle of something ({!using}), that is
+    left to the last of them. *)
