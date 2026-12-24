@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #ifdef __linux__
+#include <sys/sysmacros.h>
 #include <sys/vfs.h>
 #else
 #include <sys/param.h>
@@ -287,14 +288,24 @@ uint64_t burrow_disk_clock(void) {
 
 /* ---- the system ---------------------------------------------------------------------------------------------------- */
 
-/* What this start of the system is known by, if it is. A process that has no room for another open file does not know it now, and must not
-   take that for a system that does not say it. */
+#ifdef __linux__
+/* The first line of a file of the system, or nothing if there is no such file. A process that has no room for another open file does not know it now, and
+   must not take that for a system that does not say it. */
+static int line_of(const char *path, char *line, size_t size) {
+  const int file = open(path, O_RDONLY | O_CLOEXEC);
+  if (file < 0) return errno == EMFILE || errno == ENFILE ? errno : 0;
+  const ssize_t n = read(file, line, size - 1);
+  line[n > 0 ? n : 0] = 0;
+  line[strcspn(line, "\n")] = 0;
+  close(file);
+  return 0;
+}
+#endif
+
+/* what this start of the system is known by, if it is */
 static int name_of_start(char name[40]) {
 #if defined(__linux__)
-  const int file = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
-  if (file < 0) return errno == EMFILE || errno == ENFILE ? errno : 0;
-  if (read(file, name, 36) != 36) name[0] = 0;
-  close(file);
+  return line_of("/proc/sys/kernel/random/boot_id", name, 40);
 #elif defined(__APPLE__)
   size_t size = 40;
   if (sysctlbyname("kern.bootsessionuuid", name, &size, NULL, 0)) name[0] = 0;
@@ -307,12 +318,38 @@ static int name_of_start(char name[40]) {
   return 0;
 }
 
+/* The same for the time since the disk was connected. If one is pulled out, what was only in the memory of the system is gone, and when it is back it has the
+   number that it had before, and the file as well. Linux counts the disks, of which this can be a part, and macOS makes a new file for each of them. Of a file
+   system that is on several disks nothing is known. */
+static int name_of_connection(int fd, dev_t device, char name[24]) {
+#if defined(__linux__)
+  char path[80];
+  int rc = 0;
+  for (int is_part = 0; !rc && !name[0] && is_part < 2; is_part++) {
+    snprintf(path, sizeof path, "/sys/dev/block/%u:%u/%sdiskseq", major(device), minor(device), is_part ? "../" : "");
+    rc = line_of(path, name, 24);
+  }
+  (void)fd;
+  return rc;
+#elif defined(__APPLE__)
+  struct statfs s;
+  struct stat disk;
+  if (fstatfs(fd, &s) == 0 && stat(s.f_mntfromname, &disk) == 0 && S_ISBLK(disk.st_mode)) snprintf(name, 24, "%llx", (unsigned long long)disk.st_ino);
+#else
+  (void)fd;
+#endif
+  (void)device;
+  (void)name;
+  return 0;
+}
+
 int burrow_disk_run(int fd, char name[BURROW_RUN]) {
-  char start[40] = "";
+  char start[40] = "", connection[24] = "";
   struct stat s;
   memset(name, 0, BURROW_RUN);
-  const int rc = name_of_start(start);
-  if (!rc && start[0] && fstat(fd, &s) == 0)
-    snprintf(name, BURROW_RUN, "%s %llx %llx", start, (unsigned long long)s.st_dev, (unsigned long long)s.st_ino);
+  int rc = name_of_start(start);
+  if (rc || !start[0] || fstat(fd, &s)) return rc;
+  if (!(rc = name_of_connection(fd, s.st_dev, connection)))
+    snprintf(name, BURROW_RUN, "%s %llx %llx %s", start, (unsigned long long)s.st_dev, (unsigned long long)s.st_ino, connection);
   return rc;
 }

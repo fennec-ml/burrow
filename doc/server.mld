@@ -102,10 +102,11 @@ no more than a gigabyte. Pre- and post-images are kept as long as that, and have
 
 {1 What a returned write means}
 
-The end of the server takes nothing of it, be it killed in the middle of everything, and there is nothing to repair afterwards. A power failure can take the last
-tenth of a second, as with a [mongod]. A write that asks for [j: true] or [w: "majority"] returns only when it is on the disk, and with [--replSet] every write
-does that, unless it says otherwise. If the disk fails while a client waits for it like this, the answer has a [writeConcernError] (100): the write can be read,
-but nobody knows whether the disk has it, and nothing more is written to this database until the server is started anew.
+The end of the server takes nothing of it, be it killed in the middle of everything, and there is nothing to repair afterwards. A power failure can take the
+last tenth of a second, as with a [mongod], and so can a disk that is pulled out, or a restart of the machine if the server was killed and has not run since. A
+write that asks for [j: true] or [w: "majority"] returns only when it is on the disk, and with [--replSet] every write does that, unless it says otherwise. If
+the disk fails while a client waits for it like this, the answer has a [writeConcernError] (100): the write can be read, but nobody knows whether the disk has
+it, and nothing more is written to this database until the server is started anew.
 
 {1 Copies and new versions}
 

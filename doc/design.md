@@ -70,7 +70,8 @@ A commit gives all that it writes to the system, so the end of the process loses
 a meta page by the time the power fails, and not the pages that it leads to. LMDB would wait for the disk twice in each commit, first for the pages and then
 for the meta page. Here it never does, and `syncer.c` saves a state of the database now and then: all that was written goes to the disk, then the meta page
 of that state goes into another file, `sync.mdb`, and that to the disk, too. No page of it is used again before a later one is saved. Whoever opens the
-database first after the system was started anew puts that meta page back.
+database first after the system was started anew puts that meta page back, and so does the first one after the disk was pulled out and connected again
+(`burrow_disk_run` tells both).
 
 Such a record counts when the disk has it, and not as soon as it can be read. Whoever wrote it may have been killed before that, or the disk has failed to
 take it, and after a failure a system may say of the same bytes that they are there. So who finds one and does not know writes it once more and waits for the

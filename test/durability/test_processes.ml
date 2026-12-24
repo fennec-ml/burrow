@@ -81,6 +81,12 @@ let child dir what =
     output_string told "holds\n";
     flush told;
     Unix.sleep 60
+  | "saves one of two" ->
+    let insert n = ignore (Engine.insert db (Engine.collection db "t") (d [ ("_id", i n); ("x", Bson.str (String.make 1_000_000 'x')) ])) in
+    insert 1;
+    Engine.sync db;
+    insert 2;
+    Unix.kill (Unix.getpid ()) Sys.sigkill
   | _ -> writes db told
 
 let told dir = match In_channel.with_open_bin (Filename.concat dir "told") In_channel.input_all with s -> String.split_on_char '\n' s | exception Sys_error _ -> []
@@ -174,6 +180,46 @@ let%test_unit "nobody waits for a transaction of the dead" =
           check_eq "what the dead one wrote is not there" ~show:string_of_int ~expected:3 ~got:(Engine.count db c all);
           Engine.close db));
   ignore (Whole.check dir)
+
+(* An image is a disk that a test can pull out and put in again. Only macOS lets everybody do that. *)
+let hdiutil = "/usr/bin/hdiutil"
+
+(* The system can still be busy with another disk. *)
+let rec call ?(times = 3) program args =
+  let pid = Unix.create_process program (Array.of_list (program :: args)) Unix.stdin Unix.stdout Unix.stderr in
+  if ended pid <> WEXITED 0 then
+    if times > 1 then begin Unix.sleep 1; call ~times:(times - 1) program args end else fail (String.concat " " (program :: args))
+
+let with_disk image place f =
+  call hdiutil [ "attach"; "-quiet"; "-nobrowse"; "-noautoopen"; "-mountpoint"; place; image ];
+  Fun.protect ~finally:(fun () -> call hdiutil [ "detach"; "-quiet"; "-force"; place ]) f
+
+(* The disk has the first two pages now, which lead to all others, and nobody has asked for those yet. *)
+let give_the_first_pages dir =
+  let file = Unix.openfile (Filename.concat dir "data.mdb") [ O_RDWR; O_DSYNC ] 0 in
+  let pages = Bytes.create 8192 in
+  check_eq "two pages" ~show:string_of_int ~expected:8192 ~got:(Unix.read file pages 0 8192);
+  ignore (Unix.lseek file 0 SEEK_SET);
+  ignore (Unix.write file pages 0 8192);
+  Unix.close file
+
+let%test_unit "a disk was pulled out, and is back" =
+  if Sys.file_exists hdiutil then begin
+    let dir = directory () in
+    let at = Filename.concat dir in
+    let place = at "disk" and image = at "all.sparseimage" and pulled_out = at "pulled out.sparseimage" in
+    let db = Filename.concat place "db" in
+    Unix.mkdir place 0o700;
+    call hdiutil [ "create"; "-quiet"; "-size"; "50m"; "-fs"; "APFS"; "-type"; "SPARSE"; image ];
+    with_disk image place (fun () ->
+        ignore (ended (spawn db "saves one of two"));
+        give_the_first_pages db;
+        call "/bin/cp" [ "-c"; image; pulled_out ]);
+    with_disk pulled_out place (fun () ->
+        let _, found = Whole.check db in
+        let ids = List.map (fun doc -> Bson.get doc "_id") (List.assoc "t" found) in
+        check "what was saved is there" (List.mem (Some (i 1)) ids))
+  end
 
 let () =
   match Sys.getenv_opt "BURROW_CHILD" with

@@ -22,6 +22,9 @@ the port ask for that with [j: true] or [w: "majority"].
 There is nothing to repair, so a database opens at once, whatever has happened. On the disk means that the disk has it: on macOS an [fsync] leaves it in the
 memory of the disk, and Burrow asks with [F_FULLFSYNC].
 
+Two more things count as a power failure. One is a disk that is pulled out without having been ejected. The other is a restart of the system after a program was
+killed, if nobody has opened its database in between. On btrfs and ZFS the first of them is not noticed: there, start the system anew before you open the database.
+
 {1 The files}
 
 A database is a directory with [data.mdb], [lock.mdb] and [sync.mdb], which says what of the first one is safely on the disk. They belong together. A network
