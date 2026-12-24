@@ -20,7 +20,11 @@ let%test_unit "paths" =
   reads "" {|["a", {"$literal": "$a"}, "$$NOW", {"$const": {"$add": ["$a"]}}]|};
   reads "a b" {|{"$dateDiff": {"startDate": "$a", "endDate": "$b", "unit": "day"}}|};
   reads "a b.c" {|{"_id": {"k": "$a"}, "n": {"$sum": "$b.c"}}|};
-  reads "a b" {|{"best": {"$topN": {"n": 2, "sortBy": {"a": -1}, "output": "$b"}}}|}
+  reads "a b" {|{"best": {"$topN": {"n": 2, "sortBy": {"a": -1}, "output": "$b"}}}|};
+  (* what it is only there: elsewhere it is a name as any other *)
+  reads "a b" {|{"sortBy": {"field": "$a", "direction": "$b"}}|};
+  reads "a b" {|{"_id": {"sortBy": {"k": "$a"}}, "sortBy": {"$sum": "$b"}}|};
+  reads "a b" {|{"$mergeObjects": [{"sortBy": {"x": "$a"}}, {"output": {"sortBy": {"y": "$b"}}}]}|}
 
 let%test_unit "what is there, and nothing that is in it" =
   reads "a.?" {|{"$size": "$a"}|};

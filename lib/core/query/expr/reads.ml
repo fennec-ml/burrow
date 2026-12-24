@@ -38,11 +38,9 @@ let paths e =
     | String s -> if Bson.is_operator_key s then along env wanted s
     | Array l -> List.iter (go env all) l
     | Document [ (op, arg) ] when Bson.is_operator_key op -> operator env wanted op arg
-    | Document parts -> List.iter (part env) parts
+    (* beside the operator of a window there is the window *)
+    | Document parts -> List.iter (fun (name, e) -> if Bson.is_operator_key name then operator env all name e else go env all e) parts
     | _ -> ()
-  and part env : string * Bson.t -> unit = function
-    | "sortBy", Document order -> List.iter (fun (path, _) -> ask document path all) order
-    | _, e -> go env all e
   and operator env wanted op arg =
     let list = match arg with Array l -> l | e -> [ e ] and given = part_of arg in
     let called name ~usual = match given name with String name -> name | _ -> usual in
@@ -84,6 +82,10 @@ let paths e =
       let order = match given "sortBy" with Document order -> List.map fst order | Null -> [] | _ -> all in
       input (order @ match op with "$top" | "$bottom" -> wanted | _ -> in_each wanted);
       go env all (given "n")
+    (* of a group, whose documents are put in an order *)
+    | ("$topN" | "$bottomN" | "$top" | "$bottom"), _ ->
+      List.iter (fun (path, _) -> ask document path all) (Bson.fields (given "sortBy"));
+      go env all arg
     | ("$first" | "$last" | "$arrayElemAt"), array :: place -> go env (of_each wanted) array; List.iter (go env all) place
     | ("$slice" | "$reverseArray"), array :: places -> go env (of_each (in_each wanted)) array; List.iter (go env all) places
     | "$concatArrays", _ -> List.iter (go env (of_each (in_each wanted))) list

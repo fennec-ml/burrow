@@ -159,7 +159,8 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     | "$bucketAuto" -> [ gives_others (Expr.paths spec) (Fun.const (Group.bucket_auto ~vars spec)) ]
     | "$setWindowFields" ->
       let flow = Window.set_fields ~vars spec in
-      [ stage ~kind:(if has_order spec then Ordering else Other) ~sets:(named spec "output") (Expr.paths spec) (Fun.const flow) ]
+      [ stage ~kind:(if has_order spec then Ordering else Other) ~sets:(named spec "output")
+          (Option.map (List.append (named spec "sortBy")) (Expr.paths spec)) (Fun.const flow) ]
     | "$fill" -> List.concat_map (fun (name, spec) -> read place name spec) (Window.fill ~vars spec)
     | "$densify" ->
       let flow = Densify.densify ~vars spec and paths = named spec "field" @ named spec "partitionByFields" in

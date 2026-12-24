@@ -8,7 +8,7 @@ external in_c : string array -> int -> int -> int -> Path.tree -> Bson.t = "burr
 external at_the_end : Raw.t list -> int -> Raw.t list = "burrow_test_at_the_end"
 
 let pick = Random_bson.pick
-let names = [ "a"; "b"; "c"; "k"; "0"; "1"; "seven77"; "eighty88"; "a name that is longer than eight" ]
+let names = [ "a"; "b"; "c"; "k"; "0"; "1"; "seven77"; "eighty88"; "a name that is longer than eight"; "sortBy" ]
 let path () = String.concat "." (List.init (1 + Random.int 3) (fun _ -> pick names))
 
 (* ---- what is read ------------------------------------------------------------------------------------------------------------ *)
@@ -120,14 +120,17 @@ let rec expression ?(vars = []) depth : Bson.t =
   | 22 -> d [ ("$cond", Array [ e (); e (); e () ]) ]
   | 23 -> d [ ("$mergeObjects", Array [ e (); e () ]) ]
   | 24 -> d [ (pick [ "$getField"; "$unsetField" ], d [ ("field", s (pick names)); ("input", e ()) ]) ]
-  | 25 -> d [ (pick names, e ()); ("z", e ()) ]
+  (* names that mean something to an operator, but not here *)
+  | 25 -> d [ (pick ([ "input"; "in"; "cond"; "output"; "window" ] @ names), e ()); (pick [ "z"; "sortBy" ], pick [ e (); d [ (path (), e ()) ] ]) ]
   | 26 -> d [ (pick [ "$eq"; "$gt"; "$concatArrays"; "$setUnion"; "$in" ], Array [ e (); e () ]) ]
   | 27 -> d [ ("$sortArray", d [ ("input", e ()); ("sortBy", d [ (path (), Bson.Int 1) ]) ]) ]
   | 28 -> d [ ("$zip", d [ ("inputs", Array [ e (); e () ]) ]) ]
   | _ -> d [ ("$switch", d [ ("branches", Array [ d [ ("case", e ()); ("then", e ()) ] ]); ("default", e ()) ]) ]
 
 let e () = expression (Random.int 4)
-let fold () = d [ (pick [ "$sum"; "$push"; "$first"; "$last"; "$max"; "$addToSet"; "$avg"; "$mergeObjects" ], e ()) ]
+let fold () =
+  if Random.int 5 > 0 then (pick [ "$sum"; "$push"; "$first"; "$last"; "$max"; "$addToSet"; "$avg"; "$mergeObjects" ], e ())
+  else (pick [ "$top"; "$bottom" ], d [ ("sortBy", d [ (path (), one ()) ]); ("output", e ()) ])
 
 let stage () : Bson.t =
   let one = Bson.Int 1 in
@@ -141,11 +144,11 @@ let stage () : Bson.t =
     | 9 -> ("$unset", s (path ()))
     | 10 | 11 | 12 -> ("$unwind", field ())
     | 13 -> ("$unwind", d [ ("path", field ()); ("includeArrayIndex", s (path ())); ("preserveNullAndEmptyArrays", Bool (Random.bool ())) ])
-    | 14 | 15 -> ("$group", d [ ("_id", e ()); ("a", fold ()); ("b", fold ()) ])
+    | 14 | 15 -> ("$group", d [ ("_id", e ()); (pick [ "a"; "sortBy" ], d [ fold () ]); ("b", d [ fold () ]) ])
     | 16 -> ("$sort", some (fun () -> (path (), pick [ one; Bson.Int (-1) ])))
     | 17 -> ("$replaceRoot", d [ ("newRoot", d [ ("$ifNull", Bson.Array [ e (); d [ ("a", e ()) ] ]) ]) ])
     | 18 -> ("$sortByCount", e ())
-    | 19 -> ("$setWindowFields", d [ ("partitionBy", e ()); ("sortBy", d [ (path (), one) ]); ("output", d [ (path (), fold ()) ]) ])
+    | 19 -> ("$setWindowFields", d [ ("partitionBy", e ()); ("sortBy", d [ (path (), one) ]); ("output", d [ (path (), d (fold () :: pick [ []; [ ("window", d [ ("documents", Bson.Array [ s "unbounded"; s "current" ]) ]) ] ])) ]) ])
     | 20 -> ("$redact", d [ ("$cond", Bson.Array [ e (); s "$$KEEP"; pick [ s "$$DESCEND"; s "$$PRUNE" ] ]) ])
     | 21 -> ("$fill", d [ ("sortBy", d [ (path (), one) ]); ("output", d [ (path (), d [ ("method", s "locf") ]) ]) ])
     | 22 -> ("$facet", d [ ("a", Bson.Array [ d [ ("$group", d [ ("_id", e ()) ]) ] ]); ("b", Bson.Array [ d [ ("$sort", d [ (path (), one) ]) ]; d [ ("$limit", one) ] ]) ])
