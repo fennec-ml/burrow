@@ -54,3 +54,7 @@ let first (doc : Bson.t) : Bson.t =
     | [ id ], others -> Document (id :: others)
     | _ -> Refused.refuse 2 "can't have multiple _id fields in one document")
   | _ -> doc
+
+let given ~make : Bson.t -> Bson.t * Bson.t = function
+  | Document fields as doc -> ( match Bson.field "_id" fields with Some id -> (id, first doc) | None -> let id = make () in (id, Document (("_id", id) :: fields)))
+  | other -> raise (Refused.Refused (14, "a document has to be an object, not " ^ Bson.brief other))

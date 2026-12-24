@@ -2,10 +2,7 @@ open Query
 
 let make () = Bson.String (Id.random_id ())
 
-let given doc =
-  match Bson.get doc "_id" with
-  | Some id -> (Diff.id_to_string id, doc)
-  | None -> let id = make () in (Diff.id_to_string id, Bson.Document (("_id", id) :: Bson.fields doc))
+let given doc = let id, doc = Id.given ~make doc in (Diff.id_to_string id, doc)
 
 (* the selector or the change can say what it is *)
 let is_said ?filters selector change =

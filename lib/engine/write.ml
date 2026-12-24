@@ -44,13 +44,6 @@ let records t w (c : Catalog.collection) =
 
 let new_id () = Bson.Object_id (Id.object_id ())
 
-let with_id make_id doc =
-  match Bson.get doc "_id" with
-  | Some id -> (id, Id.first doc)
-  | None ->
-    let id = make_id () in
-    (id, Bson.Document (("_id", id) :: Bson.fields doc))
-
 (* a document that is there: the key it lies under, its bytes, and how well it answers a [$text] if somebody asks for that *)
 type found = { key : string; doc : Bson.t; size : int; score : float option }
 
@@ -94,7 +87,7 @@ let enter t (w : work) (c : Catalog.collection) ~id ~key ~encoded doc =
   make_room t w c
 
 let add t (w : work) (c : Catalog.collection) way ?(make_id = new_id) doc =
-  let id, doc = if Place.has_ids c then with_id make_id doc else (Bson.Null, doc) in
+  let id, doc = if Place.has_ids c then Id.given ~make:make_id doc else (Bson.Null, doc) in
   let key = Place.next t.catalog w c id in
   enter t w c ~id ~key ~encoded:(Limits.encode way doc) (Lazy.from_val doc);
   id

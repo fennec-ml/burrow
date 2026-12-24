@@ -20,13 +20,10 @@ let id_of doc = any (Option.value ~default:Bson.Null (Bson.get doc "_id"))
 
 (* ---- writing ------------------------------------------------------------------------------- *)
 
-let with_id new_id doc =
-  match Bson.get doc "_id" with
-  | Some _ -> doc
-  | None -> Bson.Document (("_id", Value.of_js (call new_id [||])) :: Bson.fields doc)
+let with_id new_id doc = snd (Query.Id.given doc ~make:(fun () -> Value.of_js (call new_id [||])))
 
 let insert c doc new_id =
-  let doc = with_id new_id (Value.document doc) in
+  let doc = with_id new_id (Value.of_js doc) in
   ignore (Lists.write c (fun data -> Minimongo.insert data doc));
   id_of doc
 

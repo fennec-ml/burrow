@@ -15,6 +15,9 @@ let names c = List.sort compare (List.filter_map (fun d -> Bson.get_string d "na
 let set fields = doc [ ("$set", doc fields) ]
 let failing f = match transaction (fun () -> f (); raise Boom) with () -> () | exception Boom -> ()
 
+let refused what code f =
+  Hunt_unit.check_raises (Printf.sprintf "%s: %d" what code) (function Query.Refused.Refused (n, _) -> n = code | _ -> false) f
+
 let crud c =
   let ada = insert c (doc [ ("name", str "ada"); ("age", int 36) ]) in
   equal "an id given is kept" "bob" (insert c (doc [ ("_id", str "bob"); ("name", str "bob"); ("age", int 20) ]));
@@ -22,6 +25,8 @@ let crud c =
   let get id = find_one c (query ~selector:(doc [ ("_id", str id) ]) ()) in
   equal "find by the id that insert returned" (Some "ada") (Option.bind (get ada) (fun d -> Bson.get_string d "name"));
   equal "nothing found" None (get "nobody");
+  refused "several at once" 14 (fun () -> insert c (Bson.array [ person "x"; person "y" ]));
+  refused "one that is no document" 14 (fun () -> insert_many c [ person "x"; str "y" ]);
   equal "update one" 1 (update c ~multi:false ~upsert:false (doc [ ("_id", str "bob") ]) (set [ ("age", int 21) ]));
   equal "updated" (Some 21) (Option.bind (get "bob") (fun d -> Bson.get_int d "age"));
   equal "upsert" 1 (update c ~multi:false ~upsert:true (person "cy") (set [ ("age", int 5) ]));
@@ -33,9 +38,6 @@ let crud c =
   equal "aggregate" [ Some 62 ] (List.map (fun d -> Bson.get_int d "n") (aggregate c [ total ]));
   equal "remove" 3 (remove c (doc []));
   equal "all gone" 0 (count c (doc []))
-
-let refused what code f =
-  Hunt_unit.check_raises (Printf.sprintf "%s: %d" what code) (function Query.Refused.Refused (n, _) -> n = code | _ -> false) f
 
 let updates c =
   let id = doc [ ("_id", str "a") ] in

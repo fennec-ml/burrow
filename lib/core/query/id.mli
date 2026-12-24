@@ -25,3 +25,7 @@ val check : Bson.t -> unit
 val first : Bson.t -> Bson.t
 (** The document with its [_id], if it has one, in front of the other fields, as all documents are stored.
     @raise Refused.Refused (2) if it has two *)
+
+val given : make:(unit -> Bson.t) -> Bson.t -> Bson.t * Bson.t
+(** The [_id] of a document that is to be inserted, and the document with it in front. One that has none gets what [make] makes.
+    @raise Refused.Refused (14) if this is no document, but an array with some for example, and (2) if it has two *)

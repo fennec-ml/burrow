@@ -192,9 +192,9 @@ let updated place old doc = Live.written ~place ~before:old ~after:doc ()
 let removed place old = Live.written ~place ~before:old ()
 
 let with_id t doc =
-  match Bson.get doc "_id" with
-  | Some id -> Id.check id; Id.first doc
-  | None -> Bson.Document (("_id", String (t.gen_id ())) :: Bson.fields doc)
+  let id, doc = Id.given doc ~make:(fun () -> Bson.String (t.gen_id ())) in
+  Id.check id;
+  doc
 
 let move s at ?before ?after () = Option.map (fun (i : Indexes.t) -> i.move ~at ~before ~after) s.indexes
 let replacing s at before after = { s with docs = Docs.replace at after s.docs; indexes = move s at ~before ~after () }
