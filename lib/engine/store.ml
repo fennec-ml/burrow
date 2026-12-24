@@ -93,12 +93,13 @@ let with_opened f = let lock, opened = opened () in Mutex.protect lock (fun () -
 
 let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
   let syncs = durability <> No_sync in
-  let rec open_env ?(tries = 100) dir =
+  let began = Unix.gettimeofday () in
+  let rec open_env ?(tries = 0) dir =
     match L.env_open dir ~map_size ~max_dbs ~max_readers:most_readers ~syncs with
     | env -> env
-    | exception L.Error (n, _) when (not (Sys.file_exists dir)) || (no_directory n && tries > 0) ->
-      (* another process has just removed it, and it can be there again *)
-      open_env ~tries:(tries - 1) (directory ~sync:syncs dir)
+    | exception L.Error (n, _) when (not (Sys.file_exists dir)) || (no_directory n && (tries < 100 || Unix.gettimeofday () -. began < 1.)) ->
+      (* another process has just removed it, and it can be there again. For a file system that cannot do what we need this is a second lost. *)
+      open_env ~tries:(tries + 1) (directory ~sync:syncs dir)
     | exception L.Error (n, _) when n = L.no_lmdb || n = L.other_lmdb -> raise (Other_format (Filename.concat dir "data.mdb" ^ " is no database of Burrow"))
     | exception L.Error (n, why) when n > 0 && not (no_file_to_open n) -> unusable dir why
   in
