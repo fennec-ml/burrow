@@ -58,6 +58,9 @@ val refuse_format : t -> string -> 'a
 
 exception Closed
 
+val is_of_parent : t -> bool
+(** This process was forked since it was opened. Then all raise {!Closed} here, and the parent goes on with it. *)
+
 val close : t -> unit
 (** Waits for those who are reading, in whatever domain. What {!begin_read} began ends. After it all raise {!Closed}.
     Unless it is [No_sync], what was written comes to the disk first.

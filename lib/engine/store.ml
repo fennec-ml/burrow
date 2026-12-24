@@ -12,11 +12,13 @@ type t = {
   saving : unit Eio.Promise.t option Atomic.t; (* while somebody does *)
   inside : int Atomic.t; (* all transactions that read, those that wait as well, and who uses the file otherwise *)
   closing : bool Atomic.t;
+  forks : int; (* how often this process had been forked when it was opened *)
 }
 
 exception Closed
 
-type +'m txn = { raw : L.txn; is_draft : bool; mutable held : held list; mutable writes : int; mutable over : bool } constraint 'm = [< `R | `W ]
+type +'m txn = { raw : L.txn; store : t; is_draft : bool; mutable held : held list; mutable writes : int; mutable over : bool }
+  constraint 'm = [< `R | `W ]
 and held = { release : unit -> unit }
 type db = L.dbi
 
@@ -27,7 +29,7 @@ exception Other_format of string
 
 let () =
   Printexc.register_printer (function
-    | Closed -> Some "the database is closed: the switch that it was opened with is over, or Engine.close was called"
+    | Closed -> Some "the database is closed: the switch that it was opened with is over, Engine.close was called, or this process was forked since then"
     | Full_disk -> Some "the disk is full"
     | Damaged -> Some "the file of the database is damaged: a disk or another program has changed it"
     | Other_format why -> Some why
@@ -63,8 +65,13 @@ let rec directory ?(sync = false) dir =
 (* at a time, of all processes together *)
 let most_readers = 1024
 
+(* A process that was forked has all that its parent had in its memory, but none of the threads and locks that belong to it, and the parent goes on with it. So
+   what was open is closed there, nothing that was going on is ended, and it can be opened anew. *)
+let forks () = !Query.Id.forks ()
+let is_of_parent t = t.forks <> forks ()
+
 (* LMDB's locks are lost if a process opens a file twice *)
-let opened : (string, unit) Hashtbl.t = Hashtbl.create 8
+let opened : (string, int) Hashtbl.t = Hashtbl.create 8
 let opening = Mutex.create ()
 
 let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
@@ -78,16 +85,18 @@ let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
   in
   let dir = directory ~sync:syncs dir in
   Mutex.protect opening (fun () ->
-      if Hashtbl.mem opened dir then invalid_arg (dir ^ " is open in this process already");
+      let forks = forks () in
+      if Hashtbl.find_opt opened dir = Some forks then invalid_arg (dir ^ " is open in this process already");
       let env = open_env dir in
-      Hashtbl.replace opened dir ();
+      Hashtbl.replace opened dir forks;
       { env; dir; durability; idle = Atomic.make []; kept = Atomic.make []; saved = Atomic.make 0; saving = Atomic.make None;
-        inside = Atomic.make 0; closing = Atomic.make false })
+        inside = Atomic.make 0; closing = Atomic.make false; forks })
 
 let refuse_format t what = raise (Other_format (t.dir ^ " " ^ what))
 
 (* Only what is new asks whether there is a way in: a transaction that waits to be used again is counted already. *)
 let enter t =
+  if is_of_parent t then raise Closed;
   Atomic.incr t.inside;
   if Atomic.get t.closing then begin Atomic.decr t.inside; raise Closed end
 
@@ -109,7 +118,7 @@ let ended t env_close =
   Fun.protect (fun () -> Waiting.aside (fun () -> not_failed env_close t.env))
     ~finally:(fun () -> Mutex.protect opening (fun () -> Hashtbl.remove opened t.dir))
 
-let close t = ended t L.env_close
+let close t = if not (is_of_parent t) then ended t L.env_close
 let destroy t ~next = ended t (L.env_destroy ~next)
 
 (* One waits for the disk, for all that is written by then, and who comes meanwhile waits for the next time. *)
@@ -161,6 +170,7 @@ let rec pop idle =
 let rec push idle txn = let l = Atomic.get idle in if not (Atomic.compare_and_set idle l (txn :: l)) then push idle txn
 
 let reading t =
+  if is_of_parent t then raise Closed;
   match pop t.idle with
   | None -> enter t; ( match L.read t.env with txn -> txn | exception e -> leave t; raise e)
   | Some txn -> ( match L.renew t.env txn with () -> txn | exception e -> L.abort txn; leave t; raise e)
@@ -178,7 +188,7 @@ let rec with_a_place ?(until = infinity) f x =
     Waiting.a_moment ();
     with_a_place ~until:(Float.min until (now +. patience)) f x
 
-let fresh ?(is_draft = false) raw = { raw; is_draft; held = []; writes = 0; over = false }
+let fresh ?(is_draft = false) store raw = { raw; store; is_draft; held = []; writes = 0; over = false }
 
 (* a child may write, and what was held lies elsewhere then *)
 let let_go txn = List.iter (fun h -> h.release ()) txn.held; txn.held <- []
@@ -190,11 +200,12 @@ let most_idle = 64
 
 let recycle t txn =
   end_ txn;
-  if List.compare_length_with (Atomic.get t.idle) most_idle < 0 then begin L.reset txn.raw; push t.idle txn.raw end
+  if is_of_parent t then ()
+  else if List.compare_length_with (Atomic.get t.idle) most_idle < 0 then begin L.reset txn.raw; push t.idle txn.raw end
   else begin L.abort txn.raw; leave t end
 
 let read t f =
-  let txn = fresh (with_a_place reading t) in
+  let txn = fresh t (with_a_place reading t) in
   match f txn with x -> recycle t txn; x | exception e -> recycle t txn; raise e
 
 let held = Raw.held
@@ -206,7 +217,7 @@ let usage t =
       let used_bytes, map_bytes, disk_bytes, disk_free_bytes = L.env_usage t.env in
       { used_bytes; free_bytes = Int64.of_int (L.free_bytes txn.raw); map_bytes; disk_bytes; disk_free_bytes })
 
-let begin_read ?(wait = true) t = let txn = fresh (if wait then with_a_place reading t else reading t) in push t.kept txn.raw; txn
+let begin_read ?(wait = true) t = let txn = fresh t (if wait then with_a_place reading t else reading t) in push t.kept txn.raw; txn
 let go_on t txn f = within t (fun () -> f txn)
 let stay t = enter t; let left = Atomic.make false in fun () -> if not (Atomic.exchange left true) then leave t
 
@@ -224,10 +235,10 @@ let writes txn = txn.writes
 let the_writer t = match not_failed L.write t.env with Some raw -> raw | None -> Waiting.aside (fun () -> not_failed L.write_waiting t.env)
 
 let begin_write t =
-  if Atomic.get t.closing then raise Closed;
-  fresh (with_a_place the_writer t)
+  if Atomic.get t.closing || is_of_parent t then raise Closed;
+  fresh t (with_a_place the_writer t)
 
-let draft t (at : [ `R ] txn) = within t (fun () -> fresh ~is_draft:true (L.draft t.env at.raw))
+let draft t (at : [ `R ] txn) = within t (fun () -> fresh ~is_draft:true t (L.draft t.env at.raw))
 let drafted txn = if txn.is_draft then L.drafted txn.raw else 0
 
 (* that has nothing to do with the disk *)
@@ -237,24 +248,25 @@ let guarded_in txn f x =
     try f x with L.Error (n, _) when n = L.map_full || n = L.transaction_full ->
       Query.Refused.refuse 388 "transaction is too large and will not fit in the storage engine cache"
 
-let child txn = let_go txn; fresh ~is_draft:txn.is_draft (L.child txn.raw)
+let child txn = let_go txn; fresh ~is_draft:txn.is_draft txn.store (L.child txn.raw)
 
 let commit_child txn ~into =
   end_ txn;
   guarded_in txn L.commit_child txn.raw;
   into.writes <- into.writes + txn.writes
 
-let abort txn = if not txn.over then begin end_ txn; L.abort txn.raw end
+let abort txn = if not txn.over then begin end_ txn; if not (is_of_parent txn.store) then L.abort txn.raw end
 
 (* a large one is some time in copying its pages *)
 let commit txn =
+  if is_of_parent txn.store then raise Closed;
   end_ txn;
   let commit () = guarded L.commit txn.raw in
   if txn.writes > 1000 then Waiting.aside commit else commit ()
 
 (* Nothing is left to be written then. *)
 let decide all =
-  let ready (_, txn) = end_ txn; txn.writes <- 0; txn.raw in
+  let ready (t, txn) = if is_of_parent t then raise Closed; end_ txn; txn.writes <- 0; txn.raw in
   let all_ready = Array.of_list (List.map ready all) in
   Waiting.aside (fun () -> not_failed (guarded (L.prepare all_ready)) (Query.Id.object_id ()))
 

@@ -1,4 +1,5 @@
-(* The threads that help in a calculation are not there in a process that was forked, not even if they were in the middle of it. *)
+(* A process that is forked. The threads that help in a calculation are not there in the child, not even if they were in the middle of it, and the databases
+   that its parent has open are closed there. *)
 open Hunt_unit
 module L = Burrow_lmdb
 
@@ -52,7 +53,8 @@ let fork f =
     Unix._exit (match f () with () -> 0 | exception e -> prerr_endline (Printexc.to_string e); 1)
   | pid -> pid
 
-let ends_well pid = check "it ends well" (snd (Unix.waitpid [] pid) = WEXITED 0)
+let rec ended pid = match Unix.waitpid [] pid with _, how -> how | exception Unix.Unix_error (EINTR, _, _) -> ended pid
+let ends_well pid = check "it ends well" (ended pid = WEXITED 0)
 let of_its_own () = with_table (fun txn table -> are_right "its own" (txn, table))
 
 let%test_unit "a child finds others that help it" =
@@ -79,5 +81,83 @@ let%test_unit "a calculation does not go on in the child" =
       | _ when !child < 0 -> Unix._exit 1
       | found -> check "it does in the parent" (found = expected n); check "it was in the middle of it" (!child > 0); ends_well !child
       | exception L.Error _ when !child < 0 -> of_its_own (); Unix._exit 0)
+
+(* ---- a database that is open ------------------------------------------------------------------------------------------ *)
+
+let with_directory f =
+  let dir = Filename.temp_dir "burrow-forks" "" in
+  Fun.protect (fun () -> f dir) ~finally:(fun () -> Array.iter (fun name -> Sys.remove (Filename.concat dir name)) (Sys.readdir dir); Unix.rmdir dir)
+
+let is_closed f = match f () with _ -> false | exception Store.Closed -> true
+let of_ who = d [ ("by", Bson.str who) ]
+let insert db who k = ignore (Engine.insert db (Engine.collection db "t") (d [ ("_id", Bson.str (Printf.sprintf "%s %d" who k)); ("by", Bson.str who) ]))
+let count db who = Engine.count db (Engine.collection db "t") (of_ who)
+let with_database dir f = Eio_main.run @@ fun _ -> Eio.Switch.run @@ fun sw -> f (Engine.open_ ~sw ~durability:Relaxed dir)
+
+let%test_unit "a child opens the database of its parent anew" =
+  with_directory @@ fun dir ->
+  let opened = Atomic.make None and is_over = Atomic.make false and written = ref 0 and failed = Atomic.make None in
+  let parent db =
+    Atomic.set opened (Some db);
+    while not (Atomic.get is_over) do
+      incr written;
+      insert db "parent" !written;
+      check "it finds its own" (count db "parent" = !written);
+      Eio_unix.sleep 0.0002
+    done
+  in
+  let child n () =
+    let db = Option.get (Atomic.get opened) in
+    check "it is closed" (Engine.is_closed db && is_closed (fun () -> count db "parent") && is_closed (fun () -> insert db "nobody" n));
+    Engine.close db;
+    with_database dir (fun db -> for k = 1 to 20 do insert db (Printf.sprintf "child %d" n) k done)
+  in
+  (* the one that forks is another thread, for a child cannot go on with the loop of its parent *)
+  let other = Thread.create (fun () -> try with_database dir parent with e -> Atomic.set failed (Some e)) () in
+  let until f = while not (f () || Atomic.get failed <> None) do Unix.sleepf 0.001 done in
+  Fun.protect
+    (fun () ->
+      until (fun () -> !written > 0);
+      List.iter ends_well (List.init 4 (fun n -> fork (child n)));
+      let before = !written in
+      until (fun () -> !written > before + 10))
+    ~finally:(fun () -> Atomic.set is_over true; Thread.join other);
+  Option.iter raise (Atomic.get failed);
+  with_database dir (fun db ->
+      check "all of the parent is there" (count db "parent" = !written);
+      List.iter (fun n -> check "and all of the children" (count db (Printf.sprintf "child %d" n) = 20)) [ 0; 1; 2; 3 ];
+      check "and nothing else" (count db "nobody" = 0))
+
+let%test_unit "what its parent is in the middle of goes on" =
+  with_directory @@ fun dir ->
+  Burrow_system.install ();
+  (* pages that nobody reads any more are written to again at once *)
+  let store = Store.open_ ~durability:No_sync dir in
+  let table = Store.write store (fun txn -> Store.db txn "t") and long c = String.make 3000 c in
+  let write c = Store.write store (fun txn -> Store.put txn table "k" (long c)) and get txn = Store.get txn table "k" in
+  write 'a';
+  let reading = Store.begin_read store and writing = Store.begin_write store in
+  Store.put writing table "k" (long 'b');
+  let child () =
+    List.iter
+      (fun (what, f) -> check what (is_closed f))
+      [ ("it commits nothing", fun () -> ignore (Store.commit writing)); ("nor together with others", fun () -> Store.decide [ (store, writing) ]);
+        ("it writes nothing", fun () -> ignore (Store.begin_write store)); ("and has nothing to save", fun () -> Store.sync store) ];
+    Store.abort writing;
+    Store.end_read store reading;
+    Store.close store
+  in
+  let another () =
+    let env = L.env_open dir ~map_size:(1 lsl 30) ~max_dbs:10 ~max_readers:10 ~syncs:false in
+    check "the parent is the one that writes" (L.write env = None);
+    L.env_close env
+  in
+  List.iter (fun f -> ends_well (fork f)) [ child; another ];
+  ignore (Store.commit writing);
+  String.iter write "cdefghijklmnopqrstuvwxyz";
+  check "it reads on what it has begun with" (get reading = Some (long 'a'));
+  Store.end_read store reading;
+  check "and finds what is new" (Store.read store get = Some (long 'z'));
+  Store.close store
 
 let () = exit (run ())

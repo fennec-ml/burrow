@@ -268,6 +268,7 @@ let rec write_all t =
     if not last then write_all t
 
 exception Closed = Store.Closed
+let is_closed t = Atomic.get t.closed || Store.is_of_parent t.store
 
 (* what comes when nobody takes it any more *)
 let rec refuse_rest t =
@@ -281,7 +282,7 @@ let at time = if time > Clock.none && Waiting.in_fiber () then Option.iter (fun 
 (* Whoever finds nobody else writing does it at once, which saves the way through the queue. Where many write they all go
    through it, and so do those who come while somebody waits for the disk: they will wait for it together. *)
 let to_the_file t ~alone body =
-  if Atomic.get t.closed then raise Closed;
+  if is_closed t then raise Closed;
   let free () = (not t.crowded) && Domain.self () = t.domain && Eio.Stream.length t.queue = 0 && not (Store.saving t.store) in
   let result =
     if free () && Waiting.in_fiber () && Eio.Mutex.try_lock t.lock then begin
@@ -1417,8 +1418,6 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
     t.at_the_end <- Eio.Switch.on_release_cancellable sw close;
     t
 
-let is_closed t = Atomic.get t.closed
-
 (* Who has begun it may be the one that closes, and then nobody ends it any more. Whoever is in the middle of doing something with it comes to the end of that before. *)
 let rec end_held t =
   match t.held with
@@ -1427,7 +1426,7 @@ let rec end_held t =
   | _ -> ()
 
 let ended t ~already close_store =
-  if Atomic.exchange t.closed true then already
+  if Store.is_of_parent t.store || Atomic.exchange t.closed true then already
   else
     (* also if whoever does it is to end: it would stay half closed *)
     Eio.Cancel.protect @@ fun () ->
