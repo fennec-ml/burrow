@@ -283,7 +283,12 @@ module Files = Gridfs.Make (struct
   let insert = insert
   let insert_many = insert_many
   let update = update
-  let remove = remove
+
+  (* A file that is taken away, or given up while it comes, goes to its end: nobody would find its pieces any more. *)
+  let remove ?collation t selector =
+    let go () = remove ?collation t selector in
+    if Tx.scheduled () then Eio.Cancel.protect go else go ()
+
   let write = write
   let find_and_update = find_and_update
   let find_and_remove = find_and_remove

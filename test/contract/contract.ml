@@ -877,4 +877,13 @@ let together db =
     | Some d -> Eio.Fiber.yield (); worker (Option.get (Bson.get_string d "_id") :: taken)
   in
   let taken = Eio.Fiber.List.map (fun _ -> worker []) (List.init 8 Fun.id) in
-  equal "everything in a queue is taken, and once" (List.sort compare work) (List.sort compare (List.concat taken))
+  equal "everything in a queue is taken, and once" (List.sort compare work) (List.sort compare (List.concat taken));
+  (* as when somebody who sends a file hangs up *)
+  let files = Files.bucket ~name:"given_up" ~chunk_size:100 (collection db) and parts = ref 0 and there = ref 0 in
+  let in_all name = count (collection db ("given_up." ^ name)) (doc []) in
+  let next () =
+    incr parts;
+    if !parts <= 3 then Some (String.make 100_000 'x') else begin there := in_all "chunks"; Eio.Fiber.await_cancel () end
+  in
+  Eio.Fiber.first (fun () -> ignore (Files.write files next)) (fun () -> while !there = 0 do Eio_unix.sleep 0.001 done);
+  equal "nothing stays of a file that is given up while it comes" [ 0; 0 ] [ in_all "files"; in_all "chunks" ]

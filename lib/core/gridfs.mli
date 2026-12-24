@@ -22,7 +22,7 @@ module Make (S : Backend.S) : sig
 
   val write : t -> ?filename:string -> ?metadata:Bson.t -> (unit -> string option) -> string
   (** The same for a file that comes in parts of any size, until [None]. About two megabytes of it are in memory. It is there when all
-      of it is; if the function raises, nothing of it remains. *)
+      of it is; if the function raises, or the fiber is cancelled, nothing of it remains. *)
 
   val get : t -> string -> string option
   (** The bytes of a file. Raises [Failure] if pieces of it are gone. *)
