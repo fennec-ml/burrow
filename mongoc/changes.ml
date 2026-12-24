@@ -66,31 +66,33 @@ let feeds_of t event =
   List.filter_map (Hashtbl.find_opt t.feeds) (List.filter_map name [ "ns"; "to" ])
 
 (* What was dropped can come again with another collation. *)
-let enqueue feed ~at (news : Live.news) =
-  (match news with Again _ -> feed.collation <- None | Written _ -> ());
+let enqueue feed (news : Live.news) =
+  let at = match news with Again at -> feed.collation <- None; at | Written (at, _) -> at in
   Fanout.enqueue_or (Live.fan feed.live) ~most ~instead:(Live.Again at) news
 
 (* One collection with a slow query does not hold up the others. *)
 let pump ~sw feeds = List.iter (fun feed -> Eio.Fiber.fork ~sw (fun () -> Fanout.pump (Live.fan feed.live))) feeds
 
+(* The changes of a transaction have one time. As far as one answer has them they are told at once, and nobody sees half of it. *)
 let deliver t ~sw events =
-  let one told event =
-    let at = Client.stamp event "clusterTime" in
-    match news event ~at with
-    | None -> told
-    | Some news ->
-      let feeds = feeds_of t event in
-      List.iter (fun feed -> enqueue feed ~at news) feeds;
-      List.filter (fun feed -> not (List.memq feed told)) feeds @ told
+  let all = ref [] in
+  let add news feed =
+    match (List.assq_opt feed !all, (news : Live.news)) with
+    | Some ({ contents = Live.Written (at, before) :: earlier } as told), Written (now, writes) when at = now -> told := Written (at, writes @ before) :: earlier
+    | Some told, _ -> told := news :: !told
+    | None, _ -> all := (feed, ref [ news ]) :: !all
   in
-  pump ~sw (locked t (fun () -> List.fold_left one [] events))
+  let find event = Option.iter (fun news -> List.iter (add news) (feeds_of t event)) (news event ~at:(Client.stamp event "clusterTime")) in
+  let in_order : Live.news -> Live.news = function Written (at, writes) -> Written (at, List.rev writes) | Again _ as news -> news in
+  let tell (feed, told) = List.iter (enqueue feed) (List.rev_map in_order !told); feed in
+  pump ~sw (locked t (fun () -> List.iter find events; List.map tell !all))
 
 (* The stream begins only now, so all is read again. *)
 let all_again t ~sw ~at =
   pump ~sw
     (locked t (fun () ->
          let feeds = Hashtbl.fold (fun _ feed all -> feed :: all) t.feeds [] in
-         List.iter (fun feed -> enqueue feed ~at (Live.Again at)) feeds;
+         List.iter (fun feed -> enqueue feed (Live.Again at)) feeds;
          feeds))
 
 let come_to t ~sw at =
