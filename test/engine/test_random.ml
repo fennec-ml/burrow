@@ -68,14 +68,17 @@ let rec condition () : Bson.t =
   | 16 -> d [ ("$nin", l (List.init (Random.int 3) (fun _ -> scalar ()))) ]
   | _ -> d [ ("$not", d [ ("$gt", scalar ()) ]) ]
 
-(* what an expression compares with a constant, on either side of it *)
+(* what an expression compares with a constant, on either side of it, or with something else of the document *)
 let rec expression depth : Bson.t =
   let path = s ("$" ^ field ()) and constant v = d [ ("$literal", v) ] in
-  match Random.int (if depth = 0 then 8 else 11) with
+  match Random.int (if depth = 0 then 9 else 12) with
   | 0 -> d [ ("$in", l [ path; constant (l (List.init (Random.int 4) (fun _ -> value ()))) ]) ]
   | 1 -> d [ ("$not", l [ expression 0 ]) ]
-  | 8 -> d [ ("$or", l (List.init (1 + Random.int 3) (fun _ -> expression (depth - 1)))) ]
-  | 9 | 10 -> d [ ("$and", l (List.init (1 + Random.int 3) (fun _ -> expression (depth - 1)))) ]
+  | 2 ->
+    let other = pick [ path; d [ ("$ifNull", l [ path; s ("$" ^ field ()) ]) ]; d [ ("$cond", l [ path; constant (scalar ()); s ("$" ^ field ()) ]) ] ] in
+    d [ (pick [ "$eq"; "$ne"; "$lt"; "$gte" ], l [ s ("$" ^ field ()); other ]) ]
+  | 9 -> d [ ("$or", l (List.init (1 + Random.int 3) (fun _ -> expression (depth - 1)))) ]
+  | 10 | 11 -> d [ ("$and", l (List.init (1 + Random.int 3) (fun _ -> expression (depth - 1)))) ]
   | _ ->
     let operator = pick [ "$eq"; "$eq"; "$ne"; "$lt"; "$lte"; "$gt"; "$gte" ] and other = constant (if Random.int 4 = 0 then value () else scalar ()) in
     d [ (operator, l (if Random.bool () then [ path; other ] else [ other; path ])) ]

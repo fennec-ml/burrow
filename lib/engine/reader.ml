@@ -10,6 +10,40 @@ let matches w selector =
 (* most often C is sure of all of them *)
 let those_that matches batch = if List.for_all (fun (raw : Raw.t) -> raw.sure) batch then batch else List.filter matches batch
 
+(* To begin a calculation takes as long as to look at so many documents one after the other, if they are not large. So with no more than these none is begun. *)
+let few = ref 8
+let are_few raws = List.compare_length_with raws !few <= 0 && List.fold_left (fun n (raw : Raw.t) -> n + raw.size) 0 raws <= 1 lsl 13
+
+(* a calculation that nobody has given anything yet, and what closes it *)
+let begun (w : _ Catalog.work) ?collation ~matches asked =
+  let t = Calculate.begin_ ?collation ~pace:(fun () -> Catalog.keep_pace w) ~matches asked in
+  (t, Store.hold w.txn (fun () -> Calculate.close t))
+
+(* The same for one batch after the other, and it is there once C is not sure of a document. What a selector computes C does not know for one alone, but for
+   many at once: that is a calculation, which is to be closed behind the last batch. *)
+type sieve = { matches : Raw.t -> bool; at_once : (Calculate.t * (unit -> unit)) option Lazy.t }
+
+let sieve w selector =
+  lazy
+    (let matches = matches w selector and collation = Matcher.collation selector in
+     let calculation () =
+       match Calculation.of_test ?collation (Raw.test selector) with { own = 0; _ } -> None | asked -> Some (begun w ?collation ~matches asked)
+     in
+     { matches; at_once = (if Selector.computes (Matcher.test selector) then Lazy.from_fun calculation else Lazy.from_val None) })
+
+let sift sieve batch =
+  if List.for_all (fun (raw : Raw.t) -> raw.sure) batch then batch
+  else
+    let { matches; at_once } = Lazy.force sieve in
+    match if are_few (List.filter (fun (raw : Raw.t) -> not raw.sure) batch) then None else Lazy.force at_once with
+    | Some (t, _) -> Calculate.sift t batch
+    | None -> List.filter matches batch
+
+let close_sieve sieve =
+  if Lazy.is_val sieve then
+    let { at_once; _ } = Lazy.force sieve in
+    if Lazy.is_val at_once then Option.iter (fun (_, close) -> close ()) (Lazy.force at_once)
+
 (* the same for one that C has not been asked about *)
 let meets w selector =
   let test = Raw.test selector and matches = matches w selector in
@@ -34,16 +68,16 @@ type source = {
 let foretells (plan : _ Plan.t) = plan.merged || List.compare_length_with plan.scans 1 <= 0
 
 let scanning (w : _ Catalog.work) records selector ~wanted ?begun (way : Way.t) =
-  let matches = matches w selector and test = Way.test way selector in
+  let sieve = sieve w selector and test = Way.test way selector in
   let scan, close = match begun with Some scan -> scan | None -> Way.scan w records way ~at_once:(min at_once wanted) in
-  { next = (fun ?steps most -> let batch = Scan.next ?steps scan test ~most in if way.plan.exact then batch else those_that matches batch);
+  { next = (fun ?steps most -> let batch = Scan.next ?steps scan test ~most in if way.plan.exact then batch else sift sieve batch);
     pass = (if way.plan.exact then Some (fun most -> Scan.skip scan ~most) else None);
     far = None;
     at_end = (fun () -> Scan.at_end scan);
     documents = (fun () -> Scan.documents scan);
     spent = (fun () -> Scan.spent scan);
     foretells = foretells way.plan;
-    close }
+    close = (fun () -> close_sieve sieve; close ()) }
 
 (* If nobody knows how many are wanted, it begins with a few. *)
 let nearing (w : _ Catalog.work) records (near : Matcher.near) ~wanted ?behind way (n : _ Plan.nearest) =
@@ -129,17 +163,18 @@ let only_soon w source ~skip ~limit ~most =
    documents to the sort, which fetches those that it gives. From when on [only_keys] are asked for, it fetches none, and those may be among them that do not
    match, if all are wanted. *)
 let sorting (w : _ Catalog.work) records selector order ~wanted ?(most = max_int) ?(only_keys = ref false) (way : Way.t) =
-  let matches = matches w selector and test = Way.test way selector in
+  let sieve = sieve w selector and test = Way.test way selector in
   let key = let decode = Raw.decode ~only:(List.map fst (Sorter.fields order)) in fun raw -> Sort_key.of_document order (decode raw) in
   let scan, close_scan = Way.scan w records way in
   let sort = Sort.create ~wanted in
-  let close = Store.hold w.txn (fun () -> Way.fetched way (Sort.fetched sort); Sort.close sort) in
+  let close_sort = Store.hold w.txn (fun () -> Way.fetched way (Sort.fetched sort); Sort.close sort) in
+  let close () = close_sieve sieve; close_sort () in
   let spent () = Scan.spent scan + Sort.fetched sort in
   let foretells = foretells way.plan in
   let is_lost () = let spent = spent () and found = Int.min wanted (Sort.sure sort) in spent > most || is_lost ~foretells ~most ~spent ~found ~wanted in
   let take () =
     Catalog.keep_pace w;
-    List.iter (fun raw -> if matches raw then Sort.add sort raw ~key:(key raw)) (Sort.take sort scan test order ~most:((most / 8) + 1))
+    List.iter (fun raw -> Sort.add sort raw ~key:(key raw)) (sift sieve (Sort.take sort scan test order ~most:((most / 8) + 1)))
   in
   let is_open () = (not (Scan.at_end scan)) || Sort.is_full sort scan in
   while is_open () && not (is_lost ()) do take () done;
@@ -150,7 +185,7 @@ let sorting (w : _ Catalog.work) records selector order ~wanted ?(most = max_int
     Way.matched way (Sort.taken sort);
     let documents () = before + Sort.fetched sort and spent () = spent_before + Sort.fetched sort in
     let are_enough () = !only_keys && (way.plan.exact || wanted = max_int) in
-    let next ?steps most = if are_enough () then Sort.next sort None ~most ~only_keys:true else those_that matches (Sort.next sort test ~most ?steps) in
+    let next ?steps most = if are_enough () then Sort.next sort None ~most ~only_keys:true else sift sieve (Sort.next sort test ~most ?steps) in
     let pass = if way.plan.exact then Some (fun most -> Sort.skip sort ~most) else None in
     Some { next; pass; far = None; at_end = (fun () -> Sort.at_end sort); documents; spent; foretells; close }
   end
@@ -380,7 +415,7 @@ let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~writing ~do
   if index_of place.plan = None && not writing then check_place w c records ~tail place.key;
   let at_once = if place.skip > 0 then at_once else Int.min docs at_once in
   let way = { Way.plan = behind place.key place.plan; look } in
-  let { count; last; more } = take (matching w records q.selector way ~skip:place.skip ~limit:place.left ~at_once) in
+  let { count; last; more } = take (matching w records q.selector way ~skip:place.skip ~limit:(Int.min docs place.left) ~at_once) in
   let left = if place.left = max_int then max_int else place.left - count in
   let from key = Some (After { place with key; skip = 0; left }) in
   match if more = None && tail then Store.first ~rev:true w.txn records else None with
@@ -506,21 +541,23 @@ let all ?most w c (q : Observer.query) =
 (* ---- counting and grouping ---------------------------------------------------------------------------------- *)
 
 let counted (w : _ Catalog.work) records selector (way : Way.t) ~most =
-  let scan, close = Way.scan w records way and test = Way.test way selector and matches = matches w selector in
+  let scan, close = Way.scan w records way and test = Way.test way selector and sieve = sieve w selector in
+  (* what is computed can be a mistake, and with enough of them nobody comes to it *)
+  let one_after_the_other = most < max_int && Selector.computes (Matcher.test selector) in
   let rec go n =
     Catalog.keep_pace w;
-    if n >= most || Scan.at_end scan then (close (); min n most)
+    if n >= most || Scan.at_end scan then (close_sieve sieve; close (); min n most)
     else if way.plan.exact then go (n + Scan.skip scan ~most:(most - n))
+    else if one_after_the_other then go (n + List.length (sift sieve (Scan.next scan test ~most:(most - n))))
     else
       let sure, others = Scan.count scan test in
-      go (n + sure + List.length (List.filter matches others))
+      go (n + sure + List.length (sift sieve others))
   in
   go 0
 
 (* [come] brings the documents to a calculation, and when all are there [give] gets it, with what closes it. *)
 let calculating (w : _ Catalog.work) ?collation selector asked ~come ~give =
-  let t = Calculate.begin_ ?collation ~pace:(fun () -> Catalog.keep_pace w) ~matches:(matches w selector) asked in
-  let close = Store.hold w.txn (fun () -> Calculate.close t) in
+  let t, close = begun w ?collation ~matches:(matches w selector) asked in
   come t;
   let found = give t ~close in
   close ();
@@ -609,10 +646,6 @@ let following ?most ?given_up w c records q (usual, columns) =
   match columns with
   | Some columns -> Columns (records, columns, way columns.plan)
   | None -> let way = way usual in if most = None && is_plain q way then Along (records, way) else each (follow ?most w c records q way)
-
-(* To begin a calculation takes as long as to look at so many documents one after the other, if they are not large. So with no more than these none is begun. *)
-let few = ref 8
-let are_few raws = List.compare_length_with raws !few <= 0 && List.fold_left (fun n (raw : Raw.t) -> n + raw.size) 0 raws <= 1 lsl 13
 
 (* All of these batches, if they are few and each stands for one; or the batches again, for nobody can ask for them twice. *)
 let all_if_few batches =
