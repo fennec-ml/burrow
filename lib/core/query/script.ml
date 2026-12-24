@@ -4,8 +4,8 @@ type condition = { holds : Bson.t -> bool; holds_at : at:int -> size:int -> bool
 
 type machine = {
   condition : string -> condition;
-  func : string -> Bson.t list -> Bson.t;
-  fold : string -> Bson.t -> Bson.t list -> Bson.t;
+  func : string -> kept:bool -> Bson.t list -> Bson.t;
+  fold : string -> kept:bool -> Bson.t -> Bson.t list -> Bson.t;
   emitting : string -> Bson.t -> Bson.t list;
 }
 
@@ -39,6 +39,6 @@ let condition t (v : Bson.t) =
   | Code_with_scope _ -> refuse 4649201 "$where no longer supports deprecated BSON type CodeWScope"
   | _ -> refuse 2 "$where got bad type"
 
-let func t text = let f = lazy ((machine t Expressions).func text) in fun args -> (Lazy.force f) args
-let fold t text = let f = lazy ((machine t Expressions).fold text) in fun state all -> (Lazy.force f) state all
+let func t text = let f = lazy ((machine t Expressions).func text) in fun ~kept args -> (Lazy.force f) ~kept args
+let fold t text = let f = lazy ((machine t Expressions).fold text) in fun ~kept state all -> (Lazy.force f) ~kept state all
 let emitting t text = let f = lazy ((machine t Expressions).emitting text) in fun doc -> (Lazy.force f) doc

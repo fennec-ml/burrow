@@ -18,5 +18,8 @@ val stream : Ask.t -> string option -> Bson.t -> Bson.t list -> Change_options.t
 (** What a change stream is asked for, of a collection or of all: with what is given to [$changeStream], and the stages behind it.
     @raise Query.Refused.Refused *)
 
+val into : Ask.t -> vars:Query.Vars.t -> (Engine.t * Engine.collection) option -> Bson.t list -> unit
+(** Has these stages write what comes of this collection, or of one that is not there, as the last of them says. *)
+
 val aggregate : explain:(Ask.t -> Answer.t) -> Ask.t -> Answer.t
 (** @param explain for one that says [explain: true] *)

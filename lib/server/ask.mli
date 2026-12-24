@@ -83,6 +83,9 @@ val is_raw : t -> Engine.collection -> bool
 val refuse_option : string -> 'a
 (** 72: one that would change the answer, and that Burrow does not have. *)
 
+val scope : string
+(** The field of a command that has variables for its functions in JavaScript, if it was made of another one: no client can send it. *)
+
 val vars : t -> ?tx:Engine.session -> ?of_:Engine.t * Engine.collection -> Bson.t -> Query.Vars.t
 (** What the command or one of its statements is read with: its [collation], and what [let] says in the command.
     @param tx where to read, if it is not where all of the command does

@@ -24,7 +24,7 @@ type t = {
 
 val none : t
 
-val scripted : ?stored:(unit -> Bson.t list) -> t -> t
+val scripted : ?stored:(unit -> Bson.t list) -> ?scope:(unit -> (string * Bson.t) list option) -> t -> t
 (** For an operation that may have functions in JavaScript, see {!Script.make}. *)
 
 val make : ?collation:Bson.t -> (string * Bson.t ref) list -> t

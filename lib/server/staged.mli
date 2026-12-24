@@ -46,3 +46,6 @@ val read : Ask.t -> Engine.t -> t -> Bson.t Seq.t
 
 val results : Ask.t -> Engine.t -> t -> Bson.t list
 (** The same, and what goes wrong is refused as in {!Batches.during}. *)
+
+val encoded : Ask.t -> Engine.t -> t -> (string list -> 'a) -> 'a
+(** What this makes of them, encoded, where it can still go wrong in the same way. *)

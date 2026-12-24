@@ -56,7 +56,7 @@ let%test_unit "what it says is not, is refused" =
   with_server (fun server ->
       let run = Client.run (server.connect ()) ~db:"admin" in
       let ways name = if name.[0] = '$' then List.concat_map (fun ask -> ask name) [ in_query; as_stage; as_expression; in_group ] else [ [ (name, i 1) ] ] in
-      check "it has names" (List.length missing > 40);
+      check "it has names" (List.length missing > 30);
       check_eq "none is known" ~expected:[] ~got:(List.filter (fun name -> List.exists (is_known run) (ways name)) missing))
 
 let%test_unit "all commands are on it" =

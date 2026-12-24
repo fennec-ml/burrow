@@ -20,8 +20,9 @@ type t = {
 let looking = [ "find"; "aggregate"; "count"; "distinct"; "getMore"; "update"; "delete"; "findAndModify"; "findandmodify" ]
 
 let others =
-  [ "insert"; "killCursors"; "bulkWrite"; "create"; "collMod"; "convertToCapped"; "cloneCollectionAsCapped"; "drop"; "renameCollection"; "createIndexes";
-    "listIndexes"; "dropIndexes"; "deleteIndexes"; "collStats"; "collstats"; "dbStats"; "dbstats"; "compact"; "planCacheClear"; "explain" ]
+  [ "insert"; "killCursors"; "bulkWrite"; "mapReduce"; "mapreduce"; "create"; "collMod"; "convertToCapped"; "cloneCollectionAsCapped"; "drop";
+    "renameCollection"; "createIndexes"; "listIndexes"; "dropIndexes"; "deleteIndexes"; "collStats"; "collstats"; "dbStats"; "dbstats"; "compact";
+    "planCacheClear"; "explain" ]
 
 let is_recorded name = List.mem name looking || List.mem name others
 

@@ -23,7 +23,7 @@ let not_merged spec (e : Answer.error) =
 let by (there : Ask.t) ~ns (name, spec) (output : Output.t) f =
   let is_there = Option.map snd (Ask.existing there output.into) in
   let write ?what () = Writing.as_one there ?what (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx)) in
-  let during f = Batches.during (Batches.command "aggregate" ns) f in
+  let during f = Batches.during (Batches.pipeline there ns) f in
   if name = "$merge" then begin
     Option.iter (Ask.no_view there) is_there;
     during (fun () -> try write ~what:"update" () with Answer.Failed e -> raise (Answer.Failed (not_merged spec e)))

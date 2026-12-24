@@ -9,7 +9,6 @@ collations, and none of the functions below. Commands, change streams, views, ca
 {1 What is not here}
 
 {ul
-{- {b The oldest pipeline}: [mapReduce]. Whoever wants functions in JavaScript has [$where], [$function] and [$accumulator].}
 {- {b Encrypted fields}: [$encStrContains] [$encStrEndsWith] [$encStrNormalizedEq] [$encStrStartsWith] [cleanupStructuredEncryptionData]
    [compactStructuredEncryptionData]. Nor is the option [encryptedFields].}
 {- {b The search of Atlas}: [$listSearchIndexes] [$search] [$searchMeta] [$vectorSearch] [createSearchIndexes] [dropSearchIndex] [listSearchIndexes]
@@ -131,7 +130,8 @@ pipeline.
 What drivers and [mongosh] call otherwise, as [countDocuments], [watch] or [db.stats()], is made of these.
 
 {ul
-{- {b Documents}: [aggregate] [bulkWrite] [count] [delete] [distinct] [explain] [find] [findAndModify] [getMore] [insert] [killCursors] [update]}
+{- {b Documents}: [aggregate] [bulkWrite] [count] [delete] [distinct] [explain] [find] [findAndModify] [getMore] [insert] [killCursors] [mapReduce]
+   [update]}
 {- {b Collections and indexes}: [cloneCollectionAsCapped] [collMod] [compact] [convertToCapped] [create] [createIndexes] [drop] [dropDatabase] [dropIndexes]
    [filemd5] [listCollections] [listDatabases] [listIndexes] [reIndex] [renameCollection] [validate]}
 {- {b Sessions and transactions}: [abortTransaction] [commitTransaction] [endSessions] [killAllSessions] [killAllSessionsByPattern] [killSessions]

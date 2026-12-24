@@ -13,3 +13,6 @@ val text : wrong:(unit -> string) -> computed:(unit -> string) -> Bson.t -> stri
 val read : Term.call -> Term.t
 (** [$function].
     @raise Refused.Refused where MongoDB refuses it, or where there can be no functions *)
+
+val emitting : Term.call -> Term.t
+(** [$_internalJsEmit], as [mapReduce] has it: an array of what its [map] emits for a document, [{k, v}] each. *)

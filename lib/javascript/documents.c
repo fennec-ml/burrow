@@ -101,7 +101,8 @@ JSValue of_raw(JSContext *ctx, raw v, source *s, int level) {
   switch (v.type) {
   case DOUBLE: return JS_NewNumber(ctx, load_double(v.at));
   case INT32: return JS_NewInt32(ctx, (int32_t)load32(v.at));
-  case STRING: case SYMBOL: return JS_NewStringLen(ctx, (const char *)text(v), text_size(v));
+  case SYMBOL: if (is_undefined(v)) return JS_UNDEFINED; /* fall through */
+  case STRING: return JS_NewStringLen(ctx, (const char *)text(v), text_size(v));
   case BOOL: return JS_NewBool(ctx, *v.at);
   case NOTHING: return JS_NULL;
   case UNDEFINED: return JS_UNDEFINED;

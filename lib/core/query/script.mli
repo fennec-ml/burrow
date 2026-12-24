@@ -17,8 +17,8 @@ type condition = {
 (** Its functions share their variables, and what they do to the objects that JavaScript brings along. *)
 type machine = {
   condition : string -> condition;  (** @raise Refused.Refused (139) for what is no JavaScript *)
-  func : string -> Bson.t list -> Bson.t;  (** @raise Refused.Refused with what goes wrong in it, or with what its text has that is no JavaScript *)
-  fold : string -> Bson.t -> Bson.t list -> Bson.t;  (** see {!val-fold} *)
+  func : string -> kept:bool -> Bson.t list -> Bson.t;  (** see {!val-func} *)
+  fold : string -> kept:bool -> Bson.t -> Bson.t list -> Bson.t;  (** see {!val-fold} *)
   emitting : string -> Bson.t -> Bson.t list;  (** see {!val-emitting} *)
 }
 
@@ -39,15 +39,17 @@ val condition : t -> Bson.t -> condition
 (** What a [$where] says.
     @raise Refused.Refused if that is no function, and (6108304) without a library for them *)
 
-val func : t -> string -> Bson.t list -> Bson.t
+val func : t -> string -> kept:bool -> Bson.t list -> Bson.t
 (** With all its arguments. The text is looked at when it is called for the first time.
-    @raise Refused.Refused (31264) without a library for them *)
+    @param kept whether what comes back only goes to another function, which finds there again what was [undefined]. For all others that is null
+    @raise Refused.Refused
+      (31264) without a library for them, and with what goes wrong in the function, or with what its text has that is no JavaScript *)
 
-val fold : t -> string -> Bson.t -> Bson.t list -> Bson.t
+val fold : t -> string -> kept:bool -> Bson.t -> Bson.t list -> Bson.t
 (** Calls it once for each of these arrays of arguments, with what the last call gave before them, and first of all with this. *)
 
 val emitting : t -> string -> Bson.t -> Bson.t list
-(** The [map] of a [mapReduce], which is called on this document: what it emits, as documents [{k, v}]. *)
+(** The [map] of a [mapReduce], which is called on this document: what it emits, as documents [{k, v}], whose values are kept for another function. *)
 
 val library : (scope:(string * Bson.t) list -> stored:Bson.t list -> machine) option ref
 (** What [Burrow_javascript.install] puts here. The functions know these variables, and those that the documents of [system.js] make.

@@ -24,6 +24,9 @@ val during : ?understood:(unit -> unit) -> string -> (unit -> 'a) -> 'a
 val command : string -> string -> string
 (** What {!during} is told of this command on this collection. *)
 
+val pipeline : Ask.t -> string -> string
+(** The same for stages, whatever command they were made of. *)
+
 val usual : int
 (** How many documents there are in a first batch if the client does not say. *)
 

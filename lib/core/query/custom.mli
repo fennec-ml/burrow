@@ -12,3 +12,6 @@
 val accumulator : ?vars:Vars.t -> Bson.t -> (Bson.t -> Bson.t) * (Bson.t -> Fold.t)
 (** [$accumulator].
     @raise Refused.Refused where MongoDB refuses it, or where there can be no functions *)
+
+val reducing : ?vars:Vars.t -> Bson.t -> (Bson.t -> Bson.t) * (Bson.t -> Fold.t)
+(** [$_internalJsReduce], as [mapReduce] has it: of what {!Func.emitting} gives. *)

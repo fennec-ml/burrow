@@ -159,12 +159,13 @@ let change (ask : Ask.t) =
   | "delete" -> Asked.of_statement ask (one_statement ask "deletes")
   | _ -> Writing.check_find_and_modify ask.cmd; Asked.of_command ask
 
-let explained = [ "find"; "count"; "distinct"; "aggregate"; "update"; "delete"; "findAndModify"; "findandmodify" ]
+let explained = [ "find"; "count"; "distinct"; "aggregate"; "mapReduce"; "mapreduce"; "update"; "delete"; "findAndModify"; "findandmodify" ]
 
 let explain (ask : Ask.t) ~verbosity =
   let ask = { ask with seen = Seen.start ~stages:true ~each:false () } in
   match ask.name with
   | "aggregate" -> aggregate ask ~verbosity
+  | "mapReduce" | "mapreduce" -> aggregate { (Map_reduce.as_aggregate ask) with name = "aggregate" } ~verbosity
   | "update" | "delete" | "findAndModify" | "findandmodify" -> tell ask (change ask) ~verbosity
   | _ -> tell ask (Asked.of_command ask) ~verbosity
 

@@ -137,8 +137,8 @@ static const char helpers[] =
 #include "helpers.h"
 ;
 
-/* They are read once in a process, for what comes of that is the same in every machine. Who finds nothing here makes it, which can end in the middle, and who is
-   not the first one with it keeps nothing. */
+/* They are read once in a process, for what comes of that is the same in every machine. Who finds nothing here makes it, which can end in the middle,
+   and who is not the first one with it keeps nothing. */
 typedef struct { size_t size; uint8_t bytes[]; } compiled;
 static _Atomic(compiled *) helpers_read;
 
@@ -321,8 +321,8 @@ static void run_function(machine *m) {
     leave_elements(ctx, all, n);
   }
   if (!JS_IsException(v)) {
-    const size_t at = begin_document(ctx, &s->out);
-    on_the_way_back = !put_result(ctx, &s->out, v);
+    const size_t at = begin_document(ctx, &s->out), before = s->out.size + 2;
+    on_the_way_back = !put_result(ctx, &s->out, v) || !text_fits(ctx, v, s->out.size - before) || (JS_IsObject(v) && !document_fits(ctx, s->out.size - before));
     end_document(ctx, &s->out, at);
   }
   if (JS_IsException(v) || on_the_way_back) say_mistake(ctx, s, on_the_way_back, !on_the_way_back);
@@ -333,25 +333,47 @@ static void run_function(machine *m) {
 
 /* ---- what a function emits for a mapReduce ------------------------------------------------------------------------------- */
 
-enum { MOST_EMITTED = 100 << 20, LARGEST = 16793600 };
+enum { MOST_EMITTED = 100 << 20 };
 
-static JSValue emit(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
-  script *s = this_script();
-  buffer *one = &s->out, *all = &s->emitted;
-  if (!s->is_emitting) return refuse(ctx, 9712400, "Misplaced call to 'emit'");
-  if (argc != 2) return refuse(ctx, 31220, "emit takes 2 args");
-  one->size = 0;
+/* in [one], where nothing is yet */
+static JSValue emit_in(JSContext *ctx, buffer *one, JSValueConst key, JSValueConst v) {
+  buffer *all = &this_script()->emitted;
   put_bytes(ctx, one, "\3", 2);
   const size_t at = begin_document(ctx, one);
-  if (!put_value(ctx, one, "k", 1, argv[0]) || !put_value(ctx, one, "v", 1, argv[1])) return JS_EXCEPTION;
+  one->keeps = false;
+  if (!put_value(ctx, one, "k", 1, key)) return JS_EXCEPTION;
+  const size_t behind_key = one->size;
+  one->keeps = true;
+  if (!put_value(ctx, one, "v", 1, v)) return JS_EXCEPTION;
+  const size_t behind_value = one->size;
   end_document(ctx, one, at);
-  if (one->size - at > LARGEST)
-    return refuse(ctx, 17260, "Converting from JavaScript to BSON failed: Object size %zu exceeds limit of %d bytes.", one->size - at, LARGEST);
+  /* before each of them are its type, its name and a zero */
+  if (!document_fits(ctx, one->size - at) || !text_fits(ctx, key, behind_key - at - 7) || !text_fits(ctx, v, behind_value - behind_key - 3))
+    return JS_EXCEPTION;
   if (all->size + one->size > MOST_EMITTED) return refuse(ctx, 31292, "Size of emitted values exceeds the set size limit of %d bytes", MOST_EMITTED);
   /* it does not count as memory of the functions */
   if (all->room - all->size < one->size) this_machine()->most += 2 * (all->size + one->size) - all->room;
   put_bytes(ctx, all, one->at, one->size);
   return JS_UNDEFINED;
+}
+
+/* A field that is asked for its value can emit something itself. */
+static JSValue emit(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv) {
+  script *s = this_script();
+  if (!s->is_emitting) return refuse(ctx, 9712400, "Misplaced call to 'emit'");
+  if (argc != 2) return refuse(ctx, 31220, "emit takes 2 args");
+  if (s->is_putting) {
+    buffer one = { 0 };
+    const JSValue v = emit_in(ctx, &one, argv[0], argv[1]);
+    s->out.has_kept |= one.has_kept;
+    js_free(ctx, one.at);
+    return v;
+  }
+  s->out.size = 0;
+  s->is_putting = true;
+  const JSValue v = emit_in(ctx, &s->out, argv[0], argv[1]);
+  s->is_putting = false;
+  return v;
 }
 
 /* The question is a document again, and what is emitted is one that has nothing but documents in it: the key and the value of each. */
@@ -423,15 +445,17 @@ static intnat with_text(machine *m, void (*work)(machine *), value text) {
 intnat burrow_javascript_read(value v, value text) { return with_text(Machine_val(v), add_function, text); }
 intnat burrow_javascript_know(value v, value document) { return with_text(Machine_val(v), add_globals, document); }
 
-static intnat call(machine *m, intnat function, value args, bool is_fold) {
+static intnat call(machine *m, intnat function, value args, bool is_kept, bool is_fold) {
   script *s = m->more;
   s->function = (uint32_t)function;
   s->is_fold = is_fold;
+  s->out.keeps = is_kept;
   return with_text(m, run_function, args);
 }
 
-intnat burrow_javascript_call(value v, intnat function, value args) { return call(Machine_val(v), function, args, false); }
-intnat burrow_javascript_fold(value v, intnat function, value all) { return call(Machine_val(v), function, all, true); }
+intnat burrow_javascript_call(value v, intnat function, value args, value is_kept) { return call(Machine_val(v), function, args, Bool_val(is_kept), false); }
+intnat burrow_javascript_fold(value v, intnat function, value all, value is_kept) { return call(Machine_val(v), function, all, Bool_val(is_kept), true); }
+value burrow_javascript_has_kept(value v) { return Val_bool(((script *)Machine_val(v)->more)->out.has_kept); }
 
 intnat burrow_javascript_map(value v, intnat function, value document) {
   ((script *)Machine_val(v)->more)->function = (uint32_t)function;
@@ -470,8 +494,12 @@ value burrow_javascript_go_on_byte(value v) { return Val_long(burrow_javascript_
 value burrow_javascript_read_byte(value v, value text) { return Val_long(burrow_javascript_read(v, text)); }
 value burrow_javascript_know_byte(value v, value document) { return Val_long(burrow_javascript_know(v, document)); }
 value burrow_javascript_map_byte(value v, value function, value document) { return Val_long(burrow_javascript_map(v, Long_val(function), document)); }
-value burrow_javascript_call_byte(value v, value function, value args) { return Val_long(burrow_javascript_call(v, Long_val(function), args)); }
-value burrow_javascript_fold_byte(value v, value function, value all) { return Val_long(burrow_javascript_fold(v, Long_val(function), all)); }
+value burrow_javascript_call_byte(value v, value function, value args, value is_kept) {
+  return Val_long(burrow_javascript_call(v, Long_val(function), args, is_kept));
+}
+value burrow_javascript_fold_byte(value v, value function, value all, value is_kept) {
+  return Val_long(burrow_javascript_fold(v, Long_val(function), all, is_kept));
+}
 value burrow_javascript_ask_byte(value v, value function, value document) { return Val_long(burrow_javascript_ask(v, Long_val(function), document)); }
 value burrow_javascript_ask_at_byte(value v, value function, value at, value size) {
   return Val_long(burrow_javascript_ask_at(v, Long_val(function), Long_val(at), Long_val(size)));

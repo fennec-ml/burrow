@@ -142,6 +142,7 @@ let find : string -> (call -> t) option = function
   | "$literal" | "$const" -> Some (fun c -> Constant c.arg)
   | "$meta" -> Some meta
   | "$function" -> Some Func.read
+  | "$_internalJsEmit" -> Some Func.emitting
   | "$expr" -> Some (fun c -> build c c.arg)
   | "$eq" -> Some (comparison (fun n -> n = 0))
   | "$ne" -> Some (comparison (fun n -> n <> 0))

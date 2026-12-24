@@ -57,8 +57,9 @@ let all_encoded (ask : Ask.t) e t =
   if t.raw then List.map Limits.encode_made (over_buckets ask e t)
   else Engine.aggregate_encoded e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:t.hint ~vars:t.vars ?sort:t.sort c stages
 
-let during ask t all = Batches.during (Batches.command "aggregate" t.ns) ~understood:(fun () -> ignore (compile ask t)) all
+let during ask t all = Batches.during (Batches.pipeline ask t.ns) ~understood:(fun () -> ignore (compile ask t)) all
 let results ask e t = during ask t (fun () -> all ask e t)
+let encoded ask e t f = during ask t (fun () -> f (all_encoded ask e t))
 
 let needed rest : Bson.t =
   match (Aggregate.copied rest, Aggregate.fields rest) with

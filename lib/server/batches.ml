@@ -90,6 +90,9 @@ let during ?(understood = ignore) what f =
 
 let command name ns = name ^ (if name = "find" then " command: " else " command on namespace: ") ^ ns
 
+(* what goes wrong in the stages of a pipeline, also of one that a [mapReduce] or the [find] of a view was made of *)
+let pipeline (ask : Ask.t) ns = command (match ask.name with "mapReduce" | "mapreduce" -> "MapReduce" | _ -> "aggregate") ns
+
 let first (ask : Ask.t) ~ns ?(by = ask.name) ?(only = false) ?(no_timeout = false) ~docs source =
   let or_close f ~also = try f () with e -> also (); Cursors.close source; raise e in
   let some, ended, more = or_close (fun () -> during (command by ns) (fun () -> next ask source ~docs ~wait:0.)) ~also:ignore in

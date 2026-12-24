@@ -9,8 +9,9 @@ external state : machine -> (int[@untagged]) = "burrow_javascript_state_byte" "b
 external go_on : machine -> (int[@untagged]) = "burrow_javascript_go_on_byte" "burrow_javascript_go_on" [@@noalloc]
 external read : machine -> string -> (int[@untagged]) = "burrow_javascript_read_byte" "burrow_javascript_read" [@@noalloc]
 external last : machine -> (int[@untagged]) = "burrow_javascript_last_byte" "burrow_javascript_last" [@@noalloc]
-external call : machine -> (int[@untagged]) -> string -> (int[@untagged]) = "burrow_javascript_call_byte" "burrow_javascript_call" [@@noalloc]
-external fold : machine -> (int[@untagged]) -> string -> (int[@untagged]) = "burrow_javascript_fold_byte" "burrow_javascript_fold" [@@noalloc]
+external call : machine -> (int[@untagged]) -> string -> bool -> (int[@untagged]) = "burrow_javascript_call_byte" "burrow_javascript_call" [@@noalloc]
+external fold : machine -> (int[@untagged]) -> string -> bool -> (int[@untagged]) = "burrow_javascript_fold_byte" "burrow_javascript_fold" [@@noalloc]
+external has_kept : machine -> bool = "burrow_javascript_has_kept" [@@noalloc]
 external map : machine -> (int[@untagged]) -> string -> (int[@untagged]) = "burrow_javascript_map_byte" "burrow_javascript_map" [@@noalloc]
 external know : machine -> string -> (int[@untagged]) = "burrow_javascript_know_byte" "burrow_javascript_know" [@@noalloc]
 external ask : machine -> (int[@untagged]) -> string -> (int[@untagged]) = "burrow_javascript_ask_byte" "burrow_javascript_ask" [@@noalloc]
@@ -33,10 +34,10 @@ let most = 100 * 1024 * 1024
 
 (* One that was ended in the middle of something is gone, and there is a new one for who asks again: so a function knows in which one it has its number. It is
    [busy] for as long as it does something, also when it has stopped for others. *)
-type t = { mutable machine : machine option; mutable begun : int; mutable known : string list; busy : bool Atomic.t }
+type t = { mutable machine : machine option; mutable begun : int; mutable known : string list; busy : bool Atomic.t; mutable keeps : bool }
 type func = { text : string; mutable number : int; mutable of_ : int }
 
-let empty known = { machine = None; begun = 0; known; busy = Atomic.make false }
+let empty known = { machine = None; begun = 0; known; busy = Atomic.make false; keeps = false }
 
 let lose t machine = t.machine <- None; end_ machine
 
@@ -95,15 +96,33 @@ let condition t text =
   { Script.holds = (fun doc -> let bytes = Codec.encode doc in with_ t f (fun machine n -> ask machine n bytes) holds);
     holds_at = (fun ~at ~size -> with_ t f (fun machine n -> ask_at machine n at size) holds) }
 
+(* What is undefined, as script.h has it on its way to another function. *)
+let undefined = "\xffundefined"
+
+let rec shown : Bson.t -> Bson.t = function
+  | Symbol s when s = undefined -> Null
+  | Document fields -> Document (List.map (fun (name, v) -> (name, shown v)) fields)
+  | Array all -> Array (List.map shown all)
+  | v -> v
+
 (* arguments go as the fields of a document, and what comes back is the only one of another *)
 let called call t text =
-  let f = func text and given machine _ = match Codec.decode (answer machine) with Document [ (_, v) ] -> v | _ -> Null in
-  fun args ->
+  let f = func text in
+  let given machine _ =
+    if has_kept machine then t.keeps <- true;
+    match Codec.decode (answer machine) with Document [ (_, v) ] -> v | _ -> Null
+  in
+  fun ~kept args ->
     let bytes = Codec.encode (Document (List.map (fun v -> ("", v)) args)) in
-    with_ t f (fun machine n -> call machine n bytes) given
+    let v = with_ t f (fun machine n -> call machine n bytes kept) given in
+    if t.keeps && not kept then shown v else v
 
 let emitting t text =
-  let f = func text and given machine _ = match Codec.decode (emitted machine) with Document all -> List.map snd all | _ -> [] in
+  let f = func text in
+  let given machine _ =
+    if has_kept machine then t.keeps <- true;
+    match Codec.decode (emitted machine) with Document all -> List.map snd all | _ -> []
+  in
   fun doc ->
     let bytes = Codec.encode doc in
     with_ t f (fun machine n -> map machine n bytes) given
@@ -127,7 +146,7 @@ let begin_ ~scope ~stored =
   let t = empty [] in
   List.iter (fun (name, v) -> know t name v) scope;
   List.iter (know_stored t) stored;
-  let fold text = let fold = called fold t text in fun state all -> fold (state :: all) in
+  let fold text = let fold = called fold t text in fun ~kept state all -> fold ~kept (state :: all) in
   { Script.condition = condition t; func = called call t; fold; emitting = emitting t }
 
 let install () = Script.library := Some begin_

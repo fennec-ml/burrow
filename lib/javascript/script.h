@@ -19,18 +19,23 @@ static inline bool without_scope(raw v, raw *code) {
   return true;
 }
 
-/* Where documents are read from: until the call is [over] that got them, or as long as somebody knows them, if the bytes behind this belong to it. Those of a
-   source that [is_fixed] cannot be changed. */
+/* Where documents are read from: until the call is [over] that got them, or as long as somebody knows them, if the bytes behind this belong to it.
+   Those of a source that [is_fixed] cannot be changed. */
 typedef struct { uint32_t users; bool over, is_fixed; } source;
 
-/* Where an object of a document has its fields. It is no more what is written there if somebody [has_changed] it, or [has_been_given] an object or a list out of
-   it, and may have changed that. */
+/* Where an object of a document has its fields. It is no more what is written there if somebody [has_changed] it, or [has_been_given] an object or a list
+   out of it, and may have changed that. */
 typedef struct { source *of; raw at; bool has_changed, has_been_given; } document;
 
 /* one of these kinds, as BSON has it */
 typedef struct { uint8_t type; uint32_t size; uint8_t at[]; } boxed;
 
-typedef struct { uint8_t *at; size_t size, room; } buffer;
+/* What is undefined is null for all others. On its way through OCaml to another function it [keeps] what it is, though BSON has not got that any more: as a
+   symbol that is no text in UTF-8, so that nobody else has one like it. */
+typedef struct { uint8_t *at; size_t size, room; bool keeps, has_kept; } buffer;
+
+#define UNDEFINED_BETWEEN "\x0b\0\0\0\xffundefined"
+static inline bool is_undefined(raw v) { return v.type == SYMBOL && v.size == sizeof UNDEFINED_BETWEEN && !memcmp(v.at, UNDEFINED_BETWEEN, v.size); }
 
 typedef struct {
   JSValue prototypes[KINDS], pattern;
@@ -42,7 +47,7 @@ typedef struct {
   /* the question, whose bytes can be gone when the machine has stopped once if they are [moving] */
   const uint8_t *text;
   size_t text_size;
-  bool is_moving, is_fold, is_emitting;
+  bool is_moving, is_fold, is_emitting, is_putting;
   uint32_t function;
   /* and the answer: bytes, or the text of a mistake with its number */
   buffer out, emitted;
@@ -71,6 +76,9 @@ void put_bytes(JSContext *ctx, buffer *b, const void *at, size_t size);
 bool put_value(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v);
 /* The same for what a function gives back: a document that nobody changed is the same in every byte, and any other begins with its _id. */
 bool put_result(JSContext *ctx, buffer *b, JSValueConst v);
+/* Whether a mongod would take a document or list, or a text, that has so many bytes in BSON. If not, there is an exception. */
+bool document_fits(JSContext *ctx, size_t size);
+bool text_fits(JSContext *ctx, JSValueConst v, size_t size);
 /* what goes around fields: the place of its size, which is known at the end */
 size_t begin_document(JSContext *ctx, buffer *b);
 void end_document(JSContext *ctx, buffer *b, size_t at);

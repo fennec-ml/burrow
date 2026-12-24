@@ -34,7 +34,10 @@ let%test_unit "without the library there are none" =
       let square = project (func "function(n) { return n * n }" [ s "$n" ]) and all = group Null sum in
       check "nobody has called one yet" (batch (run (pipeline [ square ])) = [] && batch (run (pipeline [ all ])) = []);
       ignore (run [ ("insert", s "c"); ("documents", l [ d [ ("n", i 5) ] ]) ]);
-      List.iter (fun stage -> refused 31264 (fun () -> run (pipeline [ stage ]))) [ square; all ])
+      List.iter (fun stage -> refused 31264 (fun () -> run (pipeline [ stage ]))) [ square; all ];
+      let sum = [ ("map", s "function() { emit(1, 1) }"); ("reduce", s "function() { return 1 }"); ("out", d [ ("inline", i 1) ]) ] in
+      refused 31264 (fun () -> run (("mapReduce", s "c") :: sum));
+      is "of one that is not there" "results" (l []) (run (("mapReduce", s "none") :: sum)))
 
 (* what a function says of ten documents, whose _id are the first numbers *)
 let with_ten f =
@@ -197,6 +200,58 @@ let%test_unit "whatever it says, all parts of a facet see the same documents" =
         | Array first, Array all -> check "the first ones are among them" (List.for_all (fun doc -> List.exists (Bson.equal (get "_id" doc)) all) first)
         | _ -> fail (Bson.to_string answer)
       done)
+
+let map_reduce ?(map = "function() { emit(this.g, this.n) }") ?(reduce = "function(k, all) { return Array.sum(all) }") ?(out = d [ ("inline", i 1) ]) more =
+  [ ("mapReduce", s "c"); ("map", s map); ("reduce", s reduce); ("out", out) ] @ more
+
+let%test_unit "a mapReduce of many documents is what a $group makes of them" =
+  with_functions @@ fun () ->
+  with_client (fun _ run ->
+      let n = 5_003 in
+      let doc k = d [ ("_id", i k); ("n", i k); ("g", i (if k < 4_000 then 0 else k mod 7)) ] in
+      ignore (run [ ("insert", s "c"); ("documents", l (List.init n doc)) ]);
+      let kept () = l (batch (run [ ("find", s "sums"); ("sort", d [ ("_id", i 1) ]) ])) in
+      let sums e = l (batch (run (pipeline [ d [ ("$group", d [ ("_id", s "$g"); ("value", d [ ("$sum", e) ]) ]) ]; d [ ("$sort", d [ ("_id", i 1) ]) ] ]))) in
+      let same what e =
+        let double : Bson.t -> Bson.t = function Document [ id; (_, v) ] -> d [ id; ("value", Float (Option.get (Bson.as_float v))) ] | v -> v in
+        let expected = match sums e with Array all -> Bson.Array (List.map double all) | v -> v in
+        check_eq what ~show:Bson.to_string ~equal:Bson.equal ~expected ~got:(kept ())
+      in
+      is "where it is" "result" (s "sums") (run (map_reduce ~out:(s "sums") []));
+      same "each group" (s "$n");
+      ignore (run (map_reduce ~out:(d [ ("reduce", s "sums") ]) []));
+      same "and once more on top of that" (d [ ("$multiply", l [ s "$n"; i 2 ]) ]);
+      refused 8 (fun () -> run (map_reduce ~map:"function() { emit(this.g, 1); if (this._id > 5000) throw 5 }" ~out:(s "sums") []));
+      same "one that fails leaves what was there" (d [ ("$multiply", l [ s "$n"; i 2 ]) ]))
+
+let%test_unit "a mapReduce ends in time, with what memory it may have" =
+  with_ten (fun _ run where ->
+      let limited = [ ("maxTimeMS", i 30) ] and endless = "function() { while (true) {} }" in
+      refused 50 (fun () -> run (map_reduce ~map:endless limited));
+      refused 50 (fun () -> run (map_reduce ~reduce:endless limited));
+      refused 50 (fun () -> run (map_reduce (("finalize", s endless) :: limited)));
+      refused 50 (fun () -> run (map_reduce ~map:endless ~out:(s "x") limited));
+      refused 31292 (fun () -> run (map_reduce ~map:"function() { let big = 'x'.repeat(1 << 20); while (true) emit(1, big) }" []));
+      refused 139 (fun () -> run (map_reduce ~map:"function() { let all = []; while (true) all.push([all]) }" []));
+      refused 9712400 (fun () -> run (map_reduce ~reduce:"function() { emit(1, 1) }" []));
+      is_right where)
+
+let%test_unit "who only reads may have a mapReduce that writes nothing" =
+  with_functions @@ fun () ->
+  Test_users.with_logins (fun connect ->
+      let may = Test_users.may and may_not = Test_users.may_not in
+      may "the first" (connect ()) ~db:"admin" Test_users.root;
+      let boss = connect ~login:("boss", "sesame") () in
+      may "documents" boss ~db:"shop" Test_users.insert;
+      let user name role = [ ("createUser", s name); ("pwd", s "c"); ("roles", l [ d [ ("role", s role); ("db", s "shop") ] ]) ] in
+      may "a reader" boss ~db:"admin" (user "reader" "read");
+      may "a writer" boss ~db:"admin" (user "writer" "readWrite");
+      let reader = connect ~login:("reader", "c") () and writer = connect ~login:("writer", "c") () in
+      may "in the answer" reader ~db:"shop" (map_reduce []);
+      List.iter (fun out -> may_not "into a collection" reader ~db:"shop" (map_reduce ~out [])) [ s "o"; d [ ("merge", s "o") ]; d [ ("reduce", s "o") ] ];
+      may "into one" writer ~db:"shop" (map_reduce ~out:(s "o") []);
+      may_not "into another database" writer ~db:"shop" (map_reduce ~out:(d [ ("replace", s "o"); ("db", s "other") ]) []);
+      may_not "from another database" reader ~db:"other" (map_reduce []))
 
 (* A matcher that several fibers share, as the writes that an observer hears of do. *)
 let%test_unit "one that has stopped for others is not in their way" =

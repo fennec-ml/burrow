@@ -138,6 +138,12 @@ static bool too_deep(JSContext *ctx) {
   return false;
 }
 
+static bool put_undefined(JSContext *ctx, buffer *b, const char *name, size_t size, bool is_kept) {
+  put_name(ctx, b, is_kept ? SYMBOL : NOTHING, name, size);
+  if (is_kept) put_bytes(ctx, b, UNDEFINED_BETWEEN, sizeof UNDEFINED_BETWEEN), b->has_kept = true;
+  return true;
+}
+
 static bool put_raw(JSContext *ctx, buffer *b, const char *name, size_t size, raw v, bool in_list, int level) {
   int type = v.type;
   if (level > DEEPEST) return too_deep(ctx);
@@ -146,8 +152,11 @@ static bool put_raw(JSContext *ctx, buffer *b, const char *name, size_t size, ra
     if (in_list) { put_double(ctx, b, name, size, (int32_t)load32(v.at)); return true; }
     break;
   case DOCUMENT: case ARRAY: put_name(ctx, b, type, name, size); return put_fields(ctx, b, v, level);
-  case SYMBOL: type = STRING; break;
-  case UNDEFINED: type = NOTHING; break;
+  case SYMBOL:
+    if (is_undefined(v)) return put_undefined(ctx, b, name, size, b->keeps);
+    type = STRING;
+    break;
+  case UNDEFINED: return put_undefined(ctx, b, name, size, b->keeps);
   case CODE_WITH_SCOPE:
     if (!without_scope(v, &v)) { broken(ctx); return false; }
     type = CODE;
@@ -260,11 +269,28 @@ static bool put(JSContext *ctx, buffer *b, const char *name, size_t size, JSValu
   case JS_TAG_INT: put_double(ctx, b, name, size, JS_VALUE_GET_INT(v)); return true;
   case JS_TAG_FLOAT64: put_double(ctx, b, name, size, JS_VALUE_GET_FLOAT64(v)); return true;
   case JS_TAG_BOOL: put_name(ctx, b, BOOL, name, size), put_byte(ctx, b, (uint8_t)JS_VALUE_GET_BOOL(v)); return true;
-  case JS_TAG_NULL: case JS_TAG_UNDEFINED: put_name(ctx, b, NOTHING, name, size); return true;
+  case JS_TAG_NULL: put_name(ctx, b, NOTHING, name, size); return true;
+  case JS_TAG_UNDEFINED: return put_undefined(ctx, b, name, size, b->keeps && level >= 0);
   case JS_TAG_STRING: case JS_TAG_STRING_ROPE: return put_text(ctx, b, STRING, name, size, v);
   case JS_TAG_OBJECT: return put_object(ctx, b, name, size, v, level);
   default: refuse(ctx, 2, "unable to get type"); return false;
   }
+}
+
+/* it counts four bytes less */
+bool document_fits(JSContext *ctx, size_t size) {
+  enum { LARGEST = 16793600 };
+  if (size <= LARGEST + 4) return true;
+  refuse(ctx, 17260, "Converting from JavaScript to BSON failed: Object size %zu exceeds limit of %d bytes.", size - 4, LARGEST);
+  return false;
+}
+
+/* This is only asked of a text that is in nothing else. */
+bool text_fits(JSContext *ctx, JSValueConst v, size_t size) {
+  enum { LONGEST = 1 << 24, AROUND = 5 };
+  if (!JS_IsString(v) || size < LONGEST + AROUND) return true;
+  refuse(ctx, 10334, "RCString too large. Requires size=%zu < limit=%d", size - AROUND, LONGEST);
+  return false;
 }
 
 bool put_value(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v) { return put(ctx, b, name, size, v, 0); }

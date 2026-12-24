@@ -56,6 +56,8 @@ let reading =
     command "distinct" Reads ~levels:All ~transaction:Inside ~needed:[ "key" ] Reading.distinct_fields Reading.distinct;
     command "aggregate" (Perhaps_writes Pipelines.writes) ~about:Pipelines.databases ~levels:All ~transaction:Inside ~counts:(Some Query) Pipelines.fields
       (Pipelines.aggregate ~explain:Explaining.pipeline);
+    command "mapReduce" ~also:[ "mapreduce" ] (Perhaps_writes Map_reduce.writes) ~about:Map_reduce.databases ~needed:[ "map"; "reduce"; "out" ]
+      Map_reduce.fields Map_reduce.run;
     command "getMore" Reads ~about:none ~levels:All ~transaction:Inside ~counts:(Some Getmore) ~needed:[ "collection" ] Batches.more Batches.get_more;
     command "killCursors" Reads ~about:none ~transaction:Inside ~needed:[ "cursors" ] Batches.kill Batches.kill_cursors ]
 

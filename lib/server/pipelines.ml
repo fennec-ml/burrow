@@ -104,7 +104,7 @@ let over (ask : Ask.t) ?behind ~ns ~vars docs stages =
   match if output stages = None then None else Aggregate.output (Aggregate.compile ~vars last) with
   | None ->
     let understood () = ignore (Aggregate.compile ~vars ?behind stages) in
-    Batches.made ask ~ns (Batches.during (Batches.command "aggregate" ns) ~understood (fun () -> read stages))
+    Batches.made ask ~ns (Batches.during (Batches.pipeline ask ns) ~understood (fun () -> read stages))
   | Some output -> written_over ask ~ns ~vars output (List.to_seq (read before)) last
 
 (* ---- in a transaction --------------------------------------------------------------------------------------- *)
@@ -151,6 +151,13 @@ let of_collection ask (e, c) ~vars ~ns ~docs stages =
         let c, stages = Staged.for_engine whole in
         Engine.aggregate e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:whole.hint ~vars ?sort:whole.sort c stages)
   | Some output -> let before, last = last_apart stages in written_over ask ~ns ~vars output (Staged.read ask e (source before)) last
+
+let into (ask : Ask.t) ~vars found stages =
+  let ns = Ask.namespace ask (Ask.collection_name ask (Bson.get ask.cmd "aggregate")) in
+  Option.iter (internal ask) (output_of stages);
+  match found with
+  | Some there -> ignore (of_collection ask there ~vars ~ns ~docs:0 stages)
+  | None -> ignore (over ask ~ns ~vars Seq.empty stages)
 
 let run (ask : Ask.t) only stages =
   let ns = Ask.namespace ask (Option.value ~default:"$cmd.aggregate" only) in

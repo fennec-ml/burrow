@@ -129,7 +129,9 @@ let compile ?vars ?(window = false) op (arg : Bson.t) =
   | "$bottom" -> ranked ~many:false ~last:true
   | "$bottomN" -> ranked ~many:true ~last:true
   | "$median" | "$percentile" -> percentiles ?vars op arg
-  | "$accumulator" when not window -> let take, make = Custom.accumulator ?vars arg in { what = Other; take; make; slide = Slide.count }
+  | ("$accumulator" | "$_internalJsReduce") when not window ->
+    let take, make = (if op = "$accumulator" then Custom.accumulator else Custom.reducing) ?vars arg in
+    { what = Other; take; make; slide = Slide.count }
   | _ -> if window then refuse 9 "Unrecognized window function, %s" op else refuse 15952 "unknown group operator '%s'" op
 
 let of_group ?vars (name, (spec : Bson.t)) =
