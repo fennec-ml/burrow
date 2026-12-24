@@ -1,5 +1,6 @@
 exception Malformed of string
 
+let () = Printexc.register_printer (function Malformed why -> Some ("BSON that cannot be read: " ^ why) | _ -> None)
 let malformed what = raise (Malformed what)
 
 (* ---- ObjectId and Decimal128 --------------------------------------------------------- *)

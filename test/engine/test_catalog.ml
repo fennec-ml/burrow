@@ -42,6 +42,36 @@ let%test_unit "a file of another version is refused, and stays as it is" =
   write (fun txn meta -> check "untouched" (Store.get txn meta "format" = Some "99"); Store.clear txn meta; Store.put txn meta "c:users" "x");
   refused ()
 
+let%test_unit "what cannot be opened says which it is, and what to do" =
+  let dir = Store.directory (directory ()) in
+  let at name = Filename.concat dir name in
+  let write name text = Out_channel.with_open_bin name (fun file -> output_string file text) in
+  let why f = match eio f with _ -> "" | exception (Engine.Other_format why | Sys_error why | Query.Refused.Refused (38, why)) -> why in
+  let is what expected f = check_eq what ~expected ~got:(why f) in
+  let open_ name sw = ignore (Engine.open_ ~sw ~durability:No_sync (at name)) and get name sw = ignore (Databases.get (Databases.at ~sw dir) name) in
+  write (Filename.concat (Store.directory (at "odd")) "data.mdb") "no database";
+  let none = at "odd/data.mdb" ^ " is no database of Burrow" in
+  is "somebody else's file" none (open_ "odd");
+  is "and by its name" ("the database odd cannot be opened: " ^ none) (get "odd");
+  write (at "file") "";
+  List.iter
+    (fun name ->
+      is "a file where a directory should be" (at name ^ ": Not a directory") (open_ name);
+      check "and by its name" (contains (why (get "file")) (at "file" ^ ": Not a directory")))
+    [ "file"; "file/main" ];
+  with_db ~dir:(at "old") ignore;
+  let store = Store.open_ ~durability:No_sync (at "old") in
+  Store.write store (fun txn -> Store.put txn (Store.db txn "meta") "format" "4");
+  Store.close store;
+  let old = why (open_ "old") in
+  check old (String.starts_with ~prefix:(at "old" ^ " has format 4, and this Burrow reads format ") old && contains old "mongodump")
+
+let%test_unit "a program that ends by an exception says no names of modules" =
+  List.iter
+    (fun e -> let said = Printexc.to_string e in check said (not (contains said "Burrow")))
+    [ Engine.Closed; Engine.Other_format "it is old"; Store.Damaged; Store.Full_disk; Store.Disk_failed "EIO"; Databases.Invalid_name "a.b"; Replica.Too_stale;
+      Query.Refused.Refused (11000, "it is there"); Codec.Malformed "a length"; Json.Parse_error "at 1" ]
+
 let%test_unit "one engine to a directory" =
   eio (fun sw ->
       let dir = directory () in

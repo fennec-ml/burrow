@@ -40,9 +40,12 @@ val open_ :
     @param query_limit the documents that one query may give or sort; beyond it is refused (292)
     @param above is rung whenever something was written here, by whatever process, if anybody waits in this database
     @param log one that is new keeps a log from the beginning, see {!keep_log}
-    @raise Other_format for a file that another version of Burrow wrote and this one cannot read, and says so *)
+    @raise Other_format for a file that another version of Burrow wrote and this one cannot read, or that is none of Burrow
+
+    Raises [Sys_error] if the directory cannot be made or its files cannot be opened. *)
 
 exception Other_format of string
+(** It says which directory that is, and what to do. *)
 
 val close : t -> unit
 (** After what is waiting has been written and, unless it is [No_sync], is on the disk, and once nobody reads any more: a function

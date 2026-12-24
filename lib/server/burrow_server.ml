@@ -132,6 +132,7 @@ let listen t ~net ?tls ?(plain_too = false) addr =
   let listening clients =
     Eio.Switch.run ~name:"listening" @@ fun sw ->
     match Eio.Net.listen ~sw ~backlog:1024 ~reuse_addr:true net addr with
+    | exception Unix.Unix_error (e, what, "") -> Eio.Promise.resolve_error reach (Unix.Unix_error (e, what, shown addr))
     | exception e -> Eio.Promise.resolve_error reach e
     | socket ->
       Eio.Promise.resolve_ok reach (Eio.Net.listening_addr socket);

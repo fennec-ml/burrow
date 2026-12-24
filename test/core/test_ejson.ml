@@ -84,6 +84,13 @@ let%test "what is misshapen is refused, for it would become another value withou
       {|{"$timestamp":{"t":"5","i":3}}|}; {|{"$timestamp":{"t":-1,"i":3}}|}; {|{"$timestamp":{"t":4294967296,"i":3}}|}; {|{"$code":5}|};
       {|{"$code":"f","$scope":5}|}; {|{"$minKey":0}|}; {|{"$maxKey":true}|}; {|{"a\u0000b":1}|} ]
 
+let%test "what is wrong, and where" =
+  let why text = match BJ.of_string text with _ -> "" | exception Json.Parse_error why -> why in
+  List.for_all (fun (text, said) -> why text = said)
+    [ ("{name: 1}", "expected a name in double quotes at 1"); ({|{"a": 1,}|}, "expected a name in double quotes at 8"); ("{'a': 1}", "expected a name in double quotes at 1");
+      ({|{"a" 1}|}, "expected : at 5"); ({|{"a": x}|}, "expected a value at 6"); ({|{"a": 1|}, "expected , or } at 7, where the text ends");
+      ("", "expected a value at 0, where the text ends"); ({|{"$oid":"507f"}|}, "malformed $oid in extended JSON") ]
+
 let%test "a name of a selector's is left alone" =
   List.for_all (fun v -> eq v && BJ.of_string (BJ.to_relaxed_string v) = v)
     [ B.doc [ ("$type", B.str "int") ]; B.doc [ ("$regex", B.str "^a") ]; B.doc [ ("$ref", B.str "users"); ("$id", B.int 1) ] ]

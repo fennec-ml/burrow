@@ -23,11 +23,14 @@ type db = L.dbi
 exception Full_disk
 exception Disk_failed of string
 exception Damaged = L.Damaged
+exception Other_format of string
 
 let () =
   Printexc.register_printer (function
+    | Closed -> Some "the database is closed: the switch that it was opened with is over, or Engine.close was called"
     | Full_disk -> Some "the disk is full"
     | Damaged -> Some "the file of the database is damaged: a disk or another program has changed it"
+    | Other_format why -> Some why
     | Disk_failed why -> Some (Printf.sprintf "the disk did not take what was written (%s), and nothing more is written until the database is opened anew" why)
     | _ -> None)
 
@@ -42,13 +45,18 @@ let no_file_to_open n = n = 23 || n = 24
 (* what the system said once is said again to everybody who wants to write *)
 let not_failed f x = try f x with L.Error (n, why) when n > 0 && not (no_file_to_open n) -> raise (Disk_failed why)
 
+let unusable file why = raise (Sys_error (file ^ ": " ^ why))
+
 let rec directory ?(sync = false) dir =
   if not (Sys.file_exists dir) then begin
     let parent = directory ~sync (Filename.dirname dir) in
-    (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());
+    (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> () | Unix.Unix_error (e, _, _) -> unusable dir (Unix.error_message e));
     if sync then L.sync_names parent
   end;
-  match Unix.realpath dir with dir -> dir | exception Unix.Unix_error (ENOENT, _, _) -> directory ~sync dir (* somebody has just removed it *)
+  match Unix.realpath dir with
+  | dir -> dir
+  | exception Unix.Unix_error (ENOENT, _, _) -> directory ~sync dir (* somebody has just removed it *)
+  | exception Unix.Unix_error (e, _, _) -> unusable dir (Unix.error_message e)
 
 (* at a time, of all processes together *)
 let most_readers = 1024
@@ -63,6 +71,8 @@ let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
     match L.env_open dir ~map_size ~max_dbs ~max_readers:most_readers ~syncs with
     | env -> env
     | exception L.Error _ when not (Sys.file_exists dir) -> open_env (directory ~sync:syncs dir) (* another process has just removed it *)
+    | exception L.Error (n, _) when n = L.no_lmdb || n = L.other_lmdb -> raise (Other_format (Filename.concat dir "data.mdb" ^ " is no database of Burrow"))
+    | exception L.Error (n, why) when n > 0 && not (no_file_to_open n) -> unusable dir why
   in
   let dir = directory ~sync:syncs dir in
   Mutex.protect opening (fun () ->
@@ -71,6 +81,8 @@ let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
       Hashtbl.replace opened dir ();
       { env; dir; durability; idle = Atomic.make []; kept = Atomic.make []; saved = Atomic.make 0; saving = Atomic.make None;
         inside = Atomic.make 0; closing = Atomic.make false })
+
+let refuse_format t what = raise (Other_format (t.dir ^ " " ^ what))
 
 (* Only what is new asks whether there is a way in: a transaction that waits to be used again is counted already. *)
 let enter t =

@@ -136,7 +136,7 @@ val configuration : t -> Bson.t option
 
 val listen : t -> net:_ Eio.Net.t -> ?tls:Tls.Config.server -> ?plain_too:bool -> Eio.Net.Sockaddr.stream -> Eio.Net.Sockaddr.stream
 (** From now on clients can come. Returns the address with the port, if that was 0 and the system chose one.
-    Raises [Unix.Unix_error] if the address is taken, or not one of this machine.
+    Raises [Unix.Unix_error] with the address if that is taken, or not one of this machine.
     @param plain_too with [tls]: also those who do not encrypt are let in *)
 
 val addresses : _ Eio.Net.t -> string -> port:int -> Eio.Net.Sockaddr.stream list

@@ -31,7 +31,7 @@ let connect_to ~sw ?net (url : Url.t) =
     let engine =
       try Burrow.Databases.get databases db
       with Burrow.Databases.Invalid_name name ->
-        invalid_arg (Printf.sprintf "Burrow_db.connect: the last part of the address names the database, and %S cannot be one: as in MongoDB it has no dots, spaces, quotes and dollar signs" name)
+        invalid_arg (Printf.sprintf "Burrow_db.connect: the last part of the address names the database, and %S cannot be one: %s" name Burrow.Databases.rule)
     in
     (match (endpoint, net) with
      | Some e, Some net -> Burrow_server.serve_endpoint ~sw ~net e databases
@@ -45,8 +45,8 @@ let from_env ~sw ?net () =
   match Option.map String.trim (Sys.getenv_opt "MONGO_URL") with
   | None | Some "" ->
     failwith
-      "MONGO_URL is not set. It says where the database is: burrow:///var/lib/app/main on this disk, mongodb://… a server, \
-       :memory: for a test"
+      "MONGO_URL is not set. It says where the database is: burrow:///var/lib/app/main is on this disk, mongodb://localhost/main on a server, and \
+       :memory: is for a test"
   | Some address -> connect ~sw ?net address
 
 let in_memory_collection (all, lock) name =

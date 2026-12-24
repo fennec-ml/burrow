@@ -45,6 +45,8 @@ external add : txn -> dbi -> string -> string -> bool = "burrow_add"
 external get : txn -> dbi -> string -> string option = "burrow_get"
 external del : txn -> dbi -> string -> bool = "burrow_del"
 
+let other_lmdb = -30794
+let no_lmdb = -30793
 let map_full = -30792
 let tables_full = -30791
 let readers_full = -30790

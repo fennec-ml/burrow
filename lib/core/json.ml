@@ -73,11 +73,13 @@ let to_string (j : t) : string =
 
 exception Parse_error of string
 
+let () = Printexc.register_printer (function Parse_error why -> Some ("JSON that cannot be read: " ^ why) | _ -> None)
+
 let parse ?(number = fun s -> Number (float_of_string s)) ?(half = fun () -> 0xFFFD) (s : string) : t =
   let n = String.length s in
   let pos = ref 0 in
   let depth = ref 0 in
-  let fail msg = raise (Parse_error (Printf.sprintf "%s at %d" msg !pos)) in
+  let fail msg = raise (Parse_error (Printf.sprintf "%s at %d%s" msg !pos (if !pos < n then "" else ", where the text ends"))) in
   let peek () = if !pos < n then s.[!pos] else '\000' in
   let adv () = incr pos in
   let rec skip_ws () =
@@ -175,7 +177,7 @@ let parse ?(number = fun s -> Number (float_of_string s)) ?(half = fun () -> 0xF
     | 'f' -> lit "false" (Bool false)
     | 'n' -> lit "null" Null
     | c when c = '-' || (c >= '0' && c <= '9') -> parse_number ()
-    | _ -> fail "unexpected character"
+    | _ -> fail "expected a value"
   and lit word v =
     let len = String.length word in
     if !pos + len <= n && String.sub s !pos len = word then (pos := !pos + len; v)
@@ -216,6 +218,7 @@ let parse ?(number = fun s -> Number (float_of_string s)) ?(half = fun () -> 0xF
       let acc = ref [] in
       let rec loop () =
         skip_ws ();
+        if peek () <> '"' then fail "expected a name in double quotes";
         let k = parse_string () in
         skip_ws ();
         expect ':';

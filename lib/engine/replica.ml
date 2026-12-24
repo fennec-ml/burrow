@@ -11,6 +11,8 @@ let last_applied t = (Engine.oplog_last t).lsn
 
 exception Too_stale
 
+let () = Printexc.register_printer (function Too_stale -> Some "the source has dropped entries of its log that are missing here: only a new backup helps" | _ -> None)
+
 let step t ~pull =
   match pull ~after:(last_applied t) with
   | None -> raise Too_stale

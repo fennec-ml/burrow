@@ -19,7 +19,8 @@ type t
 val connect : sw:Eio.Switch.t -> ?net:_ Eio.Net.t -> string -> t
 (** Opens it for as long as [sw] lives. An address with a host and port, [burrow://ops:secret@127.0.0.1:27017/var/lib/app/main],
     also lets mongosh in there, and that takes [net]. A server need not be there yet. Raises [Invalid_argument] if the address has a mistake,
-    and [Unix.Unix_error] if the port is taken. *)
+    and [Unix.Unix_error] if the port is taken.
+    @raise Burrow_core.Query.Refused.Refused (38) if its files cannot be opened, or another version of Burrow wrote them, and says which and why *)
 
 val connect_to : sw:Eio.Switch.t -> ?net:_ Eio.Net.t -> Burrow_core.Url.t -> t
 

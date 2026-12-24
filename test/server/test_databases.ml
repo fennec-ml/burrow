@@ -110,8 +110,7 @@ let%test_unit "one that is damaged is no hindrance for the others" =
       is "heard of by who watches all" "cursor.nextBatch.0.ns" (d [ ("db", s "shop"); ("coll", s "c") ]) (run "admin" [ ("getMore", events); ("collection", s "$cmd.aggregate") ]);
       let listed = get "databases" (run "admin" [ ("listDatabases", i 1); ("nameOnly", yes); ("filter", d [ ("name", d [ ("$in", l [ s "odd"; s "shop" ]) ]) ]) ]) in
       check_eq "both are listed" ~show:Bson.to_string ~equal:Bson.equal ~expected:(l [ d [ ("name", s "odd") ]; d [ ("name", s "shop") ] ]) ~got:listed;
-      check_raises "who asks for it hears why" (( = ) (Query.Refused.Refused (38, "the database odd cannot be opened: MDB_INVALID: File is not an LMDB file")))
-        (fun () -> found run "odd" "c");
+      refused 38 (fun () -> found run "odd" "c");
       (* what has expired is looked for at once then, in all of them *)
       ignore (run "admin" [ ("setParameter", i 1); ("ttlMonitorSleepSecs", i 100) ]);
       Eio_unix.sleep 0.05;

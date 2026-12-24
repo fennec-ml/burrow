@@ -23,6 +23,9 @@ let valid_name name =
 
 exception Invalid_name of string
 
+let rule = "as in MongoDB it has no dots, slashes, spaces, quotes and dollar signs"
+let () = Printexc.register_printer (function Invalid_name name -> Some (Printf.sprintf "%S is no name for a database: %s" name rule) | _ -> None)
+
 let path t name = if valid_name name then Filename.concat t.dir name else raise (Invalid_name name)
 
 (* An endpoint asks with every command, which is not to cost it a look at the disk. *)
@@ -102,14 +105,16 @@ let change t name dir f =
   Bell.ring another;
   engine
 
-(* damaged, written by another version, or not ours to read; or this process has as many files open as it may *)
-let open_in t ?log name dir =
+(* damaged, written by another version, or not ours to read or to make; or this process has as many files open as it may *)
+let to_open name f =
   let refuse ?(code = 38) why = Query.Refused.refuse code "the database %s cannot be opened: %s" name why in
-  match Engine.open_ ~sw:t.sw ~name ~durability:t.durability ~above:bell ?log dir with
-  | engine -> engine
-  | exception Burrow_lmdb.Error (n, why) when Store.no_file_to_open n -> refuse ~code:too_many_files why
-  | exception (Burrow_lmdb.Error (_, why) | Engine.Other_format why | Query.Refused.Refused (_, why)) -> refuse why
-  | exception (Store.Damaged as e) -> refuse (Printexc.to_string e)
+  try f () with
+  | Burrow_lmdb.Error (n, why) when Store.no_file_to_open n -> refuse ~code:too_many_files why
+  | Burrow_lmdb.Error (_, why) | Engine.Other_format why | Sys_error why | Query.Refused.Refused (_, why) -> refuse why
+  | Store.Damaged as e -> refuse (Printexc.to_string e)
+
+let directory t name = to_open name (fun () -> Store.directory (path t name))
+let open_in t ?log name dir = to_open name (fun () -> Engine.open_ ~sw:t.sw ~name ~durability:t.durability ~above:bell ?log dir)
 
 (* the one whose log says what one that is made later has *)
 let home = "admin"
@@ -120,7 +125,7 @@ let rec get t name =
   | None ->
     check_new t name;
     let log = if is_there t name then None else logs t in
-    let dir = Store.directory (path t name) in
+    let dir = directory t name in
     Option.get (change t name dir (function None -> Some (open_in t ?log name dir) | found -> found))
 
 and logs t = if is_there t home then Engine.log (get t home) else None

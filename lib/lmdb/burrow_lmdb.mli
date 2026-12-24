@@ -9,6 +9,8 @@ exception Error of int * string
 exception Damaged
 (** The file is not as LMDB leaves it: a disk or another program has changed it. *)
 
+val no_lmdb : int
+val other_lmdb : int
 val map_full : int
 val tables_full : int
 val readers_full : int

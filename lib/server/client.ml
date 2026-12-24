@@ -1,5 +1,7 @@
 exception Impostor = Scram.Failed
 
+let () = Printexc.register_printer (function Impostor -> Some "the server does not prove that it knows the password as well" | _ -> None)
+
 type t = { send : string -> unit; from : Eio.Buf_read.t; lock : Eio.Mutex.t; mutable last : int }
 
 let ask t ~db command =

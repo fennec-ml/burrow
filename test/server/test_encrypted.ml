@@ -1,4 +1,4 @@
-(* A program that encrypts names two files, and hears which of them is wrong. *)
+(* What a program says to open a port: an address, which can be taken, and to encrypt two files, of which each can be wrong. *)
 open Support
 
 let file text =
@@ -24,6 +24,14 @@ let%test_unit "two files make a server that encrypts" =
   Burrow_server.serve ~sw ~net ~addr ~tls:(Burrow_server.tls ~cert ~key) (Burrow.Databases.at ~sw (Filename.concat dir "data"));
   let tls = Result.get_ok (Tls.Config.client ~authenticator:(fun ?ip:_ ~host:_ _ -> Ok None) ()) in
   is "a ping" "ok" (Bson.Float 1.) (Client.run (Client.connect ~sw ~net ~tls addr) ~db:"t" [ ("ping", i 1) ])
+
+let%test_unit "a port that is taken is named" =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env and databases = Burrow.Databases.at ~sw (directory ()) in
+  let taken = Burrow_server.listen (Burrow_server.make ~sw databases) ~net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+  let is_named = function Unix.Unix_error (EADDRINUSE, _, address) -> address = Burrow_server.shown taken | _ -> false in
+  check_raises "by its address" is_named (fun () -> Burrow_server.serve ~sw ~net ~addr:taken databases)
 
 let%test_unit "which of them is wrong" =
   let cert, key = made () and _, other = made () in

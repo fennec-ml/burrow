@@ -12,6 +12,9 @@ type t
 
 exception Invalid_name of string
 
+val rule : string
+(** What such a name breaks, in words. *)
+
 val at : sw:Eio.Switch.t -> ?durability:Store.durability -> string -> t
 (** The databases under this directory. Nothing is read or created yet. Engines opened through it live as long as [sw]. *)
 
@@ -23,7 +26,8 @@ val get : t -> string -> Engine.t
 (** Opens the database, creating it if it is new.
     @raise Invalid_name
     @raise Query.Refused.Refused (13297) if there is one whose name differs only in upper and lower case, or in what the disk does not tell
-    apart, (38) if its files are damaged, not to be read, or of another version of Burrow, and (264) if this process has as many files open as it may *)
+    apart, (38) if its files are damaged, not to be opened or made, or of another version of Burrow, and (264) if this process has as many files open as
+    it may *)
 
 val find : t -> string -> Engine.t option
 (** The database if it exists. Creates nothing.

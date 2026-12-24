@@ -40,11 +40,18 @@ val no_file_to_open : int -> bool
 (** Of a [Burrow_lmdb.Error]: whether it says that no more files can be open, which passes. *)
 
 val directory : ?sync:bool -> string -> string
-(** Makes it if it is not there, and gives its real path.
+(** Makes it if it is not there, and gives its real path. Raises [Sys_error] if it cannot be made.
     @param sync waits until it is on the disk *)
 
+exception Other_format of string
+
 val open_ : ?map_size:int -> ?max_dbs:int -> ?durability:durability -> string -> t
-(** [map_size], in bytes, is the most the file can grow to, 64 terabytes unless given. It costs nothing before the file does. *)
+(** [map_size], in bytes, is the most the file can grow to, 64 terabytes unless given. It costs nothing before the file does. Raises
+    [Sys_error] if the files cannot be opened.
+    @raise Other_format if there is a file that Burrow has not made *)
+
+val refuse_format : t -> string -> 'a
+(** @raise Other_format with the directory, and what is said of it *)
 
 exception Closed
 
