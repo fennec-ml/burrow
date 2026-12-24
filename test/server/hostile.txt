@@ -428,6 +428,13 @@ MinKey.tojson = () => { while (true) {} }; tojson({a: MinKey})
 MinKey.toString = null; MinKey.prototype.toString = null; String(MinKey)
 Object.setPrototypeOf(MinKey, null); tojson(MinKey) + Object.bsonsize({a: MinKey})
 MinKey.prototype.x = 1; MinKey.x = MinKey; Object.bsonsize({a: MinKey}) > 0
+# what nobody holds any more is given back at once, and each of these is in a list of its own object
+var o = {}, r = new FinalizationRegistry(() => 1); for (var i = 0; i < 60000; i++) r.register(o, 1); r = null; true
+var o = {}, l = []; for (var i = 0; i < 60000; i++) l.push(new WeakRef(o)); l.reverse(); l = null; true
+var o = {}, l = []; for (var i = 0; i < 1e5; i++) l.push(new WeakMap([[o, 1]])); l.reverse(); l = null; true
+var o = {}, l = []; for (var i = 0; i < 1e5; i++) l.push(new WeakSet([o])); l.reverse(); l = null; true
+var o = {}, l = []; for (var i = 0; i < 1e5; i++) l.push(new WeakSet([o])); o = null; true
+var o = Symbol(), l = []; for (var i = 0; i < 1e5; i++) l.push(new WeakSet([o])); for (var w of l) w.delete(o); true
 # numbers and dates that are written with many digits
 NumberDecimal('0'.repeat(2e7) + '1').toString()
 NumberDecimal('1' + '0'.repeat(2e7)).toString()

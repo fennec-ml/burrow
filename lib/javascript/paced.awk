@@ -161,6 +161,7 @@ function changes_of(file) {
     change("", "BigInt are forbidden in JSON.stringify", "BigInt value can't be serialized in JSON")
     change("static JSValue JS_ThrowTypeErrorRevokedProxy(", "revoked proxy", "illegal operation attempted on a revoked proxy")
     before("static JSProxyData *get_proxy_method(", "if (js_check_stack_overflow(", "js_poll_interrupts(ctx);")
+    before("static void delete_map_weak_ref(", "pwr = &wr->next_weak_ref;", "burrow_worked(64);")
     before("static JSValue js_map_clear(", "map_delete_record(", "burrow_worked(64);")
     before("static void js_map_finalizer(JSRuntime *rt, JSValueConst val)\n", "if (!mr->empty)", "burrow_worked(64);")
     before("", "if (!mr->empty) {", "burrow_worked(64);")

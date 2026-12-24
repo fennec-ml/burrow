@@ -183,7 +183,7 @@ static void begin(machine *m) {
   JS_SetMaxStackSize(rt, STACK_SIZE - (1 << 20));
   JS_AddIntrinsicBaseObjects(ctx), JS_AddIntrinsicDate(ctx), JS_AddIntrinsicEval(ctx), JS_AddIntrinsicRegExp(ctx), JS_AddIntrinsicJSON(ctx);
   JS_AddIntrinsicProxy(ctx), JS_AddIntrinsicMapSet(ctx), JS_AddIntrinsicTypedArrays(ctx), JS_AddIntrinsicPromise(ctx), JS_AddIntrinsicBigInt(ctx);
-  JS_AddIntrinsicWeakRef(ctx);
+  /* without WeakRef and FinalizationRegistry: nobody needs them for a query, and to give many of them back takes long */
   script *s = m->more = js_mallocz(ctx, sizeof *s);
   s->obj = JS_NewAtom(ctx, "obj");
   s->id = JS_NewAtom(ctx, "_id");

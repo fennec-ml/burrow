@@ -48,7 +48,7 @@ collations, and none of the functions below. Commands, change streams, views, ca
    [returnKey].}
 {- Functions in JavaScript run in QuickJS and not in SpiderMonkey. They answer the same, but of a mistake in one the words can be others. One that takes long
    lets others do their work, and ends at once when its command has no time left or is killed. What a [$where] keeps in a variable is gone with the next batch
-   of its cursor.}
+   of its cursor. There is neither [WeakRef] nor [FinalizationRegistry].}
 {- An index for [$text] finds what one of version 3 does. One of version 1 or 2, as MongoDB made them before 3.2, finds words with other accents, too.}
 {- An index can be one of columns, [{"$**": "columnstore"}], see {{!page-operation} Operation}. A [mongod] has none of these.}
 {- With TLS, a client that uses MongoDB's C driver has to name the server and not its address.}}

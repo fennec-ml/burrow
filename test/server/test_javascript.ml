@@ -100,7 +100,8 @@ let%test_unit "what one query does to JavaScript itself, another does not see" =
 
 let%test_unit "there is no way out" =
   with_ten (fun _ _ where ->
-      let none = "require process module std os bjson db load fetch Worker WebAssembly Atomics SharedArrayBuffer setTimeout native" in
+      let none = "require process module std os bjson db load fetch Worker WebAssembly Atomics SharedArrayBuffer setTimeout native \
+                  WeakRef FinalizationRegistry" in
       let is_none = "name => typeof globalThis[name] === 'undefined' && new Function('return typeof ' + name)() === 'undefined'" in
       let found = where (Printf.sprintf "'%s'.split(' ').every(%s)" none is_none) in
       check_eq "none of these is there" ~expected:10 ~got:(match found with Array found -> List.length found | _ -> 0);
@@ -210,19 +211,22 @@ let%test_unit "whatever it is, there is an answer in time, and the next one is r
       let look () = longest := Float.max !longest (Sys.time () -. !last) in
       Fun.protect ~finally:(fun () -> Query.Pace.make_room := make_room) @@ fun () ->
       (Query.Pace.make_room := fun () -> look (); make_room (); last := Sys.time ());
-      let ask text =
+      let ask ?(ms = 30) text =
         let began = Unix.gettimeofday () in
         last := Sys.time ();
         longest := 0.;
-        (match run [ ("find", s "c"); ("filter", d [ ("$where", s text) ]); ("maxTimeMS", i 30); ("limit", i 1) ] with
+        (match run [ ("find", s "c"); ("filter", d [ ("$where", s text) ]); ("maxTimeMS", i ms); ("limit", i 1) ] with
          | _ -> ()
          | exception Query.Refused.Refused ((50 | 139 | 8 | 2 | 17279), _) -> ());
-        let took = Unix.gettimeofday () -. began in
+        let took = Unix.gettimeofday () -. began -. (float ms /. 1000.) in
         look ();
         if took > 2. then fail (Printf.sprintf "%.1f s: %s" took text);
         if !longest > 0.5 then fail (Printf.sprintf "%.1f s in one go: %s" !longest text)
       in
       List.iter ask (List.filter is_question (String.split_on_char '\n' (In_channel.with_open_bin "hostile.txt" In_channel.input_all)));
+      (* these are harmless until they are given back, all at once: each looks for itself in the list of the same object, from its end *)
+      let weak made = Printf.sprintf "var o = {}, l = []; for (var i = 0; i < 60000; i++) l.push(%s); l.reverse(); l = null; true" made in
+      List.iter (fun made -> ask ~ms:700 (weak made)) [ "new WeakMap([[o, 1]])"; "new WeakSet([o])" ];
       is_right where)
 
 let results answer = l (List.map (get "r") (batch answer))
