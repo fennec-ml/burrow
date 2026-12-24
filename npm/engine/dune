@@ -41,6 +41,9 @@
 
 ; js_of_ocaml looks for CommonJS, of which there is none in an ES module. It writes one function that is called at once, and engines
 ; compile such a one a tenth sooner than one that has a name.
+;
+; Its minifier writes the functions as (a, b) => c, which is a hundredth less to load and as fast. js_of_ocaml does so too if it is told of ES6, but
+; then it also writes the turns of a loop as [a, b] = [c, d], and those are slower.
 
 (rule
  (enabled_if %{bin-available:js_of_ocaml})
@@ -50,5 +53,7 @@
    (progn
     (echo "/*! @fennec-ml/burrow, MIT license. Contains parts of OCaml and js_of_ocaml, LGPL-2.1 with an exception for linking: see NOTICES. */\n")
     (echo "const module = { exports: {} };\n")
-    (cat engine.bc.js)
+    (with-stdin-from
+     engine.bc.js
+     (run jsoo_minify --enable=es6 --stdin))
     (echo "\nexport default module.exports;\n")))))

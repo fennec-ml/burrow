@@ -27,5 +27,7 @@
    (progn
     (echo "/*! @fennec-ml/burrow, MIT license. Contains parts of OCaml and js_of_ocaml, LGPL-2.1 with an exception for linking: see NOTICES. */\n")
     (echo "const module = { exports: {} };\n")
-    (cat engine.bc.js)
+    (with-stdin-from
+     engine.bc.js
+     (run jsoo_minify --enable=es6 --stdin))
     (echo "\nexport default module.exports;\n")))))
