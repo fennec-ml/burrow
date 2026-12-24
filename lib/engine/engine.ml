@@ -947,7 +947,7 @@ let observing t c ?settled ?count q tell =
       Views.refuse_to_observe w c;
       (Store.id txn, f w c)
     in
-    within t ~using:(fun f -> catch_up t; Commits.read t.commits f) found
+    within t ~using:(fun f -> catch_up t; Commits.read t.commits c f) found
   in
   let read asked =
     let q = Observer.query asked in
@@ -971,7 +971,7 @@ let observe_count t c ?collation selector tell =
 let watch t c f =
   let c = Catalog.seen t.catalog c in
   reading t c Views.refuse_to_observe;
-  while_observed t c (fun () -> Live.watch c.live f)
+  while_observed t c (fun () -> let stop = Live.watch c.live f in Commits.from_now t.commits c; stop)
 let fence (c : collection) k = Fanout.on_drained (Live.fan c.live) k
 
 (* ---- the catalog ---------------------------------------------------------------------------------------------- *)

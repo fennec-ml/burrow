@@ -95,6 +95,57 @@ let%test_unit "one that begins while others write misses nothing and hears nothi
       Eio.Promise.await heard;
       Array.iter (fun t -> check "each once" (Hashtbl.length t = 500 && Hashtbl.fold (fun _ n ok -> ok && n = 1) t true)) counts)
 
+(* It keeps what it is told, and says at the end what of that did not fit, and whether it has what is there. *)
+let careful db c (q : Backend.query) =
+  let shown = Hashtbl.create 64 and wrong = ref [] and counted = ref 0 in
+  let note what ok id = if not ok then wrong := Printf.sprintf "%s %s" what id :: !wrong in
+  let there = Hashtbl.mem shown in
+  let added id fields = note "again" (not (there id)) id; Hashtbl.replace shown id fields in
+  let changed id _ _ = note "changed, and never told of" (there id) id in
+  let removed id = note "gone, and never told of" (there id) id; Hashtbl.remove shown id in
+  ignore (Engine.observe db c q (Observer.by_fields ~added ~changed ~removed) : unit -> unit);
+  ignore (Engine.observe_count db c q.selector (( := ) counted) : unit -> unit);
+  fun what ->
+    let expected = List.length (Engine.find db c q.selector) in
+    check_eq what ~show:(String.concat ", ") ~expected:[] ~got:(List.rev !wrong);
+    check_eq (what ^ ": so many") ~show:string_of_int ~expected ~got:(Hashtbl.length shown);
+    check_eq (what ^ ": counted") ~show:string_of_int ~expected ~got:!counted
+
+let%test_unit "one that begins while very much waits for another hears of all that comes after that, and of nothing before" =
+  let beside begin_slow =
+    with_db (fun db ->
+        let c = Engine.collection db "t" in
+        let go_on, wait = Eio.Promise.create () in
+        let insert n = ignore (Engine.insert db c (doc n [ ("n", i n) ])) in
+        let remove lo hi = ignore (Engine.remove db c (d [ ("n", d [ ("$gte", i lo); ("$lt", i hi) ]) ])) in
+        let watch () =
+          let heard = ref [] in
+          let hear change = heard := (match change with Backend.Inserted doc -> "+" ^ String.concat "" (ids [ doc ]) | Removed id -> "-" ^ Bson.to_string id | _ -> "?") :: !heard in
+          ignore (Engine.watch db c hear : unit -> unit);
+          fun what expected -> is what expected (List.sort compare !heard)
+        in
+        Eio.Switch.run (fun sw ->
+            ignore (begin_slow db c (fun () -> Eio.Promise.await go_on) : unit -> unit);
+            Eio.Fiber.fork ~sw (fun () -> insert 0);
+            Eio.Fiber.yield ();
+            for n = 1 to 1100 do insert n done;
+            remove 0 50;
+            let first = careful db c (Backend.query ()) in
+            remove 50 52; insert 1101;
+            let second = careful db c (Backend.query ()) and some = careful db c (Backend.query ~selector:(d [ ("n", d [ ("$gt", i 50) ]) ]) ()) in
+            remove 52 53;
+            let watched = watch () in
+            remove 53 54; insert 1102;
+            Eio.Promise.resolve wait ();
+            let heard, told = Eio.Promise.create () in
+            Engine.fence c (Eio.Promise.resolve told);
+            Eio.Promise.await heard;
+            first "the first"; second "the second"; some "one with a selector";
+            watched "one that watches" [ "+1102"; "-53" ]))
+  in
+  beside (fun db c wait -> Engine.observe db c (Backend.query ()) (fun _ -> wait ()));
+  beside (fun db c wait -> Engine.watch db c (fun _ -> wait ()))
+
 (* ---- whatever happens to whole collections -------------------------------------------------------------------------- *)
 
 let names = [ "a"; "b"; "c" ]

@@ -5,6 +5,9 @@ type news = Live.news Fanout.t list
 type for_observers = { of_ : Catalog.collection; what : Live.news Seq.t; states : Snapshot.t list }
 type step = { state : state; about : Catalog.collection list; news : for_observers list }
 
+(* What has happened to a collection since a state, in one piece: up to the state [until], or to the newest one there is when its turn comes. *)
+type rest = { within : Catalog.collection; was : Snapshot.t; mutable until : Snapshot.t option }
+
 type t = {
   store : Store.t;
   catalog : Catalog.t;
@@ -17,7 +20,7 @@ type t = {
   mutable since : int; (* of the log before this entry it is not known which collections it is about *)
   mutable observers : int;
   mutable base : Snapshot.t option; (* the last state, while there are any *)
-  mutable slow : (Catalog.collection * Snapshot.t) list; (* where observers hold up others, and the state that they will have heard of *)
+  mutable rests : rest list; (* that nobody was told of yet *)
   mutable saved : Oplog.place; (* the disk has it for certain *)
   mutable asked : float; (* when somebody waited for that last *)
   saves : Bell.t; (* after each time *)
@@ -25,7 +28,7 @@ type t = {
 
 let make ~bell store catalog log =
   let none = { id = 0; place = Oplog.start } in
-  { store; catalog; log; bell; lock = Mutex.create (); last = none; sure = Atomic.make none; steps = Queue.create (); since = 0; observers = 0; base = None; slow = [];
+  { store; catalog; log; bell; lock = Mutex.create (); last = none; sure = Atomic.make none; steps = Queue.create (); since = 0; observers = 0; base = None; rests = [];
     saved = Oplog.start; asked = 0.; saves = Bell.make () }
 
 let locked t f = Mutex.protect t.lock f
@@ -68,26 +71,31 @@ let difference t ~was ~now (c : Catalog.collection) =
 (* With so many commits before them they are slow. All that comes after those they hear in one piece, once they are there. *)
 let most_waiting = 1000
 
-let the_rest t (c : Catalog.collection) () =
-  let states =
+let rest_of t c = List.find_opt (fun rest -> rest.within == c && Option.is_none rest.until) t.rests
+
+let the_rest t rest () =
+  let state =
     locked t (fun () ->
-        match (List.assq_opt c t.slow, t.base) with
-        | Some was, Some now -> t.slow <- List.remove_assq c t.slow; Some (was, Snapshot.share now)
-        | _ -> None)
+        match (List.memq rest t.rests, rest.until) with
+        | false, _ -> None (* nobody observes any more *)
+        | true, until ->
+          t.rests <- List.filter (( != ) rest) t.rests;
+          if Option.is_some until then until else Option.map Snapshot.share t.base)
   in
-  match states with
+  match state with
   | None -> Seq.Nil
-  | Some (was, now) ->
-    Fanout.on_drained (Live.fan c.live) (fun () -> List.iter Snapshot.release [ was; now ]);
+  | Some now ->
+    Fanout.on_drained (Live.fan rest.within.live) (fun () -> List.iter Snapshot.release [ rest.was; now ]);
     Store.confirm t.store (Snapshot.id now);
-    Option.value ~default:Seq.empty (difference t ~was ~now c) ()
+    Option.value ~default:Seq.empty (difference t ~was:rest.was ~now rest.within) ()
 
 let for_observers t ~was ~now ((c : Catalog.collection), changes) =
   let fan = Live.fan c.live and at = Snapshot.id now in
-  if (not (Live.is_observed c.live)) || List.mem_assq c t.slow then None
+  if (not (Live.is_observed c.live)) || Option.is_some (rest_of t c) then None
   else if Fanout.waiting fan >= most_waiting then begin
-    t.slow <- (c, Snapshot.share was) :: t.slow;
-    Some { of_ = c; what = the_rest t c; states = [] }
+    let rest = { within = c; was = Snapshot.share was; until = None } in
+    t.rests <- rest :: t.rests;
+    Some { of_ = c; what = the_rest t rest; states = [] }
   end
   else
     match changes with
@@ -183,16 +191,23 @@ let wait_for_disk t (place : Oplog.place) =
 
 let observe t ~newest = locked t (fun () -> t.observers <- t.observers + 1); catch_up t ~newest
 
-let read t f =
-  let state = locked t (fun () -> Snapshot.share (Option.get t.base)) in
+(* Whoever begins now has seen what is there, or does not ask for it. So what comes then is another piece: of the one that others are still to hear he
+   would be told twice, or not at all. *)
+let divide t c = match (rest_of t c, t.base) with Some rest, Some now -> rest.until <- Some (Snapshot.share now) | _ -> ()
+
+let from_now t c = locked t (fun () -> divide t c)
+
+let read t c f =
+  let state = locked t (fun () -> divide t c; Snapshot.share (Option.get t.base)) in
   Fun.protect (fun () -> Snapshot.read state f) ~finally:(fun () -> Snapshot.release state)
 
 let leave t (c : Catalog.collection) =
   locked t (fun () ->
       t.observers <- t.observers - 1;
       if not (Live.is_observed c.live) then begin
-        Option.iter Snapshot.release (List.assq_opt c t.slow);
-        t.slow <- List.remove_assq c t.slow
+        let its, others = List.partition (fun rest -> rest.within == c) t.rests in
+        t.rests <- others;
+        List.iter (fun rest -> List.iter Snapshot.release (rest.was :: Option.to_list rest.until)) its
       end;
       if t.observers = 0 then begin
         Option.iter Snapshot.release t.base;

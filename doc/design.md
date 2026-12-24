@@ -432,6 +432,8 @@ gets the documents of a change stream, of which there is one for each database h
 - A `$text` is asked of the document that has changed, by the index but not in it: that takes some 20 µs for a mail and a search. What was found is kept,
   for if the index is made anew with other weights or fields, all is read again and compared.
 - A commit is told at once, with what came of it, and not what went in and out again meanwhile.
+- Where a thousand commits wait for a slow observer, what comes after them is kept as the two states of the file that it lies between, and told in one
+  piece. Whoever begins meanwhile has read a state between those two, so a new piece begins there.
 - What is read at the beginning are the fields that the query shows or sorts by. How many match (`observe_count`) is counted once, and from then on what
   comes and goes; only behind a server the `_id`s are read and kept for that.
 

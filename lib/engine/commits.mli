@@ -59,8 +59,11 @@ val wait_for_disk : t -> Oplog.place -> unit
 val observe : t -> newest:(unit -> Snapshot.t) -> news
 (** Somebody does, from now on. *)
 
-val read : t -> ([ `R ] Store.txn -> 'a) -> 'a
-(** In the state that is known here, for whoever observes, and will hear of what changes after it. *)
+val read : t -> Catalog.collection -> ([ `R ] Store.txn -> 'a) -> 'a
+(** In the state that is known here, for whoever observes the collection, and will hear of what changes after it. *)
+
+val from_now : t -> Catalog.collection -> unit
+(** For one who has read nothing, and hears of what changes from now on. *)
 
 val leave : t -> Catalog.collection -> unit
 (** One who has observed this collection does not any more. *)
