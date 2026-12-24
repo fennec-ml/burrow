@@ -46,6 +46,13 @@ int whole_below(const decimal *d, int64_t *n);
 /* The same number for all that are as much: 12.5 for 12.50. Of a finite one. */
 decimal without_zeros(decimal d);
 
+/* With so many digits behind the point, or so many zeros before it if [places] is less than 0: it loses others, and gets zeros as long as there is room for them. */
+enum rounding { TO_ZERO, HALF_TO_EVEN, UPWARDS, DOWNWARDS };
+decimal decimal_to_places(decimal d, int places, enum rounding how);
+
+/* the double that is nearest to it */
+double double_of_decimal(const decimal *d);
+
 /* The digits as text, without zeros in front, and how many there are. */
 enum { MOST_DIGITS = 39 };
 int spell_digits(wide n, char to[MOST_DIGITS]);

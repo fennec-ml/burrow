@@ -270,6 +270,23 @@ int rest_of_decimals(decimal a, decimal b, decimal *rest) {
   return 1;
 }
 
+decimal decimal_to_places(decimal d, int places, enum rounding how) {
+  const int extra = -places - d.power;
+  if (d.kind != FINITE) return d;
+  if (extra <= 0 && d.digits > 0) {
+    const int room = KEPT - size_of(d.digits), zeros = room < -extra ? room : -extra;
+    d.digits *= tens[zeros];
+    d.power -= zeros;
+    return d;
+  }
+  /* more than all of its digits, and it is less than half of what is left then */
+  const wide by = extra < MOST_DIGITS ? tens[extra > 0 ? extra : 0] : 0, kept = by ? d.digits / by : 0, left = d.digits - kept * by, half = by / 2;
+  const int is_more = how == HALF_TO_EVEN ? by && (left > half || (left == half && (kept & 1))) : left > 0 && how == (d.is_negative ? DOWNWARDS : UPWARDS);
+  d.digits = kept + (wide)is_more;
+  d.power = -places;
+  return d;
+}
+
 /* ---- among other numbers ---------------------------------------------------------------------------------------- */
 
 /* A double has 53 bits, and the first of them has a power of two from -1022 to 1023; below that there are fewer bits. */
@@ -315,11 +332,14 @@ static void divide(uint64_t *w, int n, uint64_t by) {
   }
 }
 
+/* powers of ten that are doubles themselves */
+enum { EXACT = 22 };
+static const double exact_tens[EXACT + 1] = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22 };
+
 int double_below(const decimal *d, double *f) {
-  static const double exact_tens[] = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22 };
   const int below = -d->power, end = d->power + size_of(d->digits);
   if (d->digits == 0) { *f = 0; return ITSELF; }
-  if (d->digits < 1ull << BITS && below >= 0 && below <= 22) {
+  if (d->digits < 1ull << BITS && below >= 0 && below <= EXACT) {
     /* the nearest double, for both of these are exact, and then on which side of it the number is */
     const double near = (double)(uint64_t)d->digits / exact_tens[below];
     uint64_t bits;
@@ -347,6 +367,24 @@ int double_below(const decimal *d, double *f) {
   w[1] = (uint64_t)d->digits;
   for (int left = below; left > 0; left -= FIVES) divide(w, n, some_fives(left));
   return of_words(w, n, 64 * (n - 2) + below, f);
+}
+
+double double_of_decimal(const decimal *d) {
+  static const uint64_t not_a_number = 0x7ff8000000000001; /* that of OCaml */
+  double f;
+  if (d->kind == NOT_A_NUMBER) { memcpy(&f, &not_a_number, 8); return f; }
+  if (d->kind == INFINITE) f = INFINITY;
+  else if (d->digits < 1ull << BITS && d->power >= -EXACT && d->power <= EXACT) {
+    /* both are exact, so that it is rounded once */
+    f = (double)(uint64_t)d->digits;
+    f = d->power < 0 ? f / exact_tens[-d->power] : f * exact_tens[d->power];
+  } else {
+    /* without a point, for which there can be another letter */
+    char s[MOST_DIGITS + 8];
+    snprintf(s + spell_digits(d->digits, s), 8, "e%d", d->power);
+    f = strtod(s, NULL);
+  }
+  return d->is_negative ? -f : f;
 }
 
 /* OCaml has 34 digits first, and of these 15, each time rounded to the nearest and a tie to the even one. That is the same as if it was done once, unless the

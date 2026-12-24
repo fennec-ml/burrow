@@ -7,6 +7,8 @@ external multiply : string -> string -> string = "burrow_test_multiply_decimals"
 external divide : string -> string -> string = "burrow_test_divide_decimals"
 external rest : string -> string -> string = "burrow_test_rest_of_decimals"
 external of_double : float -> string = "burrow_test_decimal_of_double"
+external to_places : string -> int -> int -> string = "burrow_test_decimal_to_places"
+external to_double : string -> float = "burrow_test_double_of_decimal"
 external write_numbers_as_in : string -> bool = "burrow_test_write_numbers_as_in"
 external compare_them : string -> string -> int = "burrow_test_compare_decimals"
 external compare_float : string -> float -> int = "burrow_test_compare_with_double"
@@ -78,6 +80,33 @@ let%test_unit "products, quotients and rests have the same digits" =
   done;
   check (Printf.sprintf "%d products were rounded, %d quotients were exact, and %d were left" !rounded !exact !left)
     (!rounded > 50_000 && !exact > 10_000 && !left < 60_000)
+
+let%test_unit "so many digits behind the point" =
+  Random.init 50;
+  let changed = ref 0 in
+  for _ = 1 to 200_000 do
+    let d = some () in
+    let places =
+      match d with
+      | Finite { exp; digits; _ } when Random.int 4 > 0 -> Int.max (-6111) (Int.min 6176 (-exp - Random.int (String.length digits + 3)))
+      | _ -> Random.int 121 - 20
+    in
+    List.iteri
+      (fun how mode ->
+        let expected = Decimal.rescale mode ~places d in
+        if expected <> d then incr changed;
+        if to_places (bytes d) places how <> bytes expected then fail (Printf.sprintf "%s to %d places is not %s" (text d) places (text expected)))
+      [ `Down; `Even; `Ceil; `Floor ]
+  done;
+  check (Printf.sprintf "%d are others then" !changed) (!changed > 300_000)
+
+let%test_unit "the double that is nearest to one" =
+  Random.init 51;
+  for _ = 1 to 200_000 do
+    let d = some () in
+    let expected = Decimal.to_float d and got = to_double (bytes d) in
+    if Int64.bits_of_float expected <> Int64.bits_of_float got then fail (Printf.sprintf "%s is %h, and not %h" (text d) expected got)
+  done
 
 let same_of_doubles n one =
   for _ = 1 to n do

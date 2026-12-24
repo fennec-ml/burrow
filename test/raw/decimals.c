@@ -25,6 +25,12 @@ value burrow_test_divide_decimals(value a, value b) { decimal d; const int is_kn
 value burrow_test_rest_of_decimals(value a, value b) { decimal d; const int is_known = rest_of_decimals(decimal_in(a), decimal_in(b), &d); return bytes_if(is_known, &d); }
 value burrow_test_decimal_of_double(value f) { const decimal d = decimal_of_double(Double_val(f)); return bytes_of(&d); }
 
+value burrow_test_decimal_to_places(value v, value places, value how) {
+  const decimal d = decimal_to_places(decimal_in(v), Int_val(places), (enum rounding)Int_val(how));
+  return bytes_of(&d);
+}
+value burrow_test_double_of_decimal(value v) { const decimal d = decimal_in(v); return caml_copy_double(double_of_decimal(&d)); }
+
 /* Whether there is a locale of this name, which then says how C's library writes numbers. */
 value burrow_test_write_numbers_as_in(value name) { return Val_bool(setlocale(LC_NUMERIC, String_val(name)) != NULL); }
 

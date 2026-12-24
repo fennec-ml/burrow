@@ -65,7 +65,9 @@
 #define decimal_of_double burrow_decimal_of_double
 #define decimal_of_long burrow_decimal_of_long
 #define decimal_of_text burrow_decimal_of_text
+#define decimal_to_places burrow_decimal_to_places
 #define divide_decimals burrow_divide_decimals
+#define double_of_decimal burrow_double_of_decimal
 #define double_below burrow_double_below
 #define multiply_decimals burrow_multiply_decimals
 #define put_decimal burrow_put_decimal
