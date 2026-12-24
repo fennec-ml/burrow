@@ -121,6 +121,31 @@ let%test_unit "very many groups" =
       let expected = List.init 20_011 (fun k -> Bson.int (k * 7919 mod 20_011)) in
       same "their values" ~expected:(Array expected) ~got:(Array (Option.get (values (given (all txn table ())) (Query.Path.parse "a")))))
 
+(* The record of a group with so many folds takes about as much as a chunk has room for, a little more or a little less with its keys. No pipeline asks C for
+   so many, but whoever makes a calculation can. *)
+let%test_unit "groups that take a megabyte each" =
+  let name = Printf.sprintf "k%d" in
+  let keys f = List.init 40 (fun k -> (name k, f k)) in
+  let folds = List.map (fun kind -> (kind, d [ ("$" ^ kind, Bson.str "$v") ])) [ "sum"; "min"; "max"; "first"; "last" ] in
+  let pipeline, by = surely (compiled [ d [ ("$group", d (("_id", d (keys (fun k -> Bson.str ("$" ^ name k)))) :: folds)) ] ]) in
+  let asked, outputs = Option.get (Query.Calculation.of_grouping by) in
+  let each = Array.length asked.folds and times = 6496 in
+  let asked = { asked with folds = Array.concat (List.init times (fun _ -> asked.folds)) } in
+  let last : Query.Calculation.output -> Query.Calculation.output = function
+    | Sum n -> Sum (n + (each * (times - 1)))
+    | Value n -> Value (n + (each * (times - 1)))
+    | output -> output
+  in
+  let docs = List.map (fun size -> d (("v", Bson.int size) :: keys (fun _ -> Bson.str (String.make size 'k')))) [ 240; 1; 2; 1; 240; 3 ] in
+  let expected = Query.Aggregate.run pipeline (List.to_seq docs) in
+  with_table (fun txn table ->
+      fill txn table docs;
+      List.iter
+        (fun outputs ->
+          let got = calculated (given (all txn table ())) asked (fun t -> Calculate.groups t by outputs) in
+          check "the same" (List.equal Bson.same expected (Option.get got)))
+        [ outputs; List.map last outputs ])
+
 (* One call does not take all of them. *)
 let%test_unit "very many values in a document" =
   let n = 15_000 in

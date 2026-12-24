@@ -111,7 +111,8 @@ static int make_room(groups *g, uint32_t more) {
 static record *new_record(groups *g, size_t bytes, uint32_t *place) {
   const size_t size = (g->size + bytes + 7) & ~(size_t)7;
   chunk *c = g->n_chunks ? &g->chunks[g->n_chunks - 1] : NULL;
-  if (!c || c->room - c->used < size) {
+  /* one that is larger than others has no places behind them */
+  if (!c || c->used >= LARGEST_CHUNK || c->room - c->used < size) {
     if (g->n_chunks == MOST_CHUNKS) return NULL;
     if ((g->n_chunks & (g->n_chunks - 1)) == 0) {
       chunk *more = realloc(g->chunks, (g->n_chunks ? 2 * g->n_chunks : 1) * sizeof(chunk));
