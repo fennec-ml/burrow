@@ -151,6 +151,11 @@ is noted among the entries (`Wildcard.note`), for the catalog would grow with ea
 `Reader` follows it. Documents are looked at in their encoded form as long as possible: a filter, a sort, a projection and a pipeline decode only the
 fields they name. Those that are equal in an order come as the index has them, for MongoDB promises nothing there; in memory they come as they were inserted.
 
+A page that is not in memory has to come from the disk, and in the time that one takes there could come dozens. So whoever goes through a table asks for the
+next leaves before they are needed, and whoever looks up many documents asks for all of their pages before waiting for the first (`ahead.c`). Only the system
+knows what is in memory, and to ask it takes longer than the work on most pages, so the clock decides: who has waited asks, and as long as everything is there
+nobody does.
+
 ## Places
 
 An index of places is like all others, with the number of a square as its key. The earth is put on the faces of a cube, each face is divided into four
@@ -361,7 +366,7 @@ That makes it a quarter smaller than a page of OCaml with the same.
 | `test/core`, `test/text` | The parts of `lib/core` and `lib/text`, one by one. |
 | `test/raw` | C against OCaml. |
 | `test/places`, `test/numbers` | No tests: they make places and numbers by chance, for the others. |
-| `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. And processes are killed while they write. |
+| `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. Processes are killed while they write, and whatever the disk says of which pages are in memory, the answers stay the same. |
 | `test/engine` | The rest of the engine: it is killed while it writes, read while its indexes change, given random queries, and compared to the memory. |
 | `test/db` | An address, and transactions among fibers and threads. |
 | `test/server`, `test/mongoc` | The protocol, with `mongosh` and with the driver. |
