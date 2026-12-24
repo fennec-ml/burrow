@@ -35,6 +35,34 @@ let%test_unit "others go on while one document takes long, and maxTimeMS ends it
       refused 50 (fun () -> run (within 400 [ ("update", s "one"); ("updates", l [ set ]) ]));
       is "nothing was written" "cursor.firstBatch.0.v" Null (run [ ("find", s "one") ]))
 
+(* [f] is given another client, and a calculation that takes long, for OCaml looks at each of the documents *)
+let with_many f =
+  with_client (fun server run ->
+      let documents k = l (List.init 10_000 (fun n -> d [ ("_id", i ((10_000 * k) + n)); ("n", i (n mod 100)) ])) in
+      for k = 0 to 4 do ignore (run [ ("insert", s "many"); ("documents", documents k) ]) done;
+      let slow = d [ ("$match", d [ ("$expr", d [ ("$eq", l [ sum_of (range 20) (s "$n"); d [ ("$multiply", l [ i 20; s "$n" ]) ] ]) ]) ]) ] in
+      let command = [ ("aggregate", s "many"); ("pipeline", l [ slow; d [ ("$count", s "n") ] ]); ("cursor", d []) ] in
+      let calculate () = is "all of them" "cursor.firstBatch" (l [ d [ ("n", i 50_000) ] ]) (run (within 60_000 command)) in
+      f (Client.run (server.connect ())) calculate)
+
+let%test_unit "it ends, however often others make and drop collections" =
+  with_many (fun other calculate ->
+      let over = ref false and dropped = ref 0 and most = 400 in
+      let make_and_drop () =
+        while not !over && !dropped < most do
+          ignore (other ~db:"t" [ ("insert", s "another"); ("documents", l [ d [] ]) ]);
+          ignore (other ~db:"t" [ ("drop", s "another") ]);
+          incr dropped
+        done
+      in
+      Eio.Fiber.both make_and_drop (fun () -> calculate (); over := true);
+      check "it did not wait for the last one" (!dropped < most))
+
+let%test_unit "it has all that was there, also if its collection is dropped meanwhile" =
+  with_many (fun other calculate ->
+      let is_begun () = get "inprog.0.opid" (other ~db:"admin" [ ("currentOp", i 1); ("command.aggregate", s "many") ]) <> Null in
+      Eio.Fiber.both calculate (fun () -> wait_until "it to begin" is_begun; ignore (other ~db:"t" [ ("drop", s "many") ])))
+
 let%test_unit "whose time is over as it is answered is answered all the same" =
   let running = Running.start () in
   Running.limit running 0.;

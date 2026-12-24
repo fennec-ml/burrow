@@ -88,8 +88,7 @@ val indexes : _ Catalog.work -> Catalog.collection -> Query.Key.spec list
 
 val aggregate :
   ?most:int -> ?is_part:bool -> vars:Query.Vars.t -> ?conditions:Bson.t list -> ?sort:Bson.t -> ?into:Query.Output.writing -> _ Catalog.work ->
-  Catalog.t -> Catalog.collection -> Query.Aggregate.t ->
-  Bson.t list
+  Catalog.collection -> Query.Aggregate.t -> Bson.t list
 (** [$lookup] and its like read the other collections, and views, in the same transaction, and with their indexes.
     @param is_part it belongs to a stage of another one, whose own stages are those that an {!Effort} counts
     @param vars those that the pipeline was compiled with, see {!Views.vars}
@@ -101,7 +100,7 @@ val aggregate :
 val first : vars:Query.Vars.t -> ?sort:Bson.t -> Query.Aggregate.find -> Observer.query
 (** What {!aggregate} begins with. *)
 
-val aggregate_over : ?most:int -> ?into:Query.Output.writing -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
+val aggregate_over : ?most:int -> ?into:Query.Output.writing -> _ Catalog.work -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
 (** The same over documents that are in no collection. *)
 
 val plan : _ Catalog.work -> Catalog.collection -> ?single:Query.Grouping.single -> Observer.query -> Query.Plan.about Query.Plan.t option

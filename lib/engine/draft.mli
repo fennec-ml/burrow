@@ -24,7 +24,7 @@ val begin_ : name:string -> Write.t -> Claims.t -> Snapshot.t -> t
 val own : t -> Write.t
 (** Its catalog and its log, for its statements. *)
 
-val read : t -> ([ `R | `W ] Catalog.work -> 'a) -> 'a
+val read : t -> (Catalog.t -> [ `R | `W ] Store.txn -> 'a) -> 'a
 
 val write : t -> (Write.work -> 'a) -> 'a
 (** If something is refused in it, all that is left to do is to {!end_} it.

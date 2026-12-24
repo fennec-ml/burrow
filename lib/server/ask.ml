@@ -25,7 +25,7 @@ let effort ask = Seen.effort ask.seen
 let tx ask = Option.bind ask.snapshot Snapshots.tx
 
 let within ask snapshot f =
-  match snapshot with Some state -> Snapshots.reading ask.server.snapshots state (fun () -> f { ask with snapshot }) | None -> f ask
+  match snapshot with Some state -> Snapshots.reading state (fun () -> f { ask with snapshot }) | None -> f ask
 
 let as_of ask = match ask.snapshot with Some state -> [ ("atClusterTime", Answer.time (Snapshots.time state)) ] | None -> []
 
@@ -93,8 +93,9 @@ let engine_opt ask =
   | None, None -> find ()
 
 let with_uuid ask uuid =
-  let has e name = Engine.uuid (Engine.collection e name) = uuid in
-  Option.bind (engine_opt ask) (fun e -> List.find_opt (has e) (Engine.collection_names e))
+  let tx = tx ask in
+  let has e name = Option.fold ~none:false ~some:(fun c -> Engine.uuid c = uuid) (Engine.collection_opt e ?tx name) in
+  Option.bind (engine_opt ask) (fun e -> List.find_opt (has e) (Engine.collection_names ?tx e))
 
 (* These, which only read, take the UUID instead of the name. *)
 let by_uuid = [ "find"; "count"; "distinct"; "listIndexes" ]

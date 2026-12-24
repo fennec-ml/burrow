@@ -75,8 +75,7 @@ val begin_txn : ?snapshot:bool -> ?awaited:bool -> t -> session
     first, nothing of it is written and using it raises {!Closed}, unless it is [awaited]: then closing waits for its end.
 
     A [snapshot] is the state of this moment, to be read from for a while. It stops no one from writing, and a write in it is
-    refused; so is any use of it (246, SnapshotUnavailable) once a collection or an index has come or gone. What it sees is
-    kept meanwhile, in the file, also if it was changed or removed since. *)
+    refused. What it sees is kept meanwhile, in the file, also if it was changed or removed since, or its collection dropped. *)
 
 val commit_txn : t -> ?by:Bson.t -> session -> unit
 (** Whether it succeeds or fails, the session is over then, and using it raises [Invalid_argument].
@@ -225,9 +224,10 @@ val collection : t -> string -> collection
 (** Always the same for a name. It is made with its first document, index or validation. *)
 
 val collection_opt : t -> ?tx:session -> string -> collection option
-(** If there is one, which in a transaction can be its own. *)
+(** If there is one, which in a transaction can be its own. Of a snapshot it is as it was then, and says so ({!kind}, {!indexes}): to be read, and not to be
+    changed. *)
 
-val collection_names : t -> string list
+val collection_names : ?tx:session -> t -> string list
 val name : collection -> string
 
 val create_collection :
@@ -394,9 +394,10 @@ val explain : t -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?limit:int -> collectio
 type cursor
 
 val cursor :
-  t -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> ?only:string list ->
-  ?tail:bool -> ?scored:bool -> collection -> Bson.t -> cursor
-(** @param min only what lies in the index of the [hint] from this key on: [{a: 1, b: 5}], with a value for each of its fields
+  t -> ?tx:session -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t ->
+  ?only:string list -> ?tail:bool -> ?scored:bool -> collection -> Bson.t -> cursor
+(** @param tx in which it will be read, as {!next} is told as well
+    @param min only what lies in the index of the [hint] from this key on: [{a: 1, b: 5}], with a value for each of its fields
     @param max up to and without this one
     @param only for a pipeline that goes on with them, and asks for no more than what is at these paths: {!Query.Aggregate.paths}
     @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}

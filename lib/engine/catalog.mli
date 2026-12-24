@@ -35,6 +35,8 @@ type collection = {
   live : Live.t;  (** who observes it *)
   bell : Bell.t;  (** is rung when something was written into it *)
   mutable logged : int;  (** no later entry of the log is about it. See {!Commits.nothing_since} *)
+  mutable still : collection;  (** what those find who only read, see {!seen} *)
+  since : int;  (** of such a one, the number of the change that has made it *)
 }
 
 type t
@@ -73,6 +75,7 @@ type guard = {
 
 type +'m work = {
   txn : 'm Store.txn;
+  catalog : t;  (** the one that goes with it: whoever only reads has one that never changes *)
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
   mutable gone : (collection * [ `Dropped | `Replaced ]) list;
       (** those that it has dropped, or put another one in the place of: it cannot use them any more *)
@@ -98,10 +101,11 @@ type +'m work = {
   mutable guard : guard option;  (** who may have something against what is written *)
   mutable written : int;  (** documents, since somebody has read *)
   mutable gathered : (index * Filling.t) list;  (** see {!val:gathered} *)
+  mutable altered : collection list;  (** those that are not as they were before, or are not there any more *)
 }
   constraint 'm = [< `R | `W ]
 
-val work : ?log:Oplog.added -> 'm Store.txn -> 'm work
+val work : t -> ?log:Oplog.added -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:hint -> 'm Store.txn -> 'm work
 val keep_pace : _ work -> unit
 (** For each document that is written, and each batch that is read. *)
 
@@ -175,6 +179,21 @@ val reload : t -> _ Store.txn -> unit
 val announce : t -> [ `W ] work -> unit
 (** Has the other processes do that. All here that changes the catalog does it. *)
 
+(** {2 Reading while it changes}
+
+    A writer changes the catalog and its collections. To read can take long, in another domain or with others going on in between, and so it is done with
+    copies that nobody changes, and that are good to its end. So are the tables: a transaction sees in them what was there when it began, also if they were
+    emptied since and have the documents of another collection now. *)
+
+val still : t -> t
+(** As it is once the last transaction that has changed it is committed: that of a transaction which begins now. *)
+
+val show : t -> collection list -> unit
+(** These are another way now, which is committed. Who begins to read after this finds them so. *)
+
+val seen : t -> collection -> collection
+(** What there is under the name of a collection in such a catalog, whichever of them this one is from. In that of a writer it is the collection itself. *)
+
 (** {2 Collections} *)
 
 val collection : t -> string -> collection
@@ -183,8 +202,11 @@ val collection : t -> string -> collection
 val passing : t -> string -> collection
 (** One that nobody else will ever ask for: when the transaction that makes it is over, it is dropped or has another name. *)
 
-val existing : ?within:_ work -> t -> string -> collection option
-(** A listed one, and in a transaction one that it has made and none that it has dropped. *)
+val existing : t -> string -> collection option
+(** A listed one. *)
+
+val find : _ work -> string -> collection option
+(** One that is there in this transaction, which may have made it itself, or dropped it. *)
 
 val all : t -> collection list
 (** The listed ones, by name. *)

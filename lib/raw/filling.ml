@@ -14,7 +14,6 @@ let kind ({ kind; fields; sparse; frame; collation; _ } : Query.Key.spec) ids : 
 external create : unit -> t = "burrow_filling_create"
 external clear : t -> unit = "burrow_filling_clear" [@@noalloc]
 external count : t -> int = "burrow_filling_count" [@@noalloc]
-external keep : t -> int -> unit = "burrow_filling_keep" [@@noalloc]
 external bytes : t -> int = "burrow_filling_bytes" [@@noalloc]
 external take : t -> Scan.t -> kind -> int -> int = "burrow_filling_take"
 external add : t -> key:string -> id:string -> beside:string -> unit = "burrow_filling_add"

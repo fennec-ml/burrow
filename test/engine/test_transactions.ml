@@ -130,8 +130,9 @@ let%test_unit "closing gives up a transaction that is still open" =
   with_db ~dir (fun db -> check_ids "nothing of them is there" [ "-1" ] (Engine.find db (Engine.collection db "t") all));
   with_docs many (fun db c ->
       let at = Engine.begin_txn ~snapshot:true db in
+      let its () = Engine.count db ~tx:at ~pace:Eio.Fiber.yield c (d [ ("y", Bson.Null) ]) in
       Eio.Fiber.both
-        (fun () -> closed "who is in the middle of a snapshot" (fun () -> Engine.count db ~tx:at ~pace:Eio.Fiber.yield c (d [ ("y", Bson.Null) ])))
+        (fun () -> count "who is in the middle of a snapshot comes to its end" (List.length many) (its ()); closed "and reads no more" its)
         (fun () ->
           Engine.create_collection db (Engine.collection db "other") ();
           Engine.close db))
@@ -213,14 +214,46 @@ let%test_unit "a snapshot stays as it was, and stops nobody" =
       check_ids "in parts" [ "1" ] (Engine.next ~tx:at cursor 1);
       check_ids "as well" [ "2" ] (Engine.next ~tx:at cursor 5);
       refused 20 (fun () -> Engine.insert db ~tx:at c (doc 4 []));
+      let cursor = Engine.cursor db ~tx:at c all in
+      check_ids "a part of it" [ "1" ] (Engine.next ~tx:at cursor 1);
+      let its_indexes ?tx () = List.length (Engine.indexes ?tx c) in
       index db c [ ("n", up) ];
-      refused 246 (fun () -> Engine.find db ~tx:at c all);
+      check "an index is nothing to it" (its_indexes () = 1 && its_indexes ~tx:at () = 0);
+      check_ids "and it goes on" [ "1"; "2" ] (Engine.find db ~tx:at c (d [ ("n", d [ ("$exists", Bool false) ]) ]));
+      Engine.drop_collection db (Engine.name c);
+      check_ids "the collection is gone" [] (Engine.find db c all);
+      check_ids "but not from there" [ "1"; "2" ] (Engine.find db ~tx:at c all);
+      check_ids "nor for who has begun" [ "2" ] (Engine.next ~tx:at cursor 5);
+      let has_name ?tx () =
+        let is_there = Option.is_some (Engine.collection_opt db ?tx (Engine.name c)) in
+        check "one that is listed" (is_there = List.mem (Engine.name c) (Engine.collection_names ?tx db));
+        is_there
+      in
+      check "nor is its name" (has_name ~tx:at () && not (has_name ()));
+      List.iter (fun n -> ignore (Engine.insert db c (doc n []))) [ 2; 3 ];
+      check_ids "nor is another one of this name there" [ "1"; "2" ] (Engine.find db ~tx:at c all);
       Engine.abort_txn db at;
       let at = Engine.begin_txn ~snapshot:true db in
       check_ids "a new one" [ "2"; "3" ] (Engine.find db ~tx:at c all);
       Engine.commit_txn db at;
       (* one that is left open does not keep the database from closing *)
       ignore (Engine.begin_txn ~snapshot:true db))
+
+let%test_unit "a collection of a snapshot says how it was then, and is not changed" =
+  with_docs [ doc 1 [] ] (fun db c ->
+      index db c [ ("n", up) ];
+      let at = Engine.begin_txn ~snapshot:true db in
+      Engine.drop_indexes db c;
+      let before = Option.get (Engine.collection_opt db ~tx:at (Engine.name c)) in
+      check "it had an index" (Engine.index_names before = [ "n_1" ] && Engine.index_names c = []);
+      let not_possible what = check_raises what (function Invalid_argument _ -> true | _ -> false) in
+      not_possible "another index" (fun () -> index db before [ ("m", up) ]);
+      not_possible "none" (fun () -> Engine.drop_index db before ~name:"n_1");
+      check "nothing has changed" (Engine.index_names ~unfinished:true c = [] && Check.is_sound (Engine.check db c));
+      ignore (Engine.insert db before (doc 2 []));
+      check_ids "what is written is in the one that there is now" [ "1"; "2" ] (Engine.find db c all);
+      check_ids "and not in that" [ "1" ] (Engine.find db ~tx:at before all);
+      Engine.abort_txn db at)
 
 let%test_unit "with no place for another reader a write is done, and once, and a read waits" =
   with_docs [ doc 1 [ ("n", i 0) ] ] (fun db c ->

@@ -133,7 +133,7 @@ let%test_unit "gathered and sorted, or one after the other" =
       let write = Write.open_ ~bell:(Bell.make ()) store in
       let catalog = write.catalog in
       for round = 1 to 30 do
-        let w = Catalog.work (Store.begin_write store) in
+        let w = Catalog.work catalog (Store.begin_write store) in
         let c = Catalog.collection catalog (string_of_int round) in
         let alone n = if n = 700 && round mod 2 = 0 then 1 else n in
         for n = 1 to 700 do ignore (Write.insert write w c (doc n ((("u", i (alone n)) :: Bson.fields (fields 4)) @ places n))) done;
@@ -209,7 +209,7 @@ let%test_unit "a build that was interrupted is done when the database is opened"
   eio (fun _ ->
       let store = Store.open_ ~durability:No_sync dir in
       let { Write.catalog; _ } = Write.open_ ~bell:(Bell.make ()) store in
-      let work = Catalog.work (Store.begin_write store) in
+      let work = Catalog.work catalog (Store.begin_write store) in
       ignore (Catalog.add_index catalog work (Catalog.collection catalog "t") (Query.Key.spec ~name:"n_1" (d [ ("n", up) ])) ~ready:false);
       ignore (Store.commit work.txn);
       Store.close store);

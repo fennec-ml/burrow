@@ -159,8 +159,10 @@ one commit brings what there is in all drafts, and in the logs of all of them it
 
 ## A read
 
-It takes a transaction from the pool, which is the state of a moment, and the catalog. If another domain or process has changed the catalog since,
-the transaction's number shows it, and the catalog is read again.
+It takes a transaction from the pool, which is the state of a moment, and the catalog of that state. If another process has changed the catalog, the
+transaction's number shows it, and the catalog is read again. After that nothing that others do concerns the read, however long it takes. Who changes the
+catalog leaves the copy that readers have as it is, and puts another one in its place (`Catalog.show`). The tables of what is dropped are only emptied, and
+that is not seen by a transaction which began before.
 
 `Facts` takes from the selector what it says of single fields, `Bounds` makes ranges of keys of that, and `Plan` puts them together for each index and
 takes the way that costs least: so much for a step from one entry to the next, for a document that is fetched, and for one that has to be sorted. Where

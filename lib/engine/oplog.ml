@@ -112,10 +112,16 @@ let begins = let decode = Raw.decode ~only:[ "i" ] in fun raw -> lsn_of raw - nu
 let time_in = let decode = Raw.decode ~only:[ "t" ] in fun raw -> time (decode raw)
 let time_of t txn raw = Option.fold ~none:Clock.none ~some:time_in (entry t txn (begins raw))
 
-let first t txn = Option.fold ~none:(t.begun.lsn + 1) ~some:lsn_of (Store.first txn t.table)
+(* Only one without entries has to say where it began. That is read, for who writes may have changed what is in memory by now. *)
+let setting = "log"
+let settings t txn = Option.fold ~none:Bson.Null ~some:Codec.decode (Store.get txn t.meta setting)
+let begun_in given = { lsn = number given "lsn"; time = time given }
+let begun t txn = begun_in (settings t txn)
+
+let first t txn = match Store.first txn t.table with Some raw -> lsn_of raw | None -> (begun t txn).lsn + 1
 let place t txn raw = { lsn = lsn_of raw; time = time_of t txn raw }
 let size t txn = (Store.entries txn t.table, Store.bytes txn t.table)
-let last t txn = Option.fold ~none:t.begun ~some:(place t txn) (Store.first ~rev:true txn t.table)
+let last t txn = match Store.first ~rev:true txn t.table with Some raw -> place t txn raw | None -> begun t txn
 
 (* the first number from [low] on for which this is true, as it is for all after that one *)
 let rec search low high is =
@@ -130,7 +136,7 @@ let up_to t txn moment =
 let at t txn moment =
   match Option.map (place t txn) (up_to t txn moment) with
   | Some place -> if place.time > Clock.none then Some place else None
-  | None -> if first t txn = t.begun.lsn + 1 && moment >= t.begun.time then Some t.begun else None
+  | None -> let begun = begun t txn in if first t txn = begun.lsn + 1 && moment >= begun.time then Some begun else None
 
 let transaction t txn moment = Option.bind (up_to t txn moment) (fun raw -> if time_of t txn raw = moment then Some (begins raw) else None)
 
@@ -186,8 +192,6 @@ let collections t txn ~after =
 
 (* ---- whether it is kept ------------------------------------------------------------------------------ *)
 
-let setting = "log"
-
 let save t txn =
   let kept =
     match t.reach with
@@ -198,8 +202,8 @@ let save t txn =
   Store.put txn t.meta setting (Codec.encode (Bson.doc (where @ kept @ copy)))
 
 let reload t txn =
-  let given = Option.fold ~none:Bson.Null ~some:Codec.decode (Store.get txn t.meta setting) in
-  t.begun <- { lsn = number given "lsn"; time = time given };
+  let given = settings t txn in
+  t.begun <- begun_in given;
   t.reach <-
     (match (Bson.get_int given "bytes", Bson.get_float given "seconds") with
      | Some bytes, Some seconds -> Some { bytes; seconds; at_least = Option.value ~default:0. (Bson.get_float given "atLeast") }

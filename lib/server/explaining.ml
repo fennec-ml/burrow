@@ -10,8 +10,9 @@ type verbosity = Planner | Stats | All_plans
 (* how many documents come out *)
 let found (ask : Ask.t) (asked : Asked.t) e c =
   let { Stages.vars; sort; skip; limit; hint; min; max; _ } = asked.looks_for in
-  let cursor = Engine.cursor e ?hint ?min ?max ~vars ~sort ~skip ?limit ~fields:(Bson.doc [ ("_id", Int 1) ]) c asked.selector in
-  Engine.pass ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) cursor
+  let tx = Ask.tx ask in
+  let cursor = Engine.cursor e ?tx ?hint ?min ?max ~vars ~sort ~skip ?limit ~fields:(Bson.doc [ ("_id", Int 1) ]) c asked.selector in
+  Engine.pass ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) cursor
 
 let came_out (ask : Ask.t) (asked : Asked.t) =
   match (asked.base, asked.staged) with

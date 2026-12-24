@@ -38,7 +38,7 @@ let using d f =
   let leave = Store.stay d.real.store in
   Fun.protect ~finally:leave (fun () -> if Atomic.get d.is_over then invalid_arg "Engine: this transaction is over"; f ())
 
-let read d f = using d (fun () -> f (Catalog.work (d.txn :> [ `R | `W ] Store.txn)))
+let read d f = using d (fun () -> f d.own.catalog (d.txn :> [ `R | `W ] Store.txn))
 let has_written d = d.touched <> [] || Oplog.count d.log > 0
 
 let names d =
@@ -132,7 +132,7 @@ let look d fresh =
 
 let write d body =
   using d @@ fun () ->
-  let w = Catalog.work ~log:d.log d.txn and fresh = ref [] in
+  let w = Catalog.work d.own.catalog ~log:d.log d.txn and fresh = ref [] in
   w.guard <- Some (guard d fresh);
   match
     let v = body w in
@@ -153,7 +153,7 @@ let write d body =
 (* ---- the end --------------------------------------------------------------------------------------------------------- *)
 
 let make d w (c : Catalog.collection) =
-  if Option.is_some (Collections.existing d.real w c.name) then is_taken d c;
+  if Option.is_some (Catalog.find w c.name) then is_taken d c;
   Collections.make_like d.real w c
 
 (* The documents are read some at a time, so that others who begin in the same state need not wait. *)

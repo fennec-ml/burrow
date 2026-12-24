@@ -36,7 +36,7 @@ let give_up t h =
     close h
   end
 
-let reading t state f =
+let reading state f =
   match state.held with
   | None -> f ()
   | Some h when h.over -> too_old state.time
@@ -47,11 +47,7 @@ let reading t state f =
       h.used <- Unix.gettimeofday ();
       close h
     in
-    (match f () with
-     | v -> end_ (); v
-     (* it cannot be read any more, since a collection or an index has come or gone *)
-     | exception (Refused.Refused (246, _) as e) -> give_up t h; end_ (); raise e
-     | exception e -> end_ (); raise e)
+    Fun.protect f ~finally:end_
 
 let idle = 60.
 let longest = 300.

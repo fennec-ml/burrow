@@ -254,16 +254,17 @@ let%test_unit "a snapshot does not take a collection for the one that had its ta
       swap ();
       as_they_were ();
       write ();
-      List.iter (fun c -> refused 246 (fun () -> Engine.find db ~tx c all)) [ t; u; v ];
+      as_they_were ();
       Engine.abort_txn db tx;
       List.iter2 (fun c id -> check_ids (Engine.name c) [ id ] (Engine.find db c all)) [ t; u ] [ "11"; "21" ])
 
 (* The catalog changes between "v" and "t", as it can whenever who reads lets others go on, or is in another domain. *)
 let%test_unit "nor does who is reading meanwhile" =
   with_swapped (fun db (_, _, v) ~swap ~write ->
-      let turns = ref 0 in
+      let turns = ref 0 and both ?pace () = Engine.aggregate db ?pace v [ d [ ("$unionWith", s "t") ] ] in
       let pace () = incr turns; if !turns = 1 then begin swap (); write () end in
-      check_ids "all as it is now" [ "30"; "31"; "11" ] (Engine.aggregate db ~pace v [ d [ ("$unionWith", s "t") ] ]))
+      check_ids "all as it was when it began" [ "30"; "10" ] (both ~pace ());
+      check_ids "and as it is now" [ "30"; "31"; "11" ] (both ()))
 
 let%test_unit "all that several processes write is heard by each query" =
   let dir = directory () in

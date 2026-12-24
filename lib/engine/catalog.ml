@@ -30,6 +30,8 @@ type collection = {
   live : Live.t;
   bell : Bell.t;
   mutable logged : int;
+  mutable still : collection;
+  since : int;
 }
 
 module Names = Map.Make (String)
@@ -45,6 +47,8 @@ type t = {
   mutable tables : Store.db Numbers.t; (* all that have had documents since this was opened *)
   mutable generation : string;
   own : own option;
+  mutable still : t; (* what those have who only read *)
+  since : int; (* of such a one, the number of the change after which it is so *)
 }
 
 type hint = { on : string; index : string; min : Bson.t option; max : Bson.t option; collation : Query.Collation.t option }
@@ -53,6 +57,7 @@ type guard = { document : collection -> string -> unit; value : collection -> in
 
 type +'m work = {
   txn : 'm Store.txn;
+  catalog : t;
   mutable created : (collection * Store.db) list;
   mutable gone : (collection * [ `Dropped | `Replaced ]) list;
   mutable kinds : (collection * Kind.t) list;
@@ -75,13 +80,14 @@ type +'m work = {
   mutable guard : guard option;
   mutable written : int;
   mutable gathered : (index * Filling.t) list;
+  mutable altered : collection list;
 }
   constraint 'm = [< `R | `W ]
 
-let work ?(log = Oplog.nothing) txn =
-  { txn; created = []; gone = []; kinds = []; built = []; late = []; log; touched = []; kept = 0; texts = Text_writer.none; undo = []; after = [];
-    pace = None; effort = None; hint = None; clash = None; invalid = None; misfit = None; unchecked = false; verbatim = false; guard = None; written = 0;
-    gathered = [] }
+let work catalog ?(log = Oplog.nothing) ?pace ?effort ?hint txn =
+  { txn; catalog; created = []; gone = []; kinds = []; built = []; late = []; log; touched = []; kept = 0; texts = Text_writer.none; undo = []; after = [];
+    pace; effort; hint; clash = None; invalid = None; misfit = None; unchecked = false; verbatim = false; guard = None; written = 0;
+    gathered = []; altered = [] }
 
 let claim w c key = match w.guard with None -> () | Some guard -> guard.document c key
 let claim_value w c index key = match w.guard with None -> () | Some guard -> guard.value c index key
@@ -200,18 +206,25 @@ let announce t w =
   Store.put w.txn t.meta "generation" next;
   w.after <- (fun () -> t.generation <- next) :: w.after
 
+let is_still (c : collection) = c.still == c
+
+let alter t w c =
+  if is_still c then invalid_arg (Printf.sprintf "%s is as it was in a snapshot, and can only be read" c.name);
+  announce t w;
+  if not (List.memq c w.altered) then w.altered <- c :: w.altered
+
 (* [c] as it is in this transaction, or under another name *)
 let save_collection t w ?name c =
   let own = [ ("table", Bson.Int c.number); ("longIds", Bool c.long_ids); ("uuid", Binary { subtype = 4; data = c.uuid }) ] in
   let options = Bson.fields (Create_options.all ?collation:c.collation ?storage:c.storage (kind w c) ~images:c.images c.validation) in
   Store.put w.txn t.meta (collection_key (Option.value ~default:c.name name)) (Codec.encode (Bson.doc (own @ options)));
-  announce t w
+  alter t w c
 
 let save_index t w c index ~ready =
   let flags = [ ("arrays", Bson.Array (List.map Bson.int index.arrays)); ("cut", Bool index.cut); ("ready", Bool ready); ("made", Int index.made) ] in
   let doc = Bson.doc [ ("spec", Bson.doc (Query.Key.description index.shown)); ("table", Int index.number); ("flags", Bson.doc flags) ] in
   Store.put w.txn t.meta (index_key c.name index.shown.name) (Codec.encode doc);
-  announce t w
+  alter t w c
 
 (* ---- collections ----------------------------------------------------------------------------------- *)
 
@@ -223,9 +236,17 @@ let new_uuid () =
   mark 8 ~keep:0x3f 0x80;
   Bytes.unsafe_to_string bytes
 
+let for_readers (c : collection) ~since =
+  let rec still = { c with indexes = List.map (fun (i : index) -> { i with building = None }) c.indexes; since; still } in
+  still
+
 let nothing t name =
-  { name; records = None; number = 0; listed = false; life = 0; long_ids = false; indexes = []; collation = None; validation = None; kind = Kind.ordinary;
-    images = false; storage = None; uuid = new_uuid (); live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0 }
+  let rec c =
+    { name; records = None; number = 0; listed = false; life = 0; long_ids = false; indexes = []; collation = None; validation = None; kind = Kind.ordinary;
+      images = false; storage = None; uuid = new_uuid (); live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0; still = c; since = 0 }
+  in
+  c.still <- for_readers c ~since:0;
+  c
 
 let forget c =
   if c.listed then c.life <- c.life + 1;
@@ -301,6 +322,7 @@ let rec collection t name =
   let known = Atomic.get t.collections in
   match Names.find_opt name known with
   | Some c -> c
+  | None when t.since >= 0 -> (nothing t name).still
   | None ->
     let c = nothing t name in
     Option.iter (read_own t c) t.own;
@@ -308,10 +330,9 @@ let rec collection t name =
 
 let passing t name = nothing t name
 
-let existing ?within t name =
-  let is_there c = match within with Some w -> is_there w c | None -> c.listed in
-  let found = if Option.is_none t.own then Names.find_opt name (Atomic.get t.collections) else Some (collection t name) in
-  Option.bind found (fun c -> if is_there c then Some c else None)
+let known t name = if Option.is_none t.own then Names.find_opt name (Atomic.get t.collections) else Some (collection t name)
+let existing t name = Option.bind (known t name) (fun c -> if c.listed then Some c else None)
+let find w name = Option.bind (known w.catalog name) (fun c -> if is_there w c then Some c else None)
 
 let asked t = List.map snd (Names.bindings (Atomic.get t.collections))
 
@@ -321,11 +342,33 @@ let named t =
 
 let all t = List.filter (fun c -> c.listed) (named t)
 
+(* for those who only read, with the listed ones *)
+let show_in all t collections =
+  let since = t.still.since + 1 in
+  let one all (c : collection) =
+    c.still <- for_readers c ~since;
+    if c.listed then Names.add c.name c.still all else Names.remove c.name all
+  in
+  let all = List.fold_left one all collections in
+  let rec still = { t with collections = Atomic.make all; still; since } in
+  t.still <- still
+
+let still t = t.still
+let show t collections = show_in (Atomic.get t.still.collections) t collections
+
+let seen t (c : collection) =
+  if t.since < 0 then if is_still c then collection t c.name else c
+  else
+    (* it can become another one in this very moment *)
+    let still = c.still in
+    if still != c && still.since <= t.since then still else collection t c.name
+
 let load t txn =
   let one there (key, data) = let c = collection t (name_in key) in read t txn c data; Names.add c.name c there in
   let there = List.fold_left one Names.empty (List.of_seq (under t txn "c")) in
   Names.iter (fun name c -> if not (Names.mem name there) then forget c) (Atomic.get t.collections);
-  t.generation <- generation t.meta txn
+  t.generation <- generation t.meta txn;
+  show_in Names.empty t (asked t)
 
 let reload = load
 
@@ -338,11 +381,16 @@ let make txn =
   let meta = Store.db txn "meta" in
   if Store.entries txn meta = 0 then Store.put txn meta "format" format
 
+(* one that writers change *)
+let changing ~meta ~bell own =
+  let rec t = { meta; bell; collections = Atomic.make Names.empty; tables = Numbers.empty; generation = ""; own; still = t; since = -1 } in
+  t
+
 let open_ ~bell store txn =
   let opened meta =
     match Store.get txn meta "format" with
     | Some f when f = format ->
-      let t = { meta; bell; collections = Atomic.make Names.empty; tables = Numbers.empty; generation = ""; own = None } in
+      let t = changing ~meta ~bell None in
       load t txn;
       Some t
     | Some f -> refuse_format store ("has format " ^ f)
@@ -354,9 +402,7 @@ let open_ ~bell store txn =
 (* the tables of others have small numbers, for each takes the first that is free *)
 let first_own = 1_000_000_000
 
-let of_draft draft =
-  { meta = there (Store.existing draft "meta"); bell = Bell.make (); collections = Atomic.make Names.empty; tables = Numbers.empty; generation = "";
-    own = Some { draft; given = first_own } }
+let of_draft draft = changing ~meta:(there (Store.existing draft "meta")) ~bell:(Bell.make ()) (Some { draft; given = first_own })
 
 let is_own c = c.number >= first_own || not c.listed
 let numbered t number = Numbers.find_opt number t.tables
@@ -406,7 +452,7 @@ let strike t w c =
   List.iter (fun i -> ignore (Store.del w.txn t.meta (index_key c.name i.spec.name))) c.indexes;
   ignore (Store.del w.txn t.meta (collection_key c.name));
   ignore (Store.del w.txn t.meta (tally_key c.name));
-  announce t w;
+  alter t w c;
   w.gone <- (c, `Dropped) :: w.gone;
   w.after <- (fun () -> forget c) :: w.after
 
@@ -426,6 +472,7 @@ let rename t w c into =
   save_collection t w ~name:into.name c;
   List.iter (save_index t w into ~ready:true) indexes;
   strike t w c;
+  alter t w into;
   w.created <- (into, table) :: w.created;
   w.gone <- (into, `Replaced) :: w.gone;
   let after () =
@@ -526,7 +573,7 @@ let drop_index t w c index =
   settle w;
   clear_index w index;
   ignore (Store.del w.txn t.meta (index_key c.name index.spec.name));
-  announce t w;
+  alter t w c;
   set_indexes w c (List.filter (fun i -> i != index) c.indexes)
 
 (* Its entries stay: this is for what they do not depend on. *)

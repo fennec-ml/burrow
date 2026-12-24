@@ -706,51 +706,51 @@ let first ~vars ?(sort = Bson.Document []) (find : Aggregate.find) =
   let sort = if find.sort = Bson.Document [] then sort else find.sort in
   Observer.query ~vars (Backend.query ~selector:find.selector ~sort ~skip:find.skip ?limit:find.limit ())
 
-let rec aggregate_over ?most ?into (w : _ Catalog.work) catalog docs pipeline =
+let rec aggregate_over ?most ?into (w : _ Catalog.work) docs pipeline =
   (* nothing may be written once it reads *)
   Catalog.write_texts w;
-  Aggregate.run ?most ~host:(host w catalog) ?into pipeline docs
+  Aggregate.run ?most ~host:(host w) ?into pipeline docs
 
-and host w catalog =
-  let below name = Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) in
+and host w =
+  let below name = Option.map (Views.below w) (Catalog.find w name) in
   let indexes_of name =
     match below name with
     | Some (c, []) -> if Catalog.series w c = None then Key.id_in c.collation :: indexes w c else indexes w c
     | _ -> []
   in
-  { run = other w catalog; indexes = indexes_of; view = (fun name -> Option.fold ~none:[] ~some:snd (below name)); pace = w.pace }
+  { run = other w; indexes = indexes_of; view = (fun name -> Option.fold ~none:[] ~some:snd (below name)); pace = w.pace }
 
 (* One collation is for all that is read, whatever the other collections have. *)
-and other w catalog ~vars name =
-  match Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) with
+and other w ~vars name =
+  match Option.map (Views.below w) (Catalog.find w name) with
   | None ->
     fun ?asked _ stages into ->
       let pipeline = Aggregate.part ?asked ~vars stages in
       if Aggregate.is_near pipeline then Nearby.no_collection name else if Aggregate.scored pipeline then without_texts name;
-      ignore (aggregate_over ~into w catalog Seq.empty pipeline)
-  | Some (c, []) -> fun ?asked conditions stages into -> ignore (aggregate ~is_part:true ~vars ~conditions ~into w catalog c (Aggregate.part ?asked ~vars stages))
+      ignore (aggregate_over ~into w Seq.empty pipeline)
+  | Some (c, []) -> fun ?asked conditions stages into -> ignore (aggregate ~is_part:true ~vars ~conditions ~into w c (Aggregate.part ?asked ~vars stages))
   | Some (c, view) ->
     let view = Aggregate.compile ~vars ~indexes:(indexes w c) view in
     fun ?asked conditions stages into ->
       let own = Aggregate.part ~vars stages in
       if Aggregate.is_near own then Nearby.not_first ();
       if Aggregate.scored own || List.exists Text_index.is_asked_in conditions then Text_index.not_first ();
-      ignore (aggregate ~is_part:true ~vars ~into w catalog c (Aggregate.part ?asked ~after:(view, conditions) ~vars stages))
+      ignore (aggregate ~is_part:true ~vars ~into w c (Aggregate.part ?asked ~after:(view, conditions) ~vars stages))
 
-and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into (w : _ Catalog.work) catalog c pipeline =
+and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into (w : _ Catalog.work) c pipeline =
   Catalog.write_texts w;
   if Aggregate.is_near pipeline && Catalog.table w c = None then Nearby.no_collection c.name;
   let series = Catalog.series w c in
   let is_measured name = Option.fold ~none:false ~some:(fun series -> Bucket_query.is_measured series name) series in
   if Option.is_some series then Aggregate.check_measurements ~is_measured pipeline;
-  let find, rest = Aggregate.split ~host:(host w catalog) ?conditions pipeline in
+  let find, rest = Aggregate.split ~host:(host w) ?conditions pipeline in
   (* the stages that are counted are those of the whole *)
   let effort = if is_part then None else w.effort in
   let rest = Option.fold ~none:rest ~some:(fun effort -> Effort.through effort rest) effort in
   let q = first ~vars ?sort find in
   let q = { q with scored = q.scored || Aggregate.scored rest } in
   only_first w c q;
-  let run stages docs = aggregate_over ?most ?into w catalog docs stages in
+  let run stages docs = aggregate_over ?most ?into w docs stages in
   let came_together n = Option.iter (fun effort -> Effort.together effort n) effort in
   let only = Aggregate.paths rest in
   let near = if series = None then None else Matcher.near q.selector in

@@ -4,7 +4,6 @@ type t = Write.t = { store : Store.t; catalog : Catalog.t; log : Oplog.t; notes 
 type work = Write.work
 type collection = Catalog.collection
 
-let existing t w name = Catalog.existing ~within:w t.catalog name
 let described (spec : Key.spec) = Bson.doc (Key.description spec)
 let options ?temporary w (c : collection) =
   Create_options.all ?temporary ?collation:c.collation ?storage:c.storage (Catalog.kind w c) ~images:c.images c.validation
@@ -52,10 +51,10 @@ let drop_all t w =
 
 (* ---- making one ------------------------------------------------------------------------------------------------- *)
 
-let check_if_view t w ?collation (c : collection) = function Kind.View view -> Views.check t.catalog w ?collation c.name view | _ -> ()
+let check_if_view w ?collation (c : collection) = function Kind.View view -> Views.check w ?collation c.name view | _ -> ()
 
 let make t w (c : collection) ~collation ?storage validation ~images kind =
-  check_if_view t w ?collation c kind;
+  check_if_view w ?collation c kind;
   if Option.is_some collation then Catalog.set_collation t.catalog w c collation;
   Catalog.set_validation t.catalog w c validation;
   if images then Catalog.set_images t.catalog w c true;
@@ -111,7 +110,7 @@ let change_index t (w : work) (c : collection) given =
 
 let change t w (c : collection) options =
   let kind = Kind.changed (Catalog.kind w c) options in
-  check_if_view t w ?collation:c.collation c kind;
+  check_if_view w ?collation:c.collation c kind;
   let index = Option.map (change_index t w c) (Bson.get options "index") in
   Catalog.set_validation t.catalog w c (Validation.changed c.validation options);
   if Bson.get options Create_options.images <> None then Catalog.set_images t.catalog w c (Create_options.has_images options);
@@ -132,7 +131,7 @@ let modify t w c changes =
 
 let create t w (c : collection) ?uuid ?collation ?storage validation ~images kind =
   let is_alike () = Bson.same (Document (Kind.options (Catalog.kind w c))) (Document (Kind.options kind)) && Collation.same collation c.collation in
-  if existing t w c.name = None then make_another t w c ?uuid ~collation ?storage validation ~images kind
+  if Catalog.find w c.name = None then make_another t w c ?uuid ~collation ?storage validation ~images kind
   else if not (is_alike ()) then Refused.refuse 48 "%s already exists, but with different options" c.name
   else if not (Bson.same (Validation.all validation) (Validation.all c.validation)) then modify t w c (Validation.all validation)
 
@@ -148,23 +147,23 @@ let make_like t w (other : collection) =
 (* ---- another name ------------------------------------------------------------------------------------------------ *)
 
 let give_name t w (c : collection) (into : collection) =
-  Option.iter (forget t w) (existing t w into.name);
+  Option.iter (forget t w) (Catalog.find w into.name);
   Catalog.changed_much w c;
   Catalog.changed_much w into;
   Catalog.rename t.catalog w c into
 
 let take_place t w (c : collection) ~of_:(into : collection) more =
-  let over = Option.fold ~none:[] ~some:(fun (there : collection) -> [ ("over", uuid_value there.uuid) ]) (existing t w into.name) in
+  let over = Option.fold ~none:[] ~some:(fun (there : collection) -> [ ("over", uuid_value there.uuid) ]) (Catalog.find w into.name) in
   Write.command t w c ((("rename", Bson.String into.name) :: over) @ more);
   give_name t w c into
 
 let rename t w name ~replace (into : collection) =
-  match existing t w name with
+  match Catalog.find w name with
   | None -> Refused.refuse 26 "Source collection %s does not exist" name
   | Some c ->
     refuse_while_built w c;
     Views.refuse w c;
-    if (not replace) && existing t w into.name <> None then Refused.refuse 48 "target namespace exists";
+    if (not replace) && Catalog.find w into.name <> None then Refused.refuse 48 "target namespace exists";
     take_place t w c ~of_:into []
 
 (* ---- made anew --------------------------------------------------------------------------------------------------- *)
@@ -191,11 +190,11 @@ let cap t w (c : collection) ~size =
   take_place t w capped ~of_:c [ ("filled", Bson.int size) ]
 
 (* If it is to be a time series, it is one already with the same options, or it is not there. *)
-let wanted_kind t w (into : collection) series =
+let wanted_kind w (into : collection) series =
   match (series, Catalog.kind w into) with
   | None, Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" into.name
   | None, kind -> Views.refuse w into; kind
-  | Some options, _ when existing t w into.name = None -> Kind.series_of options
+  | Some options, _ when Catalog.find w into.name = None -> Kind.series_of options
   | Some options, (Series there as kind) ->
     let has = Kind.measured there in
     if (match Kind.series_of options with Series wanted -> Bson.same (Kind.measured wanted) has | _ -> false) then kind
@@ -205,7 +204,7 @@ let wanted_kind t w (into : collection) series =
   | Some _, _ -> Refused.refuse 7268700 "Cannot create a time-series collection from a non time-series collection or view."
 
 let fill t w ?series (into : collection) : Output.writing =
-  let kind = wanted_kind t w into series in
+  let kind = wanted_kind w into series in
   let c = begin_anew t w ("tmp.agg_out." ^ Id.random_id ()) into kind in
   let specs = List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i then Some i.shown else None) into.indexes in
   let specs = List.filter (fun spec -> not (Key.known spec (List.map (fun (i : Catalog.index) -> i.shown) c.indexes))) specs in
@@ -225,14 +224,14 @@ let fill t w ?series (into : collection) : Output.writing =
 (* ---- as the log says --------------------------------------------------------------------------------------------- *)
 
 let replay t w (e : Oplog.entry) what =
-  let collection name = Catalog.collection t.catalog name and there = existing t w e.ns in
+  let collection name = Catalog.collection t.catalog name and there = Catalog.find w e.ns in
   match Bson.fields what with
   | [ ("dropIndex", spec) ] -> Option.iter (fun c -> ignore (forget_index t w c (Option.get (Bson.get_string spec "name")))) there
   | [ ("drop", _) ] -> Option.iter (forget t w) there
   | [ ("dropDatabase", _) ] -> List.iter (forget t w) (Catalog.all t.catalog)
   | ("rename", String into) :: more ->
     let give_name c =
-      if List.mem_assoc "filled" more then Option.iter (fun from -> take_documents t w ~from c) (existing t w into);
+      if List.mem_assoc "filled" more then Option.iter (fun from -> take_documents t w ~from c) (Catalog.find w into);
       give_name t w c (collection into)
     in
     Option.iter give_name there

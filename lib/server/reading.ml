@@ -117,7 +117,7 @@ let find (ask : Ask.t) =
     else begin
       Hint.check_for hint filter;
       let sort = Hint.order hint sort and hint = Hint.name ?tx c hint in
-      let from fields = Engine.cursor e ?hint ?min ?max ~vars ~sort ?skip ?limit ~fields c filter in
+      let from fields = Engine.cursor e ?tx ?hint ?min ?max ~vars ~sort ?skip ?limit ~fields c filter in
       if wants_keys then first (keys ask c (from (Document [])) ~sort ~hint (Engine.plan e ?tx ?hint ?min ?max ~vars ~sort ?skip ?limit c filter))
       else first (Cursors.found (from fields) ~limit filter)
     end

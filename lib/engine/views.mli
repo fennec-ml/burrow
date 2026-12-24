@@ -2,13 +2,13 @@
     puts its own stages behind those of the view, so that all of them are arranged together and an index is found for them.
 
     {[
-      match Views.below catalog w adults with
-      | people, stages -> Reader.aggregate w catalog people (Query.Aggregate.compile (stages @ mine))
+      match Views.below w adults with
+      | people, stages -> Reader.aggregate w people (Query.Aggregate.compile (stages @ mine))
     ]} *)
 
 val is_one : _ Catalog.work -> Catalog.collection -> bool
 
-val below : Catalog.t -> _ Catalog.work -> Catalog.collection -> Catalog.collection * Bson.t list
+val below : _ Catalog.work -> Catalog.collection -> Catalog.collection * Bson.t list
 (** The collection at the bottom of a view, and the stages of all the views above it. For a collection that is itself, and none.
     @raise Query.Refused.Refused (165) if there are too many above each other *)
 
@@ -17,14 +17,14 @@ val vars : Kind.t -> Catalog.collection -> Query.Vars.t -> Query.Vars.t
     all that is asked of it.
     @raise Query.Refused.Refused (167) for another one there *)
 
-val check_others : Catalog.t -> _ Catalog.work -> Query.Vars.t -> Bson.t list -> unit
+val check_others : _ Catalog.work -> Query.Vars.t -> Bson.t list -> unit
 (** Whether the views among all that these stages read can be read with this collation.
     @raise Query.Refused.Refused (167) *)
 
-val all_read : Catalog.t -> _ Catalog.work -> string list -> string list
+val all_read : _ Catalog.work -> string list -> string list
 (** These collections and, for the views among them, all that those are made of. *)
 
-val check : Catalog.t -> _ Catalog.work -> ?shown:(string -> string) -> ?collation:Query.Collation.t -> string -> Kind.view -> unit
+val check : _ Catalog.work -> ?shown:(string -> string) -> ?collation:Query.Collation.t -> string -> Kind.view -> unit
 (** Whether there can be such a view with this name.
     @param shown the names of collections in what is refused
     @raise Query.Refused.Refused if its pipeline is none for a view (167 if it writes), if a view that it reads or that reads it has another

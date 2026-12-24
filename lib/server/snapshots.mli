@@ -2,7 +2,7 @@
 
     {[
       let state = Snapshots.take snapshots (Some shop) None in
-      Snapshots.reading snapshots state (fun () -> Engine.find shop ?tx:(Snapshots.tx state) orders selector)
+      Snapshots.reading state (fun () -> Engine.find shop ?tx:(Snapshots.tx state) orders selector)
     ]}
 
     Who reads with the level [snapshot] is told the time of what was seen, and gets the same again by asking for that time. MongoDB
@@ -33,7 +33,7 @@ val engine : state -> Engine.t option
 val tx : state -> Engine.session option
 (** To read it in. *)
 
-val reading : t -> state -> (unit -> 'a) -> 'a
+val reading : state -> (unit -> 'a) -> 'a
 (** It stays there until the function returns.
     @raise Query.Refused.Refused (239) if it was given up before *)
 

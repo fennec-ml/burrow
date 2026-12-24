@@ -108,8 +108,6 @@ static void go_back(filling *f, size_t count) {
   f->done = 0;
 }
 
-value burrow_filling_keep(value v, value count) { go_back(Filling_val(v), Long_val(count)); return Val_unit; }
-
 /* ---- the entries of a document ---------------------------------------------------------------------------- */
 
 /* its values are at the end of the others already; false without memory */

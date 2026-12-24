@@ -94,12 +94,12 @@ let check_index txn ids (index : Catalog.index) docs =
   if not (match spec.text with Some text -> has_texts txn table spec text docs | None -> has_entries txn table index ids docs) then
     failwith (Printf.sprintf "the index %s does not agree with the documents" spec.name)
 
-let check_collection txn (c : Catalog.collection) =
-  match Catalog.table (Catalog.work txn) c with
+let check_collection txn catalog (c : Catalog.collection) =
+  match Catalog.table (Catalog.work catalog txn) c with
   | None -> []
   | Some records ->
     let docs = List.map (fun (key, data) -> (key, Codec.decode data)) (List.of_seq (Store.entries_of txn records Store.everything)) in
-    List.iter (fun index -> check_index txn (Place.ids (Catalog.work txn) c) index docs) c.indexes;
+    List.iter (fun index -> check_index txn (Place.ids (Catalog.work catalog txn) c) index docs) c.indexes;
     List.map snd docs
 
 let check_log txn log =
@@ -138,8 +138,8 @@ let check_by_log entries ((c : Catalog.collection), docs) =
   if sorted docs <> sorted (by_the_log entries c) then failwith (Printf.sprintf "%s has other documents than the log says" c.name)
 
 (* as a query finds them: of a time series that is not its buckets *)
-let shown txn (c : Catalog.collection) docs =
-  let w = Catalog.work txn in
+let shown txn catalog (c : Catalog.collection) docs =
+  let w = Catalog.work catalog txn in
   match c.kind with
   | Series series -> List.concat (Reader.find w c (Unpacked.all Query.Matcher.all) ~give:(fun ?score:_ bucket -> Unpacked.documents w series bucket))
   | _ -> docs
@@ -153,9 +153,9 @@ let check ?(logged = false) dir =
         let { Write.catalog; log; _ } = Write.open_ ~bell:(Bell.make ()) store in
         Store.read store (fun txn ->
             let last, entries = check_log txn log in
-            let found = List.map (fun c -> (c, check_collection txn c)) (Catalog.all catalog) in
+            let found = List.map (fun c -> (c, check_collection txn catalog c)) (Catalog.all catalog) in
             if logged then List.iter (check_by_log entries) found;
-            (last, List.map (fun ((c : Catalog.collection), docs) -> (c.name, shown txn c docs)) found)))
+            (last, List.map (fun ((c : Catalog.collection), docs) -> (c.name, shown txn catalog c docs)) found)))
   in
   check_pages (In_channel.with_open_bin (Filename.concat dir "data.mdb") In_channel.input_all);
   found

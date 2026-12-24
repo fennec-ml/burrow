@@ -70,16 +70,8 @@ let numbered (ask : Ask.t) (c : Commands.t) ~key ~number =
 
 (* ---- from a snapshot --------------------------------------------------------------------------------------------- *)
 
-(* A collection or an index may come or go while it is read, and then another one does as well. *)
 let from_snapshot (ask : Ask.t) (c : Commands.t) =
-  let at = Concerns.time_of ask.cmd in
-  let rec go tries =
-    let state = Snapshots.take ask.server.snapshots (Server.find ask.server ask.db) at in
-    match Ask.within ask (Some state) c.run with
-    | answer -> answer
-    | exception Refused.Refused (246, _) when at = None && tries > 0 -> go (tries - 1)
-  in
-  go 10
+  Ask.within ask (Some (Snapshots.take ask.server.snapshots (Server.find ask.server ask.db) (Concerns.time_of ask.cmd))) c.run
 
 (* ---- all of it ---------------------------------------------------------------------------------------------------- *)
 

@@ -24,8 +24,6 @@ val arrays : t -> int -> int list
 (** For so many fields, where in the paths there were arrays, as [Query.Key.entries] says it; [[]] if there were none. *)
 
 val count : t -> int
-val keep : t -> int -> unit
-(** Only so many, the first ones. *)
 
 val bytes : t -> int
 (** What they take in memory. *)

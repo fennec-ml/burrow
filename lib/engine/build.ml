@@ -58,9 +58,7 @@ let fill_sorted ~share (t : Write.t) ({ read; write; pause } as way) c (index : 
   let entries = match index.building with Some filling -> filling | None -> Filling.create () in
   let g = { entries; arrays = []; paths = Hashtbl.create 8; cut = false } in
   let rec gather_all from =
-    let before = Filling.count entries in
-    (* a reading is done again if the catalog has changed meanwhile *)
-    let next = read (fun w -> Filling.keep entries before; gather w c index g ~from ~share) in
+    let next = read (fun w -> gather w (Catalog.seen w.catalog c) index g ~from ~share) in
     pause ();
     if next <> None && Filling.bytes entries > share then Store.put_aside t.store entries;
     Option.iter gather_all next
@@ -101,7 +99,7 @@ let next_texts (w : _ Catalog.work) c (spec : Key.spec) text ~from =
 let fill_texts ~share t way c (index : Catalog.index) text =
   let written () = Option.fold ~none:[] ~some:Filling.left_out index.building in
   let rec read ~left from =
-    let documents, size, next = way.read (fun w -> next_texts w c index.spec text ~from) in
+    let documents, size, next = way.read (fun w -> next_texts w (Catalog.seen w.catalog c) index.spec text ~from) in
     way.pause ();
     match next with
     | Some from when size < left -> let others, next = read ~left:(left - size) from in (documents @ others, next)

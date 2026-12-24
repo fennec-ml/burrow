@@ -3,11 +3,11 @@ open Query
 let is_one w c = match Catalog.kind w c with View _ -> true | Ordinary | Capped _ | Clustered _ | Series _ -> false
 let most = 20
 
-let below catalog w c =
+let below (w : _ Catalog.work) c =
   let rec go n (c : Catalog.collection) stages =
     match Catalog.kind w c with
     | View _ when n >= most -> Refused.refuse 165 "View depth too deep or view cycle detected; maximum depth is %d" most
-    | View { on; pipeline } -> go (n + 1) (Catalog.collection catalog on) (pipeline @ stages)
+    | View { on; pipeline } -> go (n + 1) (Catalog.collection w.catalog on) (pipeline @ stages)
     | Ordinary | Capped _ | Clustered _ | Series _ -> (c, stages)
   in
   go 1 c []
@@ -27,17 +27,17 @@ let refuse_to_observe w (c : Catalog.collection) =
 
 (* ---- what there can be ----------------------------------------------------------------------------- *)
 
-let check_others catalog w known stages =
-  let check name = Option.iter (fun (c : Catalog.collection) -> ignore (vars (Catalog.kind w c) c known)) (Catalog.existing ~within:w catalog name) in
+let check_others w known stages =
+  let check name = Option.iter (fun (c : Catalog.collection) -> ignore (vars (Catalog.kind w c) c known)) (Catalog.find w name) in
   List.iter check (Aggregate.others stages)
 
 let read_from (view : Kind.view) = view.on :: Aggregate.others view.pipeline
 
-let all_read catalog w names =
+let all_read w names =
   let rec add known name =
     if List.mem name known then known
     else
-      match Option.map (Catalog.kind w) (Catalog.existing ~within:w catalog name) with
+      match Option.map (Catalog.kind w) (Catalog.find w name) with
       | Some (View view) -> List.fold_left add (name :: known) (read_from view)
       | _ -> name :: known
   in
@@ -62,20 +62,20 @@ let check_stages ~shown name pipeline =
   | exception Refused.Refused (code, why) when code <> 40324 -> Refused.refuse code "Invalid pipeline for view %s :: caused by :: %s" (shown name) why
 
 (* Views that read from each other have the same collation. *)
-let check_collation catalog w ~shown root view collation =
+let check_collation (w : _ Catalog.work) ~shown root view collation =
   let is_other (c : Catalog.collection) = c.name <> root && not (Collation.same c.collation collation) in
   let refuse_if why reads =
     let refuse (c : Catalog.collection) =
       match Catalog.kind w c with View other when is_other c && reads c.name other -> Refused.refuse 167 "View %s has %s view %s" (shown root) why (shown c.name) | _ -> ()
     in
-    List.iter refuse (Catalog.all catalog)
+    List.iter refuse (Catalog.all w.catalog)
   in
   refuse_if "conflicting collation with" (fun name _ -> List.mem name (read_from view));
   refuse_if "a collation that does not match the collation of" (fun _ other -> List.mem root (read_from other))
 
-let check catalog w ?(shown = Fun.id) ?collation root (view : Kind.view) =
+let check w ?(shown = Fun.id) ?collation root (view : Kind.view) =
   check_stages ~shown root view.pipeline;
-  check_collation catalog w ~shown root view collation;
+  check_collation w ~shown root view collation;
   let known = Hashtbl.create 8 in
   (* how many views are above each other from here down; [path] is how it came here, the last first *)
   let rec height path (view : Kind.view) = 1 + List.fold_left (fun n name -> max n (height_of path name)) 0 (read_from view)
@@ -84,7 +84,7 @@ let check catalog w ?(shown = Fun.id) ?collation root (view : Kind.view) =
     match Hashtbl.find_opt known name with
     | Some n -> n
     | None ->
-      let n = match Option.map (Catalog.kind w) (Catalog.existing ~within:w catalog name) with Some (View view) -> height (name :: path) view | _ -> 0 in
+      let n = match Option.map (Catalog.kind w) (Catalog.find w name) with Some (View view) -> height (name :: path) view | _ -> 0 in
       Hashtbl.replace known name n;
       n
   in

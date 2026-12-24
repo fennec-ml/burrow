@@ -1,5 +1,4 @@
 open Burrow
-open Query
 module Md5 = Digestif.MD5
 
 let add md5 text = Md5.feed_string md5 text
@@ -7,7 +6,7 @@ let of_texts texts = Md5.to_hex (Md5.get (List.fold_left add Md5.empty texts))
 
 (* as the documents lie, which is in the order of their _id, or in a capped collection in that in which they came *)
 let of_collection (ask : Ask.t) e tx c =
-  let cursor = Engine.cursor e c (Bson.Document []) in
+  let cursor = Engine.cursor e ~tx c (Bson.Document []) in
   let rec go md5 =
     match Engine.next_encoded ~tx ~pace:(Ask.pace ask) cursor ~docs:1000 ~bytes:Batches.most_bytes with
     | [] -> Md5.to_hex (Md5.get md5)
@@ -15,17 +14,13 @@ let of_collection (ask : Ask.t) e tx c =
   in
   go Md5.empty
 
-(* All collections as they were at one moment. If one comes or goes meanwhile, it is another one. *)
-let rec at_one_moment e ~tries f =
-  let tx = Engine.begin_txn ~snapshot:true e in
-  match Fun.protect (fun () -> f tx) ~finally:(fun () -> Engine.abort_txn e tx) with
-  | found -> found
-  | exception Refused.Refused (246, _) when tries > 0 -> at_one_moment e ~tries:(tries - 1) f
-
+(* All collections as they were at one moment, whatever comes or goes meanwhile. *)
 let stored ask e ~is_wanted =
-  let all = List.map (Engine.collection e) (Engine.collection_names e) in
+  let tx = Engine.begin_txn ~snapshot:true e in
+  let all () = List.filter_map (Engine.collection_opt e ~tx) (Engine.collection_names ~tx e) in
   let has_one c = is_wanted (Engine.name c) && Engine.name c <> Kind.profile && not (Engine.is_view c) in
-  at_one_moment e ~tries:10 (fun tx -> List.map (fun c -> (c, of_collection ask e tx c)) (List.filter has_one all))
+  let hashes () = List.map (fun c -> (c, of_collection ask e tx c)) (List.filter has_one (all ())) in
+  Fun.protect hashes ~finally:(fun () -> Engine.abort_txn e tx)
 
 let run (ask : Ask.t) =
   let start = Unix.gettimeofday () in

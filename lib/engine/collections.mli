@@ -10,7 +10,6 @@
 type t = Write.t = { store : Store.t; catalog : Catalog.t; log : Oplog.t; notes : Store.db Lazy.t }
 type work = Write.work
 
-val existing : t -> work -> string -> Catalog.collection option
 (** Also one that this transaction has made. *)
 
 val create :

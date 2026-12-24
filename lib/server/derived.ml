@@ -3,8 +3,8 @@ open Query
 
 (* ---- the views ----------------------------------------------------------------------------------------- *)
 
-let views_of e = List.filter Engine.is_view (List.map (Engine.collection e) (Engine.collection_names e))
-let views (ask : Ask.t) = Option.fold ~none:[] ~some:views_of (Ask.engine_opt ask)
+let views_of ?tx e = List.filter Engine.is_view (List.filter_map (Engine.collection_opt e ?tx) (Engine.collection_names ?tx e))
+let views (ask : Ask.t) = Option.fold ~none:[] ~some:(views_of ?tx:(Ask.tx ask)) (Ask.engine_opt ask)
 let view ask c = Bson.Document (("_id", Bson.str (Ask.namespace ask (Engine.name c))) :: Bson.fields (Engine.options c))
 
 (* ---- the log ---------------------------------------------------------------------------------------------- *)
