@@ -12,24 +12,13 @@ let copy ask (from, tx, c) (there, tx') name =
     List.iter (Result.iter_error raise) (Engine.insert_many there ~tx:tx' target some)
   done
 
-(* Two that go opposite ways would each have one writer and wait for the other. *)
-let one_at_a_time = Eio.Mutex.create ()
-
 let move ask from c ~into:(there, into) ~replace =
   let target = Ask.engine there in
-  Eio.Mutex.use_ro one_at_a_time @@ fun () ->
-  let tx = Engine.begin_txn from in
+  Engine.in_all [ target; from ] @@ fun session ->
+  let tx = session from and tx' = session target in
+  if (not replace) && Engine.collection_opt target ~tx:tx' into <> None then Refused.refuse 48 "target namespace exists";
   (* change streams tell it as it is done: first there is one with a name of its own *)
-  let write tx' =
-    if (not replace) && Engine.collection_opt target ~tx:tx' into <> None then Refused.refuse 48 "target namespace exists";
-    let meanwhile = "tmp" ^ Id.random_id ~n:5 () ^ ".renameCollection" in
-    Engine.unchecked tx' (fun tx' -> Engine.verbatim tx' (fun tx' -> copy ask (from, tx, c) (target, tx') meanwhile));
-    Engine.rename_collection target ~tx:tx' ~replace meanwhile ~into
-  in
-  match
-    Engine.together target ~alone:true write;
-    Engine.drop_collection from ~tx (Engine.name c);
-    Engine.commit_txn from tx
-  with
-  | () -> ()
-  | exception e -> Engine.abort_txn from tx; raise e
+  let meanwhile = "tmp" ^ Id.random_id ~n:5 () ^ ".renameCollection" in
+  Engine.unchecked tx' (fun tx' -> Engine.verbatim tx' (fun tx' -> copy ask (from, tx, c) (target, tx') meanwhile));
+  Engine.rename_collection target ~tx:tx' ~replace meanwhile ~into;
+  Engine.drop_collection from ~tx (Engine.name c)

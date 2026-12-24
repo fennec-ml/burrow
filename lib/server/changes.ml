@@ -65,11 +65,12 @@ let place engine time = match Engine.oplog_at engine time with Some place -> pla
 
 (* The entry that an event is from, if it is in this log. *)
 let entry_of t time (event : Resume_token.event) (source : Logs.source) =
-  let read first = Engine.oplog_read source.engine ~after:(first + event.index - 1) 1 in
-  match Option.bind (Engine.oplog_transaction source.engine time) read with
-  | Some ([ e ], _) when e.time = time && e.uuid = event.uuid && List.exists (fun (told : Change_event.t) -> told.ends = event.ends) (told t source e) ->
-    Some (source, e)
-  | _ -> None
+  let ( let* ) = Option.bind in
+  let read lsn = match Engine.oplog_read source.engine ~after:(lsn - 1) 1 with Some ([ e ], _) when e.time = time -> Some e | _ -> None in
+  let* first = Engine.oplog_transaction source.engine time in
+  let* head = read first in
+  let* e = if event.index < Oplog.nth head then None else read (first + event.index - Oplog.nth head) in
+  if e.uuid = event.uuid && List.exists (fun (told : Change_event.t) -> told.ends = event.ends) (told t source e) then Some (source, e) else None
 
 (* What comes after an event, or after a part of it, among all that are of its entry. *)
 let behind (last : Resume_token.event) events =
@@ -85,7 +86,7 @@ let behind (last : Resume_token.event) events =
   in
   List.filter is_to_come events
 
-(* Two databases can have the same time, and then they are in the order of their names. *)
+(* What several databases have of one time is in the order of their names. *)
 let begin_behind t (token : Resume_token.t) event sources =
   match List.find_map (entry_of t token.time event) sources with
   | None -> t.missing <- Some token
@@ -107,7 +108,7 @@ let check_found t (e : Oplog.entry) events =
   match t.missing with
   | None -> events
   | Some ({ event; _ } as token) ->
-    if events <> [] && (e.time, e.index) > (token.time, (Option.get event).index) then
+    if events <> [] && (e.time, Oplog.nth e) > (token.time, (Option.get event).index) then
       Refused.refuse 280 "cannot resume stream; the resume token was not found. %s" (Shown.closely (Resume_token.to_bson token));
     []
 

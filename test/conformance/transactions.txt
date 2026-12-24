@@ -365,3 +365,133 @@
 => {}
 {"listIndexes": "indexed2"}
 => {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"n":{"$numberInt":"1"}},"name":"n_1"}]}}
+
+# over several databases, all of which are seen as they were at its first statement
+{"$db": "transactions2", "insert": "c", "documents": [{"_id": 1, "n": 0}, {"_id": 2, "n": 0}]}
+=> {"n":{"$numberInt":"2"}}
+{"in": "a31", "find": "c", "filter": {"_id": 3}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"n":{"$numberInt":"1"},"u":{"$numberInt":"3"}}]}}
+{"$db": "transactions2", "update": "c", "updates": [{"q": {"_id": 1}, "u": {"$inc": {"n": 1}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"$db": "transactions2", "insert": "later", "documents": [{"_id": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"$db": "transactions3", "insert": "later", "documents": [{"_id": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a31", "$db": "transactions2", "find": "c", "filter": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"0"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"0"}}]}}
+{"in": "a31", "$db": "transactions2", "find": "later", "filter": {}}
+=> {"cursor":{"firstBatch":[]}}
+{"in": "a31", "$db": "transactions3", "find": "later", "filter": {}}
+=> {"cursor":{"firstBatch":[]}}
+{"in": "a31", "$db": "transactions2", "update": "c", "updates": [{"q": {"_id": 2}, "u": {"$inc": {"n": 1}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"in": "a31", "$db": "transactions2", "find": "c", "filter": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"0"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"1"}}]}}
+{"$db": "transactions2", "find": "c", "filter": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"0"}}]}}
+{"in": "a31", "$db": "transactions4", "insert": "c", "documents": [{"_id": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a31", "commitTransaction": 1}
+=> {}
+{"$db": "transactions2", "find": "c", "filter": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"1"}}]}}
+{"$db": "transactions4", "find": "c", "filter": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"in": "a32", "find": "c", "filter": {"_id": 3}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"n":{"$numberInt":"1"},"u":{"$numberInt":"3"}}]}}
+{"$db": "transactions5", "insert": "c", "documents": [{"_id": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a32", "$db": "transactions5", "insert": "c", "documents": [{"_id": 2}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a32", "commitTransaction": 1}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"in": "a33", "find": "c", "filter": {"_id": 3}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"n":{"$numberInt":"1"},"u":{"$numberInt":"3"}}]}}
+{"$db": "transactions5", "insert": "d", "documents": [{"_id": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a33", "$db": "transactions5", "insert": "d", "documents": [{"_id": 2}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a33", "commitTransaction": 1}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"in": "a34", "find": "c", "filter": {"_id": 3}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"n":{"$numberInt":"1"},"u":{"$numberInt":"3"}}]}}
+{"$db": "transactions5", "insert": "e", "documents": [{"_id": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a34", "$db": "transactions5", "insert": "f", "documents": [{"_id": 2}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a34", "$db": "transactions5", "find": "e", "filter": {}}
+=> {"cursor":{"firstBatch":[]}}
+{"in": "a34", "abortTransaction": 1}
+=> {}
+{"in": "a35", "find": "c", "filter": {"_id": 3}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"n":{"$numberInt":"1"},"u":{"$numberInt":"3"}}]}}
+{"$db": "transactions6", "insert": "e", "documents": [{"_id": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a35", "$db": "transactions6", "insert": "f", "documents": [{"_id": 2}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a35", "commitTransaction": 1}
+=> {}
+{"$db": "transactions6", "find": "f", "filter": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+
+# none of it is left if there is something wrong in one of them
+{"in": "a36", "update": "c", "updates": [{"q": {"_id": 3}, "u": {"$set": {"n": 77}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"in": "a36", "$db": "transactions2", "update": "c", "updates": [{"q": {"_id": 2}, "u": {"$set": {"n": 77}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"in": "a36", "abortTransaction": 1}
+=> {}
+{"$db": "transactions2", "find": "c", "filter": {"n": 77}}
+=> {"cursor":{"firstBatch":[]}}
+{"in": "b36", "$db": "transactions2", "update": "c", "updates": [{"q": {"_id": 1}, "u": {"$inc": {"n": 1}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"in": "a37", "update": "c", "updates": [{"q": {"_id": 3}, "u": {"$set": {"n": 77}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"in": "a37", "$db": "transactions2", "update": "c", "updates": [{"q": {"_id": 1}, "u": {"$inc": {"n": 1}}}]}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"in": "a37", "commitTransaction": 1}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+{"in": "b36", "commitTransaction": 1}
+=> {}
+{"in": "a38", "update": "c", "updates": [{"q": {"_id": 3}, "u": {"$set": {"n": 77}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"in": "a38", "$db": "transactions2", "insert": "c", "documents": [{"_id": 1}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"_id":{"$numberInt":"1"}},"keyValue":{"_id":{"$numberInt":"1"}}}]}
+{"in": "a38", "commitTransaction": 1}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+{"find": "c", "filter": {"n": 77}}
+=> {"cursor":{"firstBatch":[]}}
+{"in": "a39", "$db": "admin", "bulkWrite": 1, "ops": [{"insert": 0, "document": {"_id": 70, "u": 70}}, {"insert": 1, "document": {"_id": 70}}], "nsInfo": [{"ns": "transactions.c"}, {"ns": "transactions2.c"}]}
+=> {"cursor":{"firstBatch":[{"idx":{"$numberInt":"0"},"n":{"$numberInt":"1"}},{"idx":{"$numberInt":"1"},"n":{"$numberInt":"1"}}]},"nErrors":{"$numberInt":"0"},"nInserted":{"$numberInt":"2"},"nMatched":{"$numberInt":"0"},"nModified":{"$numberInt":"0"},"nUpserted":{"$numberInt":"0"},"nDeleted":{"$numberInt":"0"}}
+{"in": "a39", "commitTransaction": 1}
+=> {}
+{"$db": "transactions2", "find": "c", "filter": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"2"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"1"}},{"_id":{"$numberInt":"70"}}]}}
+{"in": "a40", "$db": "admin", "bulkWrite": 1, "ops": [{"insert": 0, "document": {"_id": 71, "u": 71}}, {"insert": 1, "document": {"_id": 1}}], "nsInfo": [{"ns": "transactions.c"}, {"ns": "transactions2.c"}]}
+=> {"cursor":{"firstBatch":[{"idx":{"$numberInt":"0"},"n":{"$numberInt":"1"}},{"idx":{"$numberInt":"1"},"code":{"$numberInt":"11000"},"keyPattern":{"_id":{"$numberInt":"1"}},"keyValue":{"_id":{"$numberInt":"1"}},"n":{"$numberInt":"0"}}]},"nErrors":{"$numberInt":"1"},"nInserted":{"$numberInt":"1"},"nMatched":{"$numberInt":"0"},"nModified":{"$numberInt":"0"},"nUpserted":{"$numberInt":"0"},"nDeleted":{"$numberInt":"0"}}
+{"in": "a40", "commitTransaction": 1}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+{"find": "c", "filter": {"_id": {"$gte": 70}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"70"},"u":{"$numberInt":"70"}}]}}
+
+# also in the one of the server, but not in its own two
+{"in": "a41", "$db": "admin", "insert": "transactions", "documents": [{"_id": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a41", "$db": "admin", "find": "transactions", "filter": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"in": "a41", "abortTransaction": 1}
+=> {}
+{"in": "a42", "$db": "config", "find": "x", "filter": {}}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a42", "abortTransaction": 1}
+=> {}
+{"in": "a43", "$db": "local", "find": "x", "filter": {}}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a43", "abortTransaction": 1}
+=> {}
+{"in": "a44", "find": "c", "filter": {"_id": 3}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"n":{"$numberInt":"1"},"u":{"$numberInt":"3"}}]}}
+{"in": "a44", "$db": "config", "insert": "x", "documents": [{"_id": 1}]}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a44", "abortTransaction": 1}
+=> {}

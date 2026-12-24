@@ -55,7 +55,7 @@ let note (e : Oplog.entry) =
 
 (* as an entry, with what each of them has *)
 let entry ~of_ (e : Oplog.entry) operation =
-  let time = e.time - (of_ - 1 - e.index) and long n = Bson.Int64 (Int64.of_int n) in
+  let time = e.time - (of_ - 1 - Oplog.nth e) and long n = Bson.Int64 (Int64.of_int n) in
   Bson.Document
     (operation @ [ ("ts", Clock.timestamp time); ("t", long Replica_set.term); ("v", long 2); ("wall", Date (Clock.milliseconds time)) ])
 
@@ -72,13 +72,13 @@ let together (e : Oplog.entry) operations =
 let most_bytes = 16 * 1024 * 1024
 let size operation = String.length (Codec.encode (Document operation))
 
-let of_database ~db ~of_ entries =
+let of_databases ~of_ entries =
   let rec documents_of (last : Oplog.entry option) operations bytes entries =
     let told = match last with Some e when operations <> [] -> [ entry ~of_ e (together e operations) ] | _ -> [] in
-    match (entries : Oplog.entry list) with
+    match (entries : (string * Oplog.entry) list) with
     | [] -> told
-    | ({ what = Command _; _ } as e) :: rest -> told @ (entry ~of_ e (operation ~db e) :: documents_of None [] 0 rest)
-    | e :: rest ->
+    | (db, ({ what = Command _; session = None; _ } as e)) :: rest -> told @ (entry ~of_ e (operation ~db e) :: documents_of None [] 0 rest)
+    | (db, e) :: rest ->
       let operation = operation ~db e in
       let bytes = bytes + if rest = [] && operations = [] then 0 else size operation in
       if bytes > most_bytes && operations <> [] then told @ documents_of (Some e) [ operation ] (size operation) rest
@@ -92,5 +92,7 @@ let is_told (e : Oplog.entry) =
   | Command what -> ( match Bson.get what "create" with Some options -> not (Bson.get options "temp" <> None && Bson.get options "capped" <> None) | None -> true)
   | _ -> true
 
-let documents ~db ~of_ entries =
-  if db = "local" then List.filter_map (fun e -> Option.map (entry ~of_ e) (note e)) entries else of_database ~db ~of_ (List.filter is_told entries)
+let documents ~of_ entries =
+  match entries with
+  | ("local", _) :: _ -> List.filter_map (fun (_, e) -> Option.map (entry ~of_ e) (note e)) entries
+  | _ -> of_databases ~of_ (List.filter (fun (_, e) -> is_told e) entries)

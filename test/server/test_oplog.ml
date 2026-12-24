@@ -47,6 +47,34 @@ let%test_unit "what each write leaves, in the words of MongoDB" =
       leaves [ entry "c" "t.$cmd" [ ("create", s "v"); ("viewOn", s "c"); ("pipeline", l []) ] [] ] [ ("create", s "v"); ("viewOn", s "c"); ("pipeline", l []) ];
       leaves [ entry "c" "t.$cmd" [ ("drop", s "c") ] [] ] [ ("drop", s "c") ])
 
+let%test_unit "what a client does in a transaction is one entry, whatever its databases" =
+  with_set (fun _ run ->
+      let x = session () and named name = d [ ("v", i 2); ("key", d [ (String.sub name 0 1, i 1) ]); ("name", s name) ] in
+      let insert db name id = run ~db [ ("insert", s name); ("documents", documents [ i id ]) ] in
+      ignore (insert "b" "c" 1);
+      ignore (run ~db:"other" [ ("insert", s "c"); ("documents", documents [ i 1 ]) ]);
+      let before = get "cursor.firstBatch.0.ts" (run ~db:"local" (query [] ~more:newest)) in
+      let statement ?(first_ = false) db command = ignore (run ~db (command @ (if first_ then first else next) x 1)) in
+      statement ~first_:true "b" [ ("insert", s "c"); ("documents", documents [ i 2 ]) ];
+      statement "a" [ ("createIndexes", s "new"); ("indexes", l (List.map named [ "x_1"; "y_1" ])) ];
+      statement "b" [ ("delete", s "c"); ("deletes", l [ d [ ("q", d [ ("_id", i 1) ]); ("limit", i 1) ] ]) ];
+      statement "a" [ ("insert", s "new"); ("documents", documents [ i 7 ]) ];
+      ignore (insert "other" "c" 2);
+      statement "admin" commit;
+      let entries = batch (run ~db:"local" (query [ ("ts", d [ ("$gt", before) ]); ("ns", s "admin.$cmd") ])) in
+      let entry op ns o more = d ([ ("op", s op); ("ns", s ns); ("o", d o) ] @ more) in
+      let on_id = d [ ("v", i 2); ("key", d [ ("_id", i 1) ]); ("name", s "_id_") ] in
+      let index name = entry "c" "a.$cmd" (("createIndexes", s "new") :: Bson.fields (named name)) [] in
+      let its =
+        [ entry "c" "a.$cmd" [ ("create", s "new"); ("idIndex", on_id) ] []; index "x_1"; index "y_1";
+          entry "i" "a.new" [ ("_id", i 7) ] [ ("o2", d [ ("_id", i 7) ]) ];
+          entry "i" "b.c" [ ("_id", i 2) ] [ ("o2", d [ ("_id", i 2) ]) ]; entry "d" "b.c" [ ("_id", i 1) ] [] ]
+      in
+      let expected = Bson.to_string (d [ ("op", s "c"); ("ns", s "admin.$cmd"); ("o", d [ ("applyOps", l its) ]); ("v", Int64 2L) ]) in
+      check_eq "all of it, database by database" ~show:(String.concat "\n") ~expected:[ expected ] ~got:(List.map told entries);
+      is "and whose it is" "lsid.id" (get "id" x) (List.hd entries);
+      is "and which" "txnNumber" (Int64 1L) (List.hd entries))
+
 (* A program that is interrupted goes on behind the last entry that it has seen. *)
 let%test_unit "who follows it hears of all databases, of each write once" =
   with_set (fun server run ->
@@ -88,6 +116,11 @@ let%test_unit "it is the same from either end, and no entry is too large" =
       let large = Bson.str (String.make (1024 * 1024) 'x') in
       ignore (run ~db:"u" [ ("insert", s "large"); ("documents", l (List.init 20 (fun n -> d [ ("_id", i n); ("large", large) ]))) ]);
       ignore (run ~db:"u" [ ("dropDatabase", i 1) ]);
+      let x = session () and many first_id n = documents (List.init n (fun k -> i (first_id + k))) in
+      let statement n (db, count) = ignore (run ~db ([ ("insert", s "small"); ("documents", many 1000 count) ] @ (if n = 0 then first else next) x 1)) in
+      List.iter (fun db -> ignore (run ~db [ ("create", s "small") ])) [ "a"; "b"; "z" ];
+      List.iteri statement [ ("t", 130); ("z", 50); ("a", 230); ("b", 3) ];
+      ignore (run ~db:"admin" (commit @ next x 1));
       let all more =
         let rec rest answer = batch answer @ match cursor answer with Int64 0L -> [] | id -> rest (run ~db:"local" [ ("getMore", id); ("collection", s "oplog.rs") ]) in
         rest (run ~db:"local" (query [] ~more))
@@ -98,7 +131,10 @@ let%test_unit "it is the same from either end, and no entry is too large" =
       check "each has its own time" (List.sort_uniq Int.compare (List.map time forwards) = List.map time forwards);
       check "small enough" (List.for_all (fun e -> String.length (Codec.encode e) < 16_800_000) forwards);
       let number e = match get "o.applyOps" e with Array several -> List.length several | _ -> 1 in
-      check_eq "all of it" ~show:string_of_int ~expected:(1 + 350 + 1 + 20 + 2) ~got:(List.fold_left (fun n e -> n + number e) 0 forwards);
+      check_eq "all of it" ~show:string_of_int ~expected:(1 + 350 + 1 + 20 + 2 + 3 + 413) ~got:(List.fold_left (fun n e -> n + number e) 0 forwards);
+      let of_x = List.filter (fun e -> get "txnNumber" e = Int64 1L) forwards in
+      let show l = String.concat " " (List.map string_of_int l) in
+      check_eq "a transaction in parts" ~show ~expected:[ 100; 100; 100; 100; 13 ] ~got:(List.map number of_x);
       let numbered selector = get "cursor.firstBatch.0.n" (run ~db:"local" [ ("aggregate", s "oplog.rs"); ("pipeline", l [ d [ ("$match", d selector) ]; d [ ("$count", s "n") ] ]); ("cursor", d []) ]) in
       check "a pipeline reads it, too" (Bson.equal (numbered [ ("ts", d [ ("$gte", get "ts" (List.nth forwards 2)) ]) ]) (i (List.length forwards - 2))))
 

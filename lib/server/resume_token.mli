@@ -10,7 +10,7 @@
     the index are enough to find an event. *)
 
 type event = {
-  index : int;  (** which entry of its transaction it is from *)
+  index : int;  (** which entry of its transaction it is from, in all databases together *)
   uuid : string;  (** of its collection, or empty *)
   ends : bool;  (** it is the [invalidate] after that, behind which only a new stream can go on *)
   fragment : int option;  (** which part of an event that was too large, from 0 *)

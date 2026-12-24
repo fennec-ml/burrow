@@ -4,7 +4,7 @@ open Query
 type event = { index : int; uuid : string; ends : bool; fragment : int option }
 type t = { time : Clock.time; event : event option }
 
-let of_entry ?fragment (e : Oplog.entry) ~ends = { time = e.time; event = Some { index = e.index; uuid = e.uuid; ends; fragment } }
+let of_entry ?fragment (e : Oplog.entry) ~ends = { time = e.time; event = Some { index = Oplog.nth e; uuid = e.uuid; ends; fragment } }
 
 (* ---- in the way that MongoDB writes the keys of an index ------------------------------------------- *)
 

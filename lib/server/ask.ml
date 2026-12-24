@@ -85,12 +85,12 @@ let engine ask =
   let get () = Server.get ask.server ask.db in
   match ask.transaction with Some t -> Transaction.engine t ask.db get | None -> get ()
 
-(* what a transaction asks of has to be there, for it holds its state *)
 let engine_opt ask =
+  let find () = Server.find ask.server ask.db in
   match (ask.transaction, ask.snapshot) with
-  | Some _, _ -> Some (engine ask)
+  | Some t, _ -> Transaction.engine_opt t ask.db find
   | None, Some state -> Snapshots.engine state
-  | None, None -> Server.find ask.server ask.db
+  | None, None -> find ()
 
 let with_uuid ask uuid =
   let has e name = Engine.uuid (Engine.collection e name) = uuid in

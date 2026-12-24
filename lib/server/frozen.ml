@@ -11,7 +11,7 @@ let hold held engine = match Engine.begin_txn engine with tx -> (engine, tx) :: 
 
 let lock t engines =
   Eio.Mutex.use_ro t.turn (fun () ->
-      if t.count = 0 then t.held <- List.fold_left hold [] engines;
+      if t.count = 0 then t.held <- List.fold_left hold [] (Engine.in_order engines);
       t.count <- t.count + 1)
 
 let end_ t =

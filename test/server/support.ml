@@ -82,8 +82,8 @@ let cursor answer = get "cursor.id" answer
 
 (* as record.js has it *)
 let differs =
-  [ "ok"; "id"; "ns"; "nss"; "uuid"; "errmsg"; "$clusterTime"; "operationTime"; "command"; "serverInfo"; "serverParameters"; "explainVersion"; "isCached";
-    "memLimit"; "optimizationTimeMillis"; "queryHash"; "queryShapeHash"; "planCacheShapeHash"; "planCacheKey" ]
+  [ "ok"; "id"; "ns"; "nss"; "uuid"; "errmsg"; "$clusterTime"; "operationTime"; "commitQuorum"; "command"; "serverInfo"; "serverParameters"; "explainVersion";
+    "isCached"; "memLimit"; "optimizationTimeMillis"; "queryHash"; "queryShapeHash"; "planCacheShapeHash"; "planCacheKey" ]
 
 let rec kept : Bson.t -> Bson.t = function
   | Document fields -> Document (List.filter_map (fun (name, v) -> if List.mem name differs then None else Some (name, kept v)) fields)
@@ -93,9 +93,16 @@ let rec kept : Bson.t -> Bson.t = function
 let session () : Bson.t = Document [ ("id", Binary { subtype = 4; data = Mirage_crypto_rng.generate 16 }) ]
 let numbered session n more = [ ("lsid", session); ("txnNumber", Bson.Int64 (Int64.of_int n)) ] @ more
 
+(* the statements of a transaction, and its end *)
+let next session n = numbered session n [ ("autocommit", no) ]
+let first session n = next session n @ [ ("startTransaction", yes) ]
+let commit = [ ("commitTransaction", i 1) ]
+let abort = [ ("abortTransaction", i 1) ]
+let transient = l [ s "TransientTransactionError" ]
+
 (* A command that says {in: "a1"} is a statement in the first transaction of the client a, and begins it if it is the first of that name. *)
-let as_recorded topic =
-  with_server (fun server ->
+let as_recorded ?replica_set topic =
+  with_server ?replica_set (fun server ->
       let client = server.connect () and sessions = Hashtbl.create 4 in
       let statement ~db it fields =
         let who = it.[0] in

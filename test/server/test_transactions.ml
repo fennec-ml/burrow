@@ -3,15 +3,10 @@
 
 open Support
 
-let next session n = numbered session n [ ("autocommit", Bson.bool false) ]
-let first session n = next session n @ [ ("startTransaction", yes) ]
 let insert ?(into = "c") docs = [ ("insert", s into); ("documents", l docs) ]
 let find ?(from = "c") filter = [ ("find", s from); ("filter", d filter) ]
 let set id fields = [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("_id", i id) ]); ("u", d [ ("$set", d fields) ]) ] ]) ]
 let plus id = [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("_id", i id) ]); ("u", d [ ("$inc", d [ ("n", i 1) ]) ]) ] ]) ]
-let commit = [ ("commitTransaction", i 1) ]
-let abort = [ ("abortTransaction", i 1) ]
-let transient = l [ s "TransientTransactionError" ]
 
 (* two connections of one client, and the program itself *)
 let with_two f =
@@ -26,6 +21,7 @@ let with_two f =
 let n_of (e, c) id = Option.bind (Burrow.Engine.find_one e c (d [ ("_id", i id) ])) (fun doc -> Bson.get_int doc "n")
 
 let%test_unit "as a real mongod answers" = as_recorded "transactions"
+let%test_unit "also in a replica set, where there is a log" = as_recorded ~replica_set:(Burrow_server.replica_set "rs") "transactions"
 
 let%test_unit "one after the other, from any connection" =
   with_two (fun _ a b (e, c) ->
@@ -249,7 +245,7 @@ let%test_unit "many clients that each move money between two of ten accounts" =
 let%test_unit "what all of them together may take of the memory" =
   with_server (fun server ->
       let engine name () = Burrow.Databases.get server.databases name in
-      let all = Transaction.none ~bytes:4_500_000 in
+      let all = Transaction.none ~bytes:4_500_000 ~databases:(fun () -> []) in
       let begin_ () = Transaction.start all ~over:(fun ~committed:_ -> ()) in
       let write t kilobytes =
         let running = Running.start () in

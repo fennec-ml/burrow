@@ -36,11 +36,12 @@ let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ~
   if replica_set <> None || log <> None then Databases.keep_logs databases ?reach:log ();
   let ending, end_ = Eio.Promise.create () in
   let topology = Bson.doc [ ("processId", Object_id (Id.object_id ())); ("counter", Int64 0L) ] in
+  let transactions = Transaction.none ~bytes:tuning.Tuning.transaction_memory ~databases:(fun () -> Databases.opened databases) in
+  Eio.Switch.on_release sw (Databases.whenever_opened databases (Transaction.opened transactions));
   { sw; databases; read_only; max_message_bytes; most_connections; accounts; tuning; secret = Mirage_crypto_rng.generate 32; replica_set; topology; program;
     defaults = (if replica_set = None then Defaults.none else Defaults.usual);
     failing = (if test_commands then Some (Failing.make ~topology) else None); peers = Hashtbl.create 64; cursors = Cursors.create (); sessions = Session.none ();
-    snapshots = Snapshots.none (); transactions = Transaction.none ~bytes:tuning.transaction_memory;
-    counts = Counts.create (); metrics = Metrics.none (); uses = Index_uses.none ();
+    snapshots = Snapshots.none (); transactions; counts = Counts.create (); metrics = Metrics.none (); uses = Index_uses.none ();
     profiles = Profiles.make ~sw ~usual:profiling databases; listeners = Listeners.make ~sw (); arrivals = Arrivals.make ~sw ~alone:(program <> None);
     frozen = Frozen.none (); top = None; ending; end_ }
 
@@ -61,10 +62,10 @@ let begin_transaction t session () =
   in
   Transaction.start t.transactions ~over
 
-(* Its files go, and with them the room that they took, unless there is a log that somebody may want to read. A program that has
-   other things to do may hold the engine. *)
+(* Its files go, and with them the room that they took, unless there is a log that somebody may want to read, or a transaction to which it is as it was
+   before. A program that has other things to do may hold the engine. *)
 let dropped t db engine =
-  if t.program <> None && Engine.log engine = None then ignore (Databases.remove t.databases db : bool)
+  if t.program <> None && Engine.log engine = None && Engine.states engine = 0 then ignore (Databases.remove t.databases db : bool)
 
 let timed t =
   if t.top = None then t.top <- Some (Top.make ());
@@ -96,10 +97,10 @@ let look_into_all t ~unusable =
   Eio_unix.sleep 0.1;
   List.iter look (Databases.names t.databases)
 
-(* A write that finds nothing makes a database as well. A transaction that is in it may have made more, which nobody sees yet. *)
+(* A write that finds nothing makes a database as well. *)
 let tidy_database t db engine =
   Retries.forget_old engine;
-  if Engine.collection_names engine = [] && Engine.states engine = 0 then dropped t db engine
+  if Engine.collection_names engine = [] then dropped t db engine
 
 let now_and_then = 600.
 
