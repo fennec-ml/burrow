@@ -14,7 +14,10 @@ mongodump --uri mongodb://localhost:27017 --archive | mongorestore --uri mongodb
 v}
 
 Everything comes along: documents of all types, GridFS, time series, views, indexes of every kind, validators, collations, capped and clustered collections, and
-the users with their roles and the passwords that they have. The way back is the same line with the two addresses exchanged.
+the users with their roles and the passwords that they have.
+
+The way back is the same line with the two addresses exchanged. Drop an {{!page-operation} index of columns} before that, for a [mongod] does not know it and
+then makes none of the indexes of its collection.
 
 This Burrow asks nobody for a login, and only programs on the same machine reach it. Started again with [--auth] it lets in the users of the old server.
 

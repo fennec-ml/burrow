@@ -24,7 +24,7 @@ type durability = Url.durability = Full | Relaxed | No_sync
 (** See {!Url.durability}. *)
 
 exception Full_disk
-(** Neither the disk nor the map has room. Nothing of the write remains, and reading and deleting go on. *)
+(** Neither the disk nor the map has room. Nothing of the write remains, and reading goes on. *)
 
 exception Disk_failed of string
 (** The disk did not take what was written, and nobody knows what it has of it. Reading goes on, but no more is written until the
