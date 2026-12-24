@@ -140,6 +140,9 @@ int burrow_begin_write(burrow_env *, int wait, MDB_txn **);
    If it has written a gigabyte, or into too many pages, it is MDB_MAP_FULL or MDB_TXN_FULL. */
 int burrow_begin_draft(burrow_env *, MDB_txn *reader, MDB_txn **);
 
+/* the bytes of memory that it has for what it has written */
+uint64_t burrow_drafted(MDB_txn *);
+
 /* Whatever comes back, the transaction is over. [id] is its number, or 0 if it wrote nothing: then the next one has it. */
 int burrow_commit(MDB_txn *, uint64_t *id);
 int burrow_commit_child(MDB_txn *);

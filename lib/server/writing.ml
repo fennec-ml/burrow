@@ -3,7 +3,7 @@ open Query
 
 type did = Retries.result = { n : int; modified : int; upserted : Bson.t option }
 type into = { engine : Engine.t; collection : Engine.collection; ns : string }
-type statement = { index : int; into : into; several : bool; run : Engine.session -> did }
+type statement = { index : int; what : string; into : into; several : bool; run : Engine.session -> did }
 type outcome = { did : (int * did) list; errors : (int * Answer.error) list; again : int list }
 
 let nothing = { did = []; errors = []; again = [] }
@@ -44,7 +44,14 @@ exception While of string * exn
 (* No index for a text or a place, or a view: what is found before anything is done. *)
 let before_it = [ 27; 166; 291 ]
 
-let itself = function While (_, e) -> e | e -> e
+(* An update that somebody ends, or the clock, says what it was. *)
+let ended = [ 50; 290; 11600; 11601 ]
+
+let itself = function
+  | While ("update", Refused.Refused (code, why)) when List.mem code ended ->
+    Refused.Refused (code, "Plan executor error during update :: caused by :: " ^ why)
+  | While (_, e) -> e
+  | e -> e
 
 (* Only after a refusal [read] says, by reading the statement again, whether it was about that. *)
 let doing what ~read f =
@@ -86,7 +93,12 @@ let explained ask into ?(index = 0) f tx =
 
 (* ---- doing them ------------------------------------------------------------------------------------------- *)
 
-type state = { left : statement list; outcome : outcome; runs : Retries.run list }
+type state = {
+  left : statement list;
+  outcome : outcome;
+  runs : Retries.run list;
+  held : Engine.holder option; (* the next one has to wait for him *)
+}
 
 let one (ask : Ask.t) tx state s =
   let outcome = state.outcome in
@@ -94,9 +106,10 @@ let one (ask : Ask.t) tx state s =
   | Some did -> { state with outcome = { outcome with did = (s.index, did) :: outcome.did; again = s.index :: outcome.again } }
   | None -> (
     (* one that changes several documents can be refused after some of them *)
+    let is_apart = ask.transaction = None && (s.several || Engine.is_heeding tx) in
     let run () =
       let run = warned ask s.into s.index s.run in
-      match if s.several && ask.place = None then Engine.part tx run else run tx with
+      match if is_apart then Engine.part tx run else run tx with
       | did -> Ok did
       | exception e -> ( match refusal ask s.into s.index tx e with Some e -> Error e | None -> raise (itself e))
     in
@@ -115,9 +128,12 @@ let some (ask : Ask.t) engine ~ordered state tx =
     match state.left with
     | [] -> state
     | _ when ordered && state.outcome.errors <> [] -> { state with left = [] }
-    | s :: left ->
-      let state = { (one ask tx state s) with left } in
-      if left <> [] && ask.place = None && Engine.others_wait engine && Unix.gettimeofday () -. began > turn then state else go state
+    | s :: left -> (
+      match one ask tx state s with
+      | exception Engine.Held holder -> { state with held = Some holder }
+      | state ->
+        let state = { state with left } in
+        if left <> [] && ask.transaction = None && Engine.others_wait engine && Unix.gettimeofday () -. began > turn then state else go state)
   in
   let after = go state in
   Option.iter
@@ -132,16 +148,20 @@ let checked (ask : Ask.t) f tx =
   let unless name way f tx = if Fields.flag ask.cmd name then way tx f else f tx in
   unless "bypassDocumentValidation" Engine.unchecked (unless "bypassEmptyTsReplacement" Engine.verbatim f) tx
 
-let together (ask : Ask.t) ?(alone = false) into f =
-  Running.in_turn ask.running (fun come -> Engine.together into.engine ~alone:(alone || is_new into) (fun tx -> come (); checked ask f tx))
+(* in a transaction there is nobody else *)
+let once (ask : Ask.t) ?(alone = false) ~heeds into f =
+  if ask.transaction <> None then Engine.together into.engine (checked ask f)
+  else
+    Running.in_turn ask.running (fun come -> Engine.together into.engine ~alone:(alone || is_new into) ~heeds (fun tx -> come (); checked ask f tx))
 
-let as_one (ask : Ask.t) into f =
-  match ask.place with
-  | Some place -> checked ask (explained ask into f) place.tx
-  | None -> together ask ~alone:true into (explained ask into f)
+let wait (ask : Ask.t) what holder = try Heed.await ask holder with e -> raise (itself (While (what, e)))
+let together ask ?alone what into f = Heed.writing (wait ask what) (fun ~heeds -> once ask ?alone ~heeds into f)
+let as_one ask ?(what = "") into f = together ask ~alone:true what into (explained ask into f)
 
 let alone (ask : Ask.t) s outcome =
-  let run () = match together ask s.into (explained ask s.into ~index:s.index s.run) with did -> Ok did | exception Answer.Failed e -> Error e in
+  let run () =
+    match together ask s.what s.into (explained ask s.into ~index:s.index s.run) with did -> Ok did | exception Answer.Failed e -> Error e
+  in
   match Seen.statement ask.seen s.index run with
   | Ok did -> { outcome with did = (s.index, did) :: outcome.did }
   | Error e -> { outcome with errors = (s.index, e) :: outcome.errors }
@@ -154,22 +174,26 @@ let before (ask : Ask.t) engine =
 
 (* of one database *)
 let here (ask : Ask.t) engine ~ordered statements outcome =
-  let rec go state =
-    match List.find_opt (fun s -> is_new s.into) state.left with
-    | _ when state.left = [] -> state
-    | created ->
-      let into = match created with Some s -> s.into | None -> (List.hd state.left).into in
-      go (together ask into (some ask engine ~ordered state))
+  (* after any mistake a transaction is over *)
+  let ordered = ordered || ask.transaction <> None in
+  let rec go times state =
+    match state.left with
+    | [] -> state
+    | first :: _ -> (
+      let new_one = if ask.transaction = None then List.find_opt (fun s -> is_new s.into) state.left else None in
+      let into = (Option.value ~default:first new_one).into in
+      let after = once ask ~heeds:(times > 0) into (some ask engine ~ordered { state with held = None }) in
+      match after.held with
+      | None -> go times after
+      | Some holder -> wait ask (List.hd after.left).what holder; go (times - 1) after)
   in
-  match ask.place with
-  | Some place -> (checked ask (some ask engine ~ordered:true { left = statements; outcome; runs = [] }) place.tx).outcome
-  | None -> (go { left = statements; outcome; runs = before ask engine }).outcome
+  (go Heed.most { left = statements; outcome; runs = before ask engine; held = None }).outcome
 
 let run (ask : Ask.t) ~ordered statements =
   let rec go outcome = function
     | [] -> outcome
     | _ when ordered && outcome.errors <> [] -> outcome
-    | [ s ] when ask.place = None && ask.retry = None -> alone ask s outcome
+    | [ s ] when ask.transaction = None && ask.retry = None -> alone ask s outcome
     | s :: _ as statements ->
       let same, others = List.partition (fun o -> o.into.engine == s.into.engine) statements in
       (* in their order, if it matters *)
@@ -185,36 +209,48 @@ let run (ask : Ask.t) ~ordered statements =
 
 (* ---- each of them -------------------------------------------------------------------------------------------- *)
 
-(* What leaves a capped collection depends on all that came before, which another transaction may add to. *)
-let only_outside (ask : Ask.t) into refuse = match Engine.kind into.collection with Capped _ when ask.place <> None -> refuse into.ns | _ -> ()
+(* What leaves a capped collection depends on all that came before, which others may add to. *)
+let only_outside (ask : Ask.t) into refuse = match Engine.kind into.collection with Capped _ when ask.transaction <> None -> refuse into.ns | _ -> ()
 
 let not_in_a_transaction ns =
   Refused.refuse 263 "Collection '%s' is a capped collection. Writes in transactions are not allowed on capped collections." ns
+
+(* and in which bucket something goes, on those that are there. This ends the command. *)
+let check_series (ask : Ask.t) into refuse = match Engine.kind into.collection with Series _ when ask.transaction <> None -> refuse () | _ -> ()
+
+let no_measurement (ask : Ask.t) into () =
+  Refused.refuse 263 "time-series insert %sfailed: %s :: caused by :: Cannot insert into a time-series collection in a multi-document transaction: %s"
+    (if ask.name = "bulkWrite" then "in bulkWrite " else "") into.ns into.ns
+
+let not_several (ask : Ask.t) into what () =
+  Refused.refuse 263 "Cannot perform a multi %s inside of a multi-document transaction on a time-series collection: %s.system.buckets.%s" what ask.db
+    (Engine.name into.collection)
 
 (* MongoDB's tools copy a time series as it lies in a mongod, packed in buckets. Those that Burrow wrote before it did so have measurements. *)
 let is_bucket (ask : Ask.t) into doc =
   Ask.is_raw ask into.collection && match Engine.kind into.collection with Series series -> Bson.get doc series.time = None | _ -> false
 
 let inserted = { n = 1; modified = 0; upserted = None }
-let made_id (ask : Ask.t) () = Ask.made ask (fun () -> Bson.Object_id (Id.object_id ()))
+let made_id () = Bson.Object_id (Id.object_id ())
 
 let put_in (ask : Ask.t) into index ~several put =
   Counts.add ask.server.counts Insert 1;
+  check_series ask into (no_measurement ask into);
   let run tx =
     Running.step ask.running;
     only_outside ask into not_in_a_transaction;
     put tx (if Profiles.any ask.server.profiles then Some (Ask.effort ask) else None);
     inserted
   in
-  { index; into; several; run }
+  { index; what = "insert"; into; several; run }
 
 let insert ask into index doc =
   if is_bucket ask into doc then put_in ask into index ~several:true (fun tx effort -> Engine.insert_raw into.engine ~tx ?effort into.collection doc)
-  else put_in ask into index ~several:false (fun tx effort -> ignore (Engine.insert into.engine ~tx ?effort ~make_id:(made_id ask) into.collection doc))
+  else put_in ask into index ~several:false (fun tx effort -> ignore (Engine.insert into.engine ~tx ?effort ~make_id:made_id into.collection doc))
 
 let insert_encoded ask into index doc =
   if Ask.is_raw ask into.collection then insert ask into index (Codec.decode doc)
-  else put_in ask into index ~several:false (fun tx effort -> Engine.insert_encoded into.engine ~tx ?effort ~make_id:(made_id ask) into.collection doc)
+  else put_in ask into index ~several:false (fun tx effort -> Engine.insert_encoded into.engine ~tx ?effort ~make_id:made_id into.collection doc)
 
 type change = {
   selector : Bson.t;
@@ -266,7 +302,7 @@ let read_update ~vars ?filters ~upsert ~sort selector change =
 
 let update (ask : Ask.t) into ~said index u =
   Counts.add ask.server.counts Update 1;
-  let make_id = made_id ask in
+  if u.multi then check_series ask into (not_several ask into "update");
   let run tx =
     only_outside ask into not_in_a_transaction;
     if u.multi then not_again ask "multi=true";
@@ -280,14 +316,15 @@ let update (ask : Ask.t) into ~said index u =
     let r =
       doing "update" ~read (fun () ->
           Engine.update into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint into.collection ~multi:u.multi ~upsert:u.upsert ~sort ?filters ~vars
-            ~make_id selector u.change)
+            ~make_id:made_id selector u.change)
     in
     { n = (if r.upserted = None then r.matched else 1); modified = r.modified; upserted = r.upserted }
   in
-  { index; into; several = u.multi; run }
+  { index; what = "update"; into; several = u.multi; run }
 
 let delete (ask : Ask.t) into ~said index ~selector ~multi ~hint =
   Counts.add ask.server.counts Delete 1;
+  if multi then check_series ask into (not_several ask into "delete");
   let run tx =
     only_outside ask into (Refused.refuse 20 "Cannot remove from a capped collection in a multi-document transaction: %s");
     if multi then not_again ask "limit=0";
@@ -303,7 +340,7 @@ let delete (ask : Ask.t) into ~said index ~selector ~multi ~hint =
     in
     { n; modified = 0; upserted = None }
   in
-  { index; into; several = false; run }
+  { index; what = "delete"; into; several = false; run }
 
 (* ---- the commands ----------------------------------------------------------------------------------------------- *)
 
@@ -433,7 +470,7 @@ let changed (ask : Ask.t) into tx =
   doing "findAndModify" ~read @@ fun () ->
   let before, after, r =
     Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~fields ~upsert:(flag "upsert") ?filters ~vars
-      ~make_id:(made_id ask) c selector what
+      ~make_id:made_id c selector what
   in
   let value = Option.fold ~none:Bson.Null ~some:show (if flag "new" then after else before) in
   let last =
@@ -465,8 +502,7 @@ let find_and_modify (ask : Ask.t) =
       ask.retry;
     answer
   in
-  match (ask.place, Ask.done_before ask into.engine) with
-  | Some place, _ -> Answer.values (checked ask (explained ask into work) place.tx)
-  | None, None -> Answer.values (together ask into (explained ask into work))
-  | None, Some (Answer answer) -> Answer.values (Bson.fields answer @ [ ("retriedStmtId", Bson.Int 0) ])
-  | None, Some _ -> Refused.refuse 217 "a write with this number was done before, and it was another one"
+  match Ask.done_before ask into.engine with
+  | None -> Answer.values (together ask "findAndModify" into (explained ask into work))
+  | Some (Answer answer) -> Answer.values (Bson.fields answer @ [ ("retriedStmtId", Bson.Int 0) ])
+  | Some _ -> Refused.refuse 217 "a write with this number was done before, and it was another one"

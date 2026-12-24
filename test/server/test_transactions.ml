@@ -3,8 +3,6 @@
 
 open Support
 
-let session () : Bson.t = Document [ ("id", Binary { subtype = 4; data = Mirage_crypto_rng.generate 16 }) ]
-let numbered session n more = [ ("lsid", session); ("txnNumber", Bson.Int64 (Int64.of_int n)) ] @ more
 let next session n = numbered session n [ ("autocommit", Bson.bool false) ]
 let first session n = next session n @ [ ("startTransaction", yes) ]
 let insert ?(into = "c") docs = [ ("insert", s into); ("documents", l docs) ]
@@ -26,6 +24,8 @@ let with_two f =
       f server (run a) (run b) (e, c))
 
 let n_of (e, c) id = Option.bind (Burrow.Engine.find_one e c (d [ ("_id", i id) ])) (fun doc -> Bson.get_int doc "n")
+
+let%test_unit "as a real mongod answers" = as_recorded "transactions"
 
 let%test_unit "one after the other, from any connection" =
   with_two (fun _ a b (e, c) ->
@@ -70,10 +70,25 @@ let%test_unit "thousands that have read and think do not keep others from readin
       is "others read" "cursor.firstBatch.0.n" (i 0) (b (find [ ("_id", i 1) ]));
       check "each goes on" (List.for_all (fun x -> List.length (batch (more x)) = 1) sessions);
       ignore (b (set 2 [ ("n", i 5) ]));
-      (* what they saw is not so any more, and the first ones have no snapshot in which it is *)
       let again x = a (find [ ("_id", i 2) ] @ next x 1) in
-      is "the last one sees it as it was" "cursor.firstBatch.0.n" (i 0) (again (List.nth sessions 1099));
-      is "the first one begins anew" "code" (i 112) (again (List.hd sessions)))
+      check "and sees it as it was" (List.for_all (fun x -> get "cursor.firstBatch.0.n" (again x) = i 0) sessions))
+
+let%test_unit "of those that hold more old states than there is room for, the one that is silent for the longest time ends" =
+  with_two (fun _ a b _ ->
+      let sessions = Array.init 520 (fun _ -> session ()) in
+      let begin_ n x =
+        let answer = a (find [ ("_id", i 2) ] @ first x 1) in
+        (* one of the oldest ones is not silent *)
+        if n > 0 then ignore (a (find [ ("_id", i 3) ] @ next sessions.(0) 1));
+        ignore (b (set 2 [ ("n", i (n + 1)) ]));
+        get "cursor.firstBatch.0.n" answer = i n
+      in
+      check "each begins in a state of its own" (Array.for_all Fun.id (Array.mapi begin_ sessions));
+      let sees n = get "cursor.firstBatch.0.n" (a (find [ ("_id", i 2) ] @ next sessions.(n) 1)) in
+      check "the one that goes on is there" (sees 0 = i 0);
+      is "one that was silent is not" "errorLabels" transient (a (find [ ("_id", i 2) ] @ next sessions.(1) 1));
+      check "nor are the next ones" (List.for_all (fun n -> sees n = Null) (List.init 19 succ));
+      check "and all others see what they saw" (List.for_all (fun n -> sees (n + 30) = i (n + 30)) (List.init 490 Fun.id)))
 
 let%test_unit "what others write meanwhile" =
   with_two (fun _ a b (e, c) ->
@@ -98,10 +113,81 @@ let%test_unit "what others write meanwhile" =
       is "and is to be done again" "errorLabels" transient conflict;
       check "nothing was lost" (n_of (e, c) 1 = Some 50);
       ignore (a (plus 1 @ first x 3));
-      ignore (b (plus 1 @ first y 1));
-      is "of two that change the same" "ok" (i 1) (b ~db:"admin" (commit @ next y 1));
-      is "the other does it after that, for its answers are the same" "ok" (i 1) (a ~db:"admin" (commit @ next x 3));
-      check "so that none is lost" (n_of (e, c) 1 = Some 52))
+      is "of two that change the same the second is told at once" "code" (i 112) (b (plus 1 @ first y 1));
+      is "and the first one is not disturbed" "ok" (i 1) (a ~db:"admin" (commit @ next x 3));
+      check "so that none is lost" (n_of (e, c) 1 = Some 51);
+      ignore (a (plus 2 @ first x 4));
+      program 2 100;
+      is "the program does not heed them, and then it is the transaction that is too late" "code" (i 112) (a ~db:"admin" (commit @ next x 4));
+      check "with nothing of it" (n_of (e, c) 2 = Some 100))
+
+let%test_unit "a client that writes waits for the transactions in its way" =
+  with_two (fun _ a b (e, c) ->
+      let x = session () and order = ref [] in
+      let did what = order := what :: !order in
+      ignore (a (plus 1 @ first x 1));
+      let others =
+        [ (fun () -> is "one" "nModified" (i 1) (b (plus 1)); did "wrote");
+          (fun () -> ignore (b [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("n", i 1) ]); ("name", s "n_1") ] ]) ]); did "indexed") ]
+      in
+      let the_transaction () =
+        Eio_unix.sleep 0.05;
+        is "it still sees the state without them" "cursor.firstBatch.0.n" (i 1) (a (find [ ("_id", i 1) ] @ next x 1));
+        did "committed";
+        is "committed" "ok" (i 1) (a ~db:"admin" (commit @ next x 1))
+      in
+      Eio.Fiber.all (the_transaction :: others);
+      check "after it" (List.nth !order 2 = "committed" && n_of (e, c) 1 = Some 2 && List.length (Burrow.Engine.indexes c) = 1);
+      (* what comes before that in the same command is done, whatever becomes of the rest *)
+      ignore (a (plus 2 @ first x 2));
+      let plus_one id = d [ ("q", d [ ("_id", i id) ]); ("u", d [ ("$inc", d [ ("n", i 1) ]) ]) ] in
+      let two = [ ("update", s "c"); ("updates", l (List.map plus_one [ 3; 2 ])) ] in
+      is "it does not wait for ever" "code" (i 50) (b (two @ [ ("maxTimeMS", i 50) ]));
+      check "the first of two" (List.map (n_of (e, c)) [ 2; 3 ] = [ Some 0; Some 1 ]);
+      let ended = ref Bson.Null in
+      Eio.Fiber.all
+        [ (fun () -> ended := b (two @ [ ("comment", s "waits") ]));
+          (fun () ->
+            Eio_unix.sleep 0.05;
+            let ops = batch (a ~db:"admin" [ ("aggregate", i 1); ("pipeline", l [ d [ ("$currentOp", d []) ] ]); ("cursor", d []) ]) in
+            match List.find_opt (fun op -> get "command.comment" op = s "waits") ops with
+            | Some op -> ignore (a ~db:"admin" [ ("killOp", i 1); ("op", get "opid" op) ])
+            | None -> fail "nobody sees who waits") ];
+      is "and it can be ended" "code" (i 11601) !ended;
+      (* a pipeline that finds somebody in its way when it has written the half of it *)
+      let from = Burrow.Engine.collection e "from" in
+      List.iter (fun n -> ignore (Burrow.Engine.insert e from (d [ ("_id", i n); ("n", i 1000) ]))) (List.init 300 succ);
+      let into stage = [ ("aggregate", s "from"); ("pipeline", l [ d [ stage ] ]); ("cursor", d []) ] in
+      let merge = into ("$merge", d [ ("into", s "c"); ("whenMatched", l [ d [ ("$set", d [ ("n", d [ ("$add", l [ s "$n"; s "$$new.n" ]) ]) ]) ] ]) ]) in
+      let waits command =
+        let answer = ref Bson.Null in
+        Eio.Fiber.all
+          [ (fun () -> answer := b command);
+            (fun () -> Eio_unix.sleep 0.05; is "committed" "ok" (i 1) (a ~db:"admin" (commit @ next x 3))) ];
+        is "it is done" "ok" (i 1) !answer
+      in
+      ignore (a (plus 3 @ first x 3));
+      waits merge;
+      let shown ids = String.concat " " (List.map (fun id -> Option.fold ~none:"-" ~some:string_of_int (n_of (e, c) id)) ids) in
+      check_eq "each once" ~show:Fun.id ~expected:"1002 1000 1003 1000" ~got:(shown [ 1; 2; 3; 300 ]);
+      ignore (a (plus 3 @ first x 4));
+      Eio.Fiber.all
+        [ (fun () -> is "one that takes its place" "ok" (i 1) (b (into ("$out", s "c"))));
+          (fun () -> Eio_unix.sleep 0.05; is "after that, too" "ok" (i 1) (a ~db:"admin" (commit @ next x 4))) ];
+      check_eq "is there as a whole" ~show:Fun.id ~expected:"1000 1000 1000" ~got:(shown [ 1; 3; 300 ]))
+
+let%test_unit "who reads what is hot and writes elsewhere is not in the way" =
+  with_two (fun _ a b here ->
+      let x = session () in
+      let done_ =
+        List.init 20 (fun n ->
+            ignore (a (find [ ("_id", i 1) ] @ first x (n + 1)));
+            ignore (b (plus 1));
+            ignore (a (plus 2 @ next x (n + 1)));
+            ignore (b (plus 1));
+            get "ok" (a ~db:"admin" (commit @ next x (n + 1))))
+      in
+      check "each at its first try" (List.for_all (( = ) (Bson.Float 1.)) done_ && n_of here 1 = Some 40 && n_of here 2 = Some 20))
 
 let%test_unit "many clients that count" =
   with_server (fun server ->
@@ -126,17 +212,72 @@ let%test_unit "many clients that count" =
       Eio.Fiber.all (List.init 8 (fun _ -> client));
       check_eq (Printf.sprintf "each once, after %d in vain" !again) ~show:string_of_int ~expected:80 ~got:(Option.get (n_of (e, c) 1)))
 
+let%test_unit "many clients that each move money between two of ten accounts" =
+  with_server (fun server ->
+      let e = Burrow.Databases.get server.databases "t" in
+      let c = Burrow.Engine.collection e "c" in
+      List.iter (fun n -> ignore (Burrow.Engine.insert e c (d [ ("_id", i n); ("n", i 100) ]))) (List.init 10 Fun.id);
+      let sum () = Bson.get_int (List.hd (Burrow.Engine.aggregate e c [ d [ ("$group", d [ ("_id", Bson.Null); ("n", d [ ("$sum", s "$n") ]) ]) ] ])) "n" in
+      let clients = 12 and each = 15 and most = ref 0 and moved = ref 0 in
+      let client number () =
+        let c = server.connect () and x = session () and random = Random.State.make [| number |] and txn = ref 0 in
+        let run ?(db = "t") command = Client.ask c ~db command in
+        let ok answer = get "ok" answer = Float 1. && get "writeErrors" answer = Null in
+        let add n id = [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("_id", i id) ]); ("u", d [ ("$inc", d [ ("n", i n) ]) ]) ] ]) ] in
+        let rec move ~from ~into amount tries =
+          incr txn;
+          most := max !most tries;
+          let out = ok (run (add (-amount) from @ first x !txn)) in
+          let is_done = out && ok (run (add amount into @ next x !txn)) && ok (run ~db:"admin" (commit @ next x !txn)) in
+          if is_done then incr moved
+          else begin
+            (* as a driver does it, who comes too late lets the others go on for a moment *)
+            Eio_unix.sleep (Random.State.float random (0.0005 *. Float.pow 2. (float_of_int (min tries 6))));
+            if tries < 100 then move ~from ~into amount (tries + 1)
+          end
+        in
+        for _ = 1 to each do
+          let from = Random.State.int random 10 in
+          move ~from ~into:((from + 1 + Random.State.int random 9) mod 10) (1 + Random.State.int random 20) 1
+        done
+      in
+      Eio.Fiber.all (List.init clients client);
+      check_eq "all of them" ~show:string_of_int ~expected:(clients * each) ~got:!moved;
+      check (Printf.sprintf "after %d tries at most" !most) (!most < 50);
+      check_eq "none is lost and none made" ~show:string_of_int ~expected:1000 ~got:(Option.get (sum ())))
+
+let%test_unit "what all of them together may take of the memory" =
+  with_server (fun server ->
+      let engine name () = Burrow.Databases.get server.databases name in
+      let all = Transaction.none ~bytes:4_500_000 in
+      let begin_ () = Transaction.start all ~over:(fun ~committed:_ -> ()) in
+      let write t kilobytes =
+        let running = Running.start () in
+        let insert () =
+          let e = Transaction.engine t "t" (engine "t") in
+          for _ = 1 to kilobytes / 100 do ignore (Burrow.Engine.insert e (Burrow.Engine.collection e "c") (d [ ("text", s (String.make 100_000 'x')) ])) done;
+          Answer.values []
+        in
+        match Transaction.run t running insert with (_ : Answer.t) -> `Done | exception Query.Refused.Refused (code, _) -> `Refused code
+      in
+      let large = begin_ () and small = begin_ () and last = begin_ () in
+      check "there is room" (write large 3000 = `Done && write small 500 = `Done);
+      check "who goes beyond it is refused" (write last 1500 = `Refused 388 && Transaction.is_over last);
+      check "and the others go on" (write large 100 = `Done && write small 100 = `Done);
+      Transaction.abort large "given up";
+      check "there is room again when one is over" (write (begin_ ()) 1500 = `Done && not (Transaction.is_over small)))
+
 let%test_unit "collections and indexes in a transaction" =
   with_two (fun _ a b (e, _) ->
       let x = session () in
       let index = [ ("createIndexes", s "new"); ("indexes", l [ d [ ("key", d [ ("k", i 1) ]); ("name", s "k_1"); ("unique", yes) ] ]) ] in
       let names () = List.map (get "name") (batch (b [ ("listCollections", i 1); ("nameOnly", yes) ])) in
-      ignore (a (insert ~into:"new" [ d [ ("_id", i 1); ("k", i 1) ] ] @ first x 1));
-      is "an index of what was made in it" "numIndexesAfter" (i 2) (a (index @ next x 1));
+      is "an index of what is made in it" "numIndexesAfter" (i 2) (a (index @ first x 1));
+      ignore (a (insert ~into:"new" [ d [ ("_id", i 1); ("k", i 1) ] ] @ next x 1));
       is "holds there" "writeErrors.0.code" (i 11000) (a (insert ~into:"new" [ d [ ("_id", i 2); ("k", i 1) ] ] @ next x 1));
       check "with an error nothing is left" (names () = [ s "c" ] && Burrow.Engine.collection_opt e "new" = None);
-      ignore (a (insert ~into:"new" [ d [ ("_id", i 1); ("k", i 1) ] ] @ first x 2));
-      ignore (a (index @ next x 2));
+      ignore (a (index @ first x 2));
+      ignore (a (insert ~into:"new" [ d [ ("_id", i 1); ("k", i 1) ] ] @ next x 2));
       check "no one else sees it" (names () = [ s "c" ] && batch (b (find ~from:"new" [])) = []);
       is "it does" "cursor.firstBatch.0.k" (i 1) (a (find ~from:"new" [ ("k", i 1) ] @ next x 2));
       ignore (a ~db:"admin" (commit @ next x 2));

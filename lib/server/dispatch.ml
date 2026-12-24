@@ -44,29 +44,23 @@ let in_one_state f = match f () with v -> v | exception Engine.Closed -> Refused
 
 (* ---- in a transaction ------------------------------------------------------------------------------------------ *)
 
-let statement (ask : Ask.t) (c : Commands.t) ~writes ~key ~number ~first =
+let check_database = function
+  | "local" -> Refused.refuse 263 "Cannot run command against the 'local' database in a transaction."
+  | "config" -> Refused.refuse 263 "Cannot run command against the config database in a transaction."
+  | _ -> ()
+
+let statement (ask : Ask.t) (c : Commands.t) ~key ~number ~first =
   (match c.transaction with Outside why -> Refused.refuse 263 "%s" why | Inside | Ends -> ());
   if Fields.there ask.cmd "writeConcern" then Refused.refuse 72 "writeConcern is not allowed within a multi-statement transaction";
   if Fields.there ask.cmd "readConcern" && not first then
     Refused.refuse 72 "Only the first command in a transaction may specify a readConcern";
   if first && c.name = "killCursors" then Refused.refuse 263 "Cannot run killCursors as the first operation in a multi-document transaction.";
-  let server = ask.server in
-  let way =
-    match c.about ask with
-    | [ db ] when db = "local" || db = "config" -> Refused.refuse 263 "Cannot run command against the '%s' database in a transaction." db
-    | [ db ] -> fun _ -> Server.way server db
-    | [] -> fun t -> ( match Transaction.where t with Some way -> way | None -> Server.way server ask.db)
-    | _ -> Refused.refuse 263 "a transaction of Burrow stays within one database"
-  in
-  let s = Session.get server.sessions key in
+  List.iter check_database (c.about ask);
+  let s = Session.get ask.server.sessions key in
   Eio.Mutex.use_ro s.lock (fun () ->
-      let t = (if first then Session.begin_transaction else Session.open_transaction) s number ask.cmd in
-      if first then Metrics.begun server.metrics;
-      let again place = c.run { ask with place = Some place } in
-      let ends () = Metrics.aborted server.metrics ~since:(Transaction.began t); Cursors.end_transaction server.cursors key in
-      Fun.protect
-        (fun () -> Transaction.run ~sw:server.sw t (way t) ask.running ~writes ~size:ask.size again)
-        ~finally:(fun () -> if Transaction.is_over t then ends ()))
+      let begin_ () = Session.begin_transaction s number ask.cmd (Server.begin_transaction ask.server key) in
+      let t = if first then begin_ () else Session.open_transaction s number ask.cmd in
+      Transaction.run t ask.running (fun () -> c.run { ask with transaction = Some t }))
 
 let numbered (ask : Ask.t) (c : Commands.t) ~key ~number =
   let s = Session.get ask.server.sessions key in
@@ -121,8 +115,8 @@ let ask_of server (peer : Peer.t) running ~size ~documents cmd (c : Commands.t) 
   let session = Option.map (fun lsid -> Session.key ~owner:peer.owner (Option.get (Bson.get lsid "id"))) (Fields.object_opt cmd "lsid") in
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
   Option.iter (Session.use server.sessions) session;
-  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; documents; size; session; place = None; snapshot = None;
-    retry = None; seen = begin_to_see server c.name }
+  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; documents; size; session; transaction = None;
+    snapshot = None; retry = None; seen = begin_to_see server c.name }
 
 let perform (ask : Ask.t) (c : Commands.t) =
   let { Ask.server; cmd; running; _ } = ask in
@@ -132,7 +126,7 @@ let perform (ask : Ask.t) (c : Commands.t) =
   let in_transaction = match part with Statement _ -> true | Itself | Numbered _ -> false in
   Concerns.check_read server cmd ~name:c.name ~levels:c.levels ~in_transaction;
   Concerns.catch_up server cmd ~db:ask.db;
-  if writes && Frozen.count server.frozen > 0 then Running.(waiting running (fun () -> in_turn running (fun come -> Frozen.await server.frozen; come ())));
+  if writes then Frozen.wait server.frozen running;
   Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
   if not in_transaction then Profiler.settle ask;
   let answer =
@@ -142,7 +136,7 @@ let perform (ask : Ask.t) (c : Commands.t) =
         | Itself when Concerns.is_of_snapshot ask.cmd && c.name <> "getMore" -> in_one_state (fun () -> from_snapshot ask c)
         | Itself -> wherever_it_is (fun () -> c.run ask)
         | Numbered (key, number) -> wherever_it_is (fun () -> numbered ask c ~key ~number)
-        | Statement { session = key; number; first } -> in_one_state (fun () -> statement ask c ~writes ~key ~number ~first))
+        | Statement { session = key; number; first } -> in_one_state (fun () -> statement ask c ~key ~number ~first))
   in
   (* the documents of users and roles can be written as any other, which is how a dump is restored *)
   if writes && ask.db = Accounts.home && List.mem Accounts.home (c.about ask) then Accounts.all_changed server.accounts;

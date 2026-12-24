@@ -1,13 +1,13 @@
-type t = { store : Store.t; txn : [ `R ] Store.txn; lock : Mutex.t; users : int Atomic.t }
+type t = { store : Store.t; txn : [ `R ] Store.txn; lock : Mutex.t; users : int Atomic.t; over : unit -> unit }
 
-let take ?wait store = { store; txn = Store.begin_read ?wait store; lock = Mutex.create (); users = Atomic.make 1 }
+let take ?wait ?(over = ignore) store = { store; txn = Store.begin_read ?wait store; lock = Mutex.create (); users = Atomic.make 1; over }
 let share t = Atomic.incr t.users; t
 
 let rec share_if_used t =
   let users = Atomic.get t.users in
   if users = 0 then None else if Atomic.compare_and_set t.users users (users + 1) then Some t else share_if_used t
 
-let release t = if Atomic.fetch_and_add t.users (-1) = 1 then Store.end_read t.store t.txn
+let release t = if Atomic.fetch_and_add t.users (-1) = 1 then begin Store.end_read t.store t.txn; t.over () end
 let id t = Store.id t.txn
 let read t f = Mutex.protect t.lock (fun () -> Store.go_on t.store t.txn f)
 

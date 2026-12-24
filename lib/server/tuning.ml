@@ -12,6 +12,7 @@ type t = {
   mutable localhost_exception : bool;
   mutable needs_version : bool;
   mutable command_memory : int;
+  transaction_memory : int;
   changed : Eio.Condition.t;
 }
 
@@ -21,7 +22,7 @@ let is_in_sample t = t.sample_rate >= 1. || Random.float 1. < t.sample_rate
 let is_told t ~slow = t.log_level > 0 || (slow && t.slow_ms <> None)
 let usual_expire_seconds = 60
 
-let usual ?slow_ms ?(command_memory = 1024 * 1024 * 1024) () =
+let usual ?slow_ms ?(command_memory = 1024 * 1024 * 1024) ~transaction_memory () =
   { log_level = 0; quiet = false; slow_ms; sample_rate = 1.; transaction_seconds = 60; lock_ms = 5000; cursor_ms = 600_000; expire_seconds = usual_expire_seconds;
     sha1_rounds = Scram.usual Sha1; sha256_rounds = Scram.usual Sha256; localhost_exception = true; needs_version = false; command_memory;
-    changed = Eio.Condition.create () }
+    transaction_memory; changed = Eio.Condition.create () }

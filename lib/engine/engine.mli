@@ -92,6 +92,10 @@ val together : t -> ?alone:bool -> ?heeds:bool -> (session -> 'a) -> 'a
 val part : session -> (session -> 'a) -> 'a
 (** What the function writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 
+val is_heeding : session -> bool
+(** Whether {!Held} can be raised in it: a draft has changed something. Who wants to keep what he has written before that does the rest as a
+    {!part}. *)
+
 val clash : session -> (Query.Key.spec * Bson.t list) option
 (** What the last refusal of a duplicate (11000) in it was about: the index, and the key that is taken. *)
 
@@ -136,12 +140,21 @@ val commit_draft : t -> ?by:Bson.t -> ?pace:(unit -> unit) -> ?note:(t -> sessio
 (** From now on everybody sees what it has changed, beside all that others have done meanwhile. It takes as long as there are changes. Whether it
     succeeds or fails, the draft is over.
     @param by as in {!commit_txn}
-    @param pace is called now and then
+    @param pace is called when its turn to write has come, and now and then after that. If it raises, nothing is written
     @param note may write more in the same transaction, into the database that it is given. It is not called if nothing has changed.
     @raise Query.Refused.Refused (112) if somebody has changed the same who did not heed it *)
 
 val end_draft : t -> unit
 (** Nothing of it has ever been there. Of one that is over, it is nothing. *)
+
+val drafted : t -> int
+(** The bytes of memory that a draft has for what it has written. *)
+
+val states : t -> int
+(** How many states of the database the drafts of it have begun in that are open. Each has a place among those who read, and there are 1024. *)
+
+val is_own : collection -> bool
+(** Whether the draft that it is of has made it, so that nobody else knows it yet. *)
 
 type holder
 (** Who has a draft open. *)

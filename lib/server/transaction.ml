@@ -1,222 +1,99 @@
 open Burrow
 open Query
 
-type place = { tx : Engine.session; running : Running.t; made : Made.t; now : Bson.t }
-type statement = { again : place -> Answer.t; what : Made.t; at : Bson.t; answered : Digest.t }
-type ground = Nowhere | Snapshot of Engine.session | Writer of Engine.session
-
-type way = {
-  name : string;
-  engine : Engine.t;
-  patience : unit -> float;
-  gate : Eio.Mutex.t;
-  at_gate : int Atomic.t;
-  mutable readers : t list; (* with a snapshot of this database *)
-}
-
-and t = {
+type t = {
+  number : int;
+  all : all;
   began : float;
-  mutable way : way option; (* the first statement says which *)
-  mutable ground : ground;
-  mutable moment : int; (* the state of the database for which the answers so far are right *)
-  mutable writes : bool;
-  mutable statements : statement list; (* the last first *)
-  mutable size : int; (* the bytes that they take *)
-  mutable heavy : bool; (* they were too many to be kept *)
+  told : committed:bool -> unit;
+  mutable drafts : (string * Engine.t) list;
   mutable busy : Running.t option;
   mutable last : float; (* when it was last answered *)
-  mutable slow : bool; (* its client takes time between statements *)
-  mutable since : float; (* when it got the writer *)
-  mutable replay : float; (* how long it last took to do all again *)
+  mutable bytes : int; (* that its drafts had then *)
   mutable over : bool;
 }
 
-(* ---- the way to the writer ---------------------------------------------------------------------------
+and all = { open_ : (int, t) Hashtbl.t; most_bytes : int; mutable numbers : int; mutable bytes : int }
 
-   A database has one writer, which the program needs too. The transactions of clients queue at a gate of their own, so that
-   never more than one of them is before the program. *)
+let none ~bytes = { open_ = Hashtbl.create 16; most_bytes = bytes; numbers = 0; bytes = 0 }
 
-let way ~patience name engine = { name; engine; patience; gate = Eio.Mutex.create (); at_gate = Atomic.make 0; readers = [] }
-let wanted way = Atomic.get way.at_gate > 0 || Engine.others_wait way.engine
-
-let enter way =
-  Atomic.incr way.at_gate;
-  Fun.protect (fun () -> Eio.Mutex.lock way.gate) ~finally:(fun () -> Atomic.decr way.at_gate);
-  match Engine.begin_txn way.engine with
-  | tx -> tx
-  | exception e -> Eio.Mutex.unlock way.gate; raise e
-
-(* ---- a transaction ------------------------------------------------------------------------------------ *)
-
-let start () =
+let start all ~over =
   let now = Unix.gettimeofday () in
-  { began = now; way = None; ground = Nowhere; moment = -1; writes = false; statements = []; size = 0; heavy = false; busy = None; last = now; slow = false;
-    since = now; replay = 0.; over = false }
+  all.numbers <- all.numbers + 1;
+  let t = { number = all.numbers; all; began = now; told = over; drafts = []; busy = None; last = now; bytes = 0; over = false } in
+  Hashtbl.replace all.open_ t.number t;
+  t
 
 let is_over t = t.over
 let began t = t.began
 
-(* The bytes that all transactions together keep. *)
-let kept = Atomic.make 0
-let most = 64 * 1024 * 1024
-let most_in_all = 256 * 1024 * 1024
+let weigh (t : t) bytes =
+  t.all.bytes <- t.all.bytes + bytes - t.bytes;
+  t.bytes <- bytes
 
-let forget t =
-  ignore (Atomic.fetch_and_add kept (-t.size));
-  t.size <- 0;
-  t.statements <- []
-
-let give_back way tx = Fun.protect (fun () -> Engine.abort_txn way.engine tx) ~finally:(fun () -> Eio.Mutex.unlock way.gate)
-
-let leave t =
-  let ground = t.ground in
-  t.ground <- Nowhere;
-  match (ground, t.way) with
-  | Snapshot tx, Some way ->
-    way.readers <- List.filter (( != ) t) way.readers;
-    Engine.abort_txn way.engine tx
-  | Writer tx, Some way -> t.moment <- -1; give_back way tx
-  | _ -> ()
-
-let finish t =
-  t.over <- true;
-  forget t;
-  leave t
-
-(* ---- making room ------------------------------------------------------------------------------------------
-
-   While others wait, a client that thinks has the writer for some milliseconds only. Then the transaction is set aside: what
-   it wrote is taken back, and done again before its next statement. That is right as long as the answers are the same as
-   before; if others have changed something that it saw, it has to begin anew, which MongoDB calls a write conflict. *)
-
-let thinks = 0.005
-let share t = Float.max 0.25 (4. *. t.replay)
-
-(* one that cannot be done again is given more, and ends then *)
-let thinks_heavy = 0.1
-
-let make_room t = if t.heavy then finish t else leave t
-
-let rec watch t way tx =
-  Eio_unix.sleep thinks;
-  match t.ground with
-  | Writer tx' when tx' == tx ->
-    let now = Unix.gettimeofday () in
-    let idle = now -. t.last > (if t.heavy then thinks_heavy else thinks) in
-    if t.busy = None && wanted way && (idle || now -. t.since > share t) then make_room t else watch t way tx
-  | _ -> ()
-
-(* [ground] says whether it was got, however the race between the two fibers ended *)
-let take_writer ~sw t way =
-  Eio.Fiber.first (fun () -> t.ground <- Writer (enter way)) (fun () -> Eio_unix.sleep (way.patience ()));
-  match t.ground with
-  | Writer tx ->
-    t.since <- Unix.gettimeofday ();
-    Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw (fun () -> Hearer.contained (watch t way) tx; `Stop_daemon));
-    tx
-  | _ -> Answer.conflict "others have been writing for too long. Please retry your operation or multi-document transaction."
-
-(* A database has places for 1024 who read, and others need some, too. So the one whose client has been silent for the longest time gives
-   his up, and is given another snapshot when he goes on. *)
-let most_readers = 500
-
-let silent_for_longest way =
-  match List.filter (fun t -> t.busy = None) way.readers with
-  | [] -> None
-  | t :: rest -> Some (List.fold_left (fun t other -> if other.last < t.last then other else t) t rest)
-
-let take_snapshot t way =
-  if List.compare_length_with way.readers most_readers >= 0 then Option.iter make_room (silent_for_longest way);
-  let tx = Engine.begin_txn ~snapshot:true way.engine in
-  t.ground <- Snapshot tx;
-  way.readers <- t :: way.readers;
-  tx
-
-let digest answer = Digest.string (Frame.whole answer)
-
-let do_again t tx running =
-  let start = Unix.gettimeofday () in
-  let same s =
-    Made.rewind s.what;
-    match s.again { tx; running; made = s.what; now = s.at } with
-    | answer -> Fun.protect ~finally:(fun () -> Answer.give_back answer) (fun () -> Digest.equal (digest answer) s.answered)
-    | exception (Refused.Refused _ | Answer.Failed _) -> Running.check running; false
-  in
-  if t.heavy || not (List.for_all same (List.rev t.statements)) then
-    Answer.conflict "Write conflict: what the transaction has seen has changed. Please retry your operation or multi-document transaction.";
-  t.replay <- Unix.gettimeofday () -. start
-
-let ground ~sw t way running =
-  match t.ground with
-  | Writer tx -> tx
-  | Snapshot tx when not t.writes -> tx
-  | Snapshot _ | Nowhere ->
-    leave t;
-    let tx = if t.writes then take_writer ~sw t way else take_snapshot t way in
-    let moment = Engine.moment tx in
-    if moment <> t.moment then do_again t tx running;
-    t.moment <- moment;
-    tx
-
-(* ---- statements ------------------------------------------------------------------------------------------------ *)
-
-let keep t ~size statement =
-  let size = size + 200 in
-  if not t.heavy then begin
-    t.size <- t.size + size;
-    t.statements <- statement :: t.statements;
-    if Atomic.fetch_and_add kept size + size > most_in_all || t.size > most then begin forget t; t.heavy <- true end
+let finish ?(committed = false) t =
+  if not t.over then begin
+    t.over <- true;
+    Hashtbl.remove t.all.open_ t.number;
+    weigh t 0;
+    List.iter (fun (_, draft) -> Engine.end_draft draft) t.drafts;
+    t.told ~committed
   end
 
-let on t way =
-  match t.way with
-  | None -> t.way <- Some way
-  | Some first when first == way -> ()
-  | Some first -> Refused.refuse 263 "a transaction of Burrow stays within one database, and this one is in '%s'" first.name
+let abort t why = match t.busy with Some running -> Running.end_ running 290 why | None -> finish t
 
-let run ~sw t way running ~writes ~size again =
-  let now = Unix.gettimeofday () in
-  t.slow <- t.last > t.began && now -. t.last > thinks;
+(* ---- when there are too many ------------------------------------------------------------------------------------- *)
+
+(* A database has places for 1024 states that somebody reads, and others need some, too. *)
+let most_states = 500
+
+(* It is the one whose client has been silent for the longest time that ends. *)
+let rec make_room all name engine =
+  if Engine.states engine >= most_states then begin
+    let is_silent t = t.busy = None && List.mem_assoc name t.drafts in
+    let longer _ t = function Some other when other.last <= t.last -> Some other | _ when is_silent t -> Some t | it -> it in
+    match Hashtbl.fold longer all.open_ None with Some t -> finish t; make_room all name engine | None -> ()
+  end
+
+let check_memory t =
+  weigh t (List.fold_left (fun n (_, draft) -> n + Engine.drafted draft) 0 t.drafts);
+  if t.all.bytes > t.all.most_bytes then Refused.refuse 388 "transaction is too large and will not fit in the storage engine cache"
+
+(* ---- what it does ---------------------------------------------------------------------------------------------------- *)
+
+let engine t name find =
+  match List.assoc_opt name t.drafts with
+  | Some draft -> draft
+  | None ->
+    let refuse (other, _) = Refused.refuse 263 "a transaction of Burrow stays within one database, and this one is in '%s'" other in
+    List.iter refuse t.drafts;
+    let engine = find () in
+    make_room t.all name engine;
+    let draft = Engine.draft engine in
+    t.drafts <- (name, draft) :: t.drafts;
+    draft
+
+let during t running f =
   t.busy <- Some running;
-  t.writes <- t.writes || writes;
-  let made = Made.start () and at = Answer.now () in
-  (* a snapshot ends when a collection or an index comes or goes, and then there is another *)
-  let rec go tries =
-    let tx = ground ~sw t way running in
-    match again { tx; running; made; now = at } with
-    | answer -> answer
-    | exception Refused.Refused (246, _) when tries > 0 -> leave t; Made.rewind made; go (tries - 1)
+  Running.also running (fun () -> check_memory t);
+  Fun.protect f ~finally:(fun () -> Running.also running ignore; t.busy <- None; t.last <- Unix.gettimeofday ())
+
+let run t running f =
+  let kept () =
+    let answer = f () in
+    match if not (Answer.has_errors answer) then check_memory t with () -> answer | exception e -> Answer.give_back answer; raise e
   in
-  match on t way; go 10 with
-  | answer ->
-    t.busy <- None;
-    t.last <- Unix.gettimeofday ();
-    if Answer.has_errors answer then finish t
-    else begin
-      keep t ~size { again; what = made; at; answered = digest answer };
-      match t.ground with
-      | Writer _ when wanted way && (not t.heavy) && (t.slow || t.last -. t.since > share t) -> make_room t
-      | _ -> ()
-    end;
-    answer
-  | exception e -> t.busy <- None; finish t; raise e
+  match during t running kept with
+  | answer -> if Answer.has_errors answer then finish t; answer
+  | exception e -> finish t; raise e
 
-let commit ~sw t running ~by ~note =
-  t.busy <- Some running;
-  Fun.protect
-    ~finally:(fun () -> t.busy <- None; finish t)
-    (fun () ->
-      match t.way with
-      | Some way when t.writes ->
-        let tx = ground ~sw t way running in
-        note way.engine tx;
-        t.ground <- Nowhere;
-        Fun.protect (fun () -> Engine.commit_txn way.engine ~by tx) ~finally:(fun () -> Eio.Mutex.unlock way.gate)
-      | _ -> ())
-
-let abort t why =
-  match t.busy with
-  | Some running -> Running.end_ running 290 why
-  | None -> finish t
-
-let where t = t.way
+let commit t running ~by ~note =
+  let bring () =
+    Running.in_turn running (fun come ->
+        let has_come = ref false in
+        let pace () = if !has_come then Running.step running else begin has_come := true; come () end in
+        List.iter (fun (_, draft) -> Engine.commit_draft draft ~by ~pace ~note ()) t.drafts)
+  in
+  match during t running bring with
+  | () -> finish t ~committed:true
+  | exception e -> finish t; raise e

@@ -40,6 +40,7 @@ type t = {
   claims : Claims.t; (* what the open drafts have changed *)
   drafts : Draft.t list Atomic.t;
   latest : Snapshot.t option Atomic.t; (* the state that the last of them began with *)
+  states : int Atomic.t; (* how many of those there are *)
   draft : (Draft.t * t) option; (* this is one of them, of that engine *)
 }
 
@@ -285,6 +286,7 @@ let heeding t (w : Write.work) f =
 let together t ?(alone = false) ?(heeds = false) f =
   let f w = f (Writing w) in
   submit t ~alone (if heeds then fun w -> heeding t w f else f)
+let is_heeding tx = Option.is_some (to_write tx).guard
 let part tx f = inside (to_write tx) (fun w -> f (Writing w))
 let clash tx = (to_write tx).clash
 let invalid tx = (to_write tx).invalid
@@ -359,7 +361,8 @@ let newest_state t =
   match Option.bind (Atomic.get t.latest) (fun state -> if is_newest state then Snapshot.share_if_used state else None) with
   | Some state -> state
   | None ->
-    let state, _ = begin_reading t (fun store -> Snapshot.take store) ~read:Snapshot.read ~end_:Snapshot.release in
+    let take store = let state = Snapshot.take store ~over:(fun () -> Atomic.decr t.states) in Atomic.incr t.states; state in
+    let state, _ = begin_reading t take ~read:Snapshot.read ~end_:Snapshot.release in
     Atomic.set t.latest (Some state);
     state
 
@@ -375,6 +378,9 @@ let draft t =
     { t with catalog = own.catalog; log = own.log; write = own; notes; draft = Some (draft, t) }
 
 let of_draft t = match t.draft with Some it -> it | None -> invalid_arg "Engine: this is no draft"
+let states t = Atomic.get t.states
+let drafted t = Draft.bytes (fst (of_draft t))
+let is_own = Catalog.is_own
 
 let end_draft t =
   let draft, real = of_draft t in
@@ -385,6 +391,7 @@ let end_draft t =
 let bring t draft ?by ?pace note =
   lock t;
   Fun.protect ~finally:(fun () -> Eio.Mutex.unlock t.lock) (fun () ->
+      Option.iter (fun pace -> pace ()) pace;
       let w = begin_ t in
       (match Catalog.accompanied w ?pace (Draft.bring draft); note t (Writing w) with () -> () | exception e -> give_up w; raise e);
       let committed = Eio.Cancel.protect (fun () -> commit t ?by w) in
@@ -1205,7 +1212,7 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
         most = query_limit; sw; domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0; queue = Eio.Stream.create 4096;
         closed = Atomic.make false; ended; crowded = false; at_once = 0; seen; elsewhere = 0; turn = Atomic.make 0; commits;
         others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; builds = Atomic.make []; expiring = false; passes = 0; expired = 0;
-        claims = Claims.none (); drafts = Atomic.make []; latest = Atomic.make None; draft = None }
+        claims = Claims.none (); drafts = Atomic.make []; latest = Atomic.make None; states = Atomic.make 0; draft = None }
     in
     heard := Hearer.contained (fun () -> catch_up t);
     in_background ~sw (fun () -> Fun.protect (fun () -> write_all t) ~finally:(Eio.Promise.resolve ending));

@@ -9,6 +9,7 @@ let drop ask =
     Refused.refuse 20 "cannot drop system collection %s" (Ask.namespace ask name);
   if name = Kind.profile && (Profiles.of_ ask.server.profiles ask.db).level > 0 then
     Refused.refuse 20 "turn off profiling before dropping system.profile collection";
+  Heed.while_used ask [ name ];
   match Ask.existing ask name with
   | None when List.mem name (Derived.names ask) ->
     Derived.drop ask name;
@@ -25,6 +26,7 @@ let drop_database_fields = Fields.[ ("dropDatabase", Any) ]
 let drop_database (ask : Ask.t) =
   if Option.bind (Bson.get ask.cmd ask.name) Fields.whole <> Some 1 then Refused.refuse 5255100 "Have to pass 1 as 'drop' parameter";
   if ask.db = "admin" then Refused.refuse 20 "Dropping the 'admin' database is prohibited.";
+  Option.iter (fun e -> Heed.while_used ask (Engine.collection_names e)) (Ask.engine_opt ask);
   let drop e =
     List.iter (fun name -> Index_uses.gone ask.server.uses ~collection:(Engine.uuid (Engine.collection e name))) (Engine.collection_names e);
     Engine.drop_all e;
@@ -64,6 +66,8 @@ let rename (ask : Ask.t) =
   check "source" here name;
   check "target" there into;
   Meant.check here name ask.cmd;
+  Heed.while_used here [ name ];
+  Heed.while_used there [ into ];
   let is_view (_, c) = Engine.is_view c and replace = Fields.flag ask.cmd "dropTarget" in
   match Ask.existing here name with
   | None when db = into_db -> Refused.refuse 26 "Source collection %s.%s does not exist" db name

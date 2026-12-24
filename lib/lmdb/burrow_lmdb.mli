@@ -81,6 +81,9 @@ external draft : env -> txn -> txn = "burrow_txn_draft"
 (** One that writes on from the state that this other one reads, which has to go on until it is over. Nobody else sees anything of
     what it writes, it waits for nobody, and it can only be aborted. *)
 
+external drafted : txn -> int = "burrow_txn_drafted" [@@noalloc]
+(** The bytes of memory that it has for what it has written. *)
+
 external commit : txn -> int = "burrow_txn_commit"
 (** Its number, or 0 if it wrote nothing: then the next one has that number. The disk is not waited for. *)
 

@@ -15,7 +15,7 @@ type t = {
   documents : string list;  (** those of an [insert] that came beside it, encoded; see {!Frame.message} *)
   size : int;  (** the bytes that the message had *)
   session : string option;  (** see {!Session.key} *)
-  place : Transaction.place option;  (** in the transaction of a client *)
+  transaction : Transaction.t option;  (** that it is a statement of *)
   snapshot : Snapshots.state option;  (** what to read from outside of one *)
   retry : retry option;
   seen : Seen.t;
@@ -31,16 +31,13 @@ val effort : t -> Effort.t
 (** Likewise, to be told what was read. *)
 
 val tx : t -> Engine.session option
-(** Where to read. *)
+(** Where to read, if it is a snapshot. In a transaction the {!engine} itself is another one. *)
 
 val within : t -> Snapshots.state option -> (t -> 'a) -> 'a
 (** Reads from this snapshot, if it is one. *)
 
 val as_of : t -> (string * Bson.t) list
 (** What tells the client the time of the snapshot, if it reads from one. *)
-
-val made : t -> (unit -> Bson.t) -> Bson.t
-(** Something new, or in a transaction that is done again what was new then. *)
 
 val done_before : t -> Engine.t -> Retries.what option
 (** What this write did in that database when it came for the first time. *)
@@ -60,7 +57,7 @@ val to_write : t -> string -> string
     @raise Query.Refused.Refused (73) for the names that MongoDB keeps for itself, and those with a [$] *)
 
 val engine : t -> Engine.t
-(** Of the database, which is made if it is not there. *)
+(** Of the database, which is made if it is not there, or a transaction's own of it. *)
 
 val engine_opt : t -> Engine.t option
 
@@ -87,7 +84,6 @@ val refuse_option : string -> 'a
 (** 72: one that would change the answer, and that Burrow does not have. *)
 
 val vars : t -> ?tx:Engine.session -> ?of_:Engine.t * Engine.collection -> Bson.t -> Query.Vars.t
-(** What the command or one of its statements is read with: its [collation], what [let] says in the command, and in a transaction the time
-    that it is.
+(** What the command or one of its statements is read with: its [collation], and what [let] says in the command.
     @param tx where to read, if it is not where all of the command does
     @param of_ the collection, which can have a collation for all that says none *)

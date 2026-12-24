@@ -20,7 +20,7 @@ type t = {
   cursors : Cursors.t;
   sessions : Session.all;
   snapshots : Snapshots.t;
-  ways : (string, Transaction.way) Hashtbl.t;
+  transactions : Transaction.all;
   counts : Counts.t;
   metrics : Metrics.t;
   uses : Index_uses.t;
@@ -44,7 +44,10 @@ val find : t -> string -> Engine.t option
     @raise Query.Refused.Refused (73) if none can have this name *)
 
 val get : t -> string -> Engine.t
-val way : t -> string -> Transaction.way
+
+val begin_transaction : t -> string -> unit -> Transaction.t
+(** Of the session with this key. *)
+
 val dropped : t -> string -> Engine.t -> unit
 (** To be called once there are no collections in it any more. *)
 

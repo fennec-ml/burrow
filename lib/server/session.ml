@@ -78,10 +78,10 @@ let move s number last =
   s.number <- number;
   s.last <- last
 
-let begin_transaction s number cmd =
+let begin_transaction s number cmd start =
   if number < s.number then too_old s number;
   if number = s.number then Refused.refuse 117 "Only servers in a sharded cluster can start a new transaction at the active transaction number";
-  let t = Transaction.start () in
+  let t = start () in
   move s number (Open (t, Stable.asked cmd));
   t
 

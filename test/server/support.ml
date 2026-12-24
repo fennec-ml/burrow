@@ -87,11 +87,32 @@ let rec kept : Bson.t -> Bson.t = function
   | Array all -> Array (List.map kept all)
   | v -> v
 
+let session () : Bson.t = Document [ ("id", Binary { subtype = 4; data = Mirage_crypto_rng.generate 16 }) ]
+let numbered session n more = [ ("lsid", session); ("txnNumber", Bson.Int64 (Int64.of_int n)) ] @ more
+
+(* A command that says {in: "a1"} is a statement in the first transaction of the client a, and begins it if it is the first of that name. *)
 let as_recorded topic =
   with_server (fun server ->
-      let client = server.connect () in
+      let client = server.connect () and sessions = Hashtbl.create 4 in
+      let statement ~db it fields =
+        let who = it.[0] in
+        let session, last, number = Option.value ~default:(session (), "", 0) (Hashtbl.find_opt sessions who) in
+        let is_first = last <> it in
+        let number = if is_first then number + 1 else number in
+        Hashtbl.replace sessions who (session, it, number);
+        let more = ("autocommit", no) :: (if is_first then [ ("startTransaction", yes) ] else []) in
+        let verb = List.mem_assoc "commitTransaction" fields || List.mem_assoc "abortTransaction" fields in
+        let answer = Client.ask client ~db:(if verb then "admin" else db) (fields @ numbered session number more) in
+        match (get "ok" answer, get "errorLabels" answer) with
+        | (Float 1. | Int 1), _ -> if verb then d [] else kept answer
+        (* a driver does not say that there was nothing to give up *)
+        | _ when List.mem_assoc "abortTransaction" fields -> d []
+        | _, Null -> raise (Query.Refused.Refused (Option.get (Bson.get_int answer "code"), ""))
+        | _, labels -> d [ ("error", get "code" answer); ("errorLabels", labels) ]
+      in
       let answer cmd =
-        let named, fields = List.partition (fun (name, _) -> name = "$db") (Bson.fields cmd) in
-        kept (Client.run client ~db:(match named with [ (_, String db) ] -> db | _ -> topic) fields)
+        let ours, fields = List.partition (fun (name, _) -> name = "$db" || name = "in") (Bson.fields cmd) in
+        let db = match List.assoc_opt "$db" ours with Some (String db) -> db | _ -> topic in
+        match List.assoc_opt "in" ours with Some (String it) -> statement ~db it fields | _ -> kept (Client.run client ~db fields)
       in
       Option.iter fail (Answers.differences (Answers.ask topic answer)))

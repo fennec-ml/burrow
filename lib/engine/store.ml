@@ -211,6 +211,7 @@ let begin_write t =
   fresh (with_a_place the_writer t)
 
 let draft t (at : [ `R ] txn) = within t (fun () -> fresh ~is_draft:true (L.draft t.env at.raw))
+let drafted txn = if txn.is_draft then L.drafted txn.raw else 0
 
 (* that has nothing to do with the disk *)
 let guarded_in txn f x =

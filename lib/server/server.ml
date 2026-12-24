@@ -19,7 +19,7 @@ type t = {
   cursors : Cursors.t;
   sessions : Session.all;
   snapshots : Snapshots.t;
-  ways : (string, Transaction.way) Hashtbl.t;
+  transactions : Transaction.all;
   counts : Counts.t;
   metrics : Metrics.t;
   uses : Index_uses.t;
@@ -39,7 +39,8 @@ let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ~
   { sw; databases; read_only; max_message_bytes; most_connections; accounts; tuning; secret = Mirage_crypto_rng.generate 32; replica_set; topology; program;
     defaults = (if replica_set = None then Defaults.none else Defaults.usual);
     failing = (if test_commands then Some (Failing.make ~topology) else None); peers = Hashtbl.create 64; cursors = Cursors.create (); sessions = Session.none ();
-    snapshots = Snapshots.none (); ways = Hashtbl.create 8; counts = Counts.create (); metrics = Metrics.none (); uses = Index_uses.none ();
+    snapshots = Snapshots.none (); transactions = Transaction.none ~bytes:tuning.transaction_memory;
+    counts = Counts.create (); metrics = Metrics.none (); uses = Index_uses.none ();
     profiles = Profiles.make ~sw ~usual:profiling databases; listeners = Listeners.make ~sw (); arrivals = Arrivals.make ~sw ~alone:(program <> None);
     frozen = Frozen.none (); top = None; ending; end_ }
 
@@ -51,22 +52,19 @@ let find t db =
 
 let get t db = Databases.get t.databases db
 
-let way t db =
-  match Hashtbl.find_opt t.ways db with
-  | Some way -> way
-  | None ->
-    let patience () = float_of_int t.tuning.lock_ms /. 1000. in
-    let way = Transaction.way ~patience db (get t db) in
-    Hashtbl.replace t.ways db way;
-    way
+let begin_transaction t session () =
+  Metrics.begun t.metrics;
+  let began = Unix.gettimeofday () in
+  let over ~committed =
+    (if committed then Metrics.committed else Metrics.aborted) t.metrics ~since:began;
+    Cursors.end_transaction t.cursors session
+  in
+  Transaction.start t.transactions ~over
 
 (* Its files go, and with them the room that they took, unless there is a log that somebody may want to read. A program that has
    other things to do may hold the engine. *)
 let dropped t db engine =
-  if t.program <> None && Engine.log engine = None then begin
-    Hashtbl.remove t.ways db;
-    ignore (Databases.remove t.databases db : bool)
-  end
+  if t.program <> None && Engine.log engine = None then ignore (Databases.remove t.databases db : bool)
 
 let timed t =
   if t.top = None then t.top <- Some (Top.make ());
@@ -87,10 +85,10 @@ let tidy t =
 (* What is wrong with one database keeps nobody from the others. *)
 let in_each t f = List.iter (fun (db, engine) -> Hearer.contained (f db) engine) (Databases.all t.databases)
 
-(* a write that finds nothing makes a database as well *)
+(* A write that finds nothing makes a database as well. A transaction that is in it may have made more, which nobody sees yet. *)
 let tidy_database t db engine =
   Retries.forget_old engine;
-  if Engine.collection_names engine = [] then dropped t db engine
+  if Engine.collection_names engine = [] && Engine.states engine = 0 then dropped t db engine
 
 let now_and_then = 600.
 

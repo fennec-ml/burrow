@@ -13,7 +13,7 @@ type t = {
   documents : string list;
   size : int;
   session : string option;
-  place : Transaction.place option;
+  transaction : Transaction.t option;
   snapshot : Snapshots.state option;
   retry : retry option;
   seen : Seen.t;
@@ -22,13 +22,12 @@ type t = {
 let pace ask () = Running.step ask.running
 let host ask = { Query.Aggregate.nobody with pace = Some (pace ask) }
 let effort ask = Seen.effort ask.seen
-let tx ask = match ask.place with Some p -> Some p.tx | None -> Option.bind ask.snapshot Snapshots.tx
+let tx ask = Option.bind ask.snapshot Snapshots.tx
 
 let within ask snapshot f =
   match snapshot with Some state -> Snapshots.reading ask.server.snapshots state (fun () -> f { ask with snapshot }) | None -> f ask
 
 let as_of ask = match ask.snapshot with Some state -> [ ("atClusterTime", Answer.time (Snapshots.time state)) ] | None -> []
-let made ask f = match ask.place with Some p -> Made.value p.made f | None -> f ()
 
 let done_before ask engine =
   match (ask.retry, ask.session) with
@@ -82,11 +81,13 @@ let to_write ask name =
 
 (* ---- where ------------------------------------------------------------------------------------------ *)
 
-let engine ask = Server.get ask.server ask.db
+let engine ask =
+  let get () = Server.get ask.server ask.db in
+  match ask.transaction with Some t -> Transaction.engine t ask.db get | None -> get ()
 
 (* what a transaction asks of has to be there, for it holds its state *)
 let engine_opt ask =
-  match (ask.place, ask.snapshot) with
+  match (ask.transaction, ask.snapshot) with
   | Some _, _ -> Some (engine ask)
   | None, Some state -> Snapshots.engine state
   | None, None -> Server.find ask.server ask.db
@@ -120,6 +121,5 @@ let is_raw ask c = Fields.flag ask.cmd "rawData" && match Engine.kind c with Ser
 let refuse_option name = Refused.refuse 72 "Burrow does not have the option '%s'" name
 
 let vars ask ?tx:within ?of_ t =
-  let now = match ask.place with Some p -> [ ("NOW", ref p.now) ] | None -> [] in
-  let said = Vars.make ?collation:(Fields.object_opt t "collation") now and tx = match within with None -> tx ask | tx -> tx in
+  let said = Vars.make ?collation:(Fields.object_opt t "collation") [] and tx = match within with None -> tx ask | tx -> tx in
   Variables.of_let (match of_ with Some (e, c) -> Engine.vars e ?tx c said | None -> said) (Fields.object_ ask.cmd "let")

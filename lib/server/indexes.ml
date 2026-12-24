@@ -174,7 +174,7 @@ let check_clustered ask name c d =
   if Bson.get d "clustered" = Some (Bool false) then Refused.refuse 6492800 "Value 'false' for field 'clustered' is invalid";
   if Fields.flag d "clustered" then begin
     if not (Fields.flag d "unique") then Refused.refuse 67 "The 'unique' field is required when 'clustered' is specified";
-    if Engine.collection_opt (Ask.engine ask) ?tx:(Ask.tx ask) name = None then
+    if Engine.collection_opt (Ask.engine ask) name = None then
       Refused.refuse no_collection "Cannot implicitly create a new collection with createIndex 'clustered' option";
     match Engine.kind c with
     | Clustered _ when Bson.equal (Fields.object_ d "key") (Bson.doc [ ("_id", Int 1) ]) -> ()
@@ -183,25 +183,33 @@ let check_clustered ask name c d =
 
 let create_fields = Fields.[ ("indexes", Each Object); ("ignoreUnknownIndexOptions", Flag); ("commitQuorum", Any) ]
 
+let missing c wanted =
+  let there = Engine.indexes ~unfinished:true c in
+  List.filter (fun spec -> Pace.step (); not (Key.known spec there)) wanted
+
+(* whom it would take too long to look at all documents *)
+let check_new ask e c =
+  let ns = Ask.namespace ask (Engine.name c) in
+  let refuse which = Refused.refuse 263 "Cannot create new indexes on %s collection %s in a multi-document transaction." which ns in
+  if Engine.collection_opt e (Engine.name c) <> None then
+    if not (Engine.is_own c) then refuse "existing" else if Engine.count e ~most:1 c (Document []) > 0 then refuse "non-empty"
+
 let build (ask : Ask.t) e c (wanted : Key.spec list) =
-  let name = Engine.name c and tx = Ask.tx ask and pace = Ask.pace ask in
-  let there = Engine.indexes ?tx ~unfinished:true c in
-  let missing = List.filter (fun spec -> Pace.step (); not (Key.known spec there)) wanted in
-  Key.check_number ~of_:(Ask.namespace ask name) ~before:(Engine.number_of_indexes ?tx ~unfinished:true c) missing;
-  if tx <> None && missing <> [] && Engine.collection_opt e name <> None then
-    Refused.refuse 263 "Cannot create new indexes on existing collection %s in a multi-document transaction." (Ask.namespace ask name);
+  let name = Engine.name c and pace = Ask.pace ask and missing = missing c wanted in
+  Key.check_number ~of_:(Ask.namespace ask name) ~before:(Engine.number_of_indexes ~unfinished:true c) missing;
+  if ask.transaction <> None && missing <> [] then check_new ask e c;
   (* of a unique one all documents are looked at before others write again *)
   if List.exists (fun (spec : Key.spec) -> spec.unique) missing then
     Writing.as_one ask (Writing.into ask name) (fun tx -> Engine.create_indexes e ~tx ~pace c wanted)
-  else Engine.create_indexes e ?tx ~pace c wanted;
+  else Engine.create_indexes e ~pace c wanted;
   List.iter (fun (spec : Key.spec) -> Index_uses.made ask.server.uses ~collection:(Engine.uuid c) spec.name) missing
 
 let create (ask : Ask.t) =
   let name = Ask.to_write ask (Ask.collection ask) in
-  let e = Ask.engine ask and tx = Ask.tx ask in
+  let e = Ask.engine ask in
   let c = Engine.collection e name in
   Ask.no_view ask c;
-  let { Vars.collation = usual; _ } = Engine.vars e ?tx c Vars.none in
+  let { Vars.collation = usual; _ } = Engine.vars e c Vars.none in
   (* all are looked at before the first is built *)
   let only_known d = Bson.Document (List.filter (fun (name, _) -> List.mem name known) (Bson.fields d)) in
   let without_unknown = if Fields.flag ask.cmd "ignoreUnknownIndexOptions" then only_known else Fun.id in
@@ -211,17 +219,20 @@ let create (ask : Ask.t) =
     | specs -> List.filter_map (fun d -> Pace.step (); explained (without_unknown d) (fun d -> check_clustered ask name c d; spec ask.cmd ~usual d)) specs
   in
   List.iter (check_buckets c) wanted;
-  check_alike wanted ~there:(Engine.indexes ?tx ~unfinished:true c);
-  let made = Engine.collection_opt e name = None and before = Engine.number_of_indexes ?tx ~unfinished:true c in
-  if made && wanted = [] then Engine.create_collection e ?tx c ();
+  check_alike wanted ~there:(Engine.indexes ~unfinished:true c);
+  if ask.transaction = None && missing c wanted <> [] then Heed.while_used ask [ name ];
+  let is_there = Engine.collection_opt e name <> None and before = Engine.number_of_indexes ~unfinished:true c in
+  (* one that this transaction has made counts as well *)
+  let made = not is_there || Engine.is_own c in
+  if wanted = [] && not is_there then Engine.create_collection e c ();
   build ask e c wanted;
-  let after = Engine.number_of_indexes ?tx ~unfinished:true c in
+  let after = Engine.number_of_indexes ~unfinished:true c in
   let quorum =
     if ask.server.replica_set = None then [] else [ ("commitQuorum", Option.value ~default:(Bson.str "votingMembers") (Bson.get ask.cmd "commitQuorum")) ]
   in
   Answer.values
     ([ ("numIndexesBefore", Bson.Int before); ("numIndexesAfter", Int after) ]
-    @ (if made || after > before then [ ("createdCollectionAutomatically", Bson.Bool made) ] else [])
+    @ (if (not is_there) || after > before then [ ("createdCollectionAutomatically", Bson.Bool made) ] else [])
     @ quorum
     @
     if after = before then [ ("note", Bson.str "all indexes already exist") ]
@@ -276,6 +287,7 @@ let to_drop c : Bson.t option -> string list = function
 
 let drop (ask : Ask.t) =
   let name = Ask.collection ask in
+  Heed.while_used ask [ name ];
   let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns not found %s" (Ask.namespace ask name) in
   Ask.no_view ask c;
   let was = Engine.number_of_indexes ~unfinished:true c and index = Bson.get ask.cmd "index" in

@@ -48,7 +48,6 @@ let ends (ask : Ask.t) ~verb f =
     if Fields.there ask.cmd "startTransaction" then Refused.refuse 263 "Cannot start a transaction with %s" verb;
     let s = Session.get ask.server.sessions key in
     Eio.Mutex.use_ro s.lock (fun () -> f key s number);
-    Cursors.end_transaction ask.server.cursors key;
     []
   | _ -> Refused.refuse 125 "%s must be run within a transaction" ask.name
 
@@ -67,18 +66,15 @@ let commit (ask : Ask.t) =
   ends ask ~verb:"a commit" (fun key s number ->
       if not (was_committed ask key s number) then begin
         let by = Bson.doc [ ("txnNumber", Int64 number); ("lsid", shown key) ] and note e tx = Retries.remember e tx ~session:key number Transaction in
-        let t = Session.open_transaction s number ask.cmd and metrics = ask.server.metrics in
-        match Transaction.commit ~sw:ask.server.sw t ask.running ~by ~note with
-        | () -> Metrics.committed metrics ~since:(Transaction.began t)
-        | exception e -> Metrics.aborted metrics ~since:(Transaction.began t); raise e
+        let t = Session.open_transaction s number ask.cmd in
+        Frozen.wait ask.server.frozen ask.running;
+        Transaction.commit t ask.running ~by ~note
       end;
       Session.ended s number Committed)
 
 let abort (ask : Ask.t) =
   ends ask ~verb:"an abort" (fun _ s number ->
-      let t = Session.open_transaction s number ask.cmd in
-      Transaction.abort t "the transaction has been aborted";
-      Metrics.aborted ask.server.metrics ~since:(Transaction.began t);
+      Transaction.abort (Session.open_transaction s number ask.cmd) "the transaction has been aborted";
       Session.ended s number Aborted)
 
 (* ---- those of others -------------------------------------------------------------------------------------- *)

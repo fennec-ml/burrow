@@ -12,6 +12,7 @@ type into
 
 type statement = private {
   index : int;  (** its place in the command *)
+  what : string;  (** ["insert"], ["update"] or ["delete"] *)
   into : into;
   several : bool;  (** it can be refused after it has written something *)
   run : Engine.session -> did;
@@ -31,9 +32,10 @@ val of_the_command : int list
 
 val run : Ask.t -> ordered:bool -> statement list -> outcome
 
-val as_one : Ask.t -> into -> (Engine.session -> 'a) -> 'a
+val as_one : Ask.t -> ?what:string -> into -> (Engine.session -> 'a) -> 'a
 (** Something else that is written into it, all or nothing. What a duplicate or a document that is not valid is refused with
-    says as much as for a statement. *)
+    says as much as for a statement.
+    @param what kind of statement it is like *)
 
 (** {1 Statements} *)
 

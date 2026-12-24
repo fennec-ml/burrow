@@ -25,6 +25,7 @@ let check_dry_run = function
 
 let change (ask : Ask.t) =
   let cmd = ask.cmd and name = Ask.collection ask in
+  Heed.while_used ask [ name ];
   let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns does not exist" in
   let given = List.filter (fun (name, _) -> List.mem_assoc name fields && Fields.there cmd name) (Bson.fields cmd) in
   (match Kind.changed (Engine.kind c) (Document given) with
@@ -62,7 +63,9 @@ let size cmd =
 let cap_fields = Fields.[ ("size", Any); ("max", Any) ]
 
 let cap ask =
-  let e, c = source ask (Ask.to_write ask (Ask.collection ask)) in
+  let name = Ask.to_write ask (Ask.collection ask) in
+  Heed.while_used ask [ name ];
+  let e, c = source ask name in
   Engine.cap e c ~size:(size ask.cmd);
   []
 

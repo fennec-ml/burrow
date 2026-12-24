@@ -28,3 +28,6 @@ let unlock t =
   | n -> t.count <- n - 1; true
 
 let await t = Eio.Condition.loop_no_mutex t.over (fun () -> if t.count = 0 then Some () else None)
+
+(* nearly always there is nothing to wait for *)
+let wait t running = if t.count > 0 then Running.(waiting running (fun () -> in_turn running (fun come -> await t; come ())))

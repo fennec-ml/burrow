@@ -1,0 +1,367 @@
+# Transactions of several clients beside one another. {"in": "a1", ...} is a statement in the first transaction of the client a, which begins with
+# it, and the others are of a client that is in none. What would have to wait for a transaction is asked with maxTimeMS.
+
+{"insert": "c", "documents": [{"_id": 1, "n": 0, "u": 1}, {"_id": 2, "n": 0, "u": 2}, {"_id": 3, "n": 0, "u": 3}]}
+=> {"n":{"$numberInt":"3"}}
+{"createIndexes": "c", "indexes": [{"key": {"u": 1}, "name": "u_1", "unique": true}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+
+# each sees the moment in which it began, and what it has written
+{"in": "a1", "update": "c", "updates": [{"q": {"_id": 1}, "u": {"$inc": {"n": 1}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"in": "a1", "insert": "c", "documents": [{"_id": 4, "u": 4}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a1", "find": "c", "filter": {}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"1"},"u":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"0"},"u":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"0"},"u":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"},"u":{"$numberInt":"4"}}]}}
+{"in": "a1", "aggregate": "c", "pipeline": [{"$group": {"_id": null, "n": {"$sum": "$n"}, "c": {"$sum": 1}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":null,"n":{"$numberInt":"1"},"c":{"$numberInt":"4"}}]}}
+{"in": "b1", "find": "c", "filter": {}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"0"},"u":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"0"},"u":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"0"},"u":{"$numberInt":"3"}}]}}
+{"find": "c", "filter": {}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"0"},"u":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"0"},"u":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"0"},"u":{"$numberInt":"3"}}]}}
+{"in": "a1", "commitTransaction": 1}
+=> {}
+{"find": "c", "filter": {}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"1"},"u":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"0"},"u":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"0"},"u":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"},"u":{"$numberInt":"4"}}]}}
+{"in": "b1", "find": "c", "filter": {}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"0"},"u":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"0"},"u":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"0"},"u":{"$numberInt":"3"}}]}}
+{"in": "b1", "abortTransaction": 1}
+=> {}
+
+# the second who changes a document is told so at once, and then it is over
+{"in": "a2", "update": "c", "updates": [{"q": {"_id": 1}, "u": {"$inc": {"n": 1}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"in": "b2", "find": "c", "filter": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"1"},"u":{"$numberInt":"1"}}]}}
+{"in": "b2", "update": "c", "updates": [{"q": {"_id": 1}, "u": {"$inc": {"n": 1}}}]}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"in": "b2", "find": "c", "filter": {"_id": 1}}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+{"in": "b2", "commitTransaction": 1}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+{"in": "b3", "delete": "c", "deletes": [{"q": {"_id": 1}, "limit": 1}]}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"in": "b3", "abortTransaction": 1}
+=> {}
+{"in": "b4", "findAndModify": "c", "query": {"_id": 1}, "update": {"$inc": {"n": 1}}}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"in": "b4", "abortTransaction": 1}
+=> {}
+{"in": "b5", "update": "c", "updates": [{"q": {}, "u": {"$inc": {"n": 1}}, "multi": true}]}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"in": "b5", "abortTransaction": 1}
+=> {}
+{"in": "b6", "update": "c", "updates": [{"q": {"_id": 2}, "u": {"$inc": {"n": 1}}}, {"q": {"_id": 1}, "u": {"$inc": {"n": 1}}}]}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"in": "b6", "abortTransaction": 1}
+=> {}
+{"in": "a2", "commitTransaction": 1}
+=> {}
+
+# also if the other one is over by then
+{"in": "b7", "find": "c", "filter": {"_id": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"n":{"$numberInt":"0"},"u":{"$numberInt":"2"}}]}}
+{"update": "c", "updates": [{"q": {"_id": 2}, "u": {"$inc": {"n": 10}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"in": "b7", "find": "c", "filter": {"_id": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"n":{"$numberInt":"0"},"u":{"$numberInt":"2"}}]}}
+{"in": "b7", "update": "c", "updates": [{"q": {"_id": 2}, "u": {"$inc": {"n": 1}}}]}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"in": "b7", "commitTransaction": 1}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+{"find": "c", "filter": {"_id": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"n":{"$numberInt":"10"},"u":{"$numberInt":"2"}}]}}
+
+# what is only read may be changed by others, and what changes nothing is only read
+{"in": "a3", "find": "c", "filter": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"2"},"u":{"$numberInt":"1"}}]}}
+{"in": "a3", "update": "c", "updates": [{"q": {"_id": 2}, "u": {"$set": {"n": 10}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"in": "a3", "update": "c", "updates": [{"q": {"_id": 3}, "u": {"$inc": {"n": 1}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"update": "c", "updates": [{"q": {"_id": {"$lt": 3}}, "u": {"$inc": {"n": 1}}, "multi": true}]}
+=> {"n":{"$numberInt":"2"},"nModified":{"$numberInt":"2"}}
+{"in": "a3", "commitTransaction": 1}
+=> {}
+{"find": "c", "filter": {}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"3"},"u":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"11"},"u":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"1"},"u":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"},"u":{"$numberInt":"4"}}]}}
+
+# two that insert the same
+{"in": "a4", "insert": "c", "documents": [{"_id": 10, "u": 10}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "b8", "insert": "c", "documents": [{"_id": 10, "u": 11}]}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"in": "b8", "abortTransaction": 1}
+=> {}
+{"in": "b9", "insert": "c", "documents": [{"_id": 11, "u": 10}]}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"in": "b9", "abortTransaction": 1}
+=> {}
+{"in": "b10", "insert": "c", "documents": [{"_id": 11, "u": 1}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"u":{"$numberInt":"1"}},"keyValue":{"u":{"$numberInt":"1"}}}]}
+{"in": "b10", "commitTransaction": 1}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+{"in": "a4", "abortTransaction": 1}
+=> {}
+
+# a value that another one frees is taken until that one is over
+{"in": "a5", "delete": "c", "deletes": [{"q": {"_id": 4}, "limit": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "b11", "insert": "c", "documents": [{"_id": 12, "u": 4}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"u":{"$numberInt":"1"}},"keyValue":{"u":{"$numberInt":"4"}}}]}
+{"in": "b11", "abortTransaction": 1}
+=> {}
+{"in": "a5", "insert": "c", "documents": [{"_id": 12, "u": 4}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a5", "commitTransaction": 1}
+=> {}
+{"find": "c", "filter": {"u": 4}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"12"},"u":{"$numberInt":"4"}}]}}
+
+# who is in no transaction waits for it
+{"in": "a6", "update": "c", "updates": [{"q": {"_id": 1}, "u": {"$inc": {"n": 1}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"update": "c", "updates": [{"q": {"_id": 2}, "u": {"$inc": {"n": 1}}}, {"q": {"_id": 1}, "u": {"$inc": {"n": 1}}}, {"q": {"_id": 3}, "u": {"$inc": {"n": 1}}}], "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"delete": "c", "deletes": [{"q": {"_id": 1}, "limit": 1}], "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"findAndModify": "c", "query": {"_id": 1}, "remove": true, "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$set": {"n": 7}}, {"$merge": "c"}], "cursor": {}, "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"bulkWrite": 1, "$db": "admin", "ops": [{"update": 0, "filter": {"_id": 1}, "updateMods": {"$inc": {"n": 1}}}], "nsInfo": [{"ns": "transactions.c"}], "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"insert": "c", "documents": [{"_id": 20, "u": 20}, {"_id": 1, "u": 21}, {"_id": 21, "u": 21}], "ordered": false}
+=> {"n":{"$numberInt":"2"},"writeErrors":[{"index":{"$numberInt":"1"},"code":{"$numberInt":"11000"},"keyPattern":{"_id":{"$numberInt":"1"}},"keyValue":{"_id":{"$numberInt":"1"}}}]}
+{"find": "c", "filter": {}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"3"},"u":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"12"},"u":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"1"},"u":{"$numberInt":"3"}},{"_id":{"$numberInt":"12"},"u":{"$numberInt":"4"}},{"_id":{"$numberInt":"20"},"u":{"$numberInt":"20"}},{"_id":{"$numberInt":"21"},"u":{"$numberInt":"21"}}]}}
+{"in": "a6", "insert": "c", "documents": [{"_id": 30, "u": 30}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "c", "documents": [{"_id": 30, "u": 31}], "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"insert": "c", "documents": [{"_id": 31, "u": 30}], "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"in": "a6", "commitTransaction": 1}
+=> {}
+{"update": "c", "updates": [{"q": {"_id": 1}, "u": {"$inc": {"n": 1}}}], "maxTimeMS": 10000}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "c", "filter": {"_id": {"$in": [1, 30, 31]}}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"u":{"$numberInt":"1"}},{"_id":{"$numberInt":"30"},"u":{"$numberInt":"30"}}]}}
+
+# and so does who changes a collection that it has used
+{"insert": "other", "documents": [{"_id": 1, "n": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"create": "third"}
+=> {}
+{"in": "a7", "find": "c", "filter": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"u":{"$numberInt":"1"}}]}}
+{"createIndexes": "c", "indexes": [{"key": {"n": 1}, "name": "n_1"}], "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"dropIndexes": "c", "index": "u_1", "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"collMod": "c", "validationLevel": "off", "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"renameCollection": "transactions.c", "to": "transactions.d", "$db": "admin", "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"renameCollection": "transactions.third", "to": "transactions.c", "dropTarget": true, "$db": "admin", "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"drop": "c", "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"dropDatabase": 1, "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"aggregate": "other", "pipeline": [{"$out": "c"}], "cursor": {}, "maxTimeMS": 100}
+=> {"error":{"$numberInt":"50"}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 2}}, {"$out": "third"}], "cursor": {}}
+=> {"cursor":{"firstBatch":[]}}
+{"create": "v", "viewOn": "c", "pipeline": [{"$match": {"_id": {"$gt": 20}}}]}
+=> {}
+
+# but not one that it has not used yet: it still sees that as it was, and cannot write there
+{"createIndexes": "other", "indexes": [{"key": {"n": 1}, "name": "n_1"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"in": "a7", "find": "other", "filter": {"n": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"1"}}]}}
+{"in": "a7", "update": "other", "updates": [{"q": {"_id": 1}, "u": {"$inc": {"n": 1}}}]}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"in": "a7", "commitTransaction": 1}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+{"in": "a8", "find": "c", "filter": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"u":{"$numberInt":"1"}}]}}
+{"drop": "other"}
+=> {"nIndexesWas":{"$numberInt":"2"}}
+{"in": "a8", "find": "other", "filter": {"n": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"1"}}]}}
+{"in": "a8", "insert": "other", "documents": [{"_id": 2}]}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"in": "a8", "commitTransaction": 1}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+
+# a new collection is of the one who commits first
+{"in": "a9", "insert": "new", "documents": [{"_id": 1, "by": "a"}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "b12", "find": "new", "filter": {}}
+=> {"cursor":{"firstBatch":[]}}
+{"in": "b12", "insert": "new", "documents": [{"_id": 2, "by": "b"}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "new", "filter": {}}
+=> {"cursor":{"firstBatch":[]}}
+{"in": "a9", "commitTransaction": 1}
+=> {}
+{"in": "b12", "find": "new", "filter": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"by":"b"}]}}
+{"in": "b12", "commitTransaction": 1}
+=> {"error":{"$numberInt":"112"},"errorLabels":["TransientTransactionError"]}
+{"find": "new", "filter": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"by":"a"}]}}
+
+# what ends it
+{"in": "a10", "insert": "c", "documents": [{"_id": 40, "u": 40}, {"_id": 1, "u": 41}, {"_id": 41, "u": 41}], "ordered": false}
+=> {"n":{"$numberInt":"1"},"writeErrors":[{"index":{"$numberInt":"1"},"code":{"$numberInt":"11000"},"keyPattern":{"_id":{"$numberInt":"1"}},"keyValue":{"_id":{"$numberInt":"1"}}}]}
+{"in": "a10", "commitTransaction": 1}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+{"in": "a11", "update": "c", "updates": [{"q": {"_id": 1}, "u": {"$nonsense": {"n": 1}}}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"9"}}],"nModified":{"$numberInt":"0"}}
+{"in": "a11", "commitTransaction": 1}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+{"in": "a12", "find": "c", "filter": {"$nonsense": 1}}
+=> {"error":{"$numberInt":"2"}}
+{"in": "a12", "commitTransaction": 1}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+{"in": "a13", "find": "c", "filter": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"u":{"$numberInt":"1"}}]}}
+{"in": "a13", "aggregate": "c", "pipeline": [{"$out": "elsewhere"}], "cursor": {}}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a13", "commitTransaction": 1}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+{"in": "a14", "aggregate": "c", "pipeline": [{"$collStats": {"count": {}}}], "cursor": {}}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a14", "commitTransaction": 1}
+=> {"error":{"$numberInt":"251"},"errorLabels":["TransientTransactionError"]}
+
+# and what does not
+{"in": "a15", "insert": "c", "documents": [{"_id": 50, "u": 50}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a15", "count": "c"}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a15", "explain": {"find": "c"}}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a15", "listCollections": 1}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a15", "listIndexes": "c"}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a15", "ping": 1}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a15", "nonsense": 1}
+=> {"error":{"$numberInt":"59"}}
+{"in": "a15", "find": "c", "nonsense": 1}
+=> {"error":{"$numberInt":"40415"}}
+{"in": "a15", "find": "c", "maxTimeMS": -1}
+=> {"error":{"$numberInt":"2"}}
+{"in": "a15", "find": "c", "$db": "local"}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a15", "find": "c", "$db": "config"}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a15", "distinct": "c", "key": "u", "query": {"_id": {"$gt": 21}}}
+=> {"values":[{"$numberInt":"30"},{"$numberInt":"50"}]}
+{"in": "a15", "commitTransaction": 1}
+=> {}
+{"in": "a15", "commitTransaction": 1}
+=> {}
+
+# collections of other kinds
+{"create": "cap", "capped": true, "size": 4096}
+=> {}
+{"insert": "cap", "documents": [{"_id": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"create": "ts", "timeseries": {"timeField": "t", "metaField": "m"}}
+=> {}
+{"insert": "ts", "documents": [{"_id": 1, "t": {"$date": "2024-01-01T00:00:00Z"}, "m": 1, "v": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a16", "find": "cap", "filter": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"in": "a16", "insert": "cap", "documents": [{"_id": 2}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"263"}}]}
+{"in": "a16", "abortTransaction": 1}
+=> {}
+{"in": "a17", "update": "cap", "updates": [{"q": {"_id": 9}, "u": {"$set": {"a": 1}}}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"263"}}],"nModified":{"$numberInt":"0"}}
+{"in": "a17", "abortTransaction": 1}
+=> {}
+{"in": "a18", "delete": "cap", "deletes": [{"q": {"_id": 9}, "limit": 0}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"20"}}]}
+{"in": "a18", "abortTransaction": 1}
+=> {}
+{"in": "a19", "findAndModify": "cap", "query": {"_id": 1}, "remove": true}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a19", "abortTransaction": 1}
+=> {}
+{"in": "a20", "find": "ts", "filter": {}}
+=> {"cursor":{"firstBatch":[{"t":{"$date":{"$numberLong":"1704067200000"}},"m":{"$numberInt":"1"},"_id":{"$numberInt":"1"},"v":{"$numberInt":"1"}}]}}
+{"in": "a20", "insert": "ts", "documents": [{"_id": 2, "t": {"$date": "2024-01-01T00:00:00Z"}, "m": 1, "v": 2}]}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a20", "abortTransaction": 1}
+=> {}
+{"in": "a21", "update": "ts", "updates": [{"q": {"m": 1}, "u": {"$set": {"m": 2}}, "multi": true}]}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a21", "abortTransaction": 1}
+=> {}
+{"in": "a22", "delete": "ts", "deletes": [{"q": {"m": 1}, "limit": 0}]}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a22", "abortTransaction": 1}
+=> {}
+{"in": "a23", "create": "ts2", "timeseries": {"timeField": "t"}}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a23", "abortTransaction": 1}
+=> {}
+{"in": "a24", "find": "v", "filter": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"21"},"u":{"$numberInt":"21"}},{"_id":{"$numberInt":"30"},"u":{"$numberInt":"30"}},{"_id":{"$numberInt":"50"},"u":{"$numberInt":"50"}}]}}
+{"in": "a24", "insert": "v", "documents": [{"_id": 9}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"166"}}]}
+{"in": "a24", "abortTransaction": 1}
+=> {}
+{"in": "a25", "create": "v2", "viewOn": "c", "pipeline": []}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a25", "abortTransaction": 1}
+=> {}
+{"in": "a26", "create": "cap2", "capped": true, "size": 4096}
+=> {}
+{"in": "a26", "create": "strict", "validator": {"a": 1}}
+=> {}
+{"in": "a26", "insert": "strict", "documents": [{"_id": 1, "a": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a26", "commitTransaction": 1}
+=> {}
+{"insert": "strict", "documents": [{"_id": 2, "a": 2}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"121"},"errInfo":{"failingDocumentId":{"$numberInt":"2"},"details":{"operatorName":"$eq","specifiedAs":{"a":{"$numberInt":"1"}},"reason":"comparison failed","consideredValue":{"$numberInt":"2"}}}}]}
+
+# indexes
+{"in": "a27", "createIndexes": "c", "indexes": [{"key": {"n": 1}, "name": "n_1"}]}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a27", "abortTransaction": 1}
+=> {}
+{"in": "a28", "createIndexes": "c", "indexes": [{"key": {"u": 1}, "name": "u_1", "unique": true}]}
+=> {"numIndexesBefore":{"$numberInt":"2"},"numIndexesAfter":{"$numberInt":"2"},"note":"all indexes already exist"}
+{"in": "a28", "insert": "indexed", "documents": [{"_id": 1, "n": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a28", "createIndexes": "indexed", "indexes": [{"key": {"n": 1}, "name": "n_1"}]}
+=> {"error":{"$numberInt":"263"}}
+{"in": "a28", "abortTransaction": 1}
+=> {}
+{"in": "a29", "create": "indexed"}
+=> {}
+{"in": "a29", "createIndexes": "indexed", "indexes": [{"key": {"n": 1}, "name": "n_1", "unique": true}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"in": "a29", "createIndexes": "indexed", "indexes": [{"key": {"n": 1}, "name": "n_1", "unique": true}]}
+=> {"numIndexesBefore":{"$numberInt":"2"},"numIndexesAfter":{"$numberInt":"2"},"note":"all indexes already exist"}
+{"in": "a29", "insert": "indexed", "documents": [{"_id": 1, "n": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"in": "a29", "commitTransaction": 1}
+=> {}
+{"insert": "indexed", "documents": [{"_id": 2, "n": 1}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"n":{"$numberInt":"1"}},"keyValue":{"n":{"$numberInt":"1"}}}]}
+{"in": "a30", "createIndexes": "indexed2", "indexes": [{"key": {"n": 1}, "name": "n_1"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"in": "a30", "commitTransaction": 1}
+=> {}
+{"listIndexes": "indexed2"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"n":{"$numberInt":"1"}},"name":"n_1"}]}}

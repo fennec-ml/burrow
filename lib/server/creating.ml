@@ -136,7 +136,7 @@ let refuse_another ask there ~wanted ~collation =
     refuse ("with different options: " ^ Shown.value (Bson.Document (uuid :: Bson.fields (Engine.options there))))
 
 let not_in_a_transaction (ask : Ask.t) (kind : Kind.t) =
-  if ask.place <> None then
+  if ask.transaction <> None then
     match kind with
     | View _ -> Refused.refuse 263 "Cannot create a view in a multi-document transaction."
     | Series _ -> Refused.refuse 263 "Cannot create a time-series collection in a multi-document transaction."
@@ -156,15 +156,15 @@ let create (ask : Ask.t) =
   let has_these_options there =
     match validation () with rule -> Engine.is_made_with there ?collation ?storage ~images:has_images rule kind | exception Refused.Refused _ -> false
   in
-  let e = Ask.engine ask and tx = Ask.tx ask in
+  let e = Ask.engine ask in
   not_in_a_transaction ask kind;
   (* no client can say one, but {!Applying} does *)
   let uuid = match Bson.get cmd "uuid" with Some (Binary { data; _ }) when String.length data = 16 -> Some data | _ -> None in
-  (match (Engine.collection_opt e ?tx name, kind) with
-   | Some _, _ when ask.place <> None -> Refused.refuse 48 "Collection %s already exists." (Ask.namespace ask name)
+  (match (Engine.collection_opt e name, kind) with
+   | Some _, _ when ask.transaction <> None -> Refused.refuse 48 "Collection %s already exists." (Ask.namespace ask name)
    | Some there, _ -> if not (has_these_options there) then refuse_another ask there ~wanted:kind ~collation
    | None, View view -> check_view ask ?collation name view; Engine.create_collection e (Engine.collection e name) ?collation ~kind ()
-   | None, _ -> Engine.create_collection e ?tx ?uuid (Engine.collection e name) ?collation ?storage ?validation:(validation ()) ~images:has_images ~kind ());
+   | None, _ -> Engine.create_collection e ?uuid (Engine.collection e name) ?collation ?storage ?validation:(validation ()) ~images:has_images ~kind ());
   []
 
 let copy e ~tx c ?(kind = Engine.kind c) name =

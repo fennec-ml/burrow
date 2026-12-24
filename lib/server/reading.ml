@@ -52,7 +52,7 @@ let check_tail (ask : Ask.t) =
   if backwards || not (Fields.object_ cmd "sort" = Document [] || is_natural (Fields.object_ cmd "sort")) then
     Refused.refuse 2 "cannot use tailable option with a sort other than {$natural: 1}";
   if Fields.flag cmd "singleBatch" then Refused.refuse 2 "cannot use tailable option with the 'singleBatch' option";
-  if ask.place <> None then Refused.refuse 72 "It is illegal to open a tailable cursor in a transaction"
+  if ask.transaction <> None then Refused.refuse 72 "It is illegal to open a tailable cursor in a transaction"
 
 let check_keys c cmd ~tailable =
   let is_meta = function _, Bson.Document [ ("$meta", _) ] -> true | _ -> false in

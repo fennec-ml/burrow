@@ -101,6 +101,27 @@ const commands = (name) => {
   return ({ $db = name, ...cmd }) => kept(db.getSiblingDB($db).runCommand(cmd, typed));
 };
 
+// {in: "a1", …} is a statement in the first transaction of the client a, and begins it if it is the first of that name
+const statements = (name) => {
+  const alone = commands(name), sessions = {}, last = {};
+  return ({ in: it, $db = name, ...cmd }) => {
+    if (!it) return alone({ $db, ...cmd });
+    const who = it[0], verb = ["commitTransaction", "abortTransaction"].find((v) => cmd[v]);
+    if (!sessions[who]) sessions[who] = db.getMongo().startSession();
+    const session = sessions[who];
+    if (last[who] !== it) session.startTransaction();
+    last[who] = it;
+    try {
+      if (verb === "commitTransaction") { session.commitTransaction(); return {}; }
+      if (verb === "abortTransaction") { session.abortTransaction(); return {}; }
+      return kept(session.getDatabase($db).runCommand(cmd, typed));
+    } catch (e) {
+      if (e.code === undefined || !e.errorLabels?.length) throw e;
+      return { error: e.code, errorLabels: e.errorLabels };
+    }
+  };
+};
+
 const find = (name) => (c) => {
   const near = /"\$near/.test(JSON.stringify(c.q));
   const docs = batch({ find: name, filter: c.q || {}, ...(near ? {} : { sort: { _id: 1 } }), ...some(c, ["sort", "skip", "limit"]), projection: c.fields || {}, batchSize: 1000 });
@@ -165,6 +186,7 @@ const topics = {
   texts: commands("texts"),
   collations: commands("collations"),
   buckets: commands("buckets"),
+  transactions: statements("transactions"),
 };
 
 const documents = EJSON.parse(fs.readFileSync("documents.json", "utf8"), { relaxed: false });

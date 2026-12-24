@@ -42,12 +42,12 @@ val found : Engine.cursor -> limit:int option -> Bson.t -> source
 (** Of the documents that match this selector. *)
 
 val create : unit -> t
-val new_id : t -> int64
 
 val add :
-  t -> id:int64 -> ns:string -> owner:string -> ?session:string -> ?transaction:int64 -> ?snapshot:Snapshots.state -> asked:Bson.t -> ?no_timeout:bool ->
-  ?left:float -> source -> unit
-(** @raise Query.Refused.Refused (146) if there are too many, or they hold too much *)
+  t -> ns:string -> owner:string -> ?session:string -> ?transaction:int64 -> ?snapshot:Snapshots.state -> asked:Bson.t -> ?no_timeout:bool -> ?left:float ->
+  source -> int64
+(** Its number.
+    @raise Query.Refused.Refused (146) if there are too many, or they hold too much *)
 
 val find : t -> owner:string -> int64 -> cursor option
 

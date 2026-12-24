@@ -74,15 +74,10 @@ let left (ask : Ask.t) (source : Cursors.source) =
   match source with Tail { again = Some _; _ } -> infinity | _ -> Running.deadline ask.running -. Unix.gettimeofday ()
 
 let keep (ask : Ask.t) ~ns ~no_timeout source =
-  let cursors = ask.server.cursors in
-  match Ask.made ask (fun () -> Int64 (Cursors.new_id cursors)) with
-  | Int64 id ->
-    Option.iter (fun key -> ignore (Session.get ask.server.sessions key)) ask.session;
-    let transaction = Option.bind ask.place (fun _ -> Fields.long ask.cmd "txnNumber") in
-    Cursors.add cursors ~id ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~asked:ask.cmd ~no_timeout
-      ~left:(left ask source) source;
-    id
-  | _ -> invalid_arg "Batches: a cursor without a number"
+  Option.iter (fun key -> ignore (Session.get ask.server.sessions key)) ask.session;
+  let transaction = Option.bind ask.transaction (fun _ -> Fields.long ask.cmd "txnNumber") in
+  Cursors.add ask.server.cursors ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~asked:ask.cmd ~no_timeout
+    ~left:(left ask source) source
 
 (* the collection of a cursor is gone, or there is no index for what was asked *)
 let before_it = [ 27; 175; 291; 51174; 51175; 51183 ]
@@ -124,7 +119,7 @@ let same_place (ask : Ask.t) name (c : Cursors.cursor) =
   | Some key, None -> Refused.refuse 50737 "Cannot run getMore on cursor %Ld, which was created in session %s, without an lsid" c.id (shown (Some key))
   | Some a, Some b when a <> b -> Refused.refuse 50738 "Cannot run getMore on cursor %Ld, which was created in session %s, in session %s" c.id (shown (Some a)) (shown (Some b))
   | _ -> (
-    match (c.transaction, ask.place) with
+    match (c.transaction, ask.transaction) with
     | None, Some _ -> Refused.refuse 50740 "Cannot run getMore on cursor %Ld, which was not created in a transaction, in a transaction" c.id
     | Some n, None -> Refused.refuse 50741 "Cannot run getMore on cursor %Ld, which was created in transaction %Ld, without a txnNumber" c.id n
     | _ -> ())

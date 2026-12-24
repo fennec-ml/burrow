@@ -143,6 +143,9 @@ val draft : t -> [ `R ] txn -> [ `W ] txn
     and there can be any number of them. What it writes stays in memory, so it is refused (388) if that is more than a gigabyte. It is to be
     ended with {!abort}, before the reader is. *)
 
+val drafted : _ txn -> int
+(** The bytes of memory that it has for that. *)
+
 (** {2 Tables} *)
 
 val db : [ `W ] txn -> string -> db

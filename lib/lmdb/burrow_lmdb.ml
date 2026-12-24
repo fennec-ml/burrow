@@ -30,6 +30,7 @@ external write : env -> txn option = "burrow_txn_write"
 external write_waiting : env -> txn = "burrow_txn_write_waiting"
 external child : txn -> txn = "burrow_txn_child"
 external draft : env -> txn -> txn = "burrow_txn_draft"
+external drafted : txn -> int = "burrow_txn_drafted" [@@noalloc]
 external commit : txn -> int = "burrow_txn_commit"
 external commit_child : txn -> unit = "burrow_txn_commit_child"
 external abort : txn -> unit = "burrow_txn_abort"

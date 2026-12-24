@@ -190,6 +190,8 @@ value burrow_txn_draft(value env, value reader) {
   return handle(txn);
 }
 
+value burrow_txn_drafted(value txn) { return Val_long((intnat)burrow_drafted(Txn_val(txn))); }
+
 value burrow_txn_commit(value v) {
   MDB_txn *txn = Txn_val(v);
   uint64_t id;

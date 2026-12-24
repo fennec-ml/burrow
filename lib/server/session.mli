@@ -65,7 +65,7 @@ val expire : all -> transactions_after:int -> unit
     Each write or transaction of a session has a higher number than the one before. All of these raise {!Query.Refused.Refused}
     for a number that has been passed (225), and one that does not fit. *)
 
-val begin_transaction : t -> int64 -> Bson.t -> Transaction.t
+val begin_transaction : t -> int64 -> Bson.t -> (unit -> Transaction.t) -> Transaction.t
 (** With this statement. One that was open before is aborted. *)
 
 val open_transaction : t -> int64 -> Bson.t -> Transaction.t

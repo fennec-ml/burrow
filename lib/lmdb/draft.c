@@ -96,18 +96,26 @@ static int make_draft(burrow_env *b, const MDB_txn *reader, draft **out) {
   return (env->me_txn0 = room_for_a_writer(env)) ? 0 : ENOMEM;
 }
 
+static void end_draft(MDB_txn *txn) {
+  draft *d = (draft *)txn->mt_env;
+  mdb_txn_abort(txn);
+  free_draft(d);
+}
+
 int burrow_begin_draft(burrow_env *b, MDB_txn *reader, MDB_txn **txn) {
   draft *d;
   int rc = make_draft(b, reader, &d);
   if (!rc) rc = mdb_txn_begin(&d->env, NULL, 0, txn);
   if (rc) { if (d) free_draft(d); return rc; }
-  /* What is free in the file does not matter: LMDB looks for pages behind this record, and there is none. */
+  /* What is free in the file does not matter: LMDB looks for pages behind this record, and there is none. In this list it finds those that a
+     large document had here before it was changed once more. */
   d->env.me_pglast = behind_all - 1;
-  return 0;
+  if ((d->env.me_pghead = mdb_midl_alloc(16))) return 0;
+  end_draft(*txn);
+  return ENOMEM;
 }
 
-static void end_draft(MDB_txn *txn) {
-  draft *d = (draft *)txn->mt_env;
-  mdb_txn_abort(txn);
-  free_draft(d);
+uint64_t burrow_drafted(MDB_txn *txn) {
+  const draft *d = (const draft *)txn->mt_env;
+  return (uint64_t)(txn->mt_next_pgno - d->state.mm_last_pg - 1) * d->env.me_psize;
 }

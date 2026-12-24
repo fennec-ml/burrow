@@ -122,6 +122,14 @@ let%test_unit "it cannot be committed, and a store that is closed ends its reade
       Store.abort draft;
       check "nothing goes on in it" (match Store.go_on store at ignore with () -> false | exception Store.Closed -> true))
 
+let%test_unit "a large document that is changed again and again takes its room once" =
+  with_store (fun store ->
+      ignore (write store (fun txn -> Store.db txn "t"));
+      with_draft store (fun _ draft ->
+          let mine = Option.get (Store.existing draft "t") and large = String.make 15_000_000 'x' in
+          for _ = 1 to 100 do Store.put draft mine "a" large done;
+          check (Printf.sprintf "%d MB" (Store.drafted draft / 1_000_000)) (Store.drafted draft < 50_000_000)))
+
 let%test_unit "one that is too large is refused, and nothing else is" =
   with_store (fun store ->
       let t = write store (fun txn -> Store.db txn "t") in

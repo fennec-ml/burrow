@@ -10,8 +10,9 @@
 
 type t
 
-val take : ?wait:bool -> Store.t -> t
-(** The newest, see {!Store.begin_read}. *)
+val take : ?wait:bool -> ?over:(unit -> unit) -> Store.t -> t
+(** The newest, see {!Store.begin_read}.
+    @param over is called when the last one has let go of it *)
 
 val share : t -> t
 

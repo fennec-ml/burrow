@@ -187,6 +187,6 @@ let aggregate ~explain (ask : Ask.t) =
   not_raw ask stages;
   check_cursor ask;
   check_concern ask stages;
-  if ask.place <> None then refuse_in_transaction stages;
+  if ask.transaction <> None then refuse_in_transaction stages;
   check_meant ask only stages;
   if explains ask then explain ask else run ask only stages

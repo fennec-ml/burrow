@@ -34,6 +34,10 @@ val using : t -> (unit -> 'a) -> 'a
 (** For what looks into its catalog otherwise. The database is not closed meanwhile. *)
 
 val has_written : t -> bool
+
+val bytes : t -> int
+(** Of memory, that it has for what it has written. *)
+
 val names : t -> string list
 (** The collections that it has asked for, and that are not its own. At any time, and none once it is over. *)
 

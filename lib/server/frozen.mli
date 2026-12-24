@@ -24,8 +24,8 @@ val lock : t -> Engine.t list -> unit
 val unlock : t -> bool
 (** Once for each time that it was locked, and with the last one all can write again. [false] if it is not locked. *)
 
-val await : t -> unit
-(** Until it is not locked. *)
+val wait : t -> Running.t -> unit
+(** Until it is not locked, as long as this command does not have to end. *)
 
 val end_ : t -> unit
 (** However often it was locked. *)
