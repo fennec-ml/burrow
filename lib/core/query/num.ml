@@ -53,10 +53,13 @@ let minus a b =
   | Float x, Int y -> Float (x -. float_of_int y)
   | _ -> widened sub_longs ( -. ) (fun a b -> Decimal.add a (Decimal.neg b)) a b
 
+(* there the least one has no [abs] *)
+let short n = n >= -0x8000 && n < 0x8000
+
 let times a b =
   match (a, b) with
   | Int 1, b -> b
-  | Int x, Int y when abs x < 0x8000 && abs y < 0x8000 -> Int (x * y)
+  | Int x, Int y when short x && short y -> Int (x * y)
   | Float x, Float y -> Float (x *. y)
   | Int x, Float y -> Float (float_of_int x *. y)
   | Float x, Int y -> Float (x *. float_of_int y)

@@ -13,6 +13,12 @@
 => {"v":{"$numberDouble":"9223372036854775808.0"},"t":"double"}
 {"$subtract":[{"$numberLong":"5"},"$one"]}
 => {"v":{"$numberLong":"4"},"t":"long"}
+{"$multiply":[-2147483648,2]}
+=> {"v":{"$numberLong":"-4294967296"},"t":"long"}
+{"$multiply":[-2147483648,-1]}
+=> {"v":{"$numberLong":"2147483648"},"t":"long"}
+{"$multiply":[-2147483648,-2147483648]}
+=> {"v":{"$numberLong":"4611686018427387904"},"t":"long"}
 {"$multiply":[{"$numberLong":"4611686018427387904"},2]}
 => {"v":{"$numberDouble":"9223372036854775808.0"},"t":"double"}
 {"$multiply":[{"$numberLong":"4611686018427387904"},2,"$one"]}
