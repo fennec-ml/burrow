@@ -1,6 +1,6 @@
 // Whatever is written, what a live query was told is what the query finds.
 
-import { equal, ok, same, test } from "./check.mjs";
+import { equal, ok, same, test, thrown } from "./check.mjs";
 import { Collection, Database } from "../../npm/index.js";
 
 // mulberry32: the same writes in every run
@@ -63,6 +63,12 @@ const change = (n) =>
     { $set: { a: n(10) } }, { $inc: { a: 1 } }, { $set: { b: n(4) } }, { $unset: { b: 1 } }, { $push: { tags: "xyz"[n(3)] } }, { $pop: { tags: 1 } },
     { $set: { "in.c": n(5) } }, { $set: { at: [n(90), n(90)] } }, { $unset: { a: 1 } }, { $set: { other: n(100) } },
   ][n(10)];
+
+await test("a misspelt function", () => {
+  const cursor = new Collection().find();
+  for (const nothing of [undefined, {}, { add() {} }]) equal(thrown(() => cursor.observe(nothing)).name, "TypeError");
+  cursor.observeChanges({ removed: undefined }).stop();
+});
 
 for (let seed = 1; seed <= 5; seed++)
   await test(`random writes ${seed}`, () => {

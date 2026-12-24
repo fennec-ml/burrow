@@ -76,7 +76,7 @@ let explain cursor = value Bson.(doc [ ("queryPlanner", doc [ ("winningPlan", Mi
 let distinct c key selector big =
   values big (Minimongo.distinct (Lists.data c) ~key:(to_text key) ~selector:(Value.selector selector) ())
 
-let aggregate c stages other big = values big (Aggregation.of_collection c (Choices.documents stages) ~named:(fun name -> own (call other [| text name |])))
+let aggregate c stages other big = values big (Aggregation.of_collection c (Choices.stages stages) ~named:(fun name -> own (call other [| text name |])))
 
 let set_validator c v = Minimongo.set_validator (Lists.data c) (if nothing v then None else Some (Value.document v)); undefined
 
@@ -137,7 +137,8 @@ let sort docs order limit =
   of_list (Query.Sorter.sort_by ?limit:(if nothing limit then None else Some (to_int limit)) order keys (List.to_seq docs))
 
 let aggregate_documents docs stages collections big =
-  values big (Aggregation.of_objects (to_list docs) (Choices.documents stages) ~named:(fun name -> Choices.documents (Choices.given collections name)))
+  let named name = Choices.documents ("the collection " ^ name) (Choices.given collections name) in
+  values big (Aggregation.of_objects (to_list docs) (Choices.stages stages) ~named)
 
 let compare_values a b = int (Bson.compare (Value.of_js a) (Value.of_js b))
 let clone v = if is v "object" then Value.to_js ~big:true (Value.of_js v) else v

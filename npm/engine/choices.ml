@@ -24,10 +24,11 @@ let count options name =
   | Some f -> Refused.refuse 2 "'%s' has to be 0 or more, and not %g" name f
   | None -> Refused.refuse 14 "'%s' has to be a number" name
 
-let documents v : Bson.t list =
-  match Value.of_js v with Null -> [] | Array l -> l | _ -> Refused.refuse 14 "this has to be an array of documents"
+let documents what v : Bson.t list =
+  match Value.of_js v with Null -> [] | Array l -> l | v -> Refused.refuse 14 "%s has to be an array of documents, not %s" what (Bson.to_string v)
 
-let filters options = match documents (given options "arrayFilters") with [] -> None | l -> Some l
+let stages v = documents "a pipeline" v
+let filters options = match documents "arrayFilters" (given options "arrayFilters") with [] -> None | l -> Some l
 
 let direction : Bson.t -> Bson.t = function
   | String ("asc" | "ascending") -> Int 1

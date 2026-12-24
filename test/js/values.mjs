@@ -157,6 +157,8 @@ await test("pipelines", () => {
   same(aggregate([{ at: new Date("2026-07-01T00:00:00Z") }, { at: new Date("2026-12-23T00:00:00Z") }], [{ $project: { at: berlin } }]),
     [{ at: "2026-07-01 02:00" }, { at: "2026-12-23 01:00" }]);
   refused(40324, () => aggregate(docs, [{ $foo: 1 }]));
+  refused(14, () => aggregate(docs, { $match: {} }));
+  refused(72, () => aggregate(docs, [{ $out: "others" }]));
 });
 
 await test("the order of all values", () => {

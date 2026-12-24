@@ -131,6 +131,7 @@ let by_id id : Bson.t = Document [ ("_id", id) ]
 let selects_nothing : Bson.t = Document [ ("$nor", Array [ Document [] ]) ]
 
 let selector v : Bson.t =
+  if is v "function" then Refused.refuse 14 "a selector is an object or an _id, not a function";
   match read ~absent_too:true 1 v with
   | Document _ as d -> d
   | Null -> selects_nothing

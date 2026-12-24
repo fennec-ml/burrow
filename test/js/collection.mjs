@@ -28,6 +28,7 @@ await test("insert", () => {
   same(c.insertMany([{ _id: 2 }, { _id: 3 }]), { acknowledged: true, insertedCount: 2, insertedIds: { 0: 2, 1: 3 } });
   refused(11000, () => c.insert({ _id: 1 }));
   refused(14, () => c.insert("Ada"));
+  refused(14, () => c.insertMany({ name: "Ada" }));
 });
 
 await test("insertMany where one is refused", () => {
@@ -121,6 +122,7 @@ await test("a mistake finds nothing", () => {
     equal(c.update(nothing, { $set: { age: 0 } }), 0);
   }
   refused(14, () => c.find(true));
+  refused(14, () => c.find((person) => person.age > 40));
   refused(2, () => c.find({ $where: "true" }));
 });
 

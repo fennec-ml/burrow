@@ -7,7 +7,7 @@ const asked = (args) => (args.length ? args : [{}]);
 
 const hasOperators = (change) => Array.isArray(change) || Object.keys(change ?? {})[0]?.startsWith("$");
 
-const refuse = (why) => { throw new MongoError(why, 9); };
+const refuse = (why, code = 9) => { throw new MongoError(why, code); };
 const withOperators = (change) => (hasOperators(change) ? change : refuse("an update has operators such as $set: replaceOne is for a whole document"));
 const whole = (doc) => (hasOperators(doc) ? refuse("this is for a whole document: updateOne is for operators such as $set") : doc);
 
@@ -25,8 +25,7 @@ const alone = (name) => {
   return {
     data,
     named(other) {
-      if (other === name) return data;
-      throw new MongoError(`there is no collection '${other}' here: those of one Database know each other`, 26);
+      return other === name ? data : refuse(`there is no collection '${other}' here: those of one Database know each other`, 26);
     },
     transaction: (work) => new Transaction([data]).run(work),
   };
@@ -108,6 +107,7 @@ export class Collection {
 
   insertMany(docs, { ordered = true, ...options } = {}) {
     engine.only([], options);
+    if (!Array.isArray(docs)) refuse("insertMany is for an array of documents, and insertOne for one", 14);
     const insertedIds = {}, writeErrors = [];
     let insertedCount = 0;
     // the live queries hear of all at once, also of those before one that is refused

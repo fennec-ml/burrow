@@ -21,8 +21,12 @@ export class Results {
   }
 }
 
-// The first of these methods that the object has, or none. It is still a method of that object.
-const method = (object, ...names) => object[names.find((name) => object[name])]?.bind(object);
+// Of each kind the first of these methods that the object has, or none. They are still methods of that object.
+const methods = (object, ...kinds) => {
+  const names = kinds.flat();
+  if (!names.some((name) => name in Object(object))) throw new TypeError(`this needs an object with some of these functions: ${names.join(", ")}`);
+  return kinds.map((kind) => object[kind.find((name) => object[name])]?.bind(object));
+};
 
 export class Cursor extends Results {
   #data;
@@ -94,8 +98,7 @@ export class Cursor extends Results {
   }
 
   observe(callbacks) {
-    const added = method(callbacks, "addedAt", "added"), changed = method(callbacks, "changedAt", "changed");
-    const removed = method(callbacks, "removedAt", "removed"), moved = method(callbacks, "movedTo");
+    const [added, changed, removed, moved] = methods(callbacks, ["addedAt", "added"], ["changedAt", "changed"], ["removedAt", "removed"], ["movedTo"]);
     const value = (doc) => this.#value(doc);
     const stop = this.#follow({
       added: (doc, id, i, before) => added?.(value(doc), i, this.#idOrNull(before)),
@@ -107,8 +110,7 @@ export class Cursor extends Results {
   }
 
   observeChanges(callbacks) {
-    const added = method(callbacks, "addedBefore", "added"), changed = method(callbacks, "changed");
-    const removed = method(callbacks, "removed"), moved = method(callbacks, "movedBefore");
+    const [added, changed, removed, moved] = methods(callbacks, ["addedBefore", "added"], ["changed"], ["removed"], ["movedBefore"]);
     const fields = ({ _id, ...others }) => others;
     const stop = this.#follow({
       added: (doc, id, i, before) => added?.(this.#value(id), fields(this.#value(doc)), this.#idOrNull(before)),
