@@ -14,7 +14,8 @@ static vector from_word(const vector *v, uint32_t w) {
     case LONGS: to.longs += first; break;
   }
   if (v->ints) to.ints += w;
-  if (v->others) { to.others += w; to.slots += first; }
+  if (v->others) to.others += w;
+  if (v->slots) to.slots += first;
   return to;
 }
 

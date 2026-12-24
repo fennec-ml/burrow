@@ -10,8 +10,9 @@
 static slot object_of(desk *f, const node *n, uint64_t i) {
   size_t size = NO_FIELDS;
   for (uint32_t k = 0; k < n->n_parts; k++) size += size_with_name(n->names[k].size, &known_at(f, n->parts[k])[i]);
-  uint8_t *at = make_room_at(f, n->level, size), *to = at + 4;
+  uint8_t *at = make_room_at(f, n->level, size);
   if (!at) return odd_value;
+  uint8_t *to = at + 4;
   for (uint32_t k = 0; k < n->n_parts; k++) {
     const slot *v = &known_at(f, n->parts[k])[i];
     if (v->type != ABSENT) to = write_field(to, n->names[k].at, n->names[k].size, v);
@@ -30,8 +31,9 @@ static uint32_t write_number(char name[10], uint32_t n) {
 static slot array_of(desk *f, const node *n, uint64_t i) {
   size_t size = NO_FIELDS;
   for (uint32_t k = 0; k < n->n_parts; k++) size += size_with_name(10, &known_at(f, n->parts[k])[i]);
-  uint8_t *at = make_room_at(f, n->level, size), *to = at + 4;
+  uint8_t *at = make_room_at(f, n->level, size);
   if (!at) return odd_value;
+  uint8_t *to = at + 4;
   for (uint32_t k = 0; k < n->n_parts; k++) {
     char name[10];
     to = write_field(to, name, write_number(name, k), &known_at(f, n->parts[k])[i]);

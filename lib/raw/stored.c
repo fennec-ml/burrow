@@ -191,6 +191,7 @@ static int begin_side(stored *t, side *s, value paths, uint32_t first, uint32_t 
     if (!c) return 0;
     c->number = (uint32_t)numbers[first + i];
     c->turn = 0;
+    c->said = NULL;
     memset(&c->finder, 0, sizeof(finder));
     t->columns[first + i] = c;
     uint32_t at = s->n_columns++;

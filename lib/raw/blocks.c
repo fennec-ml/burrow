@@ -246,7 +246,7 @@ static void mix_in(column *c, const blocks *b, part p) {
   const uint32_t codes = v->form == SAME ? 1 : v->form == CODES ? v->count : ROWS;
   if (codes + p.notes <= 256) {
     memcpy(r->slots, v->slots, codes * sizeof(slot));
-    memcpy(r->slots + codes, c->said, p.notes * sizeof(slot));
+    if (p.notes > 0) memcpy(r->slots + codes, c->said, p.notes * sizeof(slot));
     for (const run *its = first; its <= last; its++) {
       const piece it = piece_of(b, its, p, c->said);
       if (it.said) r->codes[it.to] = (uint8_t)(codes + (uint32_t)(it.said - c->said));

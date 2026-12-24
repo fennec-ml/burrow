@@ -119,7 +119,7 @@ typedef struct {
   MDB_val packed;    /* that column, or nothing */
   vector lying, now; /* as the block has it, and as it is */
   room at, other;
-  slot *said;        /* by the notes, in their order; for as many as there can be of them at once */
+  slot *said;        /* by the notes, in their order; for as many as there can be of them at once, and nowhere before there are any */
 } column;
 
 /* So many of the rows, from this one on, and the notes that are among them. */

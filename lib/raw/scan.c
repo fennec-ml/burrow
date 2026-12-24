@@ -43,8 +43,8 @@ struct groups {
 };
 
 /* The runs at..end merged. [certain]: what they lead to is let through, unless a key is in doubt about its place. The [key] has no fields if there is none,
-   as where not all of them are of the same index. */
-typedef struct { int index /* one of them is */, certain; uint32_t at, end; sort_key key; } part;
+   as where not all of them are of the same index. Pointers lie behind them in one piece of memory. */
+typedef struct { _Alignas(8) int index /* one of them is */; int certain; uint32_t at, end; sort_key key; } part;
 
 struct scan {
   MDB_txn *txn;
