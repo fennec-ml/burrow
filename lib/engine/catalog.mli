@@ -34,7 +34,7 @@ type collection = {
   mutable uuid : string;  (** 16 bytes, others each time it is made *)
   live : Live.t;  (** who observes it *)
   bell : Bell.t;  (** is rung when something was written into it *)
-  mutable logged : int;  (** no later entry of the log is about it. See {!Commits.nothing_since} *)
+  logged : int Atomic.t;  (** no later entry of the log is about it. See {!Commits.nothing_since} *)
   still : collection option Atomic.t;  (** what those find who only read, see {!seen} *)
   since : int;  (** of such a one, the number of the change that has made it, and otherwise -1 *)
 }

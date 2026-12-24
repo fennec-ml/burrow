@@ -29,7 +29,7 @@ type collection = {
   mutable uuid : string;
   live : Live.t;
   bell : Bell.t;
-  mutable logged : int;
+  logged : int Atomic.t;
   still : collection option Atomic.t;
   since : int;
 }
@@ -242,7 +242,8 @@ let for_readers (c : collection) ~since =
 let nothing t name =
   let c =
     { name; records = None; number = 0; listed = false; life = 0; long_ids = false; indexes = []; collation = None; validation = None; kind = Kind.ordinary;
-      images = false; storage = None; uuid = new_uuid (); live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0; still = Atomic.make None; since = -1 }
+      images = false; storage = None; uuid = new_uuid (); live = Live.create (); bell = Bell.make ~above:t.bell (); logged = Atomic.make 0;
+      still = Atomic.make None; since = -1 }
   in
   if Option.is_none t.own then Atomic.set c.still (Some (for_readers c ~since:0));
   c

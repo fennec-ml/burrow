@@ -17,7 +17,7 @@ type t = {
   mutable last : state; (* all up to this one is known *)
   sure : state Atomic.t; (* whoever sees it sees what is noted of it, too *)
   steps : step Queue.t; (* from that to the last one *)
-  mutable since : int; (* of the log before this entry it is not known which collections it is about *)
+  since : int Atomic.t; (* of the log before this entry it is not known which collections it is about *)
   mutable observers : int;
   mutable base : Snapshot.t option; (* the last state, while there are any *)
   mutable rests : rest list; (* that nobody was told of yet *)
@@ -28,12 +28,12 @@ type t = {
 
 let make ~bell store catalog log =
   let none = { id = 0; place = Oplog.start } in
-  { store; catalog; log; bell; lock = Mutex.create (); last = none; sure = Atomic.make none; steps = Queue.create (); since = 0; observers = 0; base = None; rests = [];
-    saved = Oplog.start; asked = 0.; saves = Bell.make () }
+  { store; catalog; log; bell; lock = Mutex.create (); last = none; sure = Atomic.make none; steps = Queue.create (); since = Atomic.make 0; observers = 0;
+    base = None; rests = []; saved = Oplog.start; asked = 0.; saves = Bell.make () }
 
 let locked t f = Mutex.protect t.lock f
 let sure t = Atomic.get t.sure
-let nothing_since t (c : Catalog.collection) lsn = lsn >= max c.logged t.since
+let nothing_since t (c : Catalog.collection) lsn = lsn >= max (Atomic.get c.logged) (Atomic.get t.since)
 
 (* ---- what has changed between two states ------------------------------------------------------------------ *)
 
@@ -116,7 +116,7 @@ let look_at t now txn =
   let place, about =
     if Oplog.kept t.log then (Oplog.last t.log txn, Oplog.collections t.log txn ~after:t.last.place.lsn) else (t.last.place, None)
   in
-  let about = match about with Some names -> List.map (Catalog.collection t.catalog) names | None -> t.since <- place.lsn; Catalog.named t.catalog in
+  let about = match about with Some names -> List.map (Catalog.collection t.catalog) names | None -> Atomic.set t.since place.lsn; Catalog.named t.catalog in
   let state = { id = Snapshot.id now; place } in
   fun () -> push t state ?now:(if t.observers > 0 then Some (Snapshot.share now) else None) ~about (List.map (fun c -> (c, None)) about)
 
@@ -142,7 +142,7 @@ let confirm t id =
     match Queue.peek_opt t.steps with
     | Some step when step.state.id <= id ->
       ignore (Queue.pop t.steps);
-      List.iter (fun (c : Catalog.collection) -> c.logged <- step.state.place.lsn) step.about;
+      List.iter (fun (c : Catalog.collection) -> Atomic.set c.logged step.state.place.lsn) step.about;
       Atomic.set t.sure step.state;
       go (step.about @ about) (List.fold_left tell fans step.news)
     | _ -> (about, fans)
