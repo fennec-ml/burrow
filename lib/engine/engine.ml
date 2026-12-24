@@ -26,7 +26,7 @@ type t = {
   mutable at_the_end : Eio.Switch.hook; (* what its switch does when it is over *)
   mutable crowded : bool; (* the last batch from the queue had several jobs *)
   mutable at_once : int; (* writes since another fiber could last go on *)
-  mutable seen : int; (* the last transaction whose catalog is known to be this one *)
+  seen : int Atomic.t; (* the last transaction whose catalog is known to be this one *)
   mutable elsewhere : int; (* and the last that another process has written *)
   turn : int Atomic.t; (* odd while the catalog in memory changes, see [within] *)
   keeper : [ `Nobody | `Writer | `Reader ] Atomic.t; (* who may change that, and open tables, see [known_since] *)
@@ -68,7 +68,7 @@ let read_anew t txn = changing t (fun () -> Catalog.reload t.catalog txn; Oplog.
 (* The turn from which on the catalog in memory is the one of this transaction, which has begun after [turn]. -1 if somebody else is just changing it, or has
    done so since: this transaction does not know the tables then that were opened for that. Another one has to look, in a moment. *)
 let known_since t turn txn =
-  if Store.id txn = t.seen || Catalog.fresh t.catalog txn then turn
+  if Store.id txn = Atomic.get t.seen || Catalog.fresh t.catalog txn then turn
   else if not (Atomic.compare_and_set t.keeper `Nobody `Reader) then -1
   else
     Fun.protect ~finally:(fun () -> Atomic.set t.keeper `Nobody) (fun () -> if is_still t turn then begin read_anew t txn; turn + 2 end else -1)
@@ -83,9 +83,10 @@ let rec begin_ t =
   match
     (* that is a reader, and soon done *)
     while not (Atomic.compare_and_set t.keeper `Nobody `Writer) do Waiting.a_moment () done;
-    if Store.id txn > t.seen + 1 then t.elsewhere <- Store.id txn - 1;
+    let next = Atomic.get t.seen + 1 in
+    if Store.id txn > next then t.elsewhere <- Store.id txn - 1;
     if Store.knows_tables txn then begin
-      if not (Store.id txn = t.seen + 1 || Catalog.fresh t.catalog txn) then read_anew t txn;
+      if not (Store.id txn = next || Catalog.fresh t.catalog txn) then read_anew t txn;
       Some (Catalog.work t.catalog ~log:(Oplog.added t.log txn) txn)
     end
     else None
@@ -142,7 +143,7 @@ let seen t (w : Write.work) (place : Oplog.place) id =
   if w.after <> [] then changing t (fun () -> List.iter (fun after -> after ()) (List.rev w.after); Catalog.show t.catalog w.altered);
   if id = 0 then { id; time = place.time; known = true }
   else begin
-    t.seen <- id;
+    Atomic.set t.seen id;
     Oplog.committed t.log ~id place;
     { id; time = place.time; known = Commits.add t.commits { id; place } w.touched }
   end
@@ -288,7 +289,7 @@ let at time = if time > Clock.none && Waiting.in_fiber () then Option.iter (fun 
    through it, and so do those who come while somebody waits for the disk: they will wait for it together. *)
 let to_the_file t ~alone body =
   if is_closed t then raise Closed;
-  let free () = (not t.crowded) && Domain.self () = t.domain && Eio.Stream.length t.queue = 0 && not (Store.saving t.store) in
+  let free () = Domain.self () = t.domain && (not t.crowded) && Eio.Stream.length t.queue = 0 && not (Store.saving t.store) in
   let result =
     if free () && Waiting.in_fiber () && Eio.Mutex.try_lock t.lock then begin
       let result = ref (Error Closed) in
@@ -343,7 +344,7 @@ let index_of ?min ?max ?collation (c : collection) hint =
 (* The function gets the collection as it is in that transaction. *)
 let writing t ?tx ?pace ?effort ?hint (c : collection) body =
   let body (w : Write.work) = let c = Catalog.seen w.catalog c in Views.refuse w c; accompanied w ?pace ?effort ?hint (fun w -> body w c) in
-  match tx with Some tx -> written_in tx body | None -> submit t ~alone:(c.records = None) body
+  match tx with Some tx -> written_in tx body | None -> submit t ~alone:((Catalog.at_rest c).records = None) body
 
 (* what changes the catalog has a transaction to itself, or is part of an open one *)
 let change t ?tx body = match tx with Some tx -> written_in tx body | None -> submit t ~alone:true body
@@ -589,7 +590,7 @@ let rec within t ~using f =
 let at_hand t look =
   let turn = Atomic.get t.turn and is_own = Option.is_some t.draft in
   let undisturbed () = is_own || is_still t turn in
-  match if undisturbed () && (is_own || Store.newest t.store = t.seen) then Some (look ()) else None with
+  match if undisturbed () && (is_own || Store.newest t.store = Atomic.get t.seen) then Some (look ()) else None with
   | found -> if undisturbed () then found else None
   | exception e -> if undisturbed () then raise e else None
 
@@ -680,7 +681,7 @@ let remove t ?tx ?pace ?effort ?hint ?(multi = true) ?vars c selector =
       | Some series -> Packing.remove t.write w c series ~multi (Query.Matcher.compile ~vars:(vars_in w c vars) selector))
 
 let vars t ?tx (c : collection) vars =
-  match if tx = None then at_hand t (fun () -> Views.vars c.kind c vars) else None with
+  match if tx = None then at_hand t (fun () -> let c = Catalog.at_rest c in Views.vars c.kind c vars) else None with
   | Some vars -> vars
   | None -> reading t ?tx c (fun w c -> Views.vars (Catalog.kind w c) c vars)
 
@@ -751,7 +752,7 @@ let indexes ?tx ?(unfinished = false) (c : collection) =
   match tx with
   | Some (Writing { work; _ }) -> Reader.indexes work c
   | Some (Reading { catalog; _ }) -> List.filter_map shown (Catalog.seen catalog c).indexes
-  | None -> List.filter_map shown c.indexes
+  | None -> List.filter_map shown (Catalog.at_rest c).indexes
 
 (* What a pipeline reads has to stay as it was before. So what comes out is written at once, unless that is merged into what is read, or this
    transaction has written some of that: then all of it is read first. What is made anew has a place of its own until the end. *)
@@ -1460,7 +1461,7 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
     let t =
       { name = Option.value ~default:(Filename.basename dir) name; store; catalog; log; write;
         most = query_limit; sw; domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0; queue = Eio.Stream.create 4096;
-        closed = Atomic.make false; ended; at_the_end = Eio.Switch.null_hook; crowded = false; at_once = 0; seen; elsewhere = 0; turn = Atomic.make 0;
+        closed = Atomic.make false; ended; at_the_end = Eio.Switch.null_hook; crowded = false; at_once = 0; seen = Atomic.make seen; elsewhere = 0; turn = Atomic.make 0;
         keeper = Atomic.make `Nobody; commits;
         others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; builds = Atomic.make []; expiring = false; passes = 0; expired = 0;
         claims = Claims.none (); drafts = Atomic.make []; latest = Atomic.make None; states = Atomic.make 0; draft = None }

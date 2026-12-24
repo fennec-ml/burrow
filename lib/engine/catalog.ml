@@ -30,7 +30,7 @@ type collection = {
   live : Live.t;
   bell : Bell.t;
   mutable logged : int;
-  mutable still : collection;
+  still : collection option Atomic.t;
   since : int;
 }
 
@@ -45,9 +45,9 @@ type t = {
   bell : Bell.t;
   collections : collection Names.t Atomic.t; (* looking up one takes no lock: the map is replaced, never changed *)
   mutable tables : Store.db Numbers.t; (* all that have had documents since this was opened *)
-  mutable generation : string;
+  generation : string Atomic.t;
   own : own option;
-  mutable still : t; (* what those have who only read *)
+  still : t option Atomic.t; (* what those have who only read *)
   since : int; (* of such a one, the number of the change after which it is so *)
 }
 
@@ -195,7 +195,7 @@ let entries_table number = "entries:" ^ string_of_int number
 let number_in doc = Option.value ~default:0 (Bson.get_int doc "table")
 
 let generation meta txn = Option.value ~default:"" (Store.get txn meta "generation")
-let fresh t txn = String.equal (generation t.meta txn) t.generation
+let fresh t txn = String.equal (generation t.meta txn) (Atomic.get t.generation)
 
 let next t w = 1 + Option.value ~default:0 (int_of_string_opt (generation t.meta w.txn))
 
@@ -204,9 +204,9 @@ let next t w = 1 + Option.value ~default:0 (int_of_string_opt (generation t.meta
 let announce t w =
   let next = string_of_int (next t w) in
   Store.put w.txn t.meta "generation" next;
-  w.after <- (fun () -> t.generation <- next) :: w.after
+  w.after <- (fun () -> Atomic.set t.generation next) :: w.after
 
-let is_still (c : collection) = c.still == c
+let is_still (c : collection) = c.since >= 0
 
 let alter t w c =
   if is_still c then invalid_arg (Printf.sprintf "%s is as it was in a snapshot, and can only be read" c.name);
@@ -237,15 +237,14 @@ let new_uuid () =
   Bytes.unsafe_to_string bytes
 
 let for_readers (c : collection) ~since =
-  let rec still = { c with indexes = List.map (fun (i : index) -> { i with building = None }) c.indexes; since; still } in
-  still
+  { c with indexes = List.map (fun (i : index) -> { i with building = None }) c.indexes; since; still = Atomic.make None }
 
 let nothing t name =
-  let rec c =
+  let c =
     { name; records = None; number = 0; listed = false; life = 0; long_ids = false; indexes = []; collation = None; validation = None; kind = Kind.ordinary;
-      images = false; storage = None; uuid = new_uuid (); live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0; still = c; since = 0 }
+      images = false; storage = None; uuid = new_uuid (); live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0; still = Atomic.make None; since = -1 }
   in
-  c.still <- for_readers c ~since:0;
+  if Option.is_none t.own then Atomic.set c.still (Some (for_readers c ~since:0));
   c
 
 let forget c =
@@ -322,7 +321,7 @@ let rec collection t name =
   let known = Atomic.get t.collections in
   match Names.find_opt name known with
   | Some c -> c
-  | None when t.since >= 0 -> (nothing t name).still
+  | None when t.since >= 0 -> for_readers (nothing t name) ~since:0
   | None ->
     let c = nothing t name in
     Option.iter (read_own t c) t.own;
@@ -342,32 +341,34 @@ let named t =
 
 let all t = List.filter (fun c -> c.listed) (named t)
 
+let still t = Option.value ~default:t (Atomic.get t.still)
+
 (* for those who only read, with the listed ones *)
 let show_in all t collections =
-  let since = t.still.since + 1 in
+  let since = (still t).since + 1 in
   let one all (c : collection) =
-    c.still <- for_readers c ~since;
-    if c.listed then Names.add c.name c.still all else Names.remove c.name all
+    let it = for_readers c ~since in
+    Atomic.set c.still (Some it);
+    if c.listed then Names.add c.name it all else Names.remove c.name all
   in
   let all = List.fold_left one all collections in
-  let rec still = { t with collections = Atomic.make all; still; since } in
-  t.still <- still
+  Atomic.set t.still (Some { t with collections = Atomic.make all; since })
 
-let still t = t.still
-let show t collections = show_in (Atomic.get t.still.collections) t collections
+let show t collections = show_in (Atomic.get (still t).collections) t collections
 
 let seen t (c : collection) =
   if t.since < 0 then if is_still c then collection t c.name else c
   else
     (* it can become another one in this very moment *)
-    let still = c.still in
-    if still != c && still.since <= t.since then still else collection t c.name
+    match Atomic.get c.still with Some still when still.since <= t.since -> still | _ -> collection t c.name
+
+let at_rest (c : collection) = Option.value ~default:c (Atomic.get c.still)
 
 let load t txn =
   let one there (key, data) = let c = collection t (name_in key) in read t txn c data; Names.add c.name c there in
   let there = List.fold_left one Names.empty (List.of_seq (under t txn "c")) in
   Names.iter (fun name c -> if not (Names.mem name there) then forget c) (Atomic.get t.collections);
-  t.generation <- generation t.meta txn;
+  Atomic.set t.generation (generation t.meta txn);
   show_in Names.empty t (asked t)
 
 let reload = load
@@ -383,8 +384,7 @@ let make txn =
 
 (* one that writers change *)
 let changing ~meta ~bell own =
-  let rec t = { meta; bell; collections = Atomic.make Names.empty; tables = Numbers.empty; generation = ""; own; still = t; since = -1 } in
-  t
+  { meta; bell; collections = Atomic.make Names.empty; tables = Numbers.empty; generation = Atomic.make ""; own; still = Atomic.make None; since = -1 }
 
 let open_ ~bell store txn =
   let opened meta =

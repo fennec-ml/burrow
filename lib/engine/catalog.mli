@@ -35,8 +35,8 @@ type collection = {
   live : Live.t;  (** who observes it *)
   bell : Bell.t;  (** is rung when something was written into it *)
   mutable logged : int;  (** no later entry of the log is about it. See {!Commits.nothing_since} *)
-  mutable still : collection;  (** what those find who only read, see {!seen} *)
-  since : int;  (** of such a one, the number of the change that has made it *)
+  still : collection option Atomic.t;  (** what those find who only read, see {!seen} *)
+  since : int;  (** of such a one, the number of the change that has made it, and otherwise -1 *)
 }
 
 type t
@@ -193,6 +193,9 @@ val show : t -> collection list -> unit
 
 val seen : t -> collection -> collection
 (** What there is under the name of a collection in such a catalog, whichever of them this one is from. In that of a writer it is the collection itself. *)
+
+val at_rest : collection -> collection
+(** As the last of them has it, for a question outside of any transaction: the collection itself may be changing in another domain. *)
 
 (** {2 Collections} *)
 
