@@ -538,13 +538,16 @@ typedef struct { MDB_page *page; pgno_t number; uint32_t at, among; uint64_t fir
 
 static void touch(const MDB_page *p) { (void)*(volatile const uint16_t *)&p->mp_flags; }
 
-/* Whether the node is not after the key. Most keys are of 8 to 16 bytes, and then there is no branch that could be guessed
-   wrong, which it would be every other time. */
+/* Whether the node is not after the key. Most keys are of 8 to 16 bytes, and then there is no branch that could be guessed wrong, which it would be every
+   other time. Of the others the first eight bytes most often say it. */
 static inline uint32_t reached(const search *s, const MDB_val *key, const MDB_node *node) {
-  size_t n = key->mv_size;
-  if (n != NODEKSZ(node) || n < 8 || n > 16) return compare(key, node) >= 0;
-  uint64_t first = load_big(NODEKEY(node)), last = load_big((bytes)NODEKEY(node) + n - 8);
-  return (s->first > first) | ((s->first == first) & (s->last >= last));
+  const size_t n = key->mv_size, size = NODEKSZ(node);
+  if (n == size && n >= 8 && n <= 16) {
+    const uint64_t first = load_big(NODEKEY(node)), last = load_big((bytes)NODEKEY(node) + n - 8);
+    return (s->first > first) | ((s->first == first) & (s->last >= last));
+  }
+  const uint64_t first = eight_of(node, 0);
+  return s->first != first ? s->first > first : compare(key, node) >= 0;
 }
 
 /* [at] becomes the last entry of the page that is not after the key, or the first one if all are */
@@ -625,7 +628,8 @@ static int look_up(finder *f, entry *wanted, uint32_t n) {
     const MDB_val *key = &wanted[i].key;
     s[i].page = c->mc_pg[0];
     s[i].number = c->mc_db->md_root;
-    if (key->mv_size >= 8) s[i].first = load_big(key->mv_data), s[i].last = load_big((bytes)key->mv_data + key->mv_size - 8);
+    s[i].first = first_eight(key->mv_data, key->mv_size);
+    if (key->mv_size >= 8) s[i].last = load_big((bytes)key->mv_data + key->mv_size - 8);
   }
   for (int height = c->mc_db->md_depth - 1; height-- > 0;) { /* the first entry of a branch has no key, and is before all */
     if ((rc = in_page(c, s, wanted, n, 0)) != MDB_SUCCESS) return rc;

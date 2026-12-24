@@ -8,6 +8,33 @@ let but v = d [ ("$ne", v) ]
 let in_any_order docs = List.sort (fun a b -> compare (ids [ a ]) (ids [ b ])) docs
 let check_all what expected got = check_docs what (in_any_order expected) (in_any_order got)
 
+(* Eight bytes of two keys are compared at a time, and behind the end of the shorter one there are none: so there are many that begin alike, and some with a
+   zero. *)
+let%test_unit "any _id is found, and none that is not there" =
+  Random.init 18;
+  let text () = String.init (Random.int 20) (fun _ -> match Random.int 12 with 0 -> 'b' | 1 -> '\000' | _ -> 'a') in
+  let any () : Bson.t =
+    match Random.int 6 with
+    | 0 -> i (Random.bits () lsr Random.int 30)
+    | 1 -> Binary { subtype = 0; data = text () }
+    | 2 -> d [ ("a", s (text ())) ]
+    | _ -> s (text ())
+  in
+  let all = List.sort_uniq compare (List.init 4000 (fun _ -> any ())) in
+  let there, others = List.partition (fun _ -> Random.bool ()) all in
+  with_docs (List.map (fun v -> d [ ("_id", v); ("k", v) ]) there) (fun db c ->
+      index db c [ ("k", up) ];
+      let found name q = List.sort compare (List.map (fun doc -> Option.get (Bson.get doc "_id")) (Engine.find db c (d [ (name, q) ]))) in
+      let by name =
+        check ("each by " ^ name) (List.for_all (fun v -> found name v = [ v ]) there);
+        check ("what is not there, by " ^ name) (List.for_all (fun v -> found name v = []) others);
+        for _ = 1 to 100 do
+          let some = List.filter (fun _ -> Random.int 40 = 0) all in
+          check ("many by " ^ name) (found name (d [ ("$in", l some) ]) = List.filter (fun v -> List.mem v some) there)
+        done
+      in
+      List.iter by [ "_id"; "k" ])
+
 let%test_unit "a page of one room reads a page" =
   let docs = List.init n (fun k -> message (i k) k) in
   let through keys =

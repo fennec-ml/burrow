@@ -105,18 +105,6 @@ static int settled(burrow_env *);
 static void not_ready(burrow_env *, uint64_t id);
 static int without_notes(burrow_env *, int copy);
 
-/* As LMDB compares them. Few keys are longer than 16 bytes, and those are looked at by eight. */
-static inline int compare(const MDB_val *key, const MDB_node *node) {
-  size_t n = key->mv_size, m = NODEKSZ(node);
-  bytes a = key->mv_data, b = NODEKEY(node);
-  if (n >= 8 && m >= 8) {
-    uint64_t x = load_big(a), y = load_big(b);
-    if (x == y && n == m && n <= 16) x = load_big(a + n - 8), y = load_big(b + n - 8);
-    if (x != y || (n == m && n <= 16)) return (x > y) - (x < y);
-  }
-  return compare_text(a, n, b, m);
-}
-
 /* Eight bytes of a key, behind the first [passed] ones and with zeros behind its end. If it has fewer itself those before it are read as well: a node has as
    many in front of its key. */
 static inline uint64_t eight_behind(bytes key, uint32_t size, uint32_t passed) {
@@ -125,6 +113,15 @@ static inline uint64_t eight_behind(bytes key, uint32_t size, uint32_t passed) {
 }
 
 static inline uint64_t eight_of(const MDB_node *node, uint32_t passed) { return eight_behind(NODEKEY(node), NODEKSZ(node), passed); }
+
+/* As LMDB compares them. Few keys are longer than 16 bytes, and those are looked at by eight. */
+static inline int compare(const MDB_val *key, const MDB_node *node) {
+  const size_t n = key->mv_size, m = NODEKSZ(node);
+  const bytes a = key->mv_data, b = NODEKEY(node);
+  uint64_t x = first_eight(a, n), y = eight_of(node, 0);
+  if (x == y && n == m && n >= 8 && n <= 16) x = load_big(a + n - 8), y = load_big(b + n - 8);
+  return x != y || (n == m && n <= 16) ? (x > y) - (x < y) : compare_text(a, n, b, m);
+}
 
 /* As [compare], for those that are alike in the eight bytes at this place and in all before it. Afterwards it is the place where they are not. */
 static inline int compare_from(const MDB_val *key, const MDB_node *node, uint32_t *at) {
