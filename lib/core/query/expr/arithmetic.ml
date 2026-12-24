@@ -19,12 +19,12 @@ let milliseconds op v =
   | Decimal128 _ -> ( match Decimal.(to_int64 (rescale `Even ~places:0 (Bson.decimal v))) with Some n -> n | None -> too_far op)
   | v -> Num.long v
 
-let moved op ms by = match Num.plus (Int64 ms) (Int64 by) with Int64 ms -> Bson.Date ms | _ -> too_far op
+let moved op by ms n = match by (Bson.Int64 ms) (Bson.Int64 (milliseconds op n)) with Bson.Int64 ms -> Bson.Date ms | _ -> too_far op
 
 let add op (a : Bson.t) (b : Bson.t) =
   match (a, b) with
   | Date _, Date _ -> refuse 16612 "%s takes only one date" op
-  | Date ms, n | n, Date ms -> moved op ms (milliseconds op n)
+  | Date ms, n | n, Date ms -> moved op Num.plus ms n
   | _ -> Num.plus a b
 
 let sum op env terms =
@@ -58,7 +58,7 @@ let product op env terms =
 let subtract op (a : Bson.t) (b : Bson.t) =
   match (a, b) with
   | Date a, Date b -> Bson.Int64 (Int64.sub a b)
-  | Date ms, n when Num.is_number n -> moved op ms (Int64.neg (milliseconds op n))
+  | Date ms, n when Num.is_number n -> moved op Num.minus ms n
   | a, b when Num.is_number a && Num.is_number b -> Num.minus a b
   | _ -> refuse 14 "%s takes no %s from %s" op (kind b) (kind a)
 

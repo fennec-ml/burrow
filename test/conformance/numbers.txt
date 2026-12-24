@@ -224,6 +224,19 @@
 => {"error":{"$numberInt":"14"}}
 {"$sigmoid":["$one"]}
 => {"error":{"$numberInt":"14"}}
+# a date and a number: only what comes out of both has to fit
+{"$toLong":{"$subtract":[{"$subtract":["$epoch",1]},{"$numberLong":"-9223372036854775808"}]}}
+=> {"v":{"$numberLong":"9223372036854775807"},"t":"long"}
+{"$toLong":{"$subtract":[{"$subtract":["$epoch",1]},{"$numberDecimal":"-9223372036854775808"}]}}
+=> {"v":{"$numberLong":"9223372036854775807"},"t":"long"}
+{"$subtract":["$epoch",{"$numberLong":"-9223372036854775808"}]}
+=> {"error":{"$numberInt":"15"}}
+{"$toLong":{"$add":["$when",{"$numberLong":"-9223372036854775808"}]}}
+=> {"v":{"$numberLong":"-9223370264254008719"},"t":"long"}
+{"$add":[{"$subtract":["$epoch",1]},{"$numberLong":"-9223372036854775808"}]}
+=> {"error":{"$numberInt":"15"}}
+{"$subtract":["$epoch",{"$numberDouble":"1e300"}]}
+=> {"error":{"$numberInt":"15"}}
 # from text: the usual notations, and nothing around them
 {"$toInt":"-12"}
 => {"v":{"$numberInt":"-12"},"t":"int"}

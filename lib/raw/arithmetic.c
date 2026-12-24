@@ -163,7 +163,7 @@ static slot subtract(desk *f, const node *n, const slot *a, const slot *b) {
   int64_t ms;
   if (a->type == DATE && b->type == DATE) return whole_number((int64_t)((uint64_t)a->whole - (uint64_t)b->whole), 1);
   if (a->type == DATE && is_a_number(b)) {
-    if (!milliseconds(b, &ms) || __builtin_add_overflow(a->whole, (int64_t)(0 - (uint64_t)ms), &ms)) return odd_value;
+    if (!milliseconds(b, &ms) || __builtin_sub_overflow(a->whole, ms, &ms)) return odd_value;
     return date(ms);
   }
   if (!is_a_number(a) || !is_a_number(b)) return odd_value;
