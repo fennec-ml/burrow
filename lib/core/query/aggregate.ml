@@ -185,32 +185,54 @@ and compile place specs =
 
 (* ---- the whole --------------------------------------------------------------------------------------------- *)
 
-type t = { stages : Pipeline.t; output : Output.t option; scored : bool; asked : string list option }
+(* What the stages are at is in them: the variables that a [$lookup] gives its pipeline, the root for a [$redact], what windows have found. So they are
+   for one at a time, and who comes while they are [taken] has them read [anew]. For a part of a pipeline there is no such way: an engine asks for it, and
+   reads the whole each time. *)
+type t = {
+  stages : Pipeline.t;
+  output : Output.t option;
+  scored : bool;
+  asked : string list option;
+  taken : bool Atomic.t;
+  anew : (unit -> Pipeline.t) option;
+}
 
 let compile ?(vars = Vars.none) ?(indexes = []) specs =
   Limits.check_asked (Array specs);
   let vars = Expr.at_one_time vars in
-  let stages = compile { vars; inside = []; indexes = Fun.const indexes; asked = false } specs in
+  let read () = compile { vars; inside = []; indexes = Fun.const indexes; asked = false } specs in
+  let stages = read () in
   let written name = Bson.field name (List.concat_map Bson.fields specs) in
   let output = List.find_map (fun name -> Option.map (Output.read ~vars name) (written name)) [ "$out"; "$merge" ] in
-  { stages; output; scored = List.exists Scored.is_asked specs && begins_with_text (List.map Stage.of_spec specs); asked = None }
+  let scored = List.exists Scored.is_asked specs && begins_with_text (List.map Stage.of_spec specs) in
+  { stages; output; scored; asked = None; taken = Atomic.make false; anew = Some read }
+
+let with_stages t stages = { t with stages; anew = None }
 
 let part ?asked ?after ~vars stages =
   let stages = match after with None -> stages | Some (before, conditions) -> arrange ~vars (before.stages @ meeting ~vars conditions stages) in
   let asks_for_text = function { kind = Match conditions; _ } :: _ -> List.exists Text_index.is_asked_in conditions | _ -> false in
-  { stages; output = None; scored = asks_for_text stages; asked }
+  { stages; output = None; scored = asks_for_text stages; asked; taken = Atomic.make false; anew = None }
 
 let nobody = nobody
 let among = among
 let others = others
 
 let run ?most ?(host = nobody) ?into t docs =
-  let flow = flow (if t.scored then t.stages @ [ without_score ] else t.stages) host in
-  match into with None -> Flow.run ?most flow docs | Some writing -> Flow.feed docs (flow writing); []
+  let through stages =
+    let flow = flow (if t.scored then stages @ [ without_score ] else stages) host in
+    match into with None -> Flow.run ?most flow docs | Some writing -> Flow.feed docs (flow writing); []
+  in
+  match t.anew with
+  | None -> through t.stages
+  | Some _ when Atomic.compare_and_set t.taken false true -> (
+    let give_back () = Atomic.set t.taken false in
+    match through t.stages with docs -> give_back (); docs | exception e -> give_back (); raise e)
+  | Some read -> through (read ())
 
 let output t = t.output
 let scored t = t.scored
-let split ?(host = nobody) ?conditions t = let find, stages = split host ?conditions t.stages in (find, { t with stages })
+let split ?(host = nobody) ?conditions t = let find, stages = split host ?conditions t.stages in (find, with_stages t stages)
 let paths t = Option.map (List.filter (( != ) Scored.field)) (paths ?asked:t.asked t.stages)
 let fields t = Option.map Path.tops (paths t)
 let is_empty t = t.stages = []
@@ -223,7 +245,7 @@ let check_measurements ~is_measured t = match t.stages with { kind = Near _; spe
 (* The scores are not where the documents lie. *)
 let grouping t =
   match t.stages with
-  | { kind = Group group; spec; _ } :: rest when not (Scored.is_asked spec) -> Option.map (fun grouping -> (grouping, { t with stages = rest })) (Grouping.of_group group)
+  | { kind = Group group; spec; _ } :: rest when not (Scored.is_asked spec) -> Option.map (fun grouping -> (grouping, with_stages t rest)) (Grouping.of_group group)
   | _ -> None
 
 let single t order =
@@ -232,7 +254,7 @@ let single t order =
 
 (* This is how drivers count: one group of all documents, and nobody has to look at them for that. *)
 let counting t =
-  let from make rest = Some ((fun n -> if n = 0 then [] else [ make n ]), { t with stages = rest }) in
+  let from make rest = Some ((fun n -> if n = 0 then [] else [ make n ]), with_stages t rest) in
   match t.stages with
   | { name = "$count"; spec = String name; _ } :: rest -> from (fun n -> Bson.doc [ (name, Bson.int n) ]) rest
   | { kind = Group group; _ } :: rest -> (
@@ -268,6 +290,6 @@ let counted t =
     ((Bson.Document [ (stage.name, stage.spec) ], n), { stage with kind; flow = (fun host -> count (stage.flow host)) })
   in
   let counts, stages = List.split (List.map counting t.stages) in
-  (counts, { t with stages })
+  (counts, with_stages t stages)
 
 let goes_one_by_one t = List.for_all (fun stage -> match stage.kind with Match _ | Change _ | Unwind _ -> true | _ -> stage.name = "$redact") t.stages

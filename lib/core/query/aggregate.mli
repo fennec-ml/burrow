@@ -15,7 +15,7 @@ type t
 
 val compile : ?vars:Vars.t -> ?indexes:Key.spec list -> Bson.t list -> t
 (** Reads all the stages, checks that each stands where it may, and arranges them so that documents that nobody wants are left out as soon as
-    they can be, as MongoDB does it.
+    they can be, as MongoDB does it. What comes of it can be run as often as one likes, by several fibers and domains at the same time too.
     @param indexes those of the collection, one of which tells [$geoNear] the field
     @raise Refused.Refused *)
 
