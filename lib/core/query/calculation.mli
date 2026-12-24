@@ -37,10 +37,12 @@ type t = {
   folds : fold array;
   elements : Path.t option;  (** each value at this path is a group: that of the only field, or each element if there are arrays *)
 }
+(** @canonical Burrow_core.Query.Calculation.t *)
 
 (** {2 A group} *)
 
-(** What becomes of the folds, which several can share. *)
+(** What becomes of the folds, which several can share.
+    @canonical Burrow_core.Query.Calculation.output *)
 type output =
   | Documents of int  (** this number for each document *)
   | Sum of int  (** of the fold with this number, a [Total] *)

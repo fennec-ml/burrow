@@ -1,4 +1,12 @@
-(** What happens at the endpoint that someone may want to know of. *)
+(** What happens at the port that someone may want to know of.
+
+    {[
+      let on_event (event : Burrow_server.Event.t) =
+        match event.what with
+        | Login_failed | Denied _ | Failed _ | Broken _ -> Format.eprintf "%a@." Burrow_server.Event.pp event
+        | Slow { db; command; seconds; plan = Some "COLLSCAN"; _ } -> Format.eprintf "%s in %s took %.1f s without an index@." command db seconds
+        | _ -> ()
+    ]} *)
 
 type what =
   | Came

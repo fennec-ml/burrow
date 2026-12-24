@@ -1,4 +1,8 @@
-(** Bytes as base64 text, for extended JSON. *)
+(** Bytes as base64 text, for extended JSON.
+
+    {[
+      Base64.encode "burrow" (* "YnVycm93" *)
+    ]} *)
 
 val encode : string -> string
 

@@ -1,6 +1,13 @@
 (** What a program with nothing but [burrow.core] does not have: a clock for [$$NOW] and [$currentDate], time zones by name, which come from the
     [zoneinfo] files of the machine, the properties of Unicode for [\p{L}] in a regular expression, and the orders of the languages, see [Burrow_collation].
 
+    {[
+      let () = Burrow_system.install ()
+
+      let overdue orders =
+        Minimongo.fetch (Minimongo.find orders ~selector:(Ejson.of_string {|{"$expr": {"$lt": ["$due", "$$NOW"] }}|}) ())
+    ]}
+
     This does not work in JavaScript. A page sets {!Burrow_core.Query.Calendar.now} instead. *)
 
 val install : unit -> unit

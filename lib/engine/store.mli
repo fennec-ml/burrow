@@ -1,4 +1,15 @@
-(** Keys and values on disk, in LMDB: any number of readers, each with the state as it was when it began, and one writer. *)
+(** What a database is on the disk: what its writes wait for, what can go wrong there, and how much room it takes. A program meets these through
+    {!Engine}:
+
+    {[
+      match Engine.insert db orders order with
+      | _id -> `Taken
+      | exception Store.Full_disk -> `Not_now
+    ]} *)
+
+(**/**)
+
+(* Keys and values on disk, in LMDB: any number of readers, each with the state as it was when it began, and one writer. *)
 
 type t
 
@@ -7,7 +18,10 @@ type +'m txn constraint 'm = [< `R | `W ]
 type db = Burrow_lmdb.dbi
 (** One of the named tables in the file. *)
 
+(**/**)
+
 type durability = Url.durability = Full | Relaxed | No_sync
+(** See {!Url.durability}. *)
 
 exception Full_disk
 (** Neither the disk nor the map has room. Nothing of the write remains, and reading and deleting go on. *)
@@ -19,6 +33,8 @@ exception Disk_failed of string
 exception Damaged
 (** A part of the file that was needed is not as it was written: a disk or another program has changed it. Nothing of a write remains then, and
     what does not need this part goes on. *)
+
+(**/**)
 
 val no_file_to_open : int -> bool
 (** Of a [Burrow_lmdb.Error]: whether it says that no more files can be open, which passes. *)
@@ -85,6 +101,8 @@ val backup : t -> dir:string -> compact:bool -> unit
 val held : unit -> int
 (** The bytes that queries in this domain hold outside of OCaml's heap, in whatever database: for their groups, and to sort. *)
 
+(**/**)
+
 type usage = {
   used_bytes : int64;  (** what the file has grown to *)
   free_bytes : int64;  (** how much of that was freed, and is written to again before the file grows on *)
@@ -92,6 +110,8 @@ type usage = {
   disk_bytes : int64;  (** all that the disk has, on which it lies *)
   disk_free_bytes : int64;
 }
+
+(**/**)
 
 val usage : t -> usage
 

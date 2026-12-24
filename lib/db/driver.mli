@@ -1,5 +1,12 @@
 (** What a package provides so that [mongodb://] addresses work. [burrow-mongoc] does; a program that never connects to a MongoDB
-    server need not build it. *)
+    server need not build it.
+
+    {[
+      let install () =
+        Burrow_db.Driver.install (fun ~sw ~uri ~db ->
+            let client = connect ~sw uri in
+            { collection = collection client ~db; begin_ = (fun () -> begin_ client) })
+    ]} *)
 
 type source = Find of Backend.query | Pipeline of { stages : Bson.t list; collation : Bson.t option }
 

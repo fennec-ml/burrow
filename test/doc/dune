@@ -16,7 +16,15 @@
 (rule
  (deps
   (:pages ../../README.md ../../doc/index.mld ../../doc/server.mld ../../mongoc/index.mld)
-  (:public ../../lib/db/burrow_db.mli ../../lib/server/burrow_server.mli ../../lib/text/burrow_text.mli ../../mongoc/burrow_mongoc.mli ../../mongoc/mongod.mli)
+  (:public
+   ../../lib/server/burrow_server.mli
+   ../../lib/server/role.mli
+   ../../lib/server/event.mli
+   ../../lib/text/burrow_text.mli
+   ../../lib/system/burrow_system.mli
+   ../../mongoc/burrow_mongoc.mli
+   ../../mongoc/mongod.mli
+   (glob_files ../../lib/db/*.mli))
   (:core
    ../../lib/core/backend.ml
    (glob_files_rec ../../lib/core/*.mli))
@@ -66,12 +74,14 @@
     "Burrow_core Burrow_mongoc Burrow_mongoc__"
     %{within_mongoc}))))
 
+; Of the warnings only those that tell of a missing argument or a missing case.
+
 (library
  (name examples)
  (modules examples)
  (modes byte)
  (flags
-  (:standard -w -a \ -open Burrow_core))
+  (:standard -w -a+5+6+8+10 \ -open Burrow_core))
  (libraries names burrow burrow.db burrow.server burrow.text burrow-mongoc burrow_raw eio_main))
 
 (rule

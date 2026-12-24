@@ -1,4 +1,9 @@
-(** What an index is, and the keys it has for a document. Both the collections in memory and those on disk use this. *)
+(** What an index is, and the keys it has for a document. Both the collections in memory and those on disk use this.
+
+    {[
+      let by_tag = Query.Key.spec ~name:"by_tag" Bson.(doc [ ("tags", int 1); ("at", int (-1)) ]) in
+      Query.Key.rows by_tag Bson.(doc [ ("tags", array [ str "a"; str "b" ]); ("at", int 7) ]) (* ["a", 7] and ["b", 7] *)
+    ]} *)
 
 type field = { name : string; path : Path.t; down : bool; is_place : bool }
 

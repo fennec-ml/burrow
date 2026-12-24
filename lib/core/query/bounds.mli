@@ -1,4 +1,10 @@
-(** What a condition leaves of the values that a key can have. *)
+(** What a condition leaves of the values that a key can have.
+
+    {[
+      match Query.Bounds.of_condition ~arrays:false (Lt (Bson.int 5)) with
+      | Some (bounds, _) -> Query.Bounds.includes bounds (Bson.int 4) (* yes, but neither 5 nor "4" *)
+      | None -> true
+    ]} *)
 
 (** The encoded values of one type, a part of them, or one alone. *)
 type range = Point of string | Between of string * string option  (** up to and without the second, or to the end *)

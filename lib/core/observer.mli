@@ -1,5 +1,12 @@
 (** What a live query shows, and what a change of the collection means for it. Shared by the collections in memory, those on disk
-    and those on a server. Nothing is read here: {!Live} does that, and tells the observers. *)
+    and those on a server. Nothing is read here: {!Live} does that, and tells the observers.
+
+    {[
+      let unpaid = Observer.query (Backend.query ~selector:Bson.(doc [ ("paid", bool false) ]) ()) in
+      let shown = Observer.show unpaid ~remember:false (List.map (Observer.row unpaid) found) in
+      let change = Observer.change unpaid shown ~id ~place:Observer.nowhere ~before:(Some was) ~after:(Some now) in
+      List.iter (Observer.by_document ~added ~changed ~removed) change.moves
+    ]} *)
 
 type query = {
   selector : Query.Matcher.t;

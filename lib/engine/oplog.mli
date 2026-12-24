@@ -1,5 +1,13 @@
 (** What was written, in order, in the same transaction that wrote it: for change streams, for replicas, and for taking a
-    backup forward to a later moment. It is kept only if someone has asked for it.
+    backup forward to a later moment. It is kept only if someone has asked for it, with {!Engine.keep_log}, and {!Engine.oplog_read}
+    reads it.
+
+    {[
+      let gone (entry : Oplog.entry) = match entry.what with Deleted -> Some (entry.ns, entry.id) | _ -> None in
+      match Engine.oplog_read db ~after:seen 1000 with
+      | Some (entries, up_to) -> (List.filter_map gone entries, up_to.lsn) (* from there it goes on *)
+      | None -> failwith "what came behind this one is not kept any more"
+    ]}
 
     A new document is in it as it is, and a change as {!Query.Delta} has it. So an entry can only be applied to what was there
     before it, which the numbers tell.
@@ -47,6 +55,8 @@ val usual : reach
 
 val resized : ?megabytes:float -> ?hours:float -> reach -> reach
 (** As MongoDB says it: it may always become so large, whatever its age, and so many hours are always there, whatever their size. *)
+
+(**/**)
 
 (** {2 Reading} *)
 

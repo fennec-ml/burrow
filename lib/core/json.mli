@@ -1,4 +1,10 @@
-(** Plain JSON, for {!Ejson}. Small, and the same in the browser. *)
+(** Plain JSON, for {!Ejson}. Small, and the same in the browser.
+
+    {[
+      match Json.member "stock" (Json.parse {|{"item": "shoe", "stock": 4}|}) with
+      | Some (Number n) -> n
+      | _ -> 0.
+    ]} *)
 
 type t = Null | Bool of bool | Number of float | String of string | List of t list | Obj of (string * t) list
 

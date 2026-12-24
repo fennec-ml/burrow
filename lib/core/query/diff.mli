@@ -1,4 +1,9 @@
-(** Documents as an observer sees them: by their id, field by field. *)
+(** Documents as an observer sees them: by their id, field by field.
+
+    {[
+      let updated, removed = Query.Diff.diff_fields ~old_doc:was ~new_doc:now in
+      Query.Diff.merge_doc copy ~updated ~removed
+    ]} *)
 
 val id_to_string : Bson.t -> string
 (** A string or an ObjectId is itself, anything else as {!Bson.to_string} shows it. *)

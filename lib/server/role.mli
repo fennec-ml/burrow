@@ -1,5 +1,8 @@
-(** The name of a role, which says what a user may do. [Built_in] has those that MongoDB has; others can be made with
-    [createRole]. *)
+(** The name of a role, which says what a user may do. MongoDB's own are all here, and others can be made with [createRole].
+
+    {[
+      let reports = Burrow_server.(user "reports" ~password ~roles:[ Role.read "shop"; Role.make "clusterMonitor" ~db:"admin" ])
+    ]} *)
 
 type t = { role : string; db : string }
 

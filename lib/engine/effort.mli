@@ -51,6 +51,8 @@ val entered : t -> int
 val left : t -> int
 (** How many went from them. *)
 
+(**/**)
+
 (** {2 For who does the work} *)
 
 val look : t -> uuid:string -> string -> Query.Plan.about Query.Plan.t -> look

@@ -1,7 +1,12 @@
 (** Which fields of a document to give back: the [projection] of a find, and the stages [$project], [$addFields] and [$unset].
 
     Fields can be kept ([{name: 1}]), left out ([{secret: 0}]), computed ([{total: {$add: ["$a", "$b"]}}]), and arrays cut
-    with [$slice], [$elemMatch] and [emails.$]. *)
+    with [$slice], [$elemMatch] and [emails.$].
+
+    {[
+      let public = Query.Projection.compile Bson.(doc [ ("password", int 0) ]) in
+      List.map (Query.Projection.apply public) users
+    ]} *)
 
 type t
 

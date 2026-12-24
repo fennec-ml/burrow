@@ -1,4 +1,9 @@
-(** BSON's binary form, byte for byte as every MongoDB driver has it: what is on disk, on the wire and given to libmongoc. *)
+(** BSON's binary form, byte for byte as every MongoDB driver has it: what is on disk, on the wire and given to libmongoc.
+
+    {[
+      let bytes = Codec.encode Bson.(doc [ ("item", str "shoe"); ("stock", int 4) ]) in
+      Codec.decode_fields [ "stock" ] bytes (* {"stock": 4} *)
+    ]} *)
 
 exception Malformed of string
 (** For bytes that are no BSON. Nothing is read beyond them, whatever lengths they claim. *)

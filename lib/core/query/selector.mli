@@ -1,5 +1,11 @@
 (** What a selector says when it has been read. {!Matcher} reads it, and there is how it is asked of documents.
 
+    {[
+      match Query.Matcher.(simplified (compile (Ejson.of_string {|{"stock": {"$lt": 5}}|}))) with
+      | Field (field, Lt most) -> Some (field, most) (* "stock", 5 *)
+      | _ -> None
+    ]}
+
     The planner and upserts look into it, and lib/raw does from C: it knows the order of the constructors and of their fields. *)
 
 type condition =

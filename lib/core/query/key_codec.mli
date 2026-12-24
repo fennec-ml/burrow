@@ -1,6 +1,11 @@
 (** Values as bytes that sort as the values do: [String.compare (encode a) (encode b)] has the sign of [Bson.compare a b],
     for every type. Equal values have equal bytes, whatever kind of number they are, and no encoding is the beginning of
-    another, so that several in a row sort field by field. *)
+    another, so that several in a row sort field by field.
+
+    {[
+      let key values = String.concat "" (List.map Query.Key_codec.encode values) in
+      key Bson.[ str "Berlin"; int 9 ] < key Bson.[ str "Berlin"; float 10.5 ]
+    ]} *)
 
 val encode : Bson.t -> string
 (** {!Path.empty}, the inside of an empty array, comes right before null. *)
