@@ -50,9 +50,11 @@ type 'i scan = {
   backwards : bool;
   once : bool;  (** a document can come up more than once, and counts the first time *)
   certain : bool;  (** what it leads to matches, but where a cell is on the border of an area *)
-  expected : int option;  (** what was estimated already *)
   sort_key : sort_key;
 }
+
+val scan : 'i source -> run list -> 'i scan
+(** What is in these ranges, forwards, of which nothing else is known. *)
 
 (** An index of places that gives the documents from near to far. *)
 type 'i nearest = {

@@ -242,11 +242,13 @@ and passes test doc =
 and passes_all l doc = match l with [] -> true | t :: rest -> passes t doc && passes_all rest doc
 and passes_any l doc = match l with [] -> false | t :: rest -> passes t doc || passes_any rest doc
 
-type t = { node : node; test : test; selector : Bson.t; near : near option; text : text option; has_text : bool }
+type t = { node : node; simple : node; test : test; selector : Bson.t; near : near option; text : text option; has_text : bool }
 and near = { field : string; centre : Geo.centre; others : t }
 and text = { asked : Text_index.asked; beside : node list; around : node list option }
 
-let of_nodes selector nodes = { node = And nodes; test = prepare (And nodes); selector; near = None; text = None; has_text = false }
+let of_node selector node = { node; simple = simplify node; test = prepare node; selector; near = None; text = None; has_text = false }
+let of_nodes selector nodes = of_node selector (And nodes)
+let with_node t node = { (of_node t.selector node) with near = t.near; text = t.text; has_text = t.has_text }
 
 let near_of selector node =
   let rec all = function And l -> List.concat_map all l | node -> [ node ] in
@@ -268,19 +270,18 @@ and with_others l f = List.find_map (fun node -> Option.map (f (List.filter (( !
 
 let with_text t node =
   let rec put = function Text _ -> node | And l -> And (List.map put l) | Or l -> Or (List.map put l) | other -> other in
-  let node = put t.node in
-  { t with node; test = prepare node; text = None; has_text = false }
+  { (with_node t (put t.node)) with text = None; has_text = false }
 
 let compile ?(vars = Vars.none) selector =
   Limits.check_asked selector;
   let node = read ~nested:false vars selector in
-  let t = { node; test = prepare node; selector; near = (if has_near node then near_of selector node else None); text = None; has_text = false } in
+  let t = { (of_node selector node) with near = (if has_near node then near_of selector node else None) } in
   match texts node with
   | [] -> t
   | _ when has_near node -> refuse 2 "text and geoNear not allowed in same query"
   | _ :: _ :: _ -> refuse 2 "Too many text expressions"
   (* beside an [{}] in an [$or] it does not matter, nor beside what no document can meet *)
-  | [ _ ] -> { (match text_in (simplify node) with None -> with_text t (Or []) | text -> { t with text }) with has_text = true }
+  | [ _ ] -> { (match text_in t.simple with None -> with_text t (Or []) | text -> { t with text }) with has_text = true }
 
 (* what an [$elemMatch] asks is not looked for *)
 let vouched names t =
@@ -296,7 +297,7 @@ let vouched names t =
 
 let matches t doc = passes t.test doc
 let node t = t.node
-let simplified t = simplify t.node
+let simplified t = t.simple
 
 let id ?collation t =
   match simplified t with
@@ -319,7 +320,7 @@ let near t = t.near
 let unordered t =
   match t.near with
   | None -> t
-  | Some { field; centre; _ } -> let node = And [ Field (field, Place (Geo.reach centre)); t.node ] in { t with node; test = prepare node; near = None }
+  | Some { field; centre; _ } -> { (with_node t (And [ Field (field, Place (Geo.reach centre)); t.node ])) with near = None }
 
 let check_unordered t = if Option.is_some t.near then refuse 5626500 "$geoNear, $near and $nearSphere are not allowed in this context"
 let has_text t = t.has_text
@@ -328,7 +329,7 @@ let distance { field; centre; _ } = let path = Path.parse field in fun doc -> fs
 let element ?collation v = let inner = inner { Vars.none with collation } v in (inner, inside inner)
 let all = compile (Document [])
 let is_all t = match t.node with And [] -> true | _ -> false
-let both t other = let node = And [ t.node; other.node ] in { t with node; test = prepare node }
+let both t other = with_node t (And [ t.node; other.node ])
 
 let paths t =
   let exception Whole in
@@ -375,7 +376,7 @@ let rec turn = function
 (* What is asked last tells the place, and so comes first here. *)
 let telling t =
   let asked = function Field (_, Not _) -> None | Field (path, c) -> Some ((turn c, path), c) | _ -> None in
-  let conditions = List.filter_map asked (match simplify t.node with And l -> l | node -> [ node ]) in
+  let conditions = List.filter_map asked (match t.simple with And l -> l | node -> [ node ]) in
   List.map (fun ((_, path), c) -> (path, c)) (List.stable_sort (fun (a, _) (b, _) -> Stdlib.compare b a) (List.rev conditions))
 
 let places t = List.map (fun (path, c) -> prepare (Field (path, c))) (telling t)

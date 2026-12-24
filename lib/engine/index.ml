@@ -60,7 +60,7 @@ let fit (scan : _ Plan.scan) =
 let without_places (n : _ Plan.nearest) =
   let is_long (r : Plan.range) = String.length r.lo + Cell.size > whole (Entries n.index) in
   if List.exists is_long n.begins then
-    Some { Plan.source = Entries n.index; runs = [ Plan.run n.begins ]; points = false; values = []; backwards = false; once = true; certain = false; expected = None; sort_key = Plan.no_key }
+    Some { (Plan.scan (Entries n.index) [ Plan.run n.begins ]) with once = true }
   else None
 
 let rec fitting (plan : _ Plan.t) =

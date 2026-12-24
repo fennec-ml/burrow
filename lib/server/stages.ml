@@ -227,7 +227,7 @@ let approached asked (n : Plan.about Plan.nearest) read =
   let selector = matcher asked and conditions = conditions asked and spec = n.index.spec and entries = all_entries read in
   let bounds =
     Index_bounds.of_scan spec selector
-      { source = Entries n.index; runs = [ Plan.run n.begins ]; points = false; values = n.beside; backwards = false; once = false; certain = n.certain; expected = None; sort_key = Plan.no_key }
+      { (Plan.scan (Entries n.index) [ Plan.run n.begins ]) with values = n.beside; certain = n.certain }
   in
   let scan = index_scan asked n.index bounds ~conditions ~backwards:false ~read:entries ~given:(min entries read.looked_at) in
   let input = fetched asked { read with matched = read.looked_at } scan in

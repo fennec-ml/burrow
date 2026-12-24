@@ -92,6 +92,17 @@ let%test_unit "each branch has to be in the index" =
   asked "those that have the field" [ either [ [ before ]; same ] ] sparse ~by:true;
   asked "and those that have not" [ either [ [ before ]; [ ("at", Null) ]; same ] ] sparse ~by:false
 
+(* One index finds what both of them want, but not in this order. There are many of the one, and those of the other can be found in the order, too. *)
+let%test_unit "one scan is not taken where two of them end sooner" =
+  let of_room k = if k mod 3000 = 0 then (9, "note") else ((if k < 9000 then 1 else 5), "text") in
+  let docs = List.init 12_000 (fun k -> let room, kind = of_room k in d [ ("_id", i k); ("room", i room); ("kind", s kind); ("at", i k) ]) in
+  with_docs docs (fun db c ->
+      List.iter (index db c) [ [ ("room", up); ("at", up) ]; [ ("kind", up); ("at", up) ] ];
+      let q = [ either [ [ ("room", i 5) ]; [ ("room", more (i 7)); ("kind", s "note") ] ] ] and sort = d [ ("at", up) ] in
+      let found, read, looked_at = looking (fun effort -> Engine.find db ~effort ~sort ~limit:20 c (d q)) in
+      check_docs "in order" (expected ~sort ~limit:20 docs q) found;
+      check (Printf.sprintf "%d entries and %d documents" read looked_at) (read <= 60 && looked_at <= 60))
+
 let pick l = List.nth l (Random.int (List.length l))
 
 let%test_unit "branches at random, through each index" =
