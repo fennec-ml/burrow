@@ -238,7 +238,9 @@ for (const topic of wanted.length ? wanted : Object.keys(topics)) {
       if (e.code === undefined) throw e;
       answer = { error: e.code };
     }
-    return line + "\n=> " + EJSON.stringify(answer, { relaxed: false });
+    const text = EJSON.stringify(answer, { relaxed: false });
+    if (text.length > 100000) throw new Error(`${text.length} characters are too many for this folder, ask only how large it is: ${line.slice(0, 300)}`);
+    return line + "\n=> " + text;
   };
   const lines = fs.readFileSync(topic + ".txt", "utf8").split("\n").filter((l) => !l.startsWith("=> "));
   fs.writeFileSync(topic + ".txt", lines.map(answered).join("\n"));
