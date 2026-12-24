@@ -27,7 +27,7 @@ type +'m txn = {
   store : t;
   is_draft : bool;
   mutable held : held list;
-  mutable users : int; (* so many are in the middle of doing something in it, for they may have to wait, and go on then *)
+  users : int Atomic.t; (* so many are in the middle of doing something in it, for they may have to wait, and go on then; or see [end_read] *)
   mutable busy : int; (* so many of them have asked for something, or -1 if somebody is writing *)
   mutable writes : int;
   mutable spoilt : exn option; (* see [spoil] *)
@@ -201,7 +201,8 @@ let rec with_a_place ?(until = infinity) f x =
     Waiting.a_moment ();
     with_a_place ~until:(Float.min until (now +. patience)) f x
 
-let fresh ?(is_draft = false) store raw = { raw; store; is_draft; held = []; users = 0; busy = 0; writes = 0; spoilt = None; over = false; begun = None }
+let fresh ?(is_draft = false) store raw =
+  { raw; store; is_draft; held = []; users = Atomic.make 0; busy = 0; writes = 0; spoilt = None; over = false; begun = None }
 
 let forget_way txn = if Option.is_some txn.begun then txn.begun <- None
 
@@ -210,9 +211,9 @@ let let_go txn = List.iter (fun h -> h.release ()) txn.held; txn.held <- []
 let end_ txn = let_go txn; forget_way txn; txn.over <- true
 
 let used txn step f =
-  txn.users <- txn.users + 1;
+  Atomic.incr txn.users;
   txn.busy <- txn.busy + step;
-  let leave () = txn.users <- txn.users - 1; txn.busy <- txn.busy - step; if txn.users = 0 then let_go txn in
+  let leave () = txn.busy <- txn.busy - step; if Atomic.fetch_and_add txn.users (-1) = 1 then let_go txn in
   match f () with x -> leave (); x | exception e -> leave (); raise e
 
 let using txn f = used txn 0 f
@@ -224,7 +225,7 @@ let ask txn f = if txn.busy < 0 then is_busy () else used txn 1 f
 let change txn f = check_alone txn; used txn (-1) f
 let aside txn f = if txn.busy >= 0 then f () else begin txn.busy <- 1; Fun.protect f ~finally:(fun () -> txn.busy <- -1) end
 let in_turn txn f = let busy = txn.busy in txn.busy <- 0; Fun.protect f ~finally:(fun () -> txn.busy <- busy)
-let is_used txn = txn.users > 0
+let is_used txn = Atomic.get txn.users > 0
 let is_over txn = txn.over
 
 (* each takes some 50 KB and a place *)
@@ -252,17 +253,18 @@ let usage t =
       { used_bytes; free_bytes = Int64.of_int (L.free_bytes txn.raw); map_bytes; disk_bytes; disk_free_bytes })
 
 let begin_read ?(wait = true) t = let txn = fresh t (if wait then with_a_place reading t else reading t) in push t.kept txn.raw; txn
-(* Many can be in the middle of a question in the same state. What each has opened is its own, and the state is given back after the last of them. *)
+
+(* Many can be in the middle of a question in the same state, also in several domains. What each has opened is its own, and the state is given back after the
+   last of them. Once it is to be, their number n is there as -1 - n, and nobody comes to them. *)
+let rec change_users txn f = let n = Atomic.get txn.users in let after = f n in if Atomic.compare_and_set txn.users n after then after else change_users txn f
+let one_more n = if n < 0 then invalid_arg "Store: this state was given back" else n + 1
+let one_less n = if n < 0 then n + 1 else n - 1
+
 let go_on t txn f =
-  if txn.over then invalid_arg "Store: this state was given back";
   within t (fun () ->
-      let own = { txn with held = []; users = 0 } in
-      let leave () =
-        let_go own;
-        txn.users <- txn.users - 1;
-        if txn.over && txn.users = 0 then recycle t txn
-      in
-      txn.users <- txn.users + 1;
+      ignore (change_users txn one_more : int);
+      let own = { txn with held = []; users = Atomic.make 0 } in
+      let leave () = let_go own; if change_users txn one_less = -1 then recycle t txn in
       match f own with x -> leave (); x | exception e -> leave (); raise e)
 
 let stay t = enter t; let left = Atomic.make false in fun () -> if not (Atomic.exchange left true) then leave t
@@ -272,7 +274,7 @@ let rec take_one kept txn =
   List.memq txn l && (Atomic.compare_and_set kept l (List.filter (fun other -> other != txn) l) || take_one kept txn)
 
 (* one that [close] has ended is not there any more *)
-let end_read t txn = if take_one t.kept txn.raw then begin if txn.users = 0 then recycle t txn else txn.over <- true end
+let end_read t txn = if take_one t.kept txn.raw then begin txn.over <- true; if change_users txn (fun n -> -1 - n) = -1 then recycle t txn end
 
 let id txn = L.id txn.raw
 let writes txn = txn.writes
@@ -382,7 +384,7 @@ let hold txn release =
 let briefly txn f =
   let before = txn.held in
   txn.held <- [];
-  let close () = if txn.users > 1 then txn.held <- List.rev_append txn.held before else begin let_go txn; txn.held <- before end in
+  let close () = if Atomic.get txn.users > 1 then txn.held <- List.rev_append txn.held before else begin let_go txn; txn.held <- before end in
   Fun.protect f ~finally:close
 
 let estimate txn table range =

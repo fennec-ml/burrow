@@ -208,6 +208,25 @@ let%test_unit "readers in several domains" =
       let read () = for _ = 1 to 5000 do Store.read store (fun txn -> if Store.get txn t "c" <> Some "C" then failwith "lost") done in
       List.iter Domain.join (List.init 3 (fun _ -> Domain.spawn read)))
 
+let%test_unit "several domains read in one state, and it is given back once" =
+  with_store (fun store ->
+      let t = filled store in
+      for round = 1 to 40 do
+        let at = Store.begin_read store and is_ended = Atomic.make false and began = Atomic.make 0 in
+        let read () =
+          let one n = if n = 100 then Atomic.incr began; Store.go_on store at (fun txn -> if Store.get txn t "c" <> Some "C" then failwith "lost") in
+          try for n = 1 to 1000 do one n done with Invalid_argument _ when Atomic.get is_ended -> ()
+        in
+        let readers = List.init 3 (fun _ -> Domain.spawn read) in
+        (* every other time while they are in the middle of it *)
+        if round mod 2 = 0 then while Atomic.get began < 3 do Domain.cpu_relax () done else List.iter Domain.join readers;
+        Atomic.set is_ended true;
+        check "nobody is left in it" (round mod 2 = 0 || not (Store.is_used at));
+        Store.end_read store at;
+        if round mod 2 = 0 then List.iter Domain.join readers;
+        ignore (Store.write store (fun txn -> Store.put txn t "z" (string_of_int round)))
+      done)
+
 let%test_unit "a full map refuses the write and nothing else" =
   eio (fun _ ->
       let dir = directory () in
