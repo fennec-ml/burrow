@@ -13,9 +13,10 @@ open Query
    - 3 means that only the document can say it: of a decimal, of objects, arrays and what is in them, of a text as a collation has it, and of an _id that
      comes behind one of the fields
 
-   An index on [$**] says it of the id alone, and so does one of more fields than have room in a number. *)
+   An index on [$**] says it of the id alone, and so does one of more fields than have room in a number. One of the rows of documents says nothing but how
+   long the id is: the same value of two rows has one entry. *)
 
-type ids = Numbers | Own | Collated
+type ids = Numbers | Own | Collated | Rows
 
 let longest_id = 500
 let long_id = 63
@@ -85,7 +86,17 @@ let rec bits_of ~collated ~cut = function
 (* nearly always there is no more *)
 let single_bytes = Array.init 256 (fun n -> String.make 1 (Char.chr n))
 
-let of_document (spec : Key.spec) ids ~id ~several ~cut doc =
+let of_rows ~id =
+  let size = String.length id in
+  if size < long_id then single_bytes.(size lor several_entries)
+  else begin
+    let b = Bytes.create 3 in
+    Bytes.set_uint8 b 0 (long_id lor several_entries);
+    Bytes.set_uint16_be b 1 size;
+    Bytes.unsafe_to_string b
+  end
+
+let of_values (spec : Key.spec) ids ~id ~several ~cut doc =
   let said = if spec.kind = Wildcard || List.compare_length_with spec.fields most_said > 0 then [] else spec.fields in
   let doc = Bson.fields doc in
   let places = List.map (fun (f : Key.field) -> find f.path 0 doc) said in
@@ -106,6 +117,8 @@ let of_document (spec : Key.spec) ids ~id ~several ~cut doc =
     put bits start (Bytes.length b);
     Bytes.unsafe_to_string b
   end
+
+let of_document spec ids ~id ~several ~cut doc = if ids = Rows then of_rows ~id else of_values spec ids ~id ~several ~cut doc
 
 let id ~key s =
   let has = String.length s and all = String.length key in

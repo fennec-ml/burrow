@@ -11,6 +11,9 @@ val tuples : Cell.frame -> (Path.t * bool) list -> Bson.t -> Bson.t list list
     for a document without any place.
     @raise Refused.Refused with MongoDB's numbers for a value that is no place *)
 
+val given : Path.t -> Bson.t -> Bson.t list
+(** What there is at the end of a path to a place on the earth, whatever it is. *)
+
 val encode : Bson.t -> string
 (** The number of a cell as its key. *)
 

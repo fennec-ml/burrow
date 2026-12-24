@@ -9,24 +9,29 @@ let at_a_time = 4000
 
 type gathered = { entries : Filling.t; mutable arrays : int list; paths : (string, int) Hashtbl.t; mutable cut : bool }
 
-let join a b = match (a, b) with [], c | c, [] -> c | _ -> List.map2 ( lor ) a b
-
-let add g (spec : Key.spec) ids decode raw =
+let add g (index : Catalog.index) ids decode raw =
   let doc = decode raw and id = Raw.key raw in
-  let e = Index.entries spec doc in
-  g.arrays <- join e.arrays g.arrays;
+  let e = Entries.of_record index doc in
+  g.arrays <- Index.join e.arrays g.arrays;
   g.cut <- g.cut || e.cut;
   List.iter (fun (path, what) -> Hashtbl.replace g.paths path (what lor Option.value ~default:0 (Hashtbl.find_opt g.paths path))) e.paths;
-  let beside = Index.beside spec ids ~id e doc in
+  let beside = Index.beside index.spec ids ~id e doc in
   List.iter (fun key -> Filling.add g.entries ~key ~id ~beside) e.keys
 
+(* those that C cannot do *)
+let take g (index : Catalog.index) ids decode scan =
+  if not index.of_rows then Filling.take g.entries scan index.spec ids
+  else
+    let is_left raw = not (Measured.take g.entries index.spec ~id:(Raw.key raw) (Measured.of_bucket index.spec (decode raw))) in
+    List.filter is_left (Scan.next scan None ~most:64)
+
 (* the entries of the next documents, and where to go on *)
-let gather (w : _ Catalog.work) c (spec : Key.spec) g ~from ~share =
+let gather (w : _ Catalog.work) c (index : Catalog.index) g ~from ~share =
   Option.bind (Catalog.table w c) @@ fun records ->
-  let scan, close = Store.walk w.txn records ~certain:(spec.partial = None) { lo = from; hi = None } and decode = Entries.decode spec in
-  let ids = Place.ids w c in
+  let scan, close = Store.walk w.txn records ~certain:(index.spec.partial = None) { lo = from; hi = None } and decode = Entries.decode index in
+  let ids = Entries.ids w c index in
   while not (Scan.at_end scan || Scan.documents scan >= at_a_time || Filling.bytes g.entries > share) do
-    List.iter (add g spec ids decode) (Filling.take g.entries scan spec ids);
+    List.iter (add g index ids decode) (take g index ids decode scan);
     Catalog.keep_pace w
   done;
   let next = if Scan.at_end scan then None else Some (Filling.last g.entries ^ "\000") in
@@ -34,7 +39,7 @@ let gather (w : _ Catalog.work) c (spec : Key.spec) g ~from ~share =
   next
 
 let put t (w : Write.work) c (index : Catalog.index) g =
-  Catalog.note w t.Write.catalog c index ~arrays:(join g.arrays (Filling.arrays g.entries (List.length index.spec.fields))) ~cut:g.cut;
+  Catalog.note w t.Write.catalog c index ~arrays:(Index.join g.arrays (Filling.arrays g.entries (List.length index.spec.fields))) ~cut:g.cut;
   Hashtbl.iter (fun path what -> Catalog.note_path w index (path, what)) g.paths;
   match Store.fill w.txn (Catalog.to_write index) g.entries ~unique:(Key.is_unique index.spec) with
   | Done -> false
@@ -55,7 +60,7 @@ let fill_sorted ~share (t : Write.t) ({ read; write; pause } as way) c (index : 
   let rec gather_all from =
     let before = Filling.count entries in
     (* a reading is done again if the catalog has changed meanwhile *)
-    let next = read (fun w -> Filling.keep entries before; gather w c index.spec g ~from ~share) in
+    let next = read (fun w -> Filling.keep entries before; gather w c index g ~from ~share) in
     pause ();
     if next <> None && Filling.bytes entries > share then Store.put_aside t.store entries;
     Option.iter gather_all next

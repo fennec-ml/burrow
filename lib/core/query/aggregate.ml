@@ -214,6 +214,7 @@ let is_empty t = t.stages = []
 let copied t = match t.stages with [ { kind = Change copied; _ } ] when (not t.scored) && t.asked = None -> copied | _ -> None
 
 let is_near t = match t.stages with { kind = Near _; _ } :: _ -> true | _ -> false
+let check_measurements ~is_measured t = match t.stages with { kind = Near _; spec; _ } :: _ -> Nearby.check_measurements ~is_measured spec | _ -> ()
 
 let grouping t =
   match t.stages with

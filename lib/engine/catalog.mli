@@ -5,6 +5,7 @@ type table
 type index = {
   spec : Query.Key.spec;  (** what its entries are, which in a time series are of the buckets *)
   shown : Query.Key.spec;  (** as it was asked for *)
+  of_rows : bool;  (** in a time series: not of the buckets as they are but of the measurements in them, see {!Measured} *)
   table : table;  (** the encoded key and the document's id, to that id; see {!to_read} *)
   number : int;  (** of the table *)
   mutable arrays : int list;
@@ -148,11 +149,14 @@ val settle : _ work -> unit
 val pack : _ work -> unit
 (** The measurements only. The log has to be told of the buckets before it ends. *)
 
-val put_down : _ work -> unit
-(** The entries only, for {!Packing}. *)
+val put_down : ?only:(index -> bool) -> _ work -> unit
+(** The entries only, or those of some indexes: for {!Packing}, which has to find the buckets. *)
+
+val is_settled : _ work -> index -> bool
+(** Whether none wait. *)
 
 val to_read : _ work -> index -> Store.db
-(** Raises [Invalid_argument] if some still wait. *)
+(** Raises [Invalid_argument] if some still do. *)
 
 val to_write : index -> Store.db
 (** For whoever puts entries there directly. None may be waiting. *)

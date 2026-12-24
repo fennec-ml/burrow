@@ -56,10 +56,11 @@ and part = private {
 
 val spec :
   ?unique:bool -> ?prepare_unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?hidden:bool ->
-  ?listed:(string * bool) list -> ?collation:Collation.t -> ?stored:bool -> name:string -> Bson.t -> spec
+  ?listed:(string * bool) list -> ?collation:Collation.t -> ?stored:bool -> ?of_series:bool -> name:string -> Bson.t -> spec
 (** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max]; those of texts: [weights], [default_language], [language_override]; and the
     [wildcardProjection].
     @param stored see {!Text_index.make}
+    @param of_series of a time series, which has none on the [_id] from the beginning: there it is one as any other
     @raise Refused.Refused for all that MongoDB does not take *)
 
 val option_names : string list
@@ -67,7 +68,10 @@ val option_names : string list
 val description : spec -> (string * Bson.t) list
 (** As [listIndexes] gives it, and [createIndexes] takes it. *)
 
-val of_description : ?stored:bool -> Bson.t -> spec
+val usual_name : Bson.t -> string
+(** What a driver calls an index on these keys if nobody has named it: [age_-1_name_1]. *)
+
+val of_description : ?stored:bool -> ?of_series:bool -> Bson.t -> spec
 
 val known : spec -> spec list -> bool
 (** Whether this very index is among them, or the one that every collection has on its [_id].

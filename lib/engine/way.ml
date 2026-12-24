@@ -78,7 +78,7 @@ let about (i : Catalog.index) : Plan.about = { spec = i.spec; arrays = i.arrays;
 let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.collection =
   let by_id = Place.by_id w c in
   { collation = c.collation;
-    indexes = List.filter (Catalog.usable w) c.indexes;
+    indexes = List.filter (fun i -> Catalog.usable w i && Catalog.is_settled w i) c.indexes;
     insisted = false;
     about;
     on_path = Catalog.on_path w;

@@ -86,6 +86,9 @@ val copied : t -> Projection.copied option
 val is_near : t -> bool
 (** Whether it begins with a [$geoNear]. *)
 
+val check_measurements : is_measured:(string -> bool) -> t -> unit
+(** Of a time series, see {!Nearby.check_measurements}. *)
+
 val fields : t -> string list option
 (** The top-level fields that it asks for; [None] for the whole document. *)
 

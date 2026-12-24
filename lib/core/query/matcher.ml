@@ -314,6 +314,13 @@ let is_long test =
 let test t = if is_long t.test then Whole (passes t.test) else t.test
 let source t = t.selector
 let near t = t.near
+
+let unordered t =
+  match t.near with
+  | None -> t
+  | Some { field; centre; _ } -> let node = And [ Field (field, Place (Geo.reach centre)); t.node ] in { t with node; test = prepare node; near = None }
+
+let check_unordered t = if Option.is_some t.near then refuse 5626500 "$geoNear, $near and $nearSphere are not allowed in this context"
 let has_text t = t.has_text
 let text t = t.text
 let distance { field; centre; _ } = let path = Path.parse field in fun doc -> fst (Geo.nearest centre path doc)

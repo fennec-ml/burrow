@@ -23,6 +23,11 @@ type entries = {
   cut : bool;  (** whether some have lost their end, if that is not said of their paths *)
 }
 
+val nothing : entries
+
+val join : int list -> int list -> int list
+(** The [arrays] of two documents together. *)
+
 val entries : Query.Key.spec -> Bson.t -> entries
 
 val beside : Query.Key.spec -> Beside.ids -> id:string -> entries -> Bson.t -> string

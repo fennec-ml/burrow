@@ -128,11 +128,15 @@ value burrow_columns_open(value unit) {
   return caml_copy_nativeint((intnat)a);
 }
 
-value burrow_columns_close(value v) {
-  area *a = Area_val(v);
+static void forget_area(area *a) {
   free(a->documents.at);
   free(a->items);
   free(a->sources);
+}
+
+value burrow_columns_close(value v) {
+  area *a = Area_val(v);
+  forget_area(a);
   free(a);
   return Val_unit;
 }
@@ -167,8 +171,7 @@ static source *new_source(area *a, bytes name, uint32_t name_size) {
 }
 
 /* The columns that are wanted, and behind the first one, which is the time, what all rows have in common, by its name. */
-static int open_sources(area *a, raw data, raw common, value common_name, value only) {
-  bytes p = data.at + BINARY_HEAD, end = data.at + data.size;
+static int open_sources(area *a, bytes p, bytes end, raw common, value common_name, value only) {
   head h;
   uint32_t name_size;
   a->count = 0;
@@ -236,9 +239,27 @@ value burrow_columns_documents(value v, value packed, value from, value only, va
   uint32_t found = 0;
   if (lookup(inside(document(&bucket)), Field(from, 1), &data) != FOUND || data.type != BINARY) return Val_emptylist;
   if (Is_some(common) && lookup(inside(document(&bucket)), Field(Some_val(common), 0), &same) != FOUND) same.type = ABSENT;
-  if (!open_sources(a, data, same, Is_some(common) ? Field(Some_val(common), 1) : Val_unit, only)
+  if (!open_sources(a, data.at + BINARY_HEAD, data.at + data.size, same, Is_some(common) ? Field(Some_val(common), 1) : Val_unit, only)
       || !put_documents(a, (uint32_t)Long_val(Field(from, 0)), test, &found))
     caml_raise_out_of_memory();
   for (uint32_t i = 0; i < found; i++) a->items[i].key = bucket.key;
   return raw_list(a->items, found);
+}
+
+/* These fields of all rows, as an array of BSON. Its elements have no names, for nobody asks for them. */
+value burrow_columns_rows(value columns, value rows, value only) {
+  CAMLparam3(columns, rows, only);
+  CAMLlocal1(all);
+  area a = { { NULL, 0, 0 }, NULL, NULL, 0, 0, 0 };
+  buffer *b = &a.documents;
+  const bytes from = (bytes)String_val(columns);
+  const uint8_t element[] = { DOCUMENT, 0 };
+  int done = open_sources(&a, from, from + string_size(columns), (raw){ NULL, 0, ABSENT }, Val_unit, only) && more(b, 4);
+  for (intnat row = Long_val(rows); done && row > 0; row--) done = put(b, element, sizeof element) && put_document(&a);
+  if (!done || !put(b, "", 1)) { forget_area(&a); caml_raise_out_of_memory(); }
+  const uint32_t size = little32((uint32_t)b->size);
+  memcpy(b->at, &size, 4);
+  all = caml_alloc_initialized_string(b->size, (const char *)b->at);
+  forget_area(&a);
+  CAMLreturn(all);
 }

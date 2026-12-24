@@ -8,6 +8,7 @@ let is_sorted (q : Observer.query) = Sorter.fields q.order <> []
 let all ?(order = Sorter.none) selector : Observer.query = { (Observer.matching selector) with order; collation = Sorter.collation order }
 
 let ask series (q : Observer.query) =
+  Matcher.check_unordered q.selector;
   let order = if is_sorted q then Bucket_query.order series q.order else Some q.order in
   { series; q; buckets = all ?order (Bucket_query.maybe series q.selector); surely = Bucket_query.surely series q.selector; in_order = order <> None }
 

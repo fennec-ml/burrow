@@ -17,6 +17,7 @@ type ids =
   | Numbers  (** in the order in which they came *)
   | Own  (** their [_id] *)
   | Collated  (** the same, with its texts as a collation has them *)
+  | Rows  (** their [_id], and each is found by all the rows that are in it. Then nothing is said of the values *)
 
 val longest_id : int
 (** An id that takes so many bytes may have lost its end. *)
@@ -26,6 +27,9 @@ val of_document : Query.Key.spec -> ids -> id:string -> several:bool -> cut:bool
     @param id what it lies by, the end of these keys
     @param several whether there are more of them than one
     @param cut whether one of them has lost its end *)
+
+val of_rows : id:string -> string
+(** Beside every key of a document with [Rows]. *)
 
 val id : key:string -> string -> string option
 (** What the document lies by. There is always something, unless the file is damaged. *)

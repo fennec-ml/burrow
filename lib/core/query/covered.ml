@@ -1,16 +1,10 @@
 type t = { areas : Area.t list; cells : (Cell.t * bool) list; ranges : (Bounds.range * bool) list }
 
-(* Of several places in a document the nearest one counts, so a distance that is too short says nothing of the others. *)
-let up_to : Area.t -> Area.t = function
-  | Cap a -> Cap [| a.(0); a.(1); a.(2); 0.; a.(4) |]
-  | Disc a -> Disc [| a.(0); a.(1); 0.; a.(3) |]
-  | area -> area
-
 let asked (frame : Cell.frame) (c : Selector.condition) =
   let is_known : Area.t -> bool = function Cap _ -> true | Round _ -> not frame.on_plane | Box _ | Disc _ | Flat _ -> frame.on_plane in
   match c with
   | Place { area; _ } when is_known area -> Some (area, true)
-  | Near { around; _ } when is_known around -> Some (up_to around, false)
+  | Near centre when is_known centre.around -> Some ((Geo.reach centre).area, false)
   | _ -> None
 
 let between first behind = Bounds.Between (first, Some behind)

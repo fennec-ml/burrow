@@ -16,5 +16,10 @@ val stages : vars:Vars.t -> indexes:(Pipeline.host -> Key.spec list) -> Bson.t -
 val not_first : unit -> 'a
 (** @raise Refused.Refused for one behind other stages, where there is no index any more *)
 
+val check_measurements : is_measured:(string -> bool) -> Bson.t -> unit
+(** Of a time series MongoDB takes only some of the options.
+    @param is_measured whether that is a path to a value that was measured
+    @raise Refused.Refused *)
+
 val no_collection : string -> 'a
 (** @raise Refused.Refused for one over a collection that is not there *)

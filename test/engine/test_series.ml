@@ -5,8 +5,9 @@ let at ?(ms = 0) seconds = Bson.Date (Int64.of_int ((1000 * seconds) + ms))
 let day = 1_767_225_600
 let kind ?span ?expire_after () = Kind.series ~meta:"m" ?span ?expire_after "t"
 
-let with_series ?log ?span ?expire_after f =
-  with_db ?log (fun db ->
+let with_series ?log ?sw ?span ?expire_after f =
+  let open_ f = match sw with Some sw -> using ?log ~sw f | None -> with_db ?log f in
+  open_ (fun db ->
       let c = Engine.collection db "s" in
       Engine.create_collection db c ~kind:(kind ?span ?expire_after ()) ();
       f db c)
@@ -24,11 +25,14 @@ let pick l = List.nth l (Random.int (List.length l))
 let some_time () = if Random.int 40 = 0 then pick [ Bson.Date Int64.min_int; Date Int64.max_int; Date 0L; Date (-1L) ] else at ~ms:(pick [ 0; 0; 500; 999 ]) (day + Random.int 20_000 - 10_000)
 let some_meta () = pick [ None; Some Bson.Null; Some (i 1); Some (i 2); Some (Bson.Float 1.); Some (s "a"); Some (d [ ("r", s "x"); ("s", i (Random.int 3)) ]); Some (d [ ("s", l [ i 1; i 2 ]) ]) ]
 
+(* An array is refused where it is indexed. *)
+let has_arrays = ref true
+
 let some_value () : Bson.t =
   match Random.int 14 with
   | 0 -> Null
   | 1 -> String (pick [ "a"; "b" ])
-  | 2 -> Array [ i (Random.int 4); i 9 ]
+  | 2 when !has_arrays -> Array [ i (Random.int 4); i 9 ]
   | 3 -> Float nan
   | 4 -> Int64 (Int64.of_int (Random.int 6))
   | 5 -> Float (float_of_int (Random.int 12) /. 2.)
@@ -50,7 +54,7 @@ let rec some_selector depth =
   | 2 -> d [ ("t", d [ ("$gte", some_time ()); ("$lt", some_time ()) ]) ]
   | 3 -> d [ ("m", Option.value ~default:Bson.Null (some_meta ())) ]
   | 4 -> d [ ("m.s", compared (i (Random.int 3))) ]
-  | 5 | 6 -> d [ ("v", compared (some_value ())) ]
+  | 5 | 6 -> d [ (pick [ "v"; "v"; "w"; "v.x" ], compared (pick [ some_value (); i (Random.int 1000) ])) ]
   | 7 -> d [ (pick [ "v"; "t"; "m" ], d [ ("$in", l [ some_value (); some_value (); some_time () ]) ]) ]
   | 8 -> d [ (pick [ "v"; "m"; "m.s"; "w"; "t" ], d [ ("$exists", Bson.Bool (Random.bool ())) ]) ]
   | 9 -> d [ (pick [ "v.x"; "v"; "t"; "_id" ], d [ ("$not", compared (some_value ())) ]) ]
@@ -95,18 +99,30 @@ let ask db series other =
   let first = d [ ("_id", s "$m"); ("first", d [ ("$first", s "$_id") ]) ] in
   as_groups (fun c -> Engine.aggregate db c [ d [ ("$match", selector) ]; d [ ("$sort", sort) ]; d [ ("$limit", i 7) ]; d [ ("$group", first) ] ])
 
-let%test_unit "it answers as an ordinary collection does, whatever is asked, and whatever was done before" =
+(* the indexes that it gets in the tenth round, and one that follows has all of it too *)
+let compare_with_others indexes ~arrays =
   Random.init 7;
+  has_arrays := arrays;
   List.iter
     (fun span ->
-      with_series ~span (fun db series ->
-          let other = Engine.collection db "o" in
+      eio @@ fun sw ->
+      using ~log:logged ~sw @@ fun follower ->
+      with_series ~log:logged ~sw ~span (fun db series ->
+          let other = Engine.collection db "o" and followed = ref 0 in
+          let follow () =
+            let entries = tail ~after:!followed db in
+            Engine.oplog_apply follower entries;
+            List.iter (fun (e : Oplog.entry) -> followed := e.lsn) entries;
+            let copy = Engine.collection follower "s" in
+            same_set "who follows has them" (Engine.find db series all) (Engine.find follower copy all);
+            check "in each index" (Engine.index_names copy = Engine.index_names series && Check.is_sound (Engine.check follower copy))
+          in
           index db other [ ("_id", up); ("m", up) ];
           for round = 1 to 25 do
             let docs = List.init (Random.int 60) (fun _ -> some_measurement ()) in
             if Random.bool () then insert_all db series docs else List.iter (fun doc -> ignore (Engine.insert db series doc)) docs;
             insert_all db other docs;
-            if round = 10 then begin index db series [ ("t", down) ]; index db series [ ("m.s", up); ("w", down) ]; index db series [ ("w", up); ("t", up) ] end;
+            if round = 10 then List.iter (index db series) indexes;
             if round mod 3 = 0 then begin
               let selector = some_selector 2 in
               let gone = Engine.remove db other selector in
@@ -123,9 +139,16 @@ let%test_unit "it answers as an ordinary collection does, whatever is asked, and
             end;
             same_set "all of them" (Engine.find db other all) (Engine.find db series all);
             for _ = 1 to 4 do ask db series other done;
-            check "each index has what it should" (Check.is_sound (Engine.check db series))
+            check "each index has what it should" (Check.is_sound (Engine.check db series));
+            follow ()
           done))
     [ Kind.Seconds; Minutes; Every 100 ]
+
+let%test_unit "it answers as an ordinary collection does, whatever is asked, and whatever was done before" =
+  compare_with_others [ [ ("t", down) ]; [ ("m.s", up); ("w", down) ]; [ ("w", up); ("t", up) ] ] ~arrays:true
+
+let%test_unit "and by its indexes of all that is measured" =
+  compare_with_others [ [ ("v", up) ]; [ ("m.s", down); ("v", down); ("w", up) ]; [ ("v.x", up); ("t", up) ]; [ ("w", down) ] ] ~arrays:false
 
 let%test_unit "a thousand measurements of one place are in a few buckets, however they come" =
   with_series ~span:Minutes (fun db c ->
@@ -211,7 +234,7 @@ let%test_unit "its indexes are asked for as if they were of documents" =
       has "v_-1" (plan (d [ ("v", i 700) ]));
       let effort = Effort.make () in
       check_docs "few are read for one" [ i 700 ] (List.filter_map (fun doc -> Bson.get doc "v") (Engine.find db ~effort c (d [ ("v", i 700) ])));
-      check "one bucket for each meta" (Effort.documents effort <= 20);
+      number "the bucket that has it" 1 (Effort.documents effort);
       refused 2 (fun () -> Engine.find db c ~hint:"nope" all))
 
 (* ---- as time goes by -------------------------------------------------------------------------------------------- *)

@@ -151,7 +151,8 @@ let of_document doc =
 
 let with_rows series id before rows =
   let t = match before with Some doc -> of_document doc | None -> begun ~id (Bson.get rows "meta") in
-  document (add t (List.map (measurement series) (Option.value ~default:[] (Bson.get_list rows "rows"))))
+  let added = List.map (measurement series) (Option.value ~default:[] (Bson.get_list rows "rows")) in
+  (add t added, added)
 
 let packed (series : Kind.series) ~rows : Burrow_raw.Columns.packed =
   { rows; columns = "data"; common = Option.map (fun name -> ("meta", name)) series.meta }

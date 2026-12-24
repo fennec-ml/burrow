@@ -35,7 +35,7 @@ static inline int is_several(const entry *e) { return e->data.mv_size > 0 && *(b
 typedef struct { uint8_t size, at[23]; } beside;
 
 /* What a document lies by, as in beside.mli: so many bytes. And whether texts are by a collation, those of its values in the index and that of its _id. */
-typedef struct { enum { NUMBERS, OWN, COLLATED } ids; int is_collated; } saying;
+typedef struct { enum { NUMBERS, OWN, COLLATED, ROWS } ids; int is_collated; } saying;
 
 /* for a document with these values, as if it had one entry only */
 void put_beside(beside *to, saying how, raw doc, size_t id, const raw *values, uint32_t n);

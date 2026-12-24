@@ -61,7 +61,7 @@ let filter ~vars (v : Bson.t) =
   let names = names_in v in
   List.iter (fun name -> if List.mem name names then Refused.refuse 224 "%s is not allowed in this context" name) [ "$expr"; "$jsonSchema" ];
   let m = Matcher.compile ~vars v in
-  if Matcher.near m <> None then Refused.refuse 5626500 "$near is not allowed in this context";
+  Matcher.check_unordered m;
   if Matcher.has_text m then Refused.refuse 2 "$text is not allowed in this context";
   (v, m)
 
@@ -101,14 +101,15 @@ let about_texts given =
   if List.mem_assoc "weights" given then no_index "the field 'weights' can only be specified with text indexes";
   List.filter (fun (name, _) -> name = "default_language" || name = "language_override") given
 
-(* The one on the _id is always there, and nothing can be said of it, not even that it is not sparse. *)
+(* The one on the _id is always there, and nothing can be said of it, not even that it is not sparse. Only a time series has none. *)
+let first = "_id_"
 let id_goes_up (keys : Bson.t) = match keys with Document [ ("_id", v) ] -> List.assoc_opt (Bson.as_float v) [ (Some 1., true); (Some (-1.), false) ] | _ -> None
 let says_nothing (name, _) = List.mem name [ "key"; "name"; "v"; "ns"; "collation" ]
 let no_option = "The option is not valid for an _id index specification"
 
 let option_names = [ Wildcard.projection; "2dsphereIndexVersion"; "bits"; "min"; "max" ] @ Text_index.option_names
 
-let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?(listed = []) ?collation ?stored ~name keys =
+let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?(listed = []) ?collation ?stored ?(of_series = false) ~name keys =
   let given = match (keys : Bson.t) with Document l -> l | v -> Refused.refuse 14 "The field 'key' must be an object, but got %s" (Schema.type_name v) in
   let text = if Text_index.is_one given then Some (Text_index.make ?stored given ~options) else None in
   let fields = match text with Some text -> text.ordinary | None -> given in
@@ -116,7 +117,7 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
   let partial = Option.map (filter ~vars:{ Vars.none with collation }) partial in
   let number kind = List.length (List.filter (( = ) kind) kinds) and compound = List.compare_length_with given 1 > 0 && fields <> [] in
   let plugins = List.sort_uniq compare (List.filter (( <> ) Ordered) kinds @ if Option.is_some text then [ Text ] else []) in
-  let on_id = id_goes_up keys in
+  let on_id = if of_series then None else id_goes_up keys in
   let several = match List.map fst given with [ _ ] | [ "_fts"; "_ftsx" ] -> false | _ -> true in
   let special = unique || sparse || expire_after <> None in
   let whole s = Float.trunc s >= 0. && s < 2147483648. in
@@ -125,7 +126,7 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
     [ (given = [], 67, "Index keys cannot be empty");
       (name = "" || String.contains name '\000', 67, "index name cannot be empty, nor contain NUL bytes");
       (name = "*", 2, "The index name '*' is not valid.");
-      (name = "_id_" && on_id <> Some true, 2, "The index name '_id_' is reserved for the _id index, which must have key pattern {_id: 1}");
+      (name = first && on_id <> Some true, 2, "The index name '_id_' is reserved for the _id index, which must have key pattern {_id: 1}");
       (on_id <> None && (special || hidden || partial <> None), 197, no_option);
       (on_id = Some false, 2, "The field 'key' for an _id index must be {_id: 1}");
       (not (Option.fold ~none:true ~some:whole expire_after), 67, "TTL index 'expireAfterSeconds' must be within the range of a 32-bit integer");
@@ -151,7 +152,7 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
   let frame, about_places = about_places kind options and about_wildcard = Wildcard.check fields options in
   let field (name, v) kind = { name; path = Path.parse name; down = Option.fold ~none:false ~some:(fun d -> d < 0.) (Bson.as_float v); is_place = kind = Sphere || kind = Plane } in
   let wildcard before = let name, _ = List.nth fields before in { paths = Wildcard.make name about_wildcard; before; part = None } in
-  { name;
+  { name = (if on_id = Some true then first else name);
     keys = (match text with Some text -> text.keys | None -> keys);
     kind;
     fields = List.map2 field fields kinds;
@@ -185,13 +186,16 @@ let description t : (string * Bson.t) list =
 
 let truth d name = match Bson.get d name with Some (Bool b) -> b | Some v -> Bson.as_float v |> Option.fold ~none:false ~some:(fun f -> f <> 0.) | None -> false
 
-let of_description ?stored d =
+let usual_name keys =
+  let one (name, v) = name ^ "_" ^ match (v : Bson.t) with String s -> s | v -> ( match Bson.as_float v with Some f -> Printf.sprintf "%g" f | None -> "") in
+  String.concat "_" (List.map one (Bson.fields keys))
+
+let of_description ?stored ?(of_series = false) d =
   let keys = Option.value ~default:Bson.Null (Bson.get d "key") in
-  let default (name, v) = name ^ "_" ^ match (v : Bson.t) with String s -> s | v -> ( match Bson.as_float v with Some f -> Printf.sprintf "%g" f | None -> "") in
-  let name = match Bson.get_string d "name" with Some n -> n | None -> String.concat "_" (List.map default (Bson.fields keys)) in
-  if id_goes_up keys = Some true && not (List.for_all says_nothing (Bson.fields d)) then Refused.refuse 197 "%s" no_option;
+  let name = match Bson.get_string d "name" with Some n -> n | None -> usual_name keys in
+  if (not of_series) && id_goes_up keys = Some true && not (List.for_all says_nothing (Bson.fields d)) then Refused.refuse 197 "%s" no_option;
   let listed name = Option.map (fun _ -> (name, truth d name)) (Bson.get d name) in
-  spec ?stored ~name keys ~unique:(truth d "unique") ~prepare_unique:(truth d "prepareUnique") ~sparse:(truth d "sparse")
+  spec ?stored ~of_series ~name keys ~unique:(truth d "unique") ~prepare_unique:(truth d "prepareUnique") ~sparse:(truth d "sparse")
     ?partial:(Bson.get d "partialFilterExpression")
     ?expire_after:(Option.bind (Bson.get d "expireAfterSeconds") Bson.as_float)
     ~options:(List.filter (fun (name, _) -> List.mem name option_names) (Bson.fields d))
@@ -200,7 +204,7 @@ let of_description ?stored d =
     ?collation:(Option.bind (Bson.get d "collation") Collation.of_bson)
 
 let id =
-  { name = "_id_"; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false; is_place = false } ];
+  { name = first; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false; is_place = false } ];
     unique = false; prepare_unique = false; sparse = false; partial = None; expire_after = None; frame = Cell.sphere; text = None; options = [];
     hidden = false; listed = []; collation = None; wildcard = None }
 
@@ -235,7 +239,7 @@ let known t all =
   in
   let refuse code why o = Refused.refuse code "%s. Requested index: %s, existing index: %s" why (Bson.to_string (written t)) (Bson.to_string (written o)) in
   match List.find_opt (fun (o : spec) -> o.name = t.name) all with
-  | _ when Bson.equal t.keys id.keys -> true
+  | _ when String.equal t.name first -> true
   | Some o when same o t -> true
   | Some o when alike o t -> refuse 85 "An equivalent index already exists with the same name but different options" o
   | Some o -> refuse 86 "An existing index has the same name as the requested index" o
@@ -415,12 +419,15 @@ let text_change (spec : spec) (text : Text_index.t) ~id ?before ?after () =
   | Some a, Some b when String.equal a.prefix b.prefix && text.same a.value b.value -> None
   | _, now -> Some now
 
+(* The bytes of a series are wrapped anew when anything else of it changes. *)
+let is_same (v : Bson.t) (w : Bson.t) = v == w || match (v, w) with Binary a, Binary b -> a.data == b.data && a.subtype = b.subtype | _ -> false
+
 (* The names of fields that are not the same ones as before, or not in the same order. What is left lies in both one behind the other, and an update
    leaves most of a document as it was, down to the pairs in its list. *)
 let rec altered names before after =
   match (before, after) with
   | _ when before == after -> names
-  | ((name, v) as a) :: before, ((other, w) as b) :: after when a == b || Bson.same_name name other -> altered (if v == w then names else name :: names) before after
+  | ((name, v) as a) :: before, ((other, w) as b) :: after when a == b || Bson.same_name name other -> altered (if is_same v w then names else name :: names) before after
   | (name, _) :: ((next, _) :: _ as before), (other, _) :: _ when Bson.same_name next other -> altered (name :: names) before after
   | (name, _) :: _, (other, _) :: ((next, _) :: _ as after) when Bson.same_name name next -> altered (other :: names) before after
   | _ -> List.rev_append (List.rev_map fst before) (List.rev_append (List.rev_map fst after) names)

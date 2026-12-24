@@ -1023,7 +1023,7 @@ let create_indexes t ?tx ?pace c specs = build t ?tx ?pace c specs ~logged:true
 
 let ensure_index ?partial ?expire_after ?options ?collation:said t ?tx ?pace c ~name ~keys ~unique ~sparse =
   let { Query.Vars.collation; _ } = vars t ?tx c (Query.Vars.collated said Query.Vars.none) in
-  create_indexes t ?tx ?pace c [ Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options ?collation keys ]
+  create_indexes t ?tx ?pace c [ Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options ?collation ~of_series:(Kind.is_series c.kind) keys ]
 
 (* One that is being built goes together with those that are built with it, and with no others. *)
 let check_whole t (c : collection) names =
@@ -1170,7 +1170,9 @@ let oplog_read t ~after ?upto ?of_ ?bytes most =
 let apply_command t (e : Oplog.entry) what =
   await_builds t (Catalog.collection t.catalog e.ns) (fun _ -> true);
   (match Bson.get what "createIndexes" with
-   | Some (Array specs) -> build t (Catalog.collection t.catalog e.ns) (List.map Query.Key.of_description specs) ~logged:false
+   | Some (Array specs) ->
+     let c = Catalog.collection t.catalog e.ns in
+     build t c (List.map (Query.Key.of_description ~of_series:(Kind.is_series c.kind)) specs) ~logged:false
    | _ -> ());
   submit t ~alone:true (fun w -> Collections.replay t.write w e what; w.log <- Oplog.copy t.log w.txn e)
 

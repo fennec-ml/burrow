@@ -49,9 +49,10 @@ type copy = { size : int; encoded : string Lazy.t; bson : Bson.t Lazy.t }
 
 val copy_of : Raw.t -> copy
 
-val put_in_place : t -> work -> Catalog.collection -> key:string -> copy option -> copy option -> Entries.t
+val put_in_place : t -> work -> Catalog.collection -> key:string -> ?rows:Measured.t Lazy.t -> copy option -> copy option -> Entries.t
 (** The collection has the second one under this key from now on, if that is one, and not the first any more. That is all: it is not
-    checked, and the log is not told. *)
+    checked, and the log is not told.
+    @param rows all by which a bucket has become another *)
 
 (** {2 Piece by piece}
 

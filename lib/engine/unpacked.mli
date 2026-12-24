@@ -8,12 +8,17 @@
 type t
 
 val ask : Kind.series -> Observer.query -> t
+(** @raise Query.Refused.Refused for a [$near], as MongoDB does *)
+
 val of_buckets : t -> Observer.query
 (** Finds the buckets that may have some of them. *)
 
 val is_sorted : Observer.query -> bool
 val all : ?order:Query.Sorter.t -> Query.Matcher.t -> Observer.query
 (** All documents that match, whole. *)
+
+val both : string list option -> string list option -> string list option
+(** The fields that one of two asks for; [None] is all of them. *)
 
 val is_sure : t -> Raw.t -> bool
 (** Whether all measurements in this bucket match. *)

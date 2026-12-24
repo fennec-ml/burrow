@@ -15,6 +15,9 @@ type field =
 
 val field : Kind.series -> string -> field
 
+val is_measured : Kind.series -> string -> bool
+(** Whether that is one of the measurements' own fields. *)
+
 val maybe : Kind.series -> Matcher.t -> Matcher.t
 (** Which buckets may have a measurement that matches: not all of these need to, and no others can. *)
 
@@ -38,6 +41,5 @@ val keys : Kind.series -> Key.spec -> Bson.t
 (** Those of an index as a mongod has them for the buckets: of a field the least and the greatest. *)
 
 val index : Kind.series -> Key.spec -> Key.spec
-(** An index of the buckets for the one that was asked for: on [meta], on their beginning, and on the least and the greatest that they
-    have of a field.
+(** An index of the buckets for the one that was asked for: on [meta], on their beginning, and on each measured value in [data].
     @raise Refused.Refused (72) for one of texts, and (7246201) for one on [$**] but below [meta], which would be two *)

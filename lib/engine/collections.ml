@@ -92,7 +92,7 @@ let change_index t (w : work) (c : collection) given =
     let given = List.remove_assoc "name" (Bson.fields given) and described = Key.description i.shown in
     let changes = List.concat_map meant given in
     let same = List.filter (fun (option, _) -> not (List.mem_assoc option changes)) described in
-    let spec = Key.of_description (Document (same @ changes)) in
+    let spec = Key.of_description ~of_series:(Kind.is_series c.kind) (Document (same @ changes)) in
     if spec.unique && not i.shown.unique then begin
       Catalog.settle w;
       if fst (Reader.alike w c i ~bytes:1) <> [] then
@@ -227,7 +227,7 @@ let fill t w ?series (into : collection) : Output.writing =
 let replay t w (e : Oplog.entry) what =
   let collection name = Catalog.collection t.catalog name and there = existing t w e.ns in
   match Bson.fields what with
-  | [ ("dropIndex", spec) ] -> Option.iter (fun c -> ignore (forget_index t w c (Key.of_description spec).name)) there
+  | [ ("dropIndex", spec) ] -> Option.iter (fun c -> ignore (forget_index t w c (Option.get (Bson.get_string spec "name")))) there
   | [ ("drop", _) ] -> Option.iter (forget t w) there
   | [ ("dropDatabase", _) ] -> List.iter (forget t w) (Catalog.all t.catalog)
   | ("rename", String into) :: more ->

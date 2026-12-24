@@ -283,6 +283,33 @@ value burrow_filling_take_new(value v, value of, value id, value encoded) {
   return Val_int(NOTHING_TAKEN);
 }
 
+/* Each of these rows as a document: the fields that all have in common, and [data] with its own. */
+value burrow_filling_take_rows(value v, value of, value id, value common, value rows) {
+  static const uint8_t data[] = { DOCUMENT, 'd', 'a', 't', 'a', 0 };
+  filling *f = Filling_val(v);
+  const kind kind = kind_of(of);
+  const raw all = { (bytes)String_val(rows), (uint32_t)string_size(rows), ARRAY };
+  const size_t before = string_size(common) - 1 + sizeof data; /* the end of the document comes later */
+  buffer b = { NULL, 0, 0 };
+  rest left = inside(all);
+  field row;
+  f->count_before = f->count;
+  memcpy(f->arrays_before, f->arrays, sizeof f->arrays);
+  memcpy(f->last, String_val(id), f->last_size = string_size(id));
+  int taken = put(&b, String_val(common), before - sizeof data) && put(&b, data, sizeof data);
+  while (taken && next(&left, &row) == FOUND) {
+    b.size = before;
+    if (!put(&b, row.value.at, row.value.size) || !put(&b, "", 1)) { taken = 0; break; }
+    const uint32_t size = little32((uint32_t)b.size);
+    memcpy(b.at, &size, sizeof size);
+    const item one = { { string_size(id), (void *)String_val(id) }, { b.size, b.at }, 1 };
+    do taken = take_one(f, &kind, &one); while (taken && f->done);
+  }
+  free(b.at);
+  if (!taken) burrow_filling_back(v);
+  return Val_bool(taken);
+}
+
 value burrow_filling_last(value v) {
   CAMLparam1(v);
   value last = caml_alloc_string(Filling_val(v)->last_size);

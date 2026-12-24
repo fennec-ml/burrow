@@ -41,9 +41,11 @@ let on_sphere (v : Bson.t) =
     List.concat_map cells (place :: List.filter_map sound (List.concat_map Geo.places (List.filter is_container l)))
   | _ -> cells place
 
+let given path doc = match List.sort_uniq Bson.compare (values path doc) with [ (Null | Array [] | Document []) ] -> [] | l -> l
+
 let on_earth doc path =
-  match List.sort_uniq Bson.compare (values path doc) with
-  | [] | [ (Null | Array [] | Document []) ] -> []
+  match given path doc with
+  | [] -> []
   | l -> ( try List.concat_map on_sphere l with Geojson.No_place why -> Refused.refuse 16755 "Can't extract geo keys: %s  %s" (Bson.to_string doc) why)
 
 (* ---- on a plane, where there are pairs and nothing else ----------------------------------------------- *)

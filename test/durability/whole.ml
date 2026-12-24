@@ -79,8 +79,9 @@ let check_pages file =
 
 (* ---- documents, indexes and the log --------------------------------------------------------------------------------------- *)
 
-let has_entries txn table spec ids docs =
-  let of_one (id, doc) = let e = Index.entries spec doc in List.map (fun key -> (key ^ id, Index.beside spec ids ~id e doc)) e.keys in
+let has_entries txn table (index : Catalog.index) ids docs =
+  let ids = if index.of_rows then Burrow_raw.Beside.Rows else ids in
+  let of_one (id, doc) = let e = Entries.of_record index doc in List.map (fun key -> (key ^ id, Index.beside index.spec ids ~id e doc)) e.keys in
   List.sort compare (List.concat_map of_one docs) = List.of_seq (Store.entries_of txn table Store.everything)
 
 let has_texts txn table spec (text : Query.Text_index.t) docs =
@@ -90,7 +91,7 @@ let has_texts txn table spec (text : Query.Text_index.t) docs =
 
 let check_index txn ids (index : Catalog.index) docs =
   let table = Catalog.to_write index and spec = index.spec in
-  if not (match spec.text with Some text -> has_texts txn table spec text docs | None -> has_entries txn table spec ids docs) then
+  if not (match spec.text with Some text -> has_texts txn table spec text docs | None -> has_entries txn table index ids docs) then
     failwith (Printf.sprintf "the index %s does not agree with the documents" spec.name)
 
 let check_collection txn (c : Catalog.collection) =
@@ -118,7 +119,7 @@ let by_the_log entries (c : Catalog.collection) =
   let docs = Hashtbl.create 1000 in
   let measured id rows =
     match c.kind with
-    | Series series -> Bucket.with_rows series id (Hashtbl.find_opt docs id) (Codec.decode rows)
+    | Series series -> Bucket.document (fst (Bucket.with_rows series id (Hashtbl.find_opt docs id) (Codec.decode rows)))
     | _ -> failwith (c.name ^ " is no time series, but the log has measurements for it")
   in
   let follow (e : Oplog.entry) =

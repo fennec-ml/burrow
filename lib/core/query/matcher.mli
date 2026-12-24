@@ -48,6 +48,12 @@ type near = { field : string; centre : Geo.centre; others : t  (** what else is 
 val near : t -> near option
 (** From where the documents are to come, from near to far, if the selector has a [$near]. *)
 
+val unordered : t -> t
+(** All that are in the range of its [$near], in any order. *)
+
+val check_unordered : t -> unit
+(** @raise Refused.Refused if it has a [$near], for where nobody asks for an order *)
+
 val distance : near -> Bson.t -> float
 (** How far the nearest place of a document is, and infinity if it has none. *)
 

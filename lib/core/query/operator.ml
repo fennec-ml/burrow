@@ -114,10 +114,9 @@ let rec uses name (selector : Bson.t) =
   | _ -> false
 
 let selector ?collation spec =
-  let ban code name = refuse code "%s is not allowed in this context" name in
-  List.iter (fun (name, code) -> if uses name spec then ban code name) [ ("$expr", 224); ("$jsonSchema", 224); ("$text", 2) ];
+  List.iter (fun (name, code) -> if uses name spec then refuse code "%s is not allowed in this context" name) [ ("$expr", 224); ("$jsonSchema", 224); ("$text", 2) ];
   let selector = Matcher.compile ~vars:{ Vars.none with collation } spec in
-  if Matcher.near selector <> None then ban 5626500 "$near";
+  Matcher.check_unordered selector;
   selector
 
 let each ~wrong : Bson.t -> Bson.t list = function Array l -> l | v -> wrong (type_name v)

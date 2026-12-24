@@ -52,6 +52,8 @@ let in_parts (ask : Ask.t) e t =
   in
   let whole = compile ask t in
   if t.raw then if Aggregate.goes_one_by_one whole then Some (None, buckets e t, whole) else None
+  (* only who has seen all measurements knows which one is the nearest *)
+  else if Aggregate.is_near whole && Kind.is_series (Engine.kind t.base) then None
   else
     let first, rest = Aggregate.split whole in
     if Aggregate.goes_one_by_one rest then Some (Some first, found first rest, rest) else None

@@ -137,6 +137,16 @@ let centre ~all (name, (operand : Bson.t)) =
     else if Globe.is_on x y then on_earth (x, y) ~radian:1. ~is_geojson:false limits
     else refuse "Legacy point is out of bounds for spherical query"
 
+(* Of several places in a document the nearest one counts, so one that is too near says nothing of the others. *)
+let reach c =
+  let area : Area.t =
+    match c.around with
+    | Cap a -> Cap [| a.(0); a.(1); a.(2); 0.; Globe.chord_of ((c.max /. c.radian) +. Area.near) |]
+    | Disc a -> Disc [| a.(0); a.(1); 0.; c.max *. (1. +. Area.near) |]
+    | area -> area
+  in
+  any area ~figures:(Fun.const true)
+
 let is_measured_on (frame : Cell.frame) c =
   let is_flat = match c.around with Cap _ -> false | _ -> true and x, y = c.at and until = frame.from +. frame.width in
   if not frame.on_plane then not is_flat

@@ -8,13 +8,22 @@ type t
 
 val none : t
 
+val ids : _ Catalog.work -> Catalog.collection -> Catalog.index -> Beside.ids
+
+val decode : Catalog.index -> Raw.t -> Bson.t
+(** Of a document at least what the index has of it. *)
+
+val of_record : Catalog.index -> Bson.t -> Index.entries
+(** Of a document that has these. *)
+
 val of_new : work -> Catalog.collection -> check:bool -> id:string -> Bson.t Lazy.t -> encoded:string -> t
 (** [id] is the key under which it is going to lie. Often its bytes are enough.
     @param check whether another document may have a key already
     @raise Query.Refused.Refused if an index cannot have it, or has its key already and may have that only once *)
 
-val of_change : work -> Catalog.collection -> check:bool -> id:string -> ?before:Bson.t -> ?after:Bson.t -> unit -> t
-(** The same of one that is not new. *)
+val of_change : work -> Catalog.collection -> check:bool -> id:string -> ?before:Bson.t -> ?after:Bson.t -> ?rows:Measured.t Lazy.t -> unit -> t
+(** The same of one that is not new.
+    @param rows all by which a bucket has become another *)
 
 val guarded : t -> (Catalog.index * string) list
 (** The keys that it gains where each may be there only once. *)
@@ -30,9 +39,6 @@ val duplicate : work -> Query.Key.spec -> Bson.t list -> 'a
 (** @raise Query.Refused.Refused and leaves in the work which index it was, and which key *)
 
 (** {2 An index that is new} *)
-
-val decode : Query.Key.spec -> Raw.t -> Bson.t
-(** Of a document at least what the index has of it. *)
 
 val fill : Catalog.t -> work -> Catalog.collection -> Catalog.index -> from:string -> most:int -> string option
 (** Gives it the entries of documents that are there already, and says where to go on. *)

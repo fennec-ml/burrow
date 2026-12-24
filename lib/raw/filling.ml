@@ -22,6 +22,7 @@ external add : t -> key:string -> id:string -> beside:string -> unit = "burrow_f
 type some_taken = Nothing | Part | All [@@warning "-unused-constructor"]
 
 external take_new : t -> kind -> id:string -> string -> some_taken = "burrow_filling_take_new" [@@noalloc]
+external take_rows : t -> kind -> id:string -> common:string -> string -> bool = "burrow_filling_take_rows" [@@noalloc]
 external taken : t -> int = "burrow_filling_taken" [@@noalloc]
 external back : t -> unit = "burrow_filling_back" [@@noalloc]
 external lose : t -> key:string -> id:string -> unit = "burrow_filling_lose"
@@ -42,6 +43,8 @@ let take_new t (spec : Query.Key.spec) ids ~id encoded =
   let kind = kind spec ids in
   let rec go () = match take_new t kind ~id encoded with Nothing -> false | Part -> go () | All -> true in
   spec.partial = None && go ()
+
+let take_rows t (spec : Query.Key.spec) ~id ~common rows = spec.partial = None && take_rows t (kind spec Rows) ~id ~common rows
 
 let take t scan (spec : Query.Key.spec) ids =
   Scan.fill scan (Option.map (fun (_, selector) -> Raw.test selector) spec.partial);

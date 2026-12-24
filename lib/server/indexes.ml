@@ -99,9 +99,9 @@ let collation ~usual d =
   | v -> must_be_object "collation" v; Collation.of_bson (Option.get v)
 
 (* The one on [_id] can have no other. *)
-let collated ~usual d =
+let collated ~on_id ~usual d =
   let shown c = Shown.value (Option.fold ~none:(Bson.doc [ ("locale", String "simple") ]) ~some:Collation.to_bson c) and own = collation ~usual d in
-  if is_on_id d && not (Collation.same own usual) then
+  if on_id && not (Collation.same own usual) then
     Refused.refuse 2 "The _id index must have the same collation as the collection. Index collation: %s, collection collation: %s" (shown own) (shown usual);
   let others = List.remove_assoc "collation" (Bson.fields d) in
   Bson.Document (others @ Option.fold ~none:[] ~some:(fun c -> [ ("collation", Collation.to_bson c) ]) own)
@@ -119,7 +119,8 @@ let check_strict cmd d =
   if Stable.is_strict cmd && Text_index.is_one (Bson.fields (Fields.object_ d "key")) then
     Refused.refuse 323 "text indexes cannot be created with apiStrict: true"
 
-let spec cmd ~usual d =
+(* A time series has none on the [_id] from the beginning, and one that is made there is as any other. *)
+let spec cmd ~kind ~usual d =
   let field = Bson.get d in
   check_known d;
   must_be_object "key" (field "key");
@@ -136,11 +137,13 @@ let spec cmd ~usual d =
   if field "partialFilterExpression" <> None then must_be_object "partialFilterExpression" (field "partialFilterExpression");
   check_version d;
   check_strict cmd d;
-  let d = collated ~usual d in
-  if is_on_id d then None else Some (Key.of_description d)
+  let of_series = Kind.is_series kind in
+  let on_id = (not of_series) && is_on_id d in
+  let d = collated ~on_id ~usual d in
+  if on_id then None else Some (Key.of_description ~of_series d)
 
 let check_on_id cmd ~usual d =
-  if Option.is_some (spec cmd ~usual d) then Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value (Fields.object_ d "key"))
+  if Option.is_some (spec cmd ~kind:Kind.ordinary ~usual d) then Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value (Fields.object_ d "key"))
 
 let no_collection = 6100900
 
@@ -216,7 +219,7 @@ let create (ask : Ask.t) =
   let wanted =
     match Fields.list ask.cmd "indexes" with
     | [] -> Refused.refuse 2 "Must specify at least one index to create"
-    | specs -> List.filter_map (fun d -> Pace.step (); explained (without_unknown d) (fun d -> check_clustered ask name c d; spec ask.cmd ~usual d)) specs
+    | specs -> List.filter_map (fun d -> Pace.step (); explained (without_unknown d) (fun d -> check_clustered ask name c d; spec ask.cmd ~kind:(Engine.kind c) ~usual d)) specs
   in
   List.iter (check_buckets c) wanted;
   check_alike wanted ~there:(Engine.indexes ~unfinished:true c);
@@ -254,7 +257,7 @@ let drop_fields = Fields.[ ("index", Any) ]
 
 let not_the_first c =
   match Engine.kind c with
-  | Clustered _ -> Refused.refuse 5979800 "It is illegal to drop the clusteredIndex"
+  | Clustered _ | Series _ -> Refused.refuse 5979800 "It is illegal to drop the clusteredIndex"
   | _ -> Refused.refuse 72 "cannot drop _id index"
 
 let named c name =
@@ -278,7 +281,7 @@ let to_drop c : Bson.t option -> string list = function
     let one i = function Bson.String name -> named c name | v -> Fields.wrong (Printf.sprintf "dropIndexes.index.%d" i) v " 'string'" in
     List.concat (List.mapi one l)
   | Some (Array _ as v) -> Fields.wrong "dropIndexes.index" v "s '[string]'"
-  | Some (Document [ ("_id", _) ]) -> not_the_first c
+  | Some (Document [ ("_id", _) ]) when Engine.on_id c <> None -> not_the_first c
   | Some (Document _ as keys) ->
     let told keys n = Printf.sprintf "%d indexes found for key: %s, identify by name instead. Conflicting indexes: " n keys in
     List.map (fun (spec : Key.spec) -> spec.name) (with_keys c keys ~told)

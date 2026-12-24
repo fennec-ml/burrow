@@ -16,6 +16,14 @@ let only_place (indexes : Key.spec list) =
   | [], l -> one "2dsphere" l
   | l, _ -> one "2d" l
 
+(* A mongod looks at each measurement and leaves it to a [$match] which ones are meant. *)
+let check_measurements ~is_measured spec =
+  let given option = match Bson.get spec option with None | Some (Document []) -> false | Some _ -> true in
+  match Bson.get_string spec "key" with
+  | None -> refuse 5892921 "Must specify 'key' option for %s on a time-series collection" name
+  | Some _ when given "query" -> refuse 1938439 "Must not specify 'query' for %s on a time-series collection; use $match instead" name
+  | Some key -> if given "includeLocs" && is_measured key then refuse 5860208 "%s 'includeLocs' is not supported on time-series metrics" name
+
 (* ---- from where ---------------------------------------------------------------------------------------- *)
 
 let limit option v =

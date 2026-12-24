@@ -2,10 +2,12 @@ open Query
 
 let no fmt = Refused.refuse 72 fmt
 
-let put (t : Write.t) (w : Write.work) c ?before (bucket : Bucket.t) what =
+(* [added]: the measurements that are new in it, if that is all *)
+let put (t : Write.t) (w : Write.work) c ?before ?added (bucket : Bucket.t) what =
   let doc = Bucket.document bucket and key = Index.id bucket.id in
   Catalog.claim w c key;
-  let encoded = Codec.encode doc and entries = Entries.of_change w c ~check:false ~id:key ?before ~after:doc () in
+  let rows = Option.map (fun added -> lazy (Measured.of_new ~id:bucket.id bucket.meta added)) added in
+  let encoded = Codec.encode doc and entries = Entries.of_change w c ~check:false ~id:key ?before ~after:doc ?rows () in
   Store.put w.txn (Write.records t w c) key encoded;
   Entries.write t.catalog w c ~id:key entries;
   if Write.is_logged t c then Write.log t w c ~id:bucket.id (what encoded);
@@ -17,7 +19,7 @@ let few = 4
 
 (* The newest is the one that others were put into lately. Those of [5] and [5.0] are not the same. *)
 let with_room w c series meta (m : Bucket.measurement) =
-  Catalog.put_down w;
+  Catalog.put_down w ~only:(fun index -> not index.of_rows);
   let newest = Sorter.compile (Bson.doc [ ("_id", Bson.int (-1)) ]) in
   let q = { (Unpacked.all ~order:newest (Bucket_query.around series meta m.time)) with limit = few } in
   let takes_it raw =
@@ -33,7 +35,7 @@ let by_time (a : Bucket.measurement) (b : Bucket.measurement) = Int64.compare a.
 let fill t w c series ?before (bucket : Bucket.t) measurements =
   let filled, rest = Bucket.fill series bucket measurements in
   let taken = List.filteri (fun i _ -> i < filled.count - bucket.count) measurements in
-  if taken <> [] then put t w c ?before filled (fun _ -> Measured (Codec.encode (Bucket.rows bucket.meta taken)));
+  if taken <> [] then put t w c ?before ~added:taken filled (fun _ -> Measured (Codec.encode (Bucket.rows bucket.meta taken)));
   rest
 
 let there (w : Write.work) c key = Option.bind (Catalog.table w c) (fun records -> Store.find w.txn records key)
@@ -62,8 +64,10 @@ let rec meets_array (v : Bson.t) path =
 
 let refuse_array () = Refused.refuse 5930501 "Indexed measurement field contains an array value"
 
+(* where a value is a key as a whole: a place can be an array of two numbers *)
 let own_fields series (spec : Key.spec) =
-  List.filter_map (fun (path, _) -> match Bucket_query.field series path with Own _ -> Some path | Meta _ | Time -> None) (Bson.fields spec.keys)
+  let own (f : Key.field) = match Bucket_query.field series f.name with Own path when not f.is_place -> Some path | Own _ | Meta _ | Time -> None in
+  List.filter_map own spec.fields
 
 let refuse_arrays w c series spec =
   let rec places above = function [] -> [] | name :: path -> let here = above ^ name in here :: places (here ^ ".") path in
@@ -78,19 +82,23 @@ let most_late = 20_000
 
 type group = { meta : Bson.t option; mutable measurements : Bucket.measurement list }
 
-(* What the indexes do not take is refused at once, and not when it is late. *)
+(* What the indexes do not take is refused at once, and not when it is late: of a measurement that can only be a place, and all else is up to the meta. *)
 let waiting t (w : Write.work) (c : Catalog.collection) series : Catalog.late =
   let groups = Hashtbl.create 16 and count = ref 0 in
-  let indexed = indexed series c in
-  let begun_at time meta = Bucket.document (Bucket.begun ~id:(Bucket.first_id time) meta) in
+  let indexed = indexed series c and of_places = List.filter (fun (i : Catalog.index) -> i.of_rows && i.spec.kind = Sphere) c.indexes in
+  let try_ doc = List.iter (fun (i : Catalog.index) -> ignore (Index.entries i.spec doc)) c.indexes in
   let enter doc =
     let m = Bucket.measurement series doc and meta = Bucket.meta_of series doc in
     check_arrays indexed m;
+    if of_places <> [] then begin
+      let row = Bson.Document m.fields in
+      List.iter (fun (i : Catalog.index) -> Measured.check_places i.spec row) of_places
+    end;
     let key = Codec.encode (Document (Option.to_list (Option.map (fun meta -> ("", meta)) meta))) in
     (match Hashtbl.find_opt groups key with
      | Some group -> group.measurements <- m :: group.measurements
      | None ->
-       ignore (Entries.of_change w c ~check:false ~id:"" ~after:(begun_at m.time meta) ());
+       try_ (Bucket.document (Bucket.begun ~id:(Bucket.first_id m.time) meta));
        Hashtbl.add groups key { meta; measurements = [ m ] });
     incr count
   in

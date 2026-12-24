@@ -225,11 +225,11 @@ let is_in (range : Plan.range) key = String.compare range.lo key <= 0 && Option.
 let place_in (plan : Way.plan) =
   match plan.scans with
   | [ { source = Entries index; runs; values; backwards; _ } ] ->
-    let decode = Raw.decode ?only:(Key.reads index.spec) and ranges = List.concat_map Plan.all_ranges runs and whole = Way.whole plan in
+    let decode = Entries.decode index and ranges = List.concat_map Plan.all_ranges runs and whole = Way.whole plan in
     fun raw ->
       let id = Raw.key raw in
       let leads_to_it entry = List.exists (fun range -> is_in range entry) ranges && Scan.admits values ~whole entry ~id in
-      let entries = List.map (fun key -> key ^ id) (Index.entries index.spec (decode raw)).keys in
+      let entries = List.map (fun key -> key ^ id) (Entries.of_record index (decode raw)).keys in
       List.find_opt leads_to_it (if backwards then List.rev entries else entries)
   | _ -> fun raw -> Some (Raw.key raw)
 
@@ -543,6 +543,15 @@ let measured_in_parts ?only w c series q =
   in
   Seq.concat (Seq.unfold some (Some None))
 
+let has_place (c : Catalog.collection) name =
+  List.exists (fun (i : Catalog.index) -> List.exists (fun (f : Key.field) -> f.is_place && f.name = name) i.shown.fields) c.indexes
+
+(* How far a measurement is it says itself, and its bucket nothing of that. *)
+let from_near ?only w c series (q : Observer.query) near =
+  let distance = Matcher.distance near and nearest = Best.make (Observer.wanted q) (fun (a, _) (b, _) -> Float.compare a b) in
+  Seq.iter (fun doc -> Best.add nearest (distance doc, doc)) (decoded (measured ?only:(Unpacked.both only (Matcher.fields q.selector)) w c series q));
+  Seq.drop q.skip (Seq.map snd (List.to_seq (Best.list nearest)))
+
 (* ---- one document of each group ------------------------------------------------------------------------------ *)
 
 (* To jump from one group to the next pays if they are few for so many documents. How many there will be is told by how far the first ones have
@@ -622,8 +631,9 @@ let for_groups ?most ?collation ~counting (w : _ Catalog.work) c (q : Observer.q
   | Some records, _ -> following ?most w c records q (way w c records q)
 
 (* with their scores, if somebody asks for them *)
-let documents ?only ?collation w c (q : Observer.query) pipeline =
+let documents ?only ?collation ?near w c (q : Observer.query) pipeline =
   match (table w c q, Catalog.series w c) with
+  | _, Some series when Option.is_some near -> from_near ?only w c series q (Option.get near)
   | _, Some series when in_parts q -> measured_in_parts ?only w c series q
   | _, Some series -> decoded (measured ?only w c series q)
   | Some records, None when q.scored ->
@@ -702,6 +712,9 @@ and other w catalog ~vars name =
 and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into (w : _ Catalog.work) catalog c pipeline =
   Catalog.write_texts w;
   if Aggregate.is_near pipeline && Catalog.table w c = None then Nearby.no_collection c.name;
+  let series = Catalog.series w c in
+  let is_measured name = Option.fold ~none:false ~some:(fun series -> Bucket_query.is_measured series name) series in
+  if Option.is_some series then Aggregate.check_measurements ~is_measured pipeline;
   let find, rest = Aggregate.split ~host:(host w catalog) ?conditions pipeline in
   (* the stages that are counted are those of the whole *)
   let effort = if is_part then None else w.effort in
@@ -711,8 +724,12 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into (w : _ Cata
   only_first w c q;
   let run stages docs = aggregate_over ?most ?into w catalog docs stages in
   let came_together n = Option.iter (fun effort -> Effort.together effort n) effort in
-  let series = Catalog.series w c and only = Aggregate.fields rest in
-  let in_parts q = Option.is_some series && in_parts q in
+  let only = Aggregate.fields rest in
+  let near = if series = None then None else Matcher.near q.selector in
+  Option.iter (fun (near : Matcher.near) -> if not (is_measured near.field || has_place c near.field) then Plan.nothing_near ()) near;
+  let near = if Unpacked.is_sorted q then None else near in
+  let q = if Option.is_some series then { q with selector = Matcher.unordered q.selector } else q in
+  let in_parts q = Option.is_some near || (Option.is_some series && in_parts q) in
   match Aggregate.counting rest with
   | Some (counted, after) when Matcher.near q.selector = None && Sorter.takes_all q.order ->
     let n = Int.max 0 (count w c ~most:(Observer.wanted q) q.selector - q.skip) in
@@ -729,10 +746,11 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into (w : _ Cata
     in
     match if in_parts q then None else Option.bind (Aggregate.grouping rest) grouped with
     | Some docs -> docs
-    | None -> run rest (documents ?only ?collation:vars.collation w c q rest))
+    | None -> run rest (documents ?only ?collation:vars.collation ?near w c q rest))
 
 (* what of the collection is asked *)
-let asked w c q = Option.fold ~none:q ~some:(fun series -> Unpacked.of_buckets (ask_buckets c series q)) (Catalog.series w c)
+let asked w c (q : Observer.query) =
+  Option.fold ~none:q ~some:(fun series -> Unpacked.of_buckets (ask_buckets c series { q with selector = Matcher.unordered q.selector })) (Catalog.series w c)
 
 let plan w c ?single (q : Observer.query) =
   let q = asked w c q and single = if Catalog.series w c = None then single else None in

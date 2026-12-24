@@ -95,5 +95,5 @@ val packed : Kind.series -> rows:int -> Burrow_raw.Columns.packed
 val rows : Bson.t option -> measurement list -> Bson.t
 (** Measurements that have come into a bucket with this meta. *)
 
-val with_rows : Kind.series -> Bson.t -> Bson.t option -> Bson.t -> Bson.t
-(** The document with this id, as it was before if it was there, with these {!rows}. *)
+val with_rows : Kind.series -> Bson.t -> Bson.t option -> Bson.t -> t * measurement list
+(** The bucket with this id, as its document was before if it was there, with these {!rows}, and what they are. *)

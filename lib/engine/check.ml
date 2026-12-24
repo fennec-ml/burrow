@@ -10,11 +10,11 @@ let say what n = if n = 0 then [] else [ Printf.sprintf "%s: %d" what n ]
 type inspector = { look : place:string -> Bson.t -> unit; result : all:bool -> index }
 
 let of_keys (w : _ Catalog.work) c (index : Catalog.index) =
-  let table = Catalog.to_read w index and ids = Place.ids w c and right = ref 0 and missing = ref 0 and unnoted = ref 0 in
+  let table = Catalog.to_read w index and ids = Entries.ids w c index and right = ref 0 and missing = ref 0 and unnoted = ref 0 in
   let is_noted (path, what) = what land lnot (Catalog.noted w index path) = 0 in
   let look ~place doc =
-    match Index.entries index.spec doc with
-    | { keys; arrays; paths; cut; _ } as e ->
+    match Entries.of_record index doc with
+    | { keys; arrays; paths; cut } as e ->
       let beside = Index.beside index.spec ids ~id:place e doc in
       let there, gone = List.partition (fun key -> Store.get w.txn table (key ^ place) = Some beside) keys in
       right := !right + List.length there;

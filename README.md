@@ -92,7 +92,8 @@ starts. MongoDB's C driver is built in, so the machine where the program runs ne
 - **Operation:** copies while others write, a log to follow for replicas and for going to a moment in the past, logins, roles, TLS, and
   an event for each slow or refused command.
 
-Through the port come change streams, views, capped collections and time series as well, whose measurements lie in columns and take a twentieth of the room.
+Through the port come change streams, views, capped collections and time series as well, whose measurements lie in columns, take a twentieth of the room, and
+are found one by one with an index of any of their fields.
 
 `$where` and everything else that runs JavaScript, encrypted fields, and the `$search` and `$vectorSearch` of Atlas are not there, and saying so is all that
 Burrow does with them: no option is passed over in silence. It is one node, without sharding and elections. What needs those needs a MongoDB server, which is

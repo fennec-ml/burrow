@@ -199,13 +199,13 @@ type copy = { size : int; encoded : string Lazy.t; bson : Bson.t Lazy.t }
 
 let copy_of (raw : Raw.t) = { size = raw.size; encoded = lazy (Raw.document raw); bson = lazy (Raw.decode raw) }
 
-let put_in_place t (w : work) (c : Catalog.collection) ~key before after =
+let put_in_place t (w : work) (c : Catalog.collection) ~key ?rows before after =
   let bson = Option.map (fun copy -> Lazy.force copy.bson) and size = Option.fold ~none:0 ~some:(fun copy -> copy.size) in
   let entries =
     match (before, after) with
     | None, Some { encoded; bson; _ } -> Entries.of_new w c ~check:false ~id:key bson ~encoded:(Lazy.force encoded)
     | _ when c.indexes = [] -> Entries.none
-    | _ -> Entries.of_change w c ~check:false ~id:key ?before:(bson before) ?after:(bson after) ()
+    | _ -> Entries.of_change w c ~check:false ~id:key ?before:(bson before) ?after:(bson after) ?rows ()
   in
   (match after with
    | Some { encoded; _ } ->
@@ -221,7 +221,9 @@ let put_in_place t (w : work) (c : Catalog.collection) ~key before after =
 
 let measured w (c : Catalog.collection) id before rows =
   match Catalog.series w c with
-  | Some series -> Bucket.with_rows series id before (Codec.decode rows)
+  | Some series ->
+    let bucket, added = Bucket.with_rows series id before (Codec.decode rows) in
+    (Bucket.document bucket, lazy (Measured.of_new ~id bucket.meta added))
   | None -> Refused.refuse 47 "the log has measurements for what is no time series: %s" c.name
 
 (* As it was written elsewhere. A document has the same place there and here only where they lie by their ids. *)
@@ -229,15 +231,15 @@ let replay t (w : work) (e : Oplog.entry) =
   let c = Catalog.collection t.catalog e.ns in
   let before = Reader.get w c e.id ~give:found in
   let made doc = let encoded = Codec.encode doc in Some { size = String.length encoded; encoded = lazy encoded; bson = lazy doc } in
-  let after =
+  let after, rows =
     match (e.what, before) with
-    | (Deleted | Command _), _ -> None
-    | (Inserted doc | Replaced doc), _ -> made (Codec.decode doc)
-    | Measured rows, _ -> made (measured w c e.id (Option.map (fun it -> it.doc) before) rows)
-    | Changed delta, Some it -> made (Delta.apply delta it.doc)
+    | (Deleted | Command _), _ -> (None, None)
+    | (Inserted doc | Replaced doc), _ -> (made (Codec.decode doc), None)
+    | Measured rows, _ -> let doc, rows = measured w c e.id (Option.map (fun it -> it.doc) before) rows in (made doc, Some rows)
+    | Changed delta, Some it -> (made (Delta.apply delta it.doc), None)
     | Changed _, None -> Refused.refuse 47 "the log changes a document that is not here: %s in %s" (Bson.to_string e.id) e.ns
   in
   let key = match before with Some it -> it.key | None -> Place.next t.catalog w c e.id in
   let was (it : found) = { size = it.size; encoded = lazy (Codec.encode it.doc); bson = lazy it.doc } in
-  ignore (put_in_place t w c ~key (Option.map was before) after);
+  ignore (put_in_place t w c ~key ?rows (Option.map was before) after);
   w.log <- Oplog.copy t.log w.txn e

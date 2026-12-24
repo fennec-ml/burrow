@@ -24,6 +24,23 @@ let%test_unit "what can be said of one" =
       refused 2 (fun () -> first "a");
       ignore (first "_id"))
 
+let%test_unit "a time series has none on the _id, and can get one as any other" =
+  with_client (fun _ run ->
+      ignore (run [ ("create", s "c"); ("timeseries", d [ ("timeField", s "at"); ("metaField", s "of") ]) ]);
+      let make = make run and drop index = run [ ("dropIndexes", s "c"); ("index", index) ] in
+      let listed what names = check_eq what ~show:Bson.to_string ~expected:(l (List.map s names)) ~got:(l (List.map (get "name") (batch (run [ ("listIndexes", s "c") ])))) in
+      refused 2 (fun () -> make [ ("_id", "_id_", []) ]);
+      refused 5979800 (fun () -> drop (s "_id_"));
+      is "none to drop is no mistake" "nIndexesWas" (i 1) (drop (d [ ("_id", i 1) ]));
+      is "one is made" "numIndexesAfter" (i 2) (make [ ("_id", "_id_1", [ ("hidden", yes) ]) ]);
+      listed "and listed" [ "of_1_at_1"; "_id_1" ];
+      ignore (run [ ("collMod", s "c"); ("index", d [ ("keyPattern", d [ ("_id", i 1) ]); ("hidden", Bson.Bool false) ]) ]);
+      ignore (run [ ("insert", s "c"); ("documents", l (List.init 3 (fun n -> d [ ("at", Bson.Date (Int64.of_int n)); ("_id", i n) ]))) ]);
+      let found = batch (run [ ("find", s "c"); ("filter", d [ ("_id", i 1) ]); ("hint", d [ ("_id", i 1) ]) ]) in
+      check_eq "found by it" ~show:Bson.to_string ~expected:(l [ i 1 ]) ~got:(l (List.map (get "_id") found));
+      is "dropped by its keys" "nIndexesWas" (i 2) (drop (d [ ("_id", i 1) ]));
+      listed "and gone" [ "of_1_at_1" ])
+
 let%test_unit "so many and no more" =
   with_client (fun _ run ->
       let some ?(on = "c") ?(each = 1) from last =

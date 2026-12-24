@@ -181,6 +181,20 @@ What is on a border is decided as MongoDB does it, which was found out by asking
 circles, and on which side of an edge a point is never stays open (`Side`, `Ring`, `Leaf`). C decides about what is clearly away from every border, and
 leaves the rest to `Geo`. Distances are rounded alike on every machine and in JavaScript (`Globe.products`), or two places could change their order.
 
+## Time series
+
+Measurements with the same meta and nearly the same time are one document, a `Bucket`. It has them by columns, all values of one field side by side and each
+as the difference to the one before it (`lib/raw/column.c`): so a measurement takes a few bytes, and one field of many is read without the others. And it says
+of each field which value is the least and which the greatest.
+
+A query is asked twice. `Bucket_query` makes of it what a bucket has to have so that one of its measurements can match, and what so that all of them do. The first
+goes the way of every query, and only what it finds is unpacked (`Unpacked`), with the fields that are needed. Of the second kind nothing is tested any more.
+
+The least and the greatest say much of a time and nothing of an id, for in each bucket there are ids from nearly the first to nearly the last. So an index of a
+measured field does not have these two, as MongoDB's do, but an entry for each value in the bucket, as if each measurement was a document (`Measured`). One of
+millions is found by its id, and the nearest ones to a place are, too. Another measurement makes an entry only if its value is new in the bucket, and beside the
+key nothing is said of that value, since a later one can be the same with another type.
+
 ## The order of a language
 
 A text has a sort key: bytes that are in the order of the language as the texts are, and the same ones for two that a collation takes for equal.

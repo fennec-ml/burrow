@@ -3,6 +3,7 @@ type table = Store.db
 type index = {
   spec : Query.Key.spec;
   shown : Query.Key.spec;
+  of_rows : bool;
   table : table;
   number : int;
   mutable arrays : int list;
@@ -138,11 +139,11 @@ let gathered w index =
   | Some entries -> entries
   | None -> let entries = Filling.create () in w.gathered <- (index, entries) :: w.gathered; entries
 
-let put_down w =
-  let gathered = w.gathered in
+let put_down ?(only = Fun.const true) w =
+  let now, later = List.partition (fun (index, _) -> only index) w.gathered in
   w.written <- 0;
-  w.gathered <- [];
-  List.iter (fun (index, entries) -> Store.put_down w.txn index.table entries) gathered
+  w.gathered <- later;
+  List.iter (fun (index, entries) -> Store.put_down w.txn index.table entries) now
 
 let settle w =
   pack w;
@@ -150,8 +151,10 @@ let settle w =
 
 let to_write index = index.table
 
-let to_read w (index : index) =
-  if List.exists (fun ((other : index), _) -> other.number = index.number) w.gathered then invalid_arg "Catalog: an index is read that is not settled";
+let is_settled w (index : index) = not (List.exists (fun ((other : index), _) -> other.number = index.number) w.gathered)
+
+let to_read w index =
+  if not (is_settled w index) then invalid_arg "Catalog: an index is read that is not settled";
   index.table
 
 let index_named c name = List.find_opt (fun i -> String.equal i.spec.name name) c.indexes
@@ -175,7 +178,7 @@ exception Other_format = Store.Other_format
    documents and the entries of indexes lie in tables that only have numbers. So a collection takes them along to another name, and
    those of one that is dropped are there for the next: LMDB opens so many and no more as long as the database is open. *)
 
-let format = "6"
+let format = "7"
 let collection_key name = "c\000" ^ name
 let index_key coll name = "i\000" ^ coll ^ "\000" ^ name
 let tally_key name = "n\000" ^ name
@@ -233,8 +236,13 @@ let forget c =
   c.uuid <- new_uuid ();
   c.long_ids <- false
 
-(* those of a time series are indexes of its buckets *)
-let laid_out kind shown = match kind with Kind.Series series -> Bucket_query.index series shown | Ordinary | View _ | Capped _ | Clustered _ -> shown
+(* those of a time series are indexes of its buckets, or of the rows in them *)
+let laid_out kind shown =
+  match kind with
+  | Kind.Series series -> let spec = Bucket_query.index series shown in (spec, Measured.is_one spec)
+  | Ordinary | View _ | Capped _ | Clustered _ -> (shown, false)
+
+let empty_arrays (spec : Query.Key.spec) ~of_rows = if of_rows then Measured.arrays spec else List.map (fun _ -> 0) spec.fields
 let know t number table = t.tables <- Numbers.add number table t.tables
 
 let lies t txn c =
@@ -252,11 +260,11 @@ let name_in key = String.sub key 2 (String.length key - 2)
 let read_index txn kind data =
   let doc = Codec.decode data in
   let part name = Option.value ~default:Bson.Null (Bson.get doc name) and number = number_in doc in
-  let shown = Query.Key.of_description ~stored:true (part "spec") and flags = part "flags" in
-  let table = there (Store.existing txn (entries_table number)) and spec = laid_out kind shown in
+  let shown = Query.Key.of_description ~stored:true ~of_series:(Kind.is_series kind) (part "spec") and flags = part "flags" in
+  let table = there (Store.existing txn (entries_table number)) and spec, of_rows = laid_out kind shown in
   let arrays = List.map (function Bson.Int n -> n | _ -> -1) (there (Bson.get_list flags "arrays")) and ready = flag flags "ready" in
   if List.compare_lengths arrays spec.fields <> 0 then raise Store.Damaged;
-  { spec; shown; table; number; arrays; cut = flag flags "cut"; ready; building = filling ~ready }
+  { spec; shown; of_rows; table; number; arrays; cut = flag flags "cut"; ready; building = filling ~ready }
 
 (* [c] as it is in the file, which says this of it *)
 let read t txn c data =
@@ -485,8 +493,8 @@ let usable_here w index =
 let add_index t w c shown ~ready =
   ignore (create t w c);
   let number = another t w (fun c -> List.map (fun (i : index) -> i.number) c.indexes) in
-  let table = Store.db w.txn (entries_table number) and spec = laid_out (kind w c) shown in
-  let index = { spec; shown; table; number; arrays = List.map (fun _ -> 0) spec.fields; cut = false; ready = false; building = filling ~ready } in
+  let table = Store.db w.txn (entries_table number) and spec, of_rows = laid_out (kind w c) shown in
+  let index = { spec; shown; of_rows; table; number; arrays = empty_arrays spec ~of_rows; cut = false; ready = false; building = filling ~ready } in
   save_index t w c index ~ready;
   set_indexes w c (c.indexes @ [ index ]);
   if ready then usable_here w index;
@@ -495,7 +503,7 @@ let add_index t w c shown ~ready =
 let empty_index t w c index =
   settle w;
   clear_index w index;
-  let empty = { index with arrays = List.map (fun _ -> 0) index.spec.fields; cut = false; ready = false } in
+  let empty = { index with arrays = empty_arrays index.spec ~of_rows:index.of_rows; cut = false; ready = false } in
   save_index t w c empty ~ready:true;
   set_indexes w c (List.map (fun i -> if i == index then empty else i) c.indexes);
   usable_here w empty;
@@ -513,7 +521,7 @@ let drop_index t w c index =
 (* Its entries stay: this is for what they do not depend on. *)
 let set_spec t w c index shown =
   settle w;
-  let changed = { index with spec = laid_out (kind w c) shown; shown } in
+  let changed = { index with spec = fst (laid_out (kind w c) shown); shown } in
   save_index t w c changed ~ready:(usable w index);
   if List.memq index w.built then usable_here w changed;
   set_indexes w c (List.map (fun i -> if i == index then changed else i) c.indexes)

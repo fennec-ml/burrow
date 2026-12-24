@@ -38,6 +38,8 @@ val series : ?meta:string -> ?span:span -> ?expire_after:int -> string -> t
 (** Of measurements that have their time in this field, and what was measured in [meta]. If they have that, there is an index on both
     from the beginning. *)
 
+val is_series : t -> bool
+
 val span : ?granularity:string -> ?every:int -> ?rounding:int -> unit -> span
 (** By MongoDB's name, or in seconds, which have to be given twice there. *)
 

@@ -15,6 +15,8 @@ let field (series : Kind.series) path =
   else if path = series.time then Time
   else Own path
 
+let is_measured series path = match field series path with Own _ -> true | Meta _ | Time -> false
+
 (* ---- whether one of its measurements can match, and whether all do ------------------------------------ *)
 
 (* No measurement is as far from the beginning of its bucket as the span, nor from another in it. *)
@@ -53,23 +55,40 @@ let own_maybe name c =
   | _ -> anything
 
 let taken_apart path conditions = Nor [ And (List.map (fun c -> Field (path, c)) conditions) ]
+let no_source = Bson.Document []
 
-let rec maybe series = function
-  | And l -> And (List.map (maybe series) l)
-  | Or l -> Or (List.map (maybe series) l)
+(* What is asked of the measurements' own fields, all of it of one measurement. An index on such a field has an entry for each of them, so the planner hears of it as
+   of an element of an array. For the test of a bucket it says nothing. *)
+let of_one = function
+  | [] -> []
+  | nodes ->
+    let one = Matcher.of_nodes no_source nodes in
+    [ Doc { reads = Some []; test = All []; known = Some (Field ("data", Element { inner = Within (Matcher.test one); test = Matcher.matches one })) } ]
+
+let is_own series = function Field (path, _) -> is_measured series path | _ -> false
+let conjuncts = function And l -> l | node -> [ node ]
+
+(* [own]: what is asked of the same measurement beside these *)
+let rec all_maybe series ~own nodes =
+  let own = List.filter (is_own series) nodes @ own in
+  And (of_one own @ List.map (maybe series ~own) nodes)
+
+and maybe series ~own = function
+  | And l -> all_maybe series ~own l
+  | Or l -> Or (List.map (fun node -> all_maybe series ~own (conjuncts node)) l)
   | Nor l -> Nor (List.map (surely series) l)
   | Text _ | Doc _ -> anything
   | Field (path, c) -> (
     match (field series path, c) with
     | Meta path, _ -> Field (path, c)
-    | _, Not conditions -> maybe series (taken_apart path conditions)
+    | _, Not conditions -> maybe series ~own (taken_apart path conditions)
     | Time, _ -> time_maybe series c
     | Own name, _ -> own_maybe name c)
 
 and surely series = function
   | And l -> And (List.map (surely series) l)
   | Or l -> Or (List.map (surely series) l)
-  | Nor l -> Nor (List.map (maybe series) l)
+  | Nor l -> Nor (List.map (maybe series ~own:[]) l)
   | Text _ | Doc _ -> nothing
   | Field (path, c) -> (
     match (field series path, c) with
@@ -79,12 +98,10 @@ and surely series = function
     | Own _, _ -> nothing)
 
 let of_node of_ series selector = Matcher.of_nodes (Matcher.source selector) [ of_ series (Matcher.simplified selector) ]
-let maybe = of_node maybe
+let maybe = of_node (fun series node -> all_maybe series ~own:[] (conjuncts node))
 let surely = of_node surely
 
 (* ---- others that are asked of them ---------------------------------------------------------------------- *)
-
-let no_source = Bson.Document []
 
 let around (series : Kind.series) meta time =
   let of_meta =
@@ -143,7 +160,8 @@ let index (series : Kind.series) (spec : Key.spec) =
     match field series path with
     | Meta path -> [ (path, way) ]
     | Time -> [ ("_id", way) ]
-    | Own name -> ( match Bson.as_float way with Some _ when not (String.contains name '.') -> both name way | _ -> [])
+    | Own name when snd (Wildcard.split name) || (way <> Bson.String "2dsphere" && Bson.as_float way = None) -> []
+    | Own name -> [ ("data." ^ name, way) ]
   in
   let keys = match List.concat_map key (Bson.fields spec.keys) with [] -> [ (least series.time, Bson.Int 1) ] | [ ("_id", way) ] -> [ (least series.time, way) ] | keys -> keys in
   let partial = Option.bind spec.partial (fun (filter, _) -> match about_meta series filter with [] -> None | l -> Some (Bson.doc [ ("$and", Bson.array l) ])) in

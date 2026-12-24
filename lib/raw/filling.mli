@@ -55,6 +55,10 @@ val take_new : t -> Query.Key.spec -> Beside.ids -> id:string -> string -> bool
 (** The entries of an encoded document that is about to be written. [false] if C cannot decide what they are: they are to be
     {!add}ed then. *)
 
+val take_rows : t -> Query.Key.spec -> id:string -> common:string -> string -> bool
+(** The same of a document that has several rows, and is found by the entries of each of them. They come as an array of BSON. To the index each is a document with
+    the fields that all have in [common], an encoded document, and with its own ones in [data]. *)
+
 val taken : t -> int
 (** How many entries it has. *)
 

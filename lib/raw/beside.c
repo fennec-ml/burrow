@@ -63,13 +63,18 @@ static uint64_t order_of(const raw *values, uint32_t n) {
 static const uint8_t room[MOST_IN_ORDER + 1] = { 0, 0, 1, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8 };
 
 void put_beside(beside *b, saying how, raw doc, size_t id, const raw *values, uint32_t n) {
+  uint32_t size = 1;
+  b->at[0] = id < LONG_ID ? id : LONG_ID;
+  if (id >= LONG_ID) b->at[1] = id >> 8, b->at[2] = id, size = 3;
+  if (how.ids == ROWS) {
+    b->at[0] |= SEVERAL;
+    b->size = size;
+    return;
+  }
   if (n > MOST_SAID) n = 0;
   const uint32_t plain = plain_ones(how.is_collated);
   uint64_t all = which_id(how.ids, doc, id, values, n), order;
   for (uint32_t i = 0; i < n; i++) all |= which(&values[i], plain) << 2 * (i + 1);
-  uint32_t size = 1;
-  b->at[0] = id < LONG_ID ? id : LONG_ID;
-  if (id >= LONG_ID) b->at[1] = id >> 8, b->at[2] = id, size = 3;
   if (n > MOST_IN_ORDER) b->at[0] |= MOVED;
   else if (n > 1 && (order = order_of(values, n)) != 0) {
     b->at[0] |= MOVED;

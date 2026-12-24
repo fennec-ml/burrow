@@ -37,7 +37,7 @@ let at_paths paths =
 
 let selector ?vars spec =
   let t = Matcher.compile ?vars spec in
-  if Option.is_some (Matcher.near t) then refuse 5626500 "$geoNear, $near and $nearSphere are not allowed in this context";
+  Matcher.check_unordered t;
   t
 
 let constant ?vars code e =

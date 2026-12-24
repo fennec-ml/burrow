@@ -22,6 +22,7 @@ let whole (type i) (source : i Plan.source) = (match source with Records -> long
 type entries = { keys : string list; arrays : int list; paths : (string * int) list; cut : bool }
 
 let nothing = { keys = []; arrays = []; paths = []; cut = false }
+let join a b = match (a, b) with [], c | c, [] -> c | _ -> List.map2 ( lor ) a b
 
 let shortened (spec : Key.spec) ({ keys; arrays; paths } : Key.entries) =
   if keys == [] then nothing

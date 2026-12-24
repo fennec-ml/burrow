@@ -77,6 +77,8 @@ let series ?meta ?(span = Seconds) ?expire_after time =
   if meta = Some time then Refused.refuse 72 "'metaField' cannot be the same as 'timeField'";
   Series { time; meta; span; expire_after }
 
+let is_series = function Series _ -> true | Ordinary | View _ | Capped _ | Clustered _ -> false
+
 (* ---- as MongoDB writes them ------------------------------------------------------------------------ *)
 
 let long n : Bson.t = Int64 (Int64.of_int n)
