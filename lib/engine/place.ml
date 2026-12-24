@@ -8,6 +8,9 @@ let ids w (c : Catalog.collection) : Beside.ids = if not (by_id w c) then Number
 (* where the document of an entry lies *)
 let of_entry (key, beside) = match Beside.id ~key beside with Some id -> id | None -> raise Store.Damaged
 
+(* no key of an _id begins with a zero *)
+let shown key : Bson.t = if key.[0] = '\000' then Int64 (Int64.of_int (Store.number key)) else Binary { subtype = 0; data = key }
+
 let next t w (c : Catalog.collection) id =
   match Catalog.kind w c with
   | Ordinary | Clustered _ | Series _ -> Index.id ?collation:c.collation id

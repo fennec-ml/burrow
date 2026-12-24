@@ -106,8 +106,7 @@ let stages ~vars ~wanted ~indexes spec : Pipeline.t =
         (fun doc ->
           let d, v = Geo.nearest centre at doc in
           last := Float.max d !last;
-          let beside = List.filter (fun (name, _) -> List.mem name wanted) [ ("geoNearDistance", Bson.Float !last); ("geoNearPoint", v) ] in
-          Scored.set beside (set place v (set distance (Bson.Float (!last *. times)) doc)))
+          Scored.placed wanted ~distance:!last ~place:v (set place v (set distance (Bson.Float (!last *. times)) doc)))
         out
   in
   let sets = List.filter_map (Option.map (String.concat ".")) [ distance; place ] in

@@ -409,13 +409,13 @@ type cursor
 
 val cursor :
   t -> ?tx:session -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t ->
-  ?only:string list -> ?tail:bool -> ?scored:bool -> collection -> Bson.t -> cursor
+  ?only:string list -> ?tail:bool -> ?through:Query.Aggregate.t -> collection -> Bson.t -> cursor
 (** @param tx in which it will be read, as {!next} is told as well
     @param min only what lies in the index of the [hint] from this key on: [{a: 1, b: 5}], with a value for each of its fields
     @param max up to and without this one
     @param only for a pipeline that goes on with them, and asks for no more than what is at these paths: {!Query.Aggregate.paths}
     @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}
-    @param scored the documents come from {!next} with how well they answer the [$text], for a pipeline that goes on with them: see {!Query.Scored} *)
+    @param through the documents come from {!next} with what these stages, which go on with them, ask for beside the fields: see {!Query.Scored} *)
 
 val raw_buckets : t -> ?sort:Bson.t -> collection -> cursor
 (** Of a time series not the measurements, but its buckets as a [mongod] has them, for {!insert_raw}. {!next} can give a few more of them

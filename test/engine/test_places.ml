@@ -248,6 +248,59 @@ let%test_unit "what is near, whole and in parts" =
           check "none of them twice" (List.length (List.sort_uniq compare (ids got)) = List.length got)
       done)
 
+let meta name = d [ ("$meta", s name) ]
+let far_and_where = d [ ("far", meta "geoNearDistance"); ("where", meta "geoNearPoint"); ("r", i 1) ]
+
+let%test_unit "how far each is and where, in any order, whole and in parts" =
+  each_kind (fun towns { db; c; plain; _ } ->
+      for _ = 1 to 60 do
+        let at = somewhere towns and fields = far_and_where in
+        let near = one_of [ ("a.p", near at); ("a.p", near_on_sphere at); ("m", near_on_sphere at); ("m", near_on_map at) ] in
+        let q = d (beside_it () @ [ near ]) and by_far = ("x", meta "geoNearDistance") in
+        let sort = d (one_of [ [ by_far; ("_id", up) ]; [ ("c", up); by_far; ("_id", down) ]; [ ("r", down); ("_id", up) ] ]) in
+        let same what expected got = check_eq (Printf.sprintf "%s: %s by %s" what (Bson.to_string q) (Bson.to_string sort)) ~show:show_docs ~expected ~got in
+        match Engine.find db c q ~fields with
+        | exception Refused.Refused (291, _) -> ()
+        | found ->
+          let far x = Option.get (Option.bind (Bson.get x "far") Bson.as_float) in
+          let itself x = List.hd (Minimongo.fetch (Minimongo.find plain ~selector:(d [ ("_id", Option.get (Bson.get x "_id")) ]) ())) in
+          let all = List.map far found in
+          check "as far as it is, from near to far" (all = distances q (List.map itself found) && all = List.sort Float.compare all);
+          let sorted = Minimongo.fetch (Minimongo.find plain ~selector:q ~sort ~fields ()) in
+          let few = 1 + Random.int 20 and skip = Random.int 10 in
+          same "all of them" sorted (Engine.find db c q ~sort ~fields);
+          same "some of them" (take few (drop skip sorted)) (Engine.find db c q ~sort ~fields ~skip ~limit:few);
+          let cursor = Engine.cursor db c q ~sort ~fields ~skip in
+          let rec parts found = if Engine.at_end cursor then List.concat (List.rev found) else parts (Engine.next cursor few :: found) in
+          same "in parts" (drop skip sorted) (parts [])
+      done)
+
+let%test_unit "whoever changes a document hears how far it was, and whoever watches it how far it is" =
+  let at n = pair (float_of_int n, 0.) and near = d [ ("p", d [ ("$near", pair (0., 0.)) ]) ] in
+  let fields = d [ ("_id", i 1); ("far", meta "geoNearDistance") ] in
+  let docs = List.init 4 (fun n -> d [ ("_id", i n); ("p", at (n + 1)) ]) and moved = set [ ("p", at 9) ] in
+  let is what expected got = check_eq what ~show:(String.concat " | ") ~expected ~got in
+  let plain = Minimongo.create () in
+  List.iter (fun x -> ignore (Minimongo.insert plain x)) docs;
+  let changed ~after = Memory.find_and_update ~fields ~after ~sort:(d [ ("x", meta "geoNearDistance") ]) plain near moved in
+  is "as it was" [ "{_id: 3, far: 4}" ] (List.map Bson.to_string (Option.to_list (changed ~after:false)));
+  is "as it is" [ "{_id: 3, far: 9}" ] (List.map Bson.to_string (Option.to_list (changed ~after:true)));
+  with_docs docs (fun db c ->
+      index db c [ ("p", plane) ];
+      let heard = ref [] in
+      let hear fmt = Printf.ksprintf (fun e -> heard := e :: !heard) fmt in
+      let tell =
+        Observer.by_fields
+          ~added:(fun id f -> hear "+%s %s" id (Bson.to_string f))
+          ~changed:(fun id f _ -> hear "~%s %s" id (Bson.to_string f))
+          ~removed:(fun id -> hear "-%s" id)
+      in
+      let stop = Engine.observe db c (Backend.query ~selector:near ~fields ~limit:2 ()) tell in
+      ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 1) ]) (set [ ("p", at 1) ]));
+      ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 0) ]) moved);
+      is "each move" [ "+0 {far: 1}"; "+1 {far: 2}"; "~1 {far: 1}"; "-0"; "+2 {far: 3}" ] (List.rev !heard);
+      stop ())
+
 let%test_unit "what has the same distance, in parts" =
   let at = (7.1, 50.7) in
   with_docs (List.init 300 (fun n -> d [ ("_id", i (n * 7 mod 300)); ("p", point at); ("n", i n) ])) (fun db c ->

@@ -139,12 +139,13 @@ let from_near_to_far s ~limit (near : Matcher.near) =
 let placed s (q : Observer.query) =
   let wanted = Observer.wanted q in
   let part_of docs = part (Fun.const true) ~skip:q.skip ~limit:(wanted - q.skip) (List.to_seq docs) in
+  let told docs = Scored.all_told q.tell docs in
   match Matcher.near q.selector with
-  | Some near when Sorter.fields q.order = [] -> part_of (from_near_to_far s near ~limit:wanted)
+  | Some near when Sorter.fields q.order = [] -> told (part_of (from_near_to_far s near ~limit:wanted))
   | _ ->
     let found = look s ~scored:q.scored q.selector q.order ~wanted in
-    if found.sorted || Sorter.fields q.order = [] then matching q.selector found ~skip:q.skip ~limit:(wanted - q.skip)
-    else part_of (Sorter.sort_by ~limit:wanted q.order snd (matching q.selector found ~skip:0 ~limit:max_int))
+    if found.sorted || Sorter.fields q.order = [] then told (matching q.selector found ~skip:q.skip ~limit:(wanted - q.skip))
+    else part_of (Sorter.sort_by ~limit:wanted q.order snd (told (matching q.selector found ~skip:0 ~limit:max_int)))
 
 let window s cur = Seq.map snd (placed s cur.query)
 let listed s cur = List.map snd (List.of_seq (placed s cur.query))

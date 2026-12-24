@@ -215,6 +215,7 @@ const topics = {
   specifications,
   texts: commands("texts"),
   fusion: told(commands("fusion")),
+  records: told(commands("records")),
   collations: commands("collations"),
   buckets: commands("buckets"),
   transactions: statements("transactions"),

@@ -133,17 +133,9 @@ let let_ c =
     in
     Computed { form = Let (List.map (fun (variable, part, _) -> (slot variable, part.term)) vars, body); run }
 
-let missing_at_times = [ "searchScoreDetails"; "searchHighlights"; "searchSequenceToken"; "indexKey"; "randVal"; "timeseriesBucketMinTime"; "timeseriesBucketMaxTime" ]
-
-(* MongoDB refuses what no stage has said of a document, and leaves out what is only there at times. *)
 let meta c =
   match c.arg with
-  | String name when List.mem name missing_at_times -> Constant missing
-  | String name -> (
-    match List.assoc_opt name c.scope.vars.meta with
-    | Some There -> opaque (fun env -> Scored.find name env.root)
-    | Some Lost -> Constant missing
-    | Some Before | None -> Scored.refuse name)
+  | String name -> (match Scored.reader c.scope.vars.meta name with Some find -> opaque (fun env -> find env.root) | None -> Constant missing)
   | _ -> refuse 17307 "%s only supports string arguments" c.op
 
 let find : string -> (call -> t) option = function

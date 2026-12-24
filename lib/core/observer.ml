@@ -9,7 +9,8 @@ type query = {
   projection : Projection.t;
   collation : Collation.t option;
   scored : bool;
-  score : (Bson.t -> float option) option;
+  beside : string list;
+  tell : (Bson.t -> Bson.t) option;
 }
 
 (* MongoDB looks at the projection before the sort, which shows in what it refuses, and does not sort what it looks up by its
@@ -31,46 +32,54 @@ let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
   let selector = Matcher.compile ~vars q.selector in
   let asked = Matcher.text selector in
   let can_be_scored = Matcher.has_text selector in
-  let vars = if can_be_scored then { vars with meta = Scored.text } else vars in
+  let near = Matcher.near selector in
+  (* most often nothing does, and then none of this is done *)
+  let asks = Scored.asks q.fields || Scored.asks q.sort in
+  let known = if asks then Scored.of_find vars.meta ~is_near:(Option.is_some near) ~sort:q.sort q.fields else [] in
+  let vars = if asks then { vars with meta = (if can_be_scored then Scored.text @ known else known) } else vars in
   let projection = Projection.compile ~vars q.fields in
   if Projection.positional projection then Matcher.check_positional selector;
   let order = Sorter.of_find ~vars q.sort in
-  let near = Matcher.near selector in
   if Sorter.natural order && (can_be_scored || Option.is_some near) then
     Refused.refuse 2 "%s expression not allowed with $natural sort order" (if can_be_scored then "text" else "geoNear");
-  let order = if Matcher.id ?collation selector = None || Sorter.natural order then order else Sorter.none in
-  let scored = Option.is_some asked && (Scored.is_asked q.fields || Scored.is_asked q.sort) in
-  let selector, score =
-    match (asked, text) with
-    | Some { asked; _ }, Some search ->
+  let order =
+    if (asks && Scored.is_beside known) || Option.is_none (Matcher.id ?collation selector) || Sorter.natural order then order else Sorter.none
+  in
+  let scored = asks && Option.is_some asked && (Scored.is_asked q.fields || Scored.is_asked q.sort) in
+  let selector, tell =
+    match (asked, text, near) with
+    | Some { asked; _ }, Some search, _ ->
       let score = remembering (search asked).Text_index.score in
-      (Matcher.with_text selector (Selector.whole (fun doc -> Option.is_some (score doc))), Some score)
+      (Matcher.with_text selector (Selector.whole (fun doc -> Option.is_some (score doc))), if scored then Some (Scored.told_score score) else None)
+    | _, _, Some near when asks -> (selector, Scored.told_by known near.centre near.field)
     | _ -> (selector, None)
   in
-  let far = if Sorter.fields order = [] then Option.map Matcher.distance near else None in
-  { selector; projection; order; far; skip = q.skip; limit = q.limit; collation = vars.collation; scored; score = (if scored then score else None) }
+  let far = if List.is_empty (Sorter.fields order) then Option.map Matcher.distance near else None in
+  let beside = if asks then Scored.are_there known else [] in
+  { selector; projection; order; far; skip = q.skip; limit = q.limit; collation = vars.collation; scored; beside; tell }
 
 let said collation (q : Backend.query) =
   match q.collation with None | Some (Document []) -> { q with collation = Option.map Collation.to_bson collation } | Some _ -> q
 
 let matching ?(limit = 0) selector =
-  { selector; order = Sorter.none; skip = 0; limit; projection = Projection.none; far = None; collation = None; scored = false; score = None }
+  { selector; order = Sorter.none; skip = 0; limit; projection = Projection.none; far = None; collation = None; scored = false; beside = []; tell = None }
 
 let wanted q = if q.limit = 0 then max_int else Num.sum q.skip q.limit
 
-let with_score q doc =
-  match q.score with
-  | Some score when Scored.find "textScore" doc == Scored.none -> Scored.put (score doc) doc
-  | _ -> doc
+let told q doc = Scored.told q.tell doc
 
-let project q =
+let looks_beside q = q.scored || not (List.is_empty q.beside)
+
+let shown q tell =
   let position = if Projection.positional q.projection then Matcher.position q.selector else Fun.const None in
   let show doc = Projection.apply ?position:(position doc) q.projection doc in
-  if q.scored then fun doc -> Scored.bare (show (with_score q doc)) else if q.projection == Projection.none then Fun.id else show
+  if looks_beside q then fun doc -> Scored.bare (show (Scored.told tell doc)) else if q.projection == Projection.none then Fun.id else show
+
+let project q = shown q q.tell
 
 let project_changed ~after q =
   if after && Projection.positional q.projection then Refused.refuse 2 "cannot use a positional projection and return the new document";
-  project q
+  shown q None
 
 (* ---- moves -------------------------------------------------------------------------------------------- *)
 
@@ -125,7 +134,7 @@ type shown =
   | First of { first : row array; more : bool } (* of a window, in order. There are [more] behind them *)
 
 let nowhere = -1
-let key q doc = match q.far with Some far -> [ Bson.Float (far doc) ] | None -> Sorter.key q.order (with_score q doc)
+let key q doc = match q.far with Some far -> [ Bson.Float (far doc) ] | None -> Sorter.key q.order (told q doc)
 
 let row q =
   let project = project q in
@@ -149,7 +158,7 @@ let most q = Num.sum (wanted q) (reserve q.limit)
 (* A row has the document as it is shown, and the values by which it is sorted. *)
 let of_a_row q : Bson.t =
   match Projection.paths q.projection with
-  | Some shown when not (q.scored || Projection.positional q.projection) ->
+  | Some shown when not (looks_beside q || Projection.positional q.projection) ->
     let near = Option.map (fun (near : Matcher.near) -> near.field) (Matcher.near q.selector) in
     let read = ("_id" :: Option.to_list near) @ List.map fst (Sorter.fields q.order) @ shown in
     Document (List.map (fun name -> (name, Bson.Int 1)) (Path.tops read))

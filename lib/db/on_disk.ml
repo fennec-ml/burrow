@@ -44,7 +44,7 @@ let find_and_modify (e, c) ?tx ~sort ~fields ?filters ?upsert ~after ?collation 
   let vars = collated collation in
   let show =
     if fields = Bson.Document [] && not (Scored.is_asked sort) then Fun.id
-    else Observer.(project_changed ~after (query ~vars:(Engine.vars e ?tx c vars) (Backend.query ~selector ~sort ~fields ())))
+    else Observer.(project_changed ~after (query ~vars:{ (Engine.vars e ?tx c vars) with meta = Scored.lost } (Backend.query ~selector ~sort ~fields ())))
   in
   let was, is, _ = Engine.find_and_modify e ?tx ?pace:(pace tx) ~sort ~fields ?upsert ?filters ~vars ~make_id:Ids.make c selector what in
   Option.map show (if after then is else was)
@@ -72,6 +72,6 @@ let iter_aggregate (e, c) ?tx ~size ?collation stages f =
   (* what is near is only looked for in a collection that is there *)
   let is_refused = Aggregate.is_near pipeline && Engine.collection_opt e ?tx (Engine.name c) = None in
   if Aggregate.goes_one_by_one rest && not is_refused then
-    let from = Engine.cursor e ?tx ~vars ~sort:first.sort ~skip:first.skip ?limit:first.limit ~scored:(Aggregate.scored rest) c first.selector in
+    let from = Engine.cursor e ?tx ~vars ~sort:first.sort ~skip:first.skip ?limit:first.limit ~through:rest c first.selector in
     parts ?tx from size (fun docs -> List.iter f (Aggregate.run rest (List.to_seq docs)))
   else List.iter f (Engine.aggregate e ?tx ?pace:(pace tx) ~vars c stages)

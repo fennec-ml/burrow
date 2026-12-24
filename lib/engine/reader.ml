@@ -177,6 +177,13 @@ let by_distance ?most w records (q : Observer.query) near way =
   Seq.iter (List.iter add) (limited_to (if q.limit = 0 then most else None) (matching w records q.selector way));
   Seq.return (List.of_seq (Seq.drop q.skip (Seq.map snd (List.to_seq (Best.list nearest)))))
 
+(* in an order that asks how far they are *)
+let by_what_is_told ?most w records (q : Observer.query) (near : Matcher.near) way =
+  let decode = Raw.decode ~only:(near.field :: List.filter (( != ) Scored.field) (List.map fst (Sorter.fields q.order))) in
+  let found = Seq.concat_map List.to_seq (limited_to (if q.limit = 0 then most else None) (matching w records q.selector way)) in
+  let first = Sorter.sort_by ~limit:(Observer.wanted q) q.order (fun raw -> Observer.told q (decode raw)) found in
+  Seq.return (List.of_seq (Seq.drop q.skip (List.to_seq first)))
+
 let is_text (q : Observer.query) = Matcher.has_text q.selector
 
 let without_texts name = Refused.refuse 27 "text index required for $text query (no such collection '%s')" name
@@ -197,6 +204,7 @@ let rec follow ?most ?only_keys w c records (q : Observer.query) (way : Way.t) =
     (match Matcher.near q.selector with
      | _ when Option.is_some way.plan.text -> one_by_one (Seq.map (fun (found : Text_reader.found) -> found.raw) (texts w c records q way))
      | Some near when any_order && Option.is_none way.plan.nearest -> by_distance ?most w records q near way
+     | Some near when List.mem_assoc Scored.field (Sorter.fields q.order) -> by_what_is_told ?most w records q near way
      | _ -> (
        let in_order = any_order || way.plan.sorted and skip = q.skip in
        (* to sort them, one more than there may be is enough to refuse *)
@@ -222,27 +230,39 @@ let find ?most w c (q : Observer.query) ~(give : ?score:float -> Raw.t -> 'a) =
     given (limited_to most (one_by_one (texts w c records q (way w c records q)))) (fun (found : Text_reader.found) -> give ?score:found.score found.raw)
   | _ -> given (found ?most w c q) (fun raw -> give raw)
 
-let with_score ?only =
-  let decode = Raw.decode ?only in
-  fun ?score raw -> Scored.put score (decode raw)
+(* Where a document is and what it is sorted by has to be read, too, though nobody may ask for the fields themselves. *)
+let with_beside ?only (q : Observer.query) =
+  let by = if List.mem "sortKey" q.beside then Sorter.fields q.order else [] and has_record = List.mem "recordId" q.beside in
+  let near = Option.map (fun (near : Matcher.near) -> near.field) (Matcher.near q.selector) in
+  let also = Option.to_list near @ List.filter (( != ) Scored.field) (List.map fst by) in
+  let decode = Raw.decode ?only:(Option.map (List.append also) only) in
+  let shown v = if v == Path.empty then Bson.Null else v in
+  let key doc = if by = [] then [] else [ ("sortKey", Bson.Array (List.map shown (Sorter.key q.order doc))) ] in
+  let record (raw : Raw.t) = if has_record then [ ("recordId", Place.shown (Raw.key raw)) ] else [] in
+  fun ?score raw ->
+    let doc = Observer.told q (Scored.put score (decode raw)) in
+    if List.is_empty q.beside then doc else Scored.set (record raw @ key doc) doc
 
 let is_whole (q : Observer.query) = q.projection == Projection.none
 
-let project ?(scored = false) ?only (q : Observer.query) =
-  match Shown.of_query q with
-  | _ when is_whole q && not q.scored -> let decode = Raw.decode ?only in fun ?score:_ raw -> decode raw
+let project ?(keep = false) ?only (q : Observer.query) =
+  match if is_whole q then None else Shown.of_query q with
+  | None when is_whole q && not (Observer.looks_beside q) -> let decode = Raw.decode ?only in fun ?score:_ raw -> decode raw
   | Some shown -> fun ?score:_ raw -> Shown.decode shown raw
   | None ->
     let only = if is_whole q then only else if Projection.positional q.projection then None else Projection.paths q.projection in
-    let decode = Raw.decode ?only and show = Observer.project q in
-    if q.scored then fun ?score raw -> let doc = Scored.put score (decode raw) in if scored then Scored.carry doc (show doc) else show doc
-    else fun ?score:_ raw -> show (decode raw)
+    let show = Observer.project q in
+    if Observer.looks_beside q then
+      let read = with_beside ?only q in
+      fun ?score raw -> let doc = read ?score raw in if keep then Scored.carry doc (show doc) else show doc
+    else let decode = Raw.decode ?only in fun ?score:_ raw -> show (decode raw)
 
 let encode (q : Observer.query) =
-  match Shown.of_query q with
-  | _ when is_whole q -> fun ?score:_ raw -> Raw.document raw
-  | Some shown -> fun ?score:_ raw -> Shown.encode shown raw
-  | None -> let project = project q in fun ?score raw -> Limits.encode_made (project ?score raw)
+  if is_whole q then fun ?score:_ raw -> Raw.document raw
+  else
+    match Shown.of_query q with
+    | Some shown -> fun ?score:_ raw -> Shown.encode shown raw
+    | None -> let project = project q in fun ?score raw -> Limits.encode_made (project ?score raw)
 
 (* ---- in parts --------------------------------------------------------------------------------------------- *)
 
@@ -459,11 +479,14 @@ let measured ?only w c series (q : Observer.query) =
 
 let in_parts (q : Observer.query) = Sorter.fields q.order <> [] || q.skip > 0 || q.limit > 0
 
+(* a measurement lies nowhere by itself *)
+let nowhere (q : Observer.query) = if List.is_empty q.beside then q else { q with beside = [] }
+
 let next_measured ?most ?only w c series (q : Observer.query) ~from ~docs ~bytes =
   let asked = ask_buckets c series q in
   let read place ~most give = next w c (Unpacked.of_buckets asked) ~from:place ~docs:most ~bytes:max_int ~give:(fun ?score:_ raw -> give raw) ~size:(fun _ -> 0) in
   let from = match from with Some (Measured rest) -> rest | _ -> Unpacked.beginning q in
-  let encode = encode q in
+  let encode = encode (nowhere q) in
   let document raw = encode raw in
   let only = match only with None -> Projection.paths q.projection | only -> only in
   let found, rest = Unpacked.next w asked ?most ?only ~source:{ read } ~document ~from ~docs ~bytes () in
@@ -478,7 +501,7 @@ let all ?most w c (q : Observer.query) =
   match Catalog.series w c with
   | None -> find ?most w c q ~give:(project q)
   | Some series when in_parts q -> List.map Codec.decode (fst (next_measured ?most w c series q ~from:None ~docs:max_int ~bytes:max_int))
-  | Some series -> given (limited_to most (measured ?only:(Projection.paths q.projection) w c series q)) (project q)
+  | Some series -> given (limited_to most (measured ?only:(Projection.paths q.projection) w c series q)) (project (nowhere q))
 
 (* ---- counting and grouping ---------------------------------------------------------------------------------- *)
 
@@ -712,15 +735,17 @@ let for_groups ?most ?collation ~counting (w : _ Catalog.work) c (q : Observer.q
     | Right way -> following ?most w c records q way)
   | Some records, _ -> following ?most w c records q (way w c records q)
 
-(* with their scores, if somebody asks for them *)
+(* with what lies beside them, if somebody asks for it *)
 let documents ?only ?collation ?near w c (q : Observer.query) pipeline =
   match (table w c q, Catalog.series w c) with
   | _, Some series when Option.is_some near -> from_near ?only w c series q (Option.get near)
   | _, Some series when in_parts q -> measured_in_parts ?only w c series q
   | _, Some series -> Chain.decoded (measured ?only w c series q)
   | Some records, None when q.scored ->
-    let with_score = with_score ?only in
-    Seq.map (fun (it : Text_reader.found) -> with_score ?score:it.score it.raw) (texts w c records q (way w c records q))
+    let read = with_beside ?only q in
+    Seq.map (fun (it : Text_reader.found) -> read ?score:it.score it.raw) (texts w c records q (way w c records q))
+  | Some _, None when not (List.is_empty q.beside) ->
+    let read = with_beside ?only q in Seq.concat_map (fun batch -> Seq.map read (List.to_seq batch)) (found w c q)
   | _ -> Chain.decoded ?only (batches w c q (for_groups ?collation ~counting:false w c q pipeline))
 
 (* there can be as many as documents *)
@@ -773,8 +798,9 @@ and host w =
   in
   { run = other w; indexes = indexes_of; view = (fun name -> Option.fold ~none:[] ~some:snd (below name)); pace = w.pace }
 
-(* One collation is for all that is read, whatever the other collections have. *)
-and other w ~vars name =
+(* One collation is for all that is read, whatever the other collections have. And each says of its own documents what is asked of any. *)
+and other w ~(vars : Vars.t) name =
+  let vars = { vars with meta = Scored.among (List.map fst vars.meta) Scored.of_records } in
   match Option.map (Views.below w) (Catalog.find w name) with
   | None ->
     fun ?asked _ stages into ->
@@ -783,7 +809,7 @@ and other w ~vars name =
       ignore (aggregate_over ~into w Seq.empty pipeline)
   | Some (c, []) -> fun ?asked conditions stages into -> ignore (aggregate ~is_part:true ~vars ~conditions ~into w c (Aggregate.part ?asked ~vars stages))
   | Some (c, view) ->
-    let view = Aggregate.compile ~vars ~indexes:(indexes w c) view in
+    let view = Aggregate.compile ~vars ~indexes:(indexes w c) ~wanted:(List.map fst vars.meta) view in
     fun ?asked conditions stages into ->
       let own = Aggregate.part ~vars stages in
       if Aggregate.is_near own then Nearby.not_first ();
@@ -801,7 +827,7 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into ?written (w
   let effort = if is_part then None else w.effort in
   let rest = Option.fold ~none:rest ~some:(fun effort -> Effort.through effort rest) effort in
   let q = first ~vars ?sort find in
-  let q = { q with scored = q.scored || Aggregate.scored rest } in
+  let q = { q with scored = q.scored || Aggregate.scored rest; beside = Aggregate.beside rest } in
   only_first w c q;
   let run stages docs = aggregate_over ?most ?into w docs stages in
   let came_together n = Option.iter (fun effort -> Effort.together effort n) effort in

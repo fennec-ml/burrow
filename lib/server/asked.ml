@@ -93,7 +93,7 @@ let of_command (ask : Ask.t) =
   | "find" ->
     if Reading.check_find ask found then Ask.refuse_option "returnKey";
     let min, max = Hint.keys cmd in
-    look ?min ?max ~sort ?skip ?limit:(some_limit (Fields.number cmd "limit")) ~fields:(doc "projection") (doc "filter")
+    look ?min ?max ~sort ?skip ?limit:(some_limit (Fields.number cmd "limit")) ~fields:(Reading.shown cmd) (doc "filter")
   | "count" ->
     let limit = some_limit (Option.map abs (Option.bind (Bson.get cmd "limit") Fields.whole)) in
     look ~purpose:Count ?skip ?limit ~stages:(fun stages -> stages @ [ Bson.doc [ ("$count", Bson.str "n") ] ]) (doc "query")

@@ -12,7 +12,7 @@ type host = Pipeline.host = {
 type find = Pipeline.find = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option }
 
 let none () = Lite.without "pipelines"
-let compile ?vars:_ ?indexes:_ ?from:_ ?view:_ ?behind:_ _ = none ()
+let compile ?vars:_ ?indexes:_ ?from:_ ?view:_ ?behind:_ ?wanted:_ _ = none ()
 let nobody = { run = (fun ~vars:_ _ ?asked:_ _ _ _ -> none ()); indexes = (fun _ -> []); view = (fun _ -> []); pace = None }
 let among _ = nobody
 let run ?most:_ ?host:_ ?into:_ () _ = none ()
@@ -24,6 +24,7 @@ let split ?host:_ ?conditions:_ () = none ()
 let part ?asked:_ ?after:_ ~vars:_ _ = none ()
 let of_find ?sort:_ ?skip:_ ?limit:_ ?fields:_ _ = none ()
 let scored () = none ()
+let beside () = none ()
 let is_empty () = none ()
 let copied () = none ()
 let is_near () = none ()

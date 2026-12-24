@@ -696,7 +696,7 @@ let query ~vars ?sort ?skip ?limit ?fields selector = Observer.query ~vars (Back
 
 let find_and_modify t ?tx ?pace ?effort ?hint ?sort ?fields ?(upsert = false) ?filters ?vars ?make_id c selector what =
   writing t ?tx ?pace ?effort ?hint:(index_of c hint) c (fun w c ->
-      let vars = vars_in w c vars in
+      let vars = { (vars_in w c vars) with meta = Query.Scored.lost } in
       let q = query ~vars ?sort ?fields selector in
       match Catalog.series w c with
       | None -> Write.find_and_modify t.write w c q ~upsert ?filters ~vars ?make_id what
@@ -795,7 +795,7 @@ let aggregate_encoded t ?tx ?pace ?effort ?hint ?vars ?sort c stages =
   List.rev_append !all (List.map Limits.encode_made made)
 
 let aggregate_over t ?tx ?pace ?effort ?(vars = Query.Vars.none) ?behind docs stages =
-  let vars = { vars with said = true } in
+  let vars = { vars with said = true; meta = Query.Scored.(opened of_records) } in
   let pipeline = Query.Aggregate.compile ~vars ?behind stages in
   let run ?into w = Views.check_others w vars stages; Reader.aggregate_over ?most:t.most ?into w docs pipeline in
   match Query.Aggregate.output pipeline with
@@ -825,7 +825,7 @@ type cursor = {
   mutable life : int; (* that of the collection when it was read first, and before that none *)
   q : Observer.query;
   only : string list option;
-  scored : bool;
+  keep : bool;
   tail : bool;
   raw : bool;
   hint : Catalog.hint option;
@@ -833,12 +833,17 @@ type cursor = {
   mutable rest : rest;
 }
 
-let cursor engine ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?fields ?only ?(tail = false) ?(scored = false) c selector =
+let cursor engine ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?fields ?only ?(tail = false) ?through c selector =
   let vars = vars_of engine ?tx c vars in
   let q = query ~vars ?sort ?skip ?limit ?fields selector in
   let from_view w c = from_view engine w ~vars ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector) in
   let hint = index_of ?min ?max ?collation:vars.collation c hint in
-  { engine; of_ = c; life = -1; q = { q with scored = q.scored || scored }; only; scored; tail; raw = false; hint; from_view; rest = All }
+  let q =
+    match through with
+    | None -> q
+    | Some stages -> { q with scored = q.scored || Query.Aggregate.scored stages; beside = Query.Aggregate.beside stages }
+  in
+  { engine; of_ = c; life = -1; q; only; keep = Option.is_some through; tail; raw = false; hint; from_view; rest = All }
 
 let raw_buckets engine ?sort c = { (cursor engine ?sort c (Document [])) with raw = true }
 let most_raw_bytes = 1024 * 1024
@@ -891,7 +896,7 @@ let next_list ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~unpack ~size =
   Reader.all_listed found
 
 let next ?tx ?pace ?effort cursor docs =
-  let give = Reader.project ~scored:cursor.scored ?only:cursor.only cursor.q in
+  let give = Reader.project ~keep:cursor.keep ?only:cursor.only cursor.q in
   next_list ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give ~make:Fun.id ~unpack:Codec.decode ~size:(fun _ -> 0)
 
 let next_encoded ?tx ?pace ?effort cursor ~docs ~bytes =
@@ -902,10 +907,11 @@ let next_gathered ?tx ?pace ?effort cursor ~docs ~bytes =
   (* one after the other, so that none waits for the others in the heap *)
   let one encode = fun batch ~most:_ -> match batch with it :: _ -> Bool.to_int (Gathered.put_text all (encode it) ~bytes) | [] -> 0 in
   let put =
-    match Shown.of_query cursor.q with
-    | _ when Reader.is_whole cursor.q -> fun ?score:_ batch ~most -> Gathered.put all batch ~most ~bytes
-    | Some shown -> fun ?score:_ batch ~most -> Gathered.pick all shown batch ~most ~bytes
-    | None -> let encode = Reader.encode cursor.q in fun ?score -> one (fun raw -> encode ?score raw)
+    if Reader.is_whole cursor.q then fun ?score:_ batch ~most -> Gathered.put all batch ~most ~bytes
+    else
+      match Shown.of_query cursor.q with
+      | Some shown -> fun ?score:_ batch ~most -> Gathered.pick all shown batch ~most ~bytes
+      | None -> let encode = Reader.encode cursor.q in fun ?score -> one (fun raw -> encode ?score raw)
   in
   let encoded document = ignore (Gathered.put_text all document ~bytes:max_int) in
   match next_with ?tx ?pace ?effort cursor ~docs ~bytes ~put ~made:(one Limits.encode_made) ~encoded with
@@ -958,7 +964,7 @@ let observing t c ?settled ?count q tell =
   in
   let read asked =
     let q = Observer.query asked in
-    let give = Reader.with_score ?only:(Query.Projection.paths q.projection) in
+    let give = Reader.with_beside ?only:(Query.Projection.paths q.projection) q in
     reading (fun w c -> List.map (fun doc -> (Observer.nowhere, doc)) (Reader.find ?most:t.most w c q ~give))
   in
   let alone =

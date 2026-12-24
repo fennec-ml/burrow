@@ -17,7 +17,7 @@ let vars (kind : Kind.t) (c : Catalog.collection) vars =
   (match kind with
    | View _ when not (Collation.same vars.collation c.collation) -> Refused.refuse 167 "Cannot override a view's default collation"
    | _ -> ());
-  { vars with said = true }
+  { vars with said = true; meta = Scored.of_records }
 
 let refuse w (c : Catalog.collection) = if is_one w c then Refused.refuse 166 "%s is a view, not a collection" c.name
 

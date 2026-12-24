@@ -19,7 +19,7 @@ type context = {
 }
 
 val stages : context -> string -> Bson.t -> Pipeline.t
-(** What the stage of this name does, but for the order at the end: the stages of the first pipeline, and one that runs the others and brings all together.
+(** What the stage of this name does: the stages of the first pipeline, one that runs the others and brings all together, and one that sorts by the score.
     @raise Refused.Refused *)
 
 val names : first:int -> Bson.t list -> (string * Bson.t) list

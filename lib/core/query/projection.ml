@@ -219,10 +219,9 @@ let read_all ?stage ?(vars = Vars.none) ?late fields =
   computing ?stage ~vars ?late (fun compute -> read ~stage:(stage <> None) ?collation:vars.collation compute fields)
 
 let compile ?vars (spec : Bson.t) =
-  Limits.check_asked spec;
   match spec with
   | Document [] -> none
-  | Document fields -> read_all ?vars fields
+  | Document fields -> Limits.check_asked spec; read_all ?vars fields
   | _ -> refuse 14 "BSON field 'projection' is the wrong type '%s', expected type 'object'" (Schema.type_name spec)
 
 let project ?vars ?late (spec : Bson.t) =

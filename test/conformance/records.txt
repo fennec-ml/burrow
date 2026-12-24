@@ -1,0 +1,351 @@
+# What lies beside a document: showRecordId, and what $meta says of where it lies, how far that is, and by what it was sorted. Whole commands, one after the
+# other in one database, with the words of a refusal. In a capped collection the numbers are the same here; elsewhere they are bytes and not those of a mongod.
+
+{"insert": "c", "documents": [{"_id": 1, "n": 5, "t": "red red apple", "l": [3, 1], "p": [0, 0]}, {"_id": 2, "n": 3, "t": "red", "p": [1, 1]}, {"_id": 3, "n": 4, "t": "Pear", "l": [], "p": [2, 1]}, {"_id": 4, "n": 9, "t": "pear"}]}
+=> {"n":{"$numberInt":"4"}}
+{"createIndexes": "c", "indexes": [{"key": {"t": "text"}, "name": "t"}, {"key": {"p": "2dsphere"}, "name": "p"}, {"key": {"n": 1}, "name": "n"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"4"},"createdCollectionAutomatically":false}
+{"create": "capped", "capped": true, "size": 10000}
+=> {}
+{"insert": "capped", "documents": [{"_id": "b", "n": 2}, {"_id": "a", "n": 1}, {"_id": "c", "n": 3}]}
+=> {"n":{"$numberInt":"3"}}
+{"create": "v", "viewOn": "c", "pipeline": [{"$match": {"n": {"$gt": 3}}}, {"$project": {"n": 1, "t": 1}}]}
+=> {}
+{"create": "w", "viewOn": "v", "pipeline": [{"$sort": {"n": 1}}, {"$set": {"a": 1}}]}
+=> {}
+{"create": "times", "timeseries": {"timeField": "at", "metaField": "m"}}
+=> {}
+{"insert": "times", "documents": [{"_id": 1, "at": {"$date": "2024-01-01T00:00:00Z"}, "m": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "mixed", "documents": [{"_id": 1}, {"_id": "x"}, {"_id": {"a": 1}}]}
+=> {"n":{"$numberInt":"3"}}
+{"find": "c", "showRecordId": true, "projection": {"n": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"$recordId":{"$numberLong":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"},"$recordId":{"$numberLong":"2"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"$recordId":{"$numberLong":"3"}},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"9"},"$recordId":{"$numberLong":"4"}}]}}
+{"find": "c", "showRecordId": true, "limit": 1}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"t":"red red apple","l":[{"$numberInt":"3"},{"$numberInt":"1"}],"p":[{"$numberInt":"0"},{"$numberInt":"0"}],"$recordId":{"$numberLong":"1"}}]}}
+{"find": "c", "showRecordId": true, "projection": {"n": 1, "_id": 0}, "sort": {"n": -1}}
+=> {"cursor":{"firstBatch":[{"n":{"$numberInt":"9"},"$recordId":{"$numberLong":"4"}},{"n":{"$numberInt":"5"},"$recordId":{"$numberLong":"1"}},{"n":{"$numberInt":"4"},"$recordId":{"$numberLong":"3"}},{"n":{"$numberInt":"3"},"$recordId":{"$numberLong":"2"}}]}}
+{"find": "c", "showRecordId": true, "projection": {"t": 0, "l": 0, "p": 0}, "skip": 1, "limit": 2}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"},"$recordId":{"$numberLong":"2"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"$recordId":{"$numberLong":"3"}}]}}
+{"find": "c", "showRecordId": true, "projection": {"x": {"$add": ["$n", 1]}}, "limit": 2}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"x":{"$numberInt":"6"},"$recordId":{"$numberLong":"1"}},{"_id":{"$numberInt":"2"},"x":{"$numberInt":"4"},"$recordId":{"$numberLong":"2"}}]}}
+{"find": "c", "showRecordId": true, "projection": {"$recordId": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "showRecordId": true, "projection": {"$recordId": 0}, "limit": 1}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"t":"red red apple","l":[{"$numberInt":"3"},{"$numberInt":"1"}],"p":[{"$numberInt":"0"},{"$numberInt":"0"}]}]}}
+{"find": "c", "showRecordId": true, "projection": {"n": 1, "r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"r":true,"$recordId":{"$numberLong":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"},"r":true,"$recordId":{"$numberLong":"2"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"r":true,"$recordId":{"$numberLong":"3"}},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"9"},"r":true,"$recordId":{"$numberLong":"4"}}]}}
+{"find": "c", "showRecordId": true, "filter": {"_id": 2}, "projection": {"n": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"},"$recordId":{"$numberLong":"2"}}]}}
+{"find": "c", "showRecordId": true, "filter": {"_id": {"$in": [3, 1]}}, "projection": {"n": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"$recordId":{"$numberLong":"1"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"$recordId":{"$numberLong":"3"}}]}}
+{"find": "c", "showRecordId": true, "filter": {"n": {"$gt": 3}}, "projection": {"n": 1, "_id": 0}}
+=> {"cursor":{"firstBatch":[{"n":{"$numberInt":"4"},"$recordId":{"$numberLong":"3"}},{"n":{"$numberInt":"5"},"$recordId":{"$numberLong":"1"}},{"n":{"$numberInt":"9"},"$recordId":{"$numberLong":"4"}}]}}
+{"find": "c", "showRecordId": false, "projection": {"n": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"}},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"9"}}]}}
+{"find": "c", "showRecordId": true, "returnKey": true, "hint": "n"}
+=> {"cursor":{"firstBatch":[{"n":{"$numberInt":"3"}},{"n":{"$numberInt":"4"}},{"n":{"$numberInt":"5"}},{"n":{"$numberInt":"9"}}]}}
+{"find": "c", "showRecordId": true, "filter": {"t": "nothing"}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "nothing", "showRecordId": true}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "mixed", "showRecordId": true}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"$recordId":{"$numberLong":"1"}},{"_id":"x","$recordId":{"$numberLong":"2"}},{"_id":{"a":{"$numberInt":"1"}},"$recordId":{"$numberLong":"3"}}]}}
+{"find": "v", "showRecordId": true}
+=> {"error":{"$numberInt":"168"},"says":"Option showRecordId not supported in aggregation."}
+{"find": "v", "showRecordId": false, "projection": {"n": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"}},{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"}},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"9"}}]}}
+{"find": "times", "showRecordId": true}
+=> {"error":{"$numberInt":"168"},"says":"Option showRecordId not supported in aggregation."}
+{"find": "capped", "showRecordId": true}
+=> {"cursor":{"firstBatch":[{"_id":"b","n":{"$numberInt":"2"},"$recordId":{"$numberLong":"1"}},{"_id":"a","n":{"$numberInt":"1"},"$recordId":{"$numberLong":"2"}},{"_id":"c","n":{"$numberInt":"3"},"$recordId":{"$numberLong":"3"}}]}}
+{"find": "capped", "showRecordId": true, "sort": {"$natural": -1}}
+=> {"cursor":{"firstBatch":[{"_id":"c","n":{"$numberInt":"3"},"$recordId":{"$numberLong":"3"}},{"_id":"a","n":{"$numberInt":"1"},"$recordId":{"$numberLong":"2"}},{"_id":"b","n":{"$numberInt":"2"},"$recordId":{"$numberLong":"1"}}]}}
+{"find": "capped", "showRecordId": true, "sort": {"n": 1}}
+=> {"cursor":{"firstBatch":[{"_id":"a","n":{"$numberInt":"1"},"$recordId":{"$numberLong":"2"}},{"_id":"b","n":{"$numberInt":"2"},"$recordId":{"$numberLong":"1"}},{"_id":"c","n":{"$numberInt":"3"},"$recordId":{"$numberLong":"3"}}]}}
+{"find": "capped", "showRecordId": true, "tailable": true}
+=> {"cursor":{"firstBatch":[{"_id":"b","n":{"$numberInt":"2"},"$recordId":{"$numberLong":"1"}},{"_id":"a","n":{"$numberInt":"1"},"$recordId":{"$numberLong":"2"}},{"_id":"c","n":{"$numberInt":"3"},"$recordId":{"$numberLong":"3"}}]}}
+{"find": "capped", "projection": {"r": {"$meta": "recordId"}}, "filter": {"_id": "a"}}
+=> {"cursor":{"firstBatch":[{"_id":"a","n":{"$numberInt":"1"},"r":{"$numberLong":"2"}}]}}
+{"find": "capped", "showRecordId": true, "filter": {"n": {"$gte": 2}}, "batchSize": 5, "singleBatch": true}
+=> {"cursor":{"firstBatch":[{"_id":"b","n":{"$numberInt":"2"},"$recordId":{"$numberLong":"1"}},{"_id":"c","n":{"$numberInt":"3"},"$recordId":{"$numberLong":"3"}}]}}
+{"find": "c", "projection": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}, "n": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"r":true},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"},"r":true},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"r":true},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"9"},"r":true}]}}
+{"find": "c", "filter": {"$text": {"$search": "red"}}, "sort": {"_id": 1}, "projection": {"n": 1, "r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"r":true},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"},"r":true}]}}
+{"find": "c", "filter": {"p": {"$nearSphere": [0, 0]}}, "projection": {"n": 1, "r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"r":true},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"},"r":true},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"r":true}]}}
+{"find": "v", "projection": {"n": 1, "r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"r":true},{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"r":true},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"9"},"r":true}]}}
+{"find": "times", "projection": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":false}]}}
+{"find": "c", "projection": {"r": {"$meta": "textScore"}}}
+=> {"error":{"$numberInt":"40218"},"says":"query requires text score metadata, but it is not available"}
+{"find": "nothing", "projection": {"r": {"$meta": "recordId"}}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "c", "filter": {"$expr": {"$eq": [{"$type": {"$meta": "recordId"}}, "missing"]}}, "projection": {"n": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"}},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"9"}}]}}
+{"find": "c", "sort": {"x": {"$meta": "recordId"}}}
+=> {"error":{"$numberInt":"31138"},"says":"Illegal $meta sort: $meta: \"recordId\""}
+{"find": "capped", "projection": {"next": {"$add": [{"$meta": "recordId"}, 1]}}}
+=> {"cursor":{"firstBatch":[{"_id":"b","next":{"$numberLong":"2"}},{"_id":"a","next":{"$numberLong":"3"}},{"_id":"c","next":{"$numberLong":"4"}}]}}
+{"aggregate": "c", "pipeline": [{"$set": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}, {"$project": {"r": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true},{"_id":{"$numberInt":"2"},"r":true},{"_id":{"$numberInt":"3"},"r":true},{"_id":{"$numberInt":"4"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"n": {"$gt": 3}}}, {"$sort": {"t": 1}}, {"$project": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"r":true},{"_id":{"$numberInt":"4"},"r":true},{"_id":{"$numberInt":"1"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$unwind": "$l"}, {"$project": {"l": 1, "r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"l":{"$numberInt":"3"},"r":true},{"_id":{"$numberInt":"1"},"l":{"$numberInt":"1"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$sample": {"size": 9}}, {"$group": {"_id": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}, "n": {"$sum": 1}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":true,"n":{"$numberInt":"4"}}]}}
+{"aggregate": "c", "pipeline": [{"$group": {"_id": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}, "n": {"$sum": 1}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":true,"n":{"$numberInt":"4"}}]}}
+{"aggregate": "c", "pipeline": [{"$group": {"_id": "$n"}}, {"$project": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"r":false},{"_id":{"$numberInt":"4"},"r":false},{"_id":{"$numberInt":"5"},"r":false},{"_id":{"$numberInt":"9"},"r":false}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"n": 1}}, {"$group": {"_id": {"$gt": ["$n", 4]}, "first": {"$first": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":false,"first":true},{"_id":true,"first":true}]}}
+{"aggregate": "c", "pipeline": [{"$set": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}, {"$match": {"r": true}}, {"$count": "n"}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"n":{"$numberInt":"4"}}]}}
+{"aggregate": "capped", "pipeline": [{"$group": {"_id": null, "where": {"$push": {"$meta": "recordId"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":null,"where":[{"$numberLong":"1"},{"$numberLong":"2"},{"$numberLong":"3"}]}]}}
+{"aggregate": "capped", "pipeline": [{"$match": {"$expr": {"$gt": ["$n", 1]}}}, {"$project": {"r": {"$meta": "recordId"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"b","r":{"$numberLong":"1"}},{"_id":"c","r":{"$numberLong":"3"}}]}}
+{"aggregate": "capped", "pipeline": [{"$sort": {"n": 1}}, {"$limit": 2}, {"$project": {"_id": 0, "r": {"$meta": "recordId"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"r":{"$numberLong":"2"}},{"r":{"$numberLong":"1"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$lookup": {"from": "capped", "pipeline": [{"$project": {"r": {"$meta": "recordId"}}}], "as": "x"}}, {"$project": {"x": 1, "r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"x":[{"_id":"b","r":{"$numberLong":"1"}},{"_id":"a","r":{"$numberLong":"2"}},{"_id":"c","r":{"$numberLong":"3"}}],"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$lookup": {"from": "v", "localField": "n", "foreignField": "n", "pipeline": [{"$project": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "as": "x"}}, {"$project": {"x": 1, "r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"x":[{"_id":{"$numberInt":"1"},"r":true}],"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$lookup": {"from": "capped", "localField": "_id", "foreignField": "n", "as": "x"}}, {"$project": {"x": 1, "r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"x":[{"_id":"a","n":{"$numberInt":"1"}}],"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$graphLookup": {"from": "capped", "startWith": 1, "connectFromField": "n", "connectToField": "n", "as": "x"}}, {"$project": {"x": 1, "r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"x":[{"_id":"a","n":{"$numberInt":"1"}}],"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$unionWith": "capped"}, {"$project": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true},{"_id":"b","r":true},{"_id":"a","r":true},{"_id":"c","r":true}]}}
+{"aggregate": "c", "pipeline": [{"$group": {"_id": null}}, {"$unionWith": "capped"}, {"$set": {"r": {"$meta": "recordId"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":null},{"_id":"b","n":{"$numberInt":"2"},"r":{"$numberLong":"1"}},{"_id":"a","n":{"$numberInt":"1"},"r":{"$numberLong":"2"}},{"_id":"c","n":{"$numberInt":"3"},"r":{"$numberLong":"3"}}]}}
+{"aggregate": "c", "pipeline": [{"$facet": {"a": [{"$project": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}, {"$limit": 1}], "b": [{"$limit": 1}, {"$project": {"n": 1}}], "c": [{"$count": "n"}], "d": [{"$group": {"_id": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}]}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"a":[{"_id":{"$numberInt":"1"},"r":true}],"b":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"}}],"c":[{"n":{"$numberInt":"4"}}],"d":[{"_id":true}]}]}}
+{"aggregate": "c", "pipeline": [{"$limit": 1}, {"$project": {"all": "$$ROOT", "r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"all":{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"t":"red red apple","l":[{"$numberInt":"3"},{"$numberInt":"1"}],"p":[{"$numberInt":"0"},{"$numberInt":"0"}]},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$limit": 1}, {"$group": {"_id": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}, "all": {"$push": "$$ROOT"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":true,"all":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"t":"red red apple","l":[{"$numberInt":"3"},{"$numberInt":"1"}],"p":[{"$numberInt":"0"},{"$numberInt":"0"}]}]}]}}
+{"aggregate": "c", "pipeline": [{"$setWindowFields": {"sortBy": {"_id": 1}, "output": {"l": {"$push": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}}}, {"$project": {"l": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"l":[true,true,true,true]},{"_id":{"$numberInt":"2"},"l":[true,true,true,true]},{"_id":{"$numberInt":"3"},"l":[true,true,true,true]},{"_id":{"$numberInt":"4"},"l":[true,true,true,true]}]}}
+{"aggregate": "c", "pipeline": [{"$bucketAuto": {"groupBy": "$n", "buckets": 1, "output": {"r": {"$push": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}}}, {"$set": {"q": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"min":{"$numberInt":"3"},"max":{"$numberInt":"9"}},"r":[true,true,true,true],"q":false}]}}
+{"aggregate": "c", "pipeline": [{"$redact": "$$KEEP"}, {"$project": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":false},{"_id":{"$numberInt":"2"},"r":false},{"_id":{"$numberInt":"3"},"r":false},{"_id":{"$numberInt":"4"},"r":false}]}}
+{"aggregate": "c", "pipeline": [{"$score": {"score": 1}}, {"$project": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}, "s": {"$meta": "score"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true,"s":{"$numberDouble":"1.0"}},{"_id":{"$numberInt":"2"},"r":true,"s":{"$numberDouble":"1.0"}},{"_id":{"$numberInt":"3"},"r":true,"s":{"$numberDouble":"1.0"}},{"_id":{"$numberInt":"4"},"r":true,"s":{"$numberDouble":"1.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$geoNear": {"near": [0, 0], "distanceField": "x", "spherical": true}}, {"$project": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true},{"_id":{"$numberInt":"2"},"r":true},{"_id":{"$numberInt":"3"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"$text": {"$search": "pear"}}}, {"$sort": {"_id": 1}}, {"$project": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"r":true},{"_id":{"$numberInt":"4"},"r":true}]}}
+{"aggregate": "w", "pipeline": [{"$project": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"r":true},{"_id":{"$numberInt":"1"},"r":true},{"_id":{"$numberInt":"4"},"r":true}]}}
+{"aggregate": "times", "pipeline": [{"$project": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":false}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"$expr": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"x": {"$meta": "recordId"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31138"},"says":"Illegal $meta sort: $meta: \"recordId\""}
+{"aggregate": "c", "pipeline": [{"$project": {"r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}}, {"$out": "made"}], "cursor": {}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "made"}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true},{"_id":{"$numberInt":"2"},"r":true},{"_id":{"$numberInt":"3"},"r":true},{"_id":{"$numberInt":"4"},"r":true}]}}
+{"find": "c", "projection": {"k": {"$meta": "sortKey"}}}
+=> {"error":{"$numberInt":"2"},"says":"cannot use sortKey $meta projection without a sort"}
+{"find": "c", "projection": {"k": {"$meta": "sortKey"}}, "sort": {}}
+=> {"error":{"$numberInt":"2"},"says":"cannot use sortKey $meta projection without a sort"}
+{"find": "c", "projection": {"k": {"$meta": "sortKey"}}, "sort": {"$natural": 1}}
+=> {"error":{"$numberInt":"2"},"says":"cannot use sortKey $meta projection without a sort"}
+{"find": "w", "projection": {"k": {"$meta": "sortKey"}}}
+=> {"error":{"$numberInt":"2"},"says":"cannot use sortKey $meta projection without a sort"}
+{"find": "nothing", "projection": {"k": {"$meta": "sortKey"}}}
+=> {"error":{"$numberInt":"2"},"says":"cannot use sortKey $meta projection without a sort"}
+{"find": "c", "sort": {"n": 1}, "projection": {"k": {"$meta": "sortKey"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"},"t":"red","p":[{"$numberInt":"1"},{"$numberInt":"1"}],"k":[{"$numberInt":"3"}]},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"t":"Pear","l":[],"p":[{"$numberInt":"2"},{"$numberInt":"1"}],"k":[{"$numberInt":"4"}]},{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"t":"red red apple","l":[{"$numberInt":"3"},{"$numberInt":"1"}],"p":[{"$numberInt":"0"},{"$numberInt":"0"}],"k":[{"$numberInt":"5"}]},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"9"},"t":"pear","k":[{"$numberInt":"9"}]}]}}
+{"find": "c", "sort": {"n": -1}, "projection": {"n": 1, "_id": 0, "k": {"$meta": "sortKey"}}}
+=> {"cursor":{"firstBatch":[{"n":{"$numberInt":"9"},"k":[{"$numberInt":"9"}]},{"n":{"$numberInt":"5"},"k":[{"$numberInt":"5"}]},{"n":{"$numberInt":"4"},"k":[{"$numberInt":"4"}]},{"n":{"$numberInt":"3"},"k":[{"$numberInt":"3"}]}]}}
+{"find": "c", "sort": {"l": 1, "_id": 1}, "projection": {"k": {"$meta": "sortKey"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"t":"Pear","l":[],"p":[{"$numberInt":"2"},{"$numberInt":"1"}],"k":[null,{"$numberInt":"3"}]},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"},"t":"red","p":[{"$numberInt":"1"},{"$numberInt":"1"}],"k":[null,{"$numberInt":"2"}]},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"9"},"t":"pear","k":[null,{"$numberInt":"4"}]},{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"t":"red red apple","l":[{"$numberInt":"3"},{"$numberInt":"1"}],"p":[{"$numberInt":"0"},{"$numberInt":"0"}],"k":[{"$numberInt":"1"},{"$numberInt":"1"}]}]}}
+{"find": "c", "sort": {"l": -1, "_id": 1}, "projection": {"k": {"$meta": "sortKey"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"t":"red red apple","l":[{"$numberInt":"3"},{"$numberInt":"1"}],"p":[{"$numberInt":"0"},{"$numberInt":"0"}],"k":[{"$numberInt":"3"},{"$numberInt":"1"}]},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"},"t":"red","p":[{"$numberInt":"1"},{"$numberInt":"1"}],"k":[null,{"$numberInt":"2"}]},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"9"},"t":"pear","k":[null,{"$numberInt":"4"}]},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"t":"Pear","l":[],"p":[{"$numberInt":"2"},{"$numberInt":"1"}],"k":[null,{"$numberInt":"3"}]}]}}
+{"find": "c", "sort": {"l.0": 1, "_id": 1}, "projection": {"k": {"$meta": "sortKey"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"},"t":"red","p":[{"$numberInt":"1"},{"$numberInt":"1"}],"k":[null,{"$numberInt":"2"}]},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"t":"Pear","l":[],"p":[{"$numberInt":"2"},{"$numberInt":"1"}],"k":[null,{"$numberInt":"3"}]},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"9"},"t":"pear","k":[null,{"$numberInt":"4"}]},{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"t":"red red apple","l":[{"$numberInt":"3"},{"$numberInt":"1"}],"p":[{"$numberInt":"0"},{"$numberInt":"0"}],"k":[{"$numberInt":"3"},{"$numberInt":"1"}]}]}}
+{"find": "c", "sort": {"no": 1, "n": -1}, "projection": {"_id": 1, "k": {"$meta": "sortKey"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"},"k":[null,{"$numberInt":"9"}]},{"_id":{"$numberInt":"1"},"k":[null,{"$numberInt":"5"}]},{"_id":{"$numberInt":"3"},"k":[null,{"$numberInt":"4"}]},{"_id":{"$numberInt":"2"},"k":[null,{"$numberInt":"3"}]}]}}
+{"find": "c", "sort": {"t": 1, "_id": 1}, "projection": {"k": {"$meta": "sortKey"}}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"t":"Pear","l":[],"p":[{"$numberInt":"2"},{"$numberInt":"1"}],"k":["G1)K\u0001\b",{"$numberInt":"3"}]},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"9"},"t":"pear","k":["G1)K\u0001\b",{"$numberInt":"4"}]},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"},"t":"red","p":[{"$numberInt":"1"},{"$numberInt":"1"}],"k":["K1/\u0001\u0007",{"$numberInt":"2"}]},{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"t":"red red apple","l":[{"$numberInt":"3"},{"$numberInt":"1"}],"p":[{"$numberInt":"0"},{"$numberInt":"0"}],"k":["K1/\u0004K1/\u0004)GG?1\u0001\u0011",{"$numberInt":"1"}]}]}}
+{"find": "c", "filter": {"_id": 1}, "sort": {"n": 1}, "projection": {"k": {"$meta": "sortKey"}, "l": 0, "p": 0}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"t":"red red apple","k":[{"$numberInt":"5"}]}]}}
+{"find": "c", "filter": {"$text": {"$search": "red"}}, "sort": {"s": {"$meta": "textScore"}}, "projection": {"_id": 1, "k": {"$meta": "sortKey"}, "s": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"k":[{"$numberDouble":"1.25"}],"s":{"$numberDouble":"1.25"}},{"_id":{"$numberInt":"2"},"k":[{"$numberDouble":"1.1"}],"s":{"$numberDouble":"1.1"}}]}}
+{"find": "c", "filter": {"$text": {"$search": "red"}}, "projection": {"k": {"$meta": "sortKey"}}}
+=> {"error":{"$numberInt":"2"},"says":"cannot use sortKey $meta projection without a sort"}
+{"find": "c", "sort": {"n": 1}, "projection": {"_id": 1, "k": {"$size": {"$meta": "sortKey"}}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"k":{"$numberInt":"1"}},{"_id":{"$numberInt":"3"},"k":{"$numberInt":"1"}},{"_id":{"$numberInt":"1"},"k":{"$numberInt":"1"}},{"_id":{"$numberInt":"4"},"k":{"$numberInt":"1"}}]}}
+{"find": "c", "sort": {"n": 1}, "projection": {"_id": 1, "k": {"$arrayElemAt": [{"$meta": "sortKey"}, 0]}}, "limit": 2}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"k":{"$numberInt":"3"}},{"_id":{"$numberInt":"3"},"k":{"$numberInt":"4"}}]}}
+{"find": "v", "sort": {"n": 1}, "projection": {"_id": 1, "k": {"$meta": "sortKey"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"k":[]},{"_id":{"$numberInt":"1"},"k":[]},{"_id":{"$numberInt":"4"},"k":[]}]}}
+{"find": "c", "sort": {"n": 1}, "projection": {"_id": 1, "k": {"$meta": "sortKey"}, "r": {"$ne": [{"$type": {"$meta": "recordId"}}, "missing"]}}, "skip": 1, "limit": 1}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"k":[{"$numberInt":"4"}],"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$project": {"k": {"$meta": "sortKey"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Failed to determine whether query system can provide a DISTINCT_SCAN grouping :: caused by :: cannot use sortKey $meta projection without a sort"}
+{"aggregate": "c", "pipeline": [{"$match": {"n": 5}}, {"$project": {"k": {"$meta": "sortKey"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Failed to determine whether query system can provide a DISTINCT_SCAN grouping :: caused by :: cannot use sortKey $meta projection without a sort"}
+{"aggregate": "c", "pipeline": [{"$unionWith": "capped"}, {"$project": {"k": {"$meta": "sortKey"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Failed to determine whether query system can provide a DISTINCT_SCAN grouping :: caused by :: cannot use sortKey $meta projection without a sort"}
+{"aggregate": "c", "pipeline": [{"$sort": {"n": 1}}, {"$project": {"k": {"$meta": "sortKey"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"k":[{"$numberInt":"3"}]},{"_id":{"$numberInt":"3"},"k":[{"$numberInt":"4"}]},{"_id":{"$numberInt":"1"},"k":[{"$numberInt":"5"}]},{"_id":{"$numberInt":"4"},"k":[{"$numberInt":"9"}]}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"n": 1}}, {"$limit": 1}, {"$set": {"n": 0}}, {"$project": {"k": {"$meta": "sortKey"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"k":[{"$numberInt":"3"}]}]}}
+{"aggregate": "c", "pipeline": [{"$set": {"k": {"$meta": "sortKey"}}}, {"$project": {"k": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"k":[]},{"_id":{"$numberInt":"2"},"k":[]},{"_id":{"$numberInt":"3"},"k":[]},{"_id":{"$numberInt":"4"},"k":[]}]}}
+{"aggregate": "c", "pipeline": [{"$limit": 1}, {"$project": {"k": {"$meta": "sortKey"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"k":[]}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"n": 1}}, {"$limit": 3}, {"$sort": {"_id": -1}}, {"$project": {"k": {"$meta": "sortKey"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"k":[{"$numberInt":"4"}]},{"_id":{"$numberInt":"2"},"k":[{"$numberInt":"3"}]},{"_id":{"$numberInt":"1"},"k":[{"$numberInt":"5"}]}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"n": -1}}, {"$group": {"_id": null, "k": {"$push": {"$meta": "sortKey"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":null,"k":[[{"$numberInt":"9"}],[{"$numberInt":"5"}],[{"$numberInt":"4"}],[{"$numberInt":"3"}]]}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"n": 1}}, {"$group": {"_id": "$n"}}, {"$sort": {"_id": 1}}, {"$project": {"k": {"$meta": "sortKey"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"9"}}]}}
+{"aggregate": "c", "pipeline": [{"$geoNear": {"near": [0, 0], "distanceField": "x", "spherical": true}}, {"$project": {"x": 1, "same": {"$eq": [{"$meta": "sortKey"}, ["$x"]]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"x":{"$numberDouble":"0.0"},"same":true},{"_id":{"$numberInt":"2"},"x":{"$numberDouble":"0.024682056391766433"},"same":true},{"_id":{"$numberInt":"3"},"x":{"$numberDouble":"0.0390251632156353"},"same":true}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"n": 1}}, {"$redact": "$$KEEP"}, {"$project": {"k": {"$meta": "sortKey"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"4"}}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"n": 1}}, {"$facet": {"a": [{"$project": {"k": {"$meta": "sortKey"}}}, {"$limit": 1}]}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"a":[{"_id":{"$numberInt":"2"},"k":[{"$numberInt":"3"}]}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$lookup": {"from": "c", "pipeline": [{"$sort": {"n": 1}}, {"$limit": 1}, {"$project": {"k": {"$meta": "sortKey"}}}], "as": "x"}}, {"$project": {"x": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"x":[{"_id":{"$numberInt":"2"},"k":[{"$numberInt":"3"}]}]}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"n": 1}}, {"$unwind": "$l"}, {"$project": {"k": {"$meta": "sortKey"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"k":[{"$numberInt":"5"}]},{"_id":{"$numberInt":"1"},"k":[{"$numberInt":"5"}]}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"x": {"$meta": "sortKey"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31138"},"says":"Illegal $meta sort: $meta: \"sortKey\""}
+{"findAndModify": "c", "query": {"_id": 1}, "sort": {"n": 1}, "update": {"$set": {"q": 1}}, "fields": {"k": {"$meta": "sortKey"}}}
+=> {"error":{"$numberInt":"2"},"says":"Cannot use a $meta sortKey projection in findAndModify commands."}
+{"insert": "places", "documents": [{"_id": 1, "n": 5, "t": "red", "p": [0, 0], "g": {"type": "Point", "coordinates": [0, 0]}}, {"_id": 2, "n": 3, "p": [1, 1], "g": {"type": "Point", "coordinates": [1, 1]}}, {"_id": 3, "n": 3, "p": [[5, 5], [3, 2]], "g": {"type": "Polygon", "coordinates": [[[3, 1], [4, 1], [4, 2], [3, 1]]]}}, {"_id": 4, "n": 1}]}
+=> {"n":{"$numberInt":"4"}}
+{"createIndexes": "places", "indexes": [{"key": {"p": "2d"}, "name": "p"}, {"key": {"g": "2dsphere"}, "name": "g"}, {"key": {"t": "text"}, "name": "t"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"4"},"createdCollectionAutomatically":false}
+{"find": "places", "filter": {"p": {"$near": [0, 0]}}, "projection": {"_id": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.0"},"at":[{"$numberInt":"0"},{"$numberInt":"0"}]},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"1.4142135623730951"},"at":[{"$numberInt":"1"},{"$numberInt":"1"}]},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"3.605551275463989"},"at":[{"$numberInt":"3"},{"$numberInt":"2"}]}]}}
+{"find": "places", "filter": {"p": {"$near": [0, 0]}}, "projection": {"_id": 1, "d": {"$meta": "geoNearDistance"}}, "sort": {"n": 1, "_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"1.4142135623730951"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"3.605551275463989"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.0"}}]}}
+{"find": "places", "filter": {"g": {"$near": {"$geometry": {"type": "Point", "coordinates": [0, 0]}}}}, "projection": {"_id": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.0"},"at":{"type":"Point","coordinates":[{"$numberInt":"0"},{"$numberInt":"0"}]}},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"157424.6238723255"},"at":{"type":"Point","coordinates":[{"$numberInt":"1"},{"$numberInt":"1"}]}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"352005.00836863107"},"at":{"type":"Polygon","coordinates":[[[{"$numberInt":"3"},{"$numberInt":"1"}],[{"$numberInt":"4"},{"$numberInt":"1"}],[{"$numberInt":"4"},{"$numberInt":"2"}],[{"$numberInt":"3"},{"$numberInt":"1"}]]]}}]}}
+{"find": "places", "filter": {"g": {"$near": {"$geometry": {"type": "Point", "coordinates": [0, 0]}}}}, "projection": {"_id": 1, "d": {"$meta": "geoNearDistance"}}, "sort": {"n": 1, "_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"157424.6238723255"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"352005.00836863107"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.0"}}]}}
+{"find": "places", "filter": {"p": {"$nearSphere": [0, 0]}}, "projection": {"_id": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.0"},"at":[{"$numberInt":"0"},{"$numberInt":"0"}]},{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"0.024682056391766433"},"at":[{"$numberInt":"1"},{"$numberInt":"1"}]},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"0.0629198908293339"},"at":[{"$numberInt":"3"},{"$numberInt":"2"}]}]}}
+{"find": "places", "filter": {"p": {"$nearSphere": [0, 0]}}, "projection": {"_id": 1, "d": {"$meta": "geoNearDistance"}}, "sort": {"n": 1, "_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"0.024682056391766433"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"0.0629198908293339"}},{"_id":{"$numberInt":"1"},"d":{"$numberDouble":"0.0"}}]}}
+{"find": "places", "filter": {"$and": [{"p": {"$near": [0, 0]}}, {"n": 3}]}, "projection": {"_id": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"1.4142135623730951"},"at":[{"$numberInt":"1"},{"$numberInt":"1"}]},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"3.605551275463989"},"at":[{"$numberInt":"3"},{"$numberInt":"2"}]}]}}
+{"find": "places", "filter": {"$and": [{"p": {"$near": [0, 0]}}, {"n": 3}]}, "projection": {"_id": 1, "d": {"$meta": "geoNearDistance"}}, "sort": {"n": 1, "_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"1.4142135623730951"}},{"_id":{"$numberInt":"3"},"d":{"$numberDouble":"3.605551275463989"}}]}}
+{"find": "places", "filter": {"p": {"$near": [0, 0]}}, "projection": {"p": 0, "g": 0, "d": {"$meta": "geoNearDistance"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"t":"red","d":{"$numberDouble":"0.0"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"},"d":{"$numberDouble":"1.4142135623730951"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"3"},"d":{"$numberDouble":"3.605551275463989"}}]}}
+{"find": "places", "filter": {"p": {"$near": [0, 0]}}, "projection": {"_id": 1, "twice": {"$multiply": [{"$meta": "geoNearDistance"}, 2]}}, "skip": 1, "limit": 1}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"twice":{"$numberDouble":"2.8284271247461903"}}]}}
+{"find": "places", "filter": {"p": {"$near": [0, 0]}}, "projection": {"_id": 1, "k": {"$meta": "sortKey"}, "d": {"$meta": "geoNearDistance"}}, "sort": {"x": {"$meta": "geoNearDistance"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"k":[{"$numberDouble":"3.605551275463989"}],"d":{"$numberDouble":"3.605551275463989"}},{"_id":{"$numberInt":"2"},"k":[{"$numberDouble":"1.4142135623730951"}],"d":{"$numberDouble":"1.4142135623730951"}},{"_id":{"$numberInt":"1"},"k":[{"$numberDouble":"0.0"}],"d":{"$numberDouble":"0.0"}}]}}
+{"find": "places", "filter": {"p": {"$near": [0, 0]}}, "projection": {"_id": 1, "k": {"$meta": "sortKey"}}, "sort": {"n": 1, "x": {"$meta": "geoNearDistance"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"k":[{"$numberInt":"3"},{"$numberDouble":"3.605551275463989"}]},{"_id":{"$numberInt":"2"},"k":[{"$numberInt":"3"},{"$numberDouble":"1.4142135623730951"}]},{"_id":{"$numberInt":"1"},"k":[{"$numberInt":"5"},{"$numberDouble":"0.0"}]}]}}
+{"find": "places", "filter": {"p": {"$near": [0, 0]}}, "projection": {"_id": 1}, "sort": {"x": {"$meta": "geoNearDistance"}}, "limit": 2}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"2"}}]}}
+{"find": "places", "filter": {"p": {"$near": [0, 0]}}, "projection": {"_id": 1}, "sort": {"x": {"$meta": "geoNearPoint"}}}
+=> {"error":{"$numberInt":"31138"},"says":"Illegal $meta sort: $meta: \"geoNearPoint\""}
+{"find": "places", "filter": {"p": {"$near": [0, 0]}}, "projection": {"d": {"$meta": "geoNearDistance"}}, "sort": {"$natural": 1}}
+=> {"error":{"$numberInt":"2"},"says":"geoNear expression not allowed with $natural sort order"}
+{"find": "places", "filter": {"p": {"$geoWithin": {"$center": [[0, 0], 9]}}}, "projection": {"d": {"$meta": "geoNearDistance"}}}
+=> {"error":{"$numberInt":"40218"},"says":"query requires $geoNear distance metadata, but it is not available"}
+{"find": "places", "filter": {"p": {"$geoWithin": {"$center": [[0, 0], 9]}}}, "sort": {"x": {"$meta": "geoNearDistance"}}}
+=> {"error":{"$numberInt":"40218"},"says":"query requires $geoNear distance metadata, but it is not available"}
+{"find": "places", "filter": {"p": {"$near": [0, 0]}}, "projection": {"s": {"$meta": "textScore"}}}
+=> {"error":{"$numberInt":"40218"},"says":"query requires text score metadata, but it is not available"}
+{"find": "nothing", "filter": {"p": {"$near": [0, 0]}}, "projection": {"d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "places", "filter": {"p": {"$near": [0, 0], "$minDistance": 1, "$maxDistance": 2}}, "projection": {"_id": 1, "d": {"$meta": "geoNearDistance"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"1.4142135623730951"}}]}}
+{"findAndModify": "places", "query": {"p": {"$near": [0, 0]}}, "fields": {"_id": 1, "p": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}, "update": {"$set": {"p": [7, 7]}}}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"1"},"p":[{"$numberInt":"0"},{"$numberInt":"0"}],"d":{"$numberDouble":"0.0"},"at":[{"$numberInt":"0"},{"$numberInt":"0"}]}}
+{"findAndModify": "places", "query": {"p": {"$near": [0, 0]}}, "fields": {"_id": 1, "p": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}, "update": {"$set": {"p": [0.5, 0]}}, "new": true}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"2"},"p":[{"$numberDouble":"0.5"},{"$numberInt":"0"}],"d":{"$numberDouble":"1.4142135623730951"},"at":[{"$numberInt":"1"},{"$numberInt":"1"}]}}
+{"findAndModify": "places", "query": {"p": {"$near": [0, 0]}}, "fields": {"_id": 1, "p": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}, "update": {"$unset": {"p": 1}}, "new": true}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"2"},"d":{"$numberDouble":"0.5"},"at":[{"$numberDouble":"0.5"},{"$numberInt":"0"}]}}
+{"findAndModify": "places", "query": {"p": {"$near": [0, 0]}}, "fields": {"_id": 1, "p": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}, "update": {"$set": {"n": 7}}, "sort": {"x": {"$meta": "geoNearDistance"}}, "new": true}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"1"},"p":[{"$numberInt":"7"},{"$numberInt":"7"}],"d":{"$numberDouble":"9.899494936611665"},"at":[{"$numberInt":"7"},{"$numberInt":"7"}]}}
+{"findAndModify": "places", "query": {"p": {"$near": [0, 0]}}, "fields": {"_id": 1, "p": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}, "update": {"$set": {"n": 8}}, "sort": {"n": 1, "_id": 1}}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"3"},"p":[[{"$numberInt":"5"},{"$numberInt":"5"}],[{"$numberInt":"3"},{"$numberInt":"2"}]],"d":{"$numberDouble":"3.605551275463989"},"at":[{"$numberInt":"3"},{"$numberInt":"2"}]}}
+{"findAndModify": "places", "query": {"_id": 99, "n": 99, "p": {"$near": [0, 0]}}, "fields": {"_id": 1, "p": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}, "update": {"$set": {"p": [1, 1]}}, "upsert": true, "new": true}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":false,"upserted":{"$numberInt":"99"}},"value":{"_id":{"$numberInt":"99"},"p":[{"$numberInt":"1"},{"$numberInt":"1"}]}}
+{"findAndModify": "places", "query": {"p": {"$near": [0, 0]}}, "fields": {"_id": 1, "p": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}, "remove": true}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"}},"value":{"_id":{"$numberInt":"99"},"p":[{"$numberInt":"1"},{"$numberInt":"1"}],"d":{"$numberDouble":"1.4142135623730951"},"at":[{"$numberInt":"1"},{"$numberInt":"1"}]}}
+{"findAndModify": "places", "query": {}, "fields": {"_id": 1, "p": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}, "update": {"$set": {"n": 1}}, "sort": {"x": {"$meta": "geoNearDistance"}}}
+=> {"error":{"$numberInt":"40218"},"says":"query requires $geoNear distance metadata, but it is not available"}
+{"findAndModify": "places", "query": {}, "fields": {"_id": 1, "p": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}, "update": {"$set": {"n": 1}}, "sort": {"_id": 1}}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"1"},"p":[{"$numberInt":"7"},{"$numberInt":"7"}]}}
+{"findAndModify": "places", "query": {"$text": {"$search": "red"}}, "fields": {"_id": 1, "p": 1, "d": {"$meta": "geoNearDistance"}, "at": {"$meta": "geoNearPoint"}}, "update": {"$set": {"n": 2}}}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"1"},"p":[{"$numberInt":"7"},{"$numberInt":"7"}]}}
+{"update": "places", "updates": [{"q": {"p": {"$near": [0, 0]}}, "u": {"$set": {"far": true}}, "sort": {"x": {"$meta": "geoNearDistance"}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "places", "filter": {"far": true}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"findAndModify": "c", "query": {"_id": 2}, "update": {"$inc": {"n": 0}}, "fields": {"n": 1, "x": {"$meta": "textScore"}}}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"}}}
+{"findAndModify": "c", "query": {"_id": 2}, "update": {"$inc": {"n": 0}}, "fields": {"n": 1, "x": {"$meta": "score"}}}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"}}}
+{"findAndModify": "c", "query": {"_id": 2}, "update": {"$inc": {"n": 0}}, "fields": {"n": 1, "x": {"$meta": "scoreDetails"}}}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"}}}
+{"findAndModify": "c", "query": {"_id": 2}, "update": {"$inc": {"n": 0}}, "fields": {"n": 1, "x": {"$meta": "searchScore"}}}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"}}}
+{"findAndModify": "c", "query": {"_id": 2}, "update": {"$inc": {"n": 0}}, "fields": {"n": 1, "x": {"$meta": "randVal"}}}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"2"},"n":{"$numberInt":"3"}}}
+{"findAndModify": "c", "query": {"_id": 2}, "update": {"$inc": {"n": 0}}, "fields": {"n": 1, "x": {"$meta": "nonsense"}}}
+=> {"error":{"$numberInt":"17308"},"says":"Unsupported $meta field: nonsense"}
+{"findAndModify": "c", "query": {"$text": {"$search": "red"}}, "sort": {"x": {"$meta": "textScore"}}, "update": {"$inc": {"n": 0}}, "fields": {"n": 1, "x": {"$meta": "textScore"}}}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"},"x":{"$numberDouble":"1.25"}}}
+{"findAndModify": "c", "query": {}, "sort": {"x": {"$meta": "textScore"}}, "update": {"$inc": {"n": 0}}, "fields": {"n": 1, "x": {"$meta": "textScore"}}}
+=> {"error":{"$numberInt":"40218"},"says":"query requires text score metadata, but it is not available"}
+{"aggregate": "c", "pipeline": [{"$sample": {"size": 2}}, {"$project": {"_id": 0, "r": {"$type": {"$meta": "randVal"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"r":"double"},{"r":"double"}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"x": {"$meta": "randVal"}}}, {"$count": "n"}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"n":{"$numberInt":"4"}}]}}
+{"aggregate": "c", "pipeline": [{"$project": {"r": {"$meta": "randVal"}, "i": {"$meta": "indexKey"}, "h": {"$meta": "searchHighlights"}, "e": {"$meta": "changeStreamControlEvent"}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"e":false},{"_id":{"$numberInt":"2"},"e":false},{"_id":{"$numberInt":"3"},"e":false},{"_id":{"$numberInt":"4"},"e":false}]}}
+{"aggregate": "c", "pipeline": [{"$sample": {"size": 4}}, {"$set": {"r": {"$meta": "randVal"}}}, {"$sort": {"x": {"$meta": "randVal"}}}, {"$setWindowFields": {"sortBy": {"r": -1}, "output": {"next": {"$shift": {"output": "$r", "by": 1, "default": -1}}}}}, {"$project": {"_id": 0, "ok": {"$gt": ["$r", "$next"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{},{},{},{}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"_id": 0, "$recordId": "$n", "x": {"$getField": {"$literal": "$recordId"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"$recordId":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"n": 1}}, {"$set": {"$recordId": "$n"}}, {"$unset": "$recordId"}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"_id": 0, "$sortKey": "$n", "x": {"$getField": {"$literal": "$sortKey"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"$sortKey":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"n": 1}}, {"$set": {"$sortKey": "$n"}}, {"$unset": "$sortKey"}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"_id": 0, "$searchSortValues": "$n", "x": {"$getField": {"$literal": "$searchSortValues"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"$searchSortValues":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"n": 1}}, {"$set": {"$searchSortValues": "$n"}}, {"$unset": "$searchSortValues"}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"_id": 0, "$searchScore": "$n", "x": {"$getField": {"$literal": "$searchScore"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"$searchScore":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"n": 1}}, {"$set": {"$searchScore": "$n"}}, {"$unset": "$searchScore"}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"_id": 0, "$searchRootDocumentId": "$n", "x": {"$getField": {"$literal": "$searchRootDocumentId"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"$searchRootDocumentId":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"n": 1}}, {"$set": {"$searchRootDocumentId": "$n"}}, {"$unset": "$searchRootDocumentId"}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"_id": 0, "$x": "$n", "x": {"$getField": {"$literal": "$x"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"16410"},"says":"Invalid $project :: caused by :: Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not start with '$', given '$x'."}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"n": 1}}, {"$set": {"$x": "$n"}}, {"$unset": "$x"}], "cursor": {}}
+=> {"error":{"$numberInt":"16410"},"says":"Invalid $set :: caused by :: Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not start with '$', given '$x'."}
+{"aggregate": "c", "pipeline": [{"$group": {"_id": null, "$recordId": {"$sum": 1}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40236"},"says":"The field name '$recordId' cannot be an operator name"}
+{"update": "c", "updates": [{"q": {"_id": 9}, "u": {"$set": {"$recordId": 1}}}]}
+=> {"n":{"$numberInt":"0"},"nModified":{"$numberInt":"0"}}
+{"insert": "mixed", "documents": [{"_id": 9, "$recordId": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "mixed", "showRecordId": true, "projection": {"_id": 1}, "sort": {"$recordId": -1}, "limit": 1}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"9"},"$recordId":{"$numberLong":"4"}}]}}

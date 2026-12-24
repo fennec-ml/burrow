@@ -339,4 +339,7 @@ let stages context name spec : Pipeline.t =
   in
   (* where all read the same that is at hand, that has to be there for all of them *)
   let reads = if context.from = "" && List.tl parts <> [] then None else Option.map (List.append first.reads) paths in
-  first.stages @ [ { name; spec; kind = Union flow; reads; fate = Fun.const Projection.Stays; flow = flow ~asked:None } ]
+  let best_first = Bson.doc [ ("score", Document [ ("$meta", String "score") ]); ("_id", Int 1) ] in
+  let by, sorted = Stage.sort ~vars:{ context.vars with meta = [ ("score", There) ] } best_first in
+  let stage name spec kind reads flow : Pipeline.stage = { name; spec; kind; reads; fate = Fun.const Projection.Stays; flow } in
+  first.stages @ [ stage name spec (Union flow) reads (flow ~asked:None); stage "$sort" best_first (Sort sorted) (Some by) (Fun.const (sorted None)) ]

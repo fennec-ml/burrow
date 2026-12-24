@@ -127,9 +127,15 @@ let nothing = Bson.Document []
 let within (c : Catalog.collection) vars = Vars.within c.collation (Option.value ~default:Vars.none vars)
 
 let query ?(sort = nothing) ~(vars : Vars.t) ~multi selector : Observer.query =
-  let vars = if Matcher.has_text selector then { vars with meta = Scored.text } else vars in
-  { (Observer.matching ~limit:(if multi then 0 else 1) selector) with
-    order = Sorter.compile ~vars sort; collation = vars.collation; scored = Option.is_some (Matcher.text selector) && Scored.is_asked sort }
+  let all = Observer.matching ~limit:(if multi then 0 else 1) selector in
+  if not (Scored.asks sort) then { all with order = Sorter.compile ~vars sort; collation = vars.collation }
+  else
+    let near = Matcher.near selector in
+    let beside = Scored.of_find [] ~is_near:(Option.is_some near) ~sort nothing in
+    let vars = { vars with meta = (if Matcher.has_text selector then Scored.text else beside) } in
+    { all with
+      order = Sorter.compile ~vars sort; collation = vars.collation; scored = Option.is_some (Matcher.text selector) && Scored.is_asked sort;
+      tell = Option.bind near (fun near -> Scored.told_by beside near.centre near.field) }
 
 (* One that is asked for by its id is found without an index. *)
 let settle (w : work) c (q : Observer.query) =
@@ -181,18 +187,18 @@ let remove t w c ~multi ?vars selector =
   !removed
 
 let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?make_id what =
-  let found = target w c q in
+  let found = target w c q and told it = Observer.told q (Scored.put it.score it.doc) in
   match (what, found) with
   | `Remove, None -> (None, None, { matched = 0; modified = 0; upserted = None })
-  | `Remove, Some it -> delete t w c it; (Some (Scored.put it.score it.doc), None, { matched = 1; modified = 1; upserted = None })
+  | `Remove, Some it -> delete t w c it; (Some (told it), None, { matched = 1; modified = 1; upserted = None })
   | `Update change, _ -> (
     let change = Modifier.compile ~vars:(within c vars) ?filters ~verbatim:w.Catalog.verbatim change in
     if wanted then Modifier.check_upsert q.selector;
     match found with
     | Some before ->
       let after = modify t w c q.selector change before in
-      let shown = Scored.put before.score in
-      (Some (shown before.doc), Some (shown after), { matched = 1; modified = (if after == before.doc then 0 else 1); upserted = None })
+      let found = told before in
+      (Some found, Some (Scored.carry found after), { matched = 1; modified = (if after == before.doc then 0 else 1); upserted = None })
     | None when wanted -> let doc, updated = upsert t w c ?make_id q.selector change in (None, Some doc, updated)
     | None -> (None, None, { matched = 0; modified = 0; upserted = None }))
 

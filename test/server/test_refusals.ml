@@ -118,7 +118,7 @@ let%test_unit "what only Atlas has" =
 let%test_unit "what there is not" =
   all_refused
     (List.map (fun cmd -> (72, cmd))
-       [ find [ ("collation", d [ ("locale", s "zh@collation=zhuyin") ]) ]; [ ("create", s "x"); ("capped", yes) ]; find [ ("showRecordId", yes) ] ])
+       [ find [ ("collation", d [ ("locale", s "zh@collation=zhuyin") ]) ]; [ ("create", s "x"); ("capped", yes) ] ])
 
 let%test_unit "near a place, where there is no collection or no index" =
   let near name = [ ("find", s name); ("filter", d [ ("p", d [ ("$near", l [ i 1; i 1 ]) ]) ]) ] in

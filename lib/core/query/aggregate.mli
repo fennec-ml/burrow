@@ -13,13 +13,15 @@
 
 type t
 
-val compile : ?vars:Vars.t -> ?indexes:Key.spec list -> ?from:string -> ?view:Bson.t list -> ?behind:bool -> Bson.t list -> t
+val compile : ?vars:Vars.t -> ?indexes:Key.spec list -> ?from:string -> ?view:Bson.t list -> ?behind:bool -> ?wanted:string list -> Bson.t list ->
+  t
 (** Reads all the stages, checks that each stands where it may, and arranges them so that documents that nobody wants are left out as soon as
     they can be, as MongoDB does it. What comes of it can be run as often as one likes, by several fibers and domains at the same time too.
     @param indexes those of the collection, one of which tells [$geoNear] the field
     @param from the name by which a {!host} knows the collection, if there is one: a [$rankFusion] reads it once for each of its pipelines
     @param view stages that go before these, if that is a view
     @param behind the documents come from a stage before these, as from a [$documents], so that none of them is the first one
+    @param wanted what others ask for beside the documents that come out
     @raise Refused.Refused *)
 
 type stage = Pipeline.stage
@@ -72,7 +74,8 @@ val split : ?host:host -> ?conditions:Bson.t list -> t -> find * t
 
 val part : ?asked:string list -> ?after:t * Bson.t list -> vars:Vars.t -> stage list -> t
 (** The stages that a {!host} is given to run.
-    @param after the pipeline of a view, and the conditions for what comes out of it *)
+    @param after the pipeline of a view, and the conditions for what comes out of it
+    @param vars what {!Vars.t.meta} has of {!Scored.of_records} somebody asks for *)
 
 val counting : t -> ((int -> Bson.t list) * t) option
 (** If the first stage asks for no more than how many documents there are: what it makes of their number, and the stages behind it. *)
@@ -82,6 +85,9 @@ val of_find : ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> Bson.
 
 val scored : t -> bool
 (** Whether something asks for the score of the [$text] that it begins with: then the documents are to come to {!val-run} with it, see {!Scored}. *)
+
+val beside : t -> string list
+(** Which of {!Scored.of_records} the documents are to come with, for as much of it as the [vars] said to be known. *)
 
 val is_empty : t -> bool
 (** Whether documents come out as they go in. *)

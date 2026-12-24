@@ -317,7 +317,7 @@ let graph context spec =
     List.map (fun walk -> Path.put as_ (Array (List.rev walk.found)) walk.doc) walks
   in
   fun ~asked host ->
-    let run = host.Pipeline.run ~vars:(now context.vars) from and ways = [ "_id"; Path.top into; Path.top (Path.to_string out) ] in
+    let run = host.Pipeline.run ~vars:{ (now context.vars) with meta = [] } from and ways = [ "_id"; Path.top into; Path.top (Path.to_string out) ] in
     let run conditions = run ?asked:(Option.map (List.append ways) asked) (conditions @ Pipeline.conditions restriction) [] in
     let finder () = { run; field = into; is_plain = is_value; values = ways_in (Path.parse into); collation; known = Table.create 64 } in
     let is_led index = Key.leads_to ?collation into index || Key.has_path ?collation into index in

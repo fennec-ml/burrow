@@ -42,7 +42,10 @@ collations. Commands, change streams, views, capped collections and time series 
 {- An [$in] in an [$expr] keeps to the collation. A [mongod] 8.3 forgets it there, unless it finds an index that has it.}
 {- Equal values have the same [$rank], whatever is sorted behind [$setWindowFields]. A [mongod] 8.3 makes one sort of both, and if that is a finer one, each
    of them gets a rank of its own.}
-{- Of the options of commands these are refused (72): [showRecordId], [authenticationRestrictions], and [partialOk] of [filemd5].}
+{- Of the options of commands these are refused (72): [authenticationRestrictions], and [partialOk] of [filemd5].}
+{- Where a document lies, as [showRecordId] and [{$meta: "recordId"}] tell it, is a number in a capped collection only. All others lie by their [_id], as
+   those with a [clusteredIndex] do on a [mongod], and so it is some bytes. [{$meta: "indexKey"}], which is for debugging, is always missing: ask with
+   [returnKey].}
 {- An index for [$text] finds what one of version 3 does. One of version 1 or 2, as MongoDB made them before 3.2, finds words with other accents, too.}
 {- With TLS, a client that uses MongoDB's C driver has to name the server and not its address.}}
 

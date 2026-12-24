@@ -16,7 +16,7 @@ let some_of names =
 let of_query (q : Observer.query) =
   let places = if Projection.positional q.projection then Matcher.places q.selector else [] in
   let asked = Projection.asked q.projection @ List.map (fun test -> Selector.Within test) places in
-  if q.scored || not (Projection.copies q.projection && List.for_all Raw.is_shallow asked) then None
+  if Observer.looks_beside q || not (Projection.copies q.projection && List.for_all Raw.is_shallow asked) then None
   else Some { projection = q.projection; places; some = Option.map some_of (Projection.names q.projection); show = Observer.project q }
 
 let encode t raw = match encoded t raw with "" -> Limits.encode_made (t.show (Raw.decode raw)) | text -> text

@@ -13,14 +13,15 @@ type host = Pipeline.host = {
 type find = Pipeline.find = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option }
 
 (* Where a pipeline or one of its stages stands: what it is read with, the stages that it is inside of, the innermost first, the collection that it reads and
-   its indexes, what anybody asks for beside the fields, the stages behind it, how many there are before it, and at which place one may be that has to be the
-   first. *)
+   its indexes, what anybody asks for beside the fields, what of that a collection knows itself, the stages behind it, how many there are before it, and at
+   which place one may be that has to be the first. *)
 type place = {
   vars : Vars.t;
   inside : string list;
   from : string;
   indexes : host -> Key.spec list;
   wanted : string list;
+  known : (string * Vars.known) list;
   later : Scored.stage list;
   at : int;
   first : int;
@@ -102,7 +103,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     let in_facet = inside = "$facet" in
     let indexes (host : host) = Option.fold ~none:[] ~some:host.indexes from in
     let in_union = inside = "$unionWith" in
-    let own = { place with vars = (if in_facet then vars else { vars with meta = [] }); inside = inside :: place.inside; indexes; first = 0 } in
+    let own = { place with vars = (if in_facet then vars else { vars with meta = place.known }); inside = inside :: place.inside; indexes; first = 0 } in
     let own = { own with later = (if in_union then Scored.for_both place.later else []) } in
     let own = if in_facet then { own with at = 0 } else { own with from = Option.value ~default:"" from; at = (if from = None then 1 else 0) } in
     let stages, known = compile own stages in
@@ -132,7 +133,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
       let n = number 5107201 name spec in
       if n = 0 then refuse 15958 "the limit must be positive";
       [ stage ~kind:(Limit n) (Some []) (Fun.const (Flow.limit n)) ]
-    | "$sample" -> [ stage (Some []) (Fun.const (Stage.sample spec)) ]
+    | "$sample" -> [ stage (Some []) (Fun.const (Scored.by_chance (given ()) (Stage.sample spec))) ]
     | "$redact" -> [ stage (Expr.paths spec) (Fun.const (Stage.redact ~vars spec)) ]
     | "$unwind" ->
       let flow = Stage.unwind spec in
@@ -163,10 +164,9 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     | "$rankFusion" | "$scoreFusion" ->
       let compile ~first ~asked =
         let place = { place with later = [ ("$group", asked) ] } in
-        fuse (if first then place else { place with vars = { vars with meta = [] }; inside = "$unionWith" :: place.inside })
+        fuse (if first then place else { place with vars = { vars with meta = place.known }; inside = "$unionWith" :: place.inside })
       in
-      let best_first = Bson.doc [ ("score", Document [ ("$meta", String "score") ]); ("_id", Int 1) ] in
-      Fusion.stages { vars; from = place.from; compile } name spec @ read { place with vars = { vars with meta = [ ("score", There) ] } } "$sort" best_first
+      Fusion.stages { vars; from = place.from; compile } name spec
     | "$lookup" ->
       let flow = Join.lookup { vars; compile } spec in
       [ join (Option.map (List.append (named spec "localField")) (Expr.paths (part spec "let"))) flow ]
@@ -234,16 +234,19 @@ type t = {
   scored : bool;
   leaves : bool;  (** whether something lies beside what comes out *)
   again : bool;  (** whether what is at hand is read more than once *)
+  beside : string list;  (** what it asks a collection to say of its documents *)
   asked : string list option;
   taken : bool Atomic.t;
   anew : (unit -> Pipeline.t) option;
 }
 
-let compile ?(vars = Vars.none) ?(indexes = []) ?(from = "") ?(view = []) ?(behind = false) specs =
+let compile ?(vars = Vars.none) ?(indexes = []) ?(from = "") ?(view = []) ?(behind = false) ?(wanted = []) specs =
   Limits.check_asked (Array specs);
   let specs = view @ specs in
-  let vars = Expr.at_one_time vars and wanted = Scored.asked (Array specs) in
-  let place = { vars; inside = []; from; indexes = Fun.const indexes; wanted; later = []; at = Bool.to_int behind; first = List.length view } in
+  let wanted = wanted @ Scored.asked (Array specs) in
+  let vars = Expr.at_one_time { vars with meta = Scored.among wanted vars.meta } in
+  let known = Scored.of_collection vars.meta in
+  let place = { vars; inside = []; from; indexes = Fun.const indexes; wanted; known; later = []; at = Bool.to_int behind; first = List.length view } in
   let read () = compile place specs in
   let stages, known = read () in
   Nearby.check_place ~behind stages;
@@ -254,14 +257,16 @@ let compile ?(vars = Vars.none) ?(indexes = []) ?(from = "") ?(view = []) ?(behi
   let output = List.find_map (fun name -> Option.map (Output.read ~vars name) (written name)) [ "$out"; "$merge" ] in
   let again = from = "" && Fusion.is_in specs in
   let anew = Some (fun () -> told (fst (read ()))) in
-  { stages = told stages; output; scored; leaves = Scored.is_beside known; again; asked = None; taken = Atomic.make false; anew }
+  { stages = told stages; output; scored; leaves = Scored.is_beside known; again; beside = Scored.are_there place.known; asked = None;
+    taken = Atomic.make false; anew }
 
 let with_stages t stages = { t with stages; anew = None }
 
-let part ?asked ?after ~vars stages =
-  let of_view (view, conditions) = arrange ~vars (view.stages @ (if view.leaves then [ bare ] else []) @ meeting ~vars conditions stages) in
+let part ?asked ?after ~(vars : Vars.t) stages =
+  let beside = Scored.(are_there (of_collection vars.meta)) in
+  let of_view (view, conditions) = arrange ~vars (view.stages @ (if view.leaves && beside = [] then [ bare ] else []) @ meeting ~vars conditions stages) in
   let stages = Option.fold ~none:stages ~some:of_view after in
-  { stages; output = None; scored = needs_score stages; leaves = false; again = false; asked; taken = Atomic.make false; anew = None }
+  { stages; output = None; scored = needs_score stages; leaves = false; again = false; beside; asked; taken = Atomic.make false; anew = None }
 
 let nobody = nobody
 let among = among
@@ -283,6 +288,7 @@ let run ?most ?(host = nobody) ?into t docs =
 
 let output t = t.output
 let scored t = t.scored
+let beside t = t.beside
 
 (* Conditions that come from elsewhere can have a text too, and what comes behind that knows what to do with the score. *)
 let split ?(host = nobody) ?(conditions = []) t =
@@ -302,7 +308,7 @@ let is_near t = match t.stages with { kind = Near _; _ } :: _ -> true | _ -> fal
 let is_by_text t = begins_with_text t.stages
 let check_measurements ~is_measured t = match t.stages with { kind = Near _; spec; _ } :: _ -> Nearby.check_measurements ~is_measured spec | _ -> ()
 
-(* The scores are not where the documents lie. *)
+(* What lies beside the documents is not where they lie. *)
 let grouping t =
   let rec go front = function
     | { kind = Group group; spec; _ } :: rest when not (Scored.is_asked spec) ->
@@ -311,11 +317,11 @@ let grouping t =
     | ({ kind = Match _ | Change (Some _); _ } as stage) :: rest when not t.scored -> go (stage :: front) rest
     | _ -> None
   in
-  go [] t.stages
+  if t.beside = [] then go [] t.stages else None
 
 let single t order =
   let sort = match Sorter.fields order with [] -> [ ("$natural", if Sorter.backwards order then -1 else 1) ] | fields -> fields in
-  match t.stages with { kind = Group group; _ } :: _ -> Grouping.single ~sort group | _ -> None
+  match t.stages with { kind = Group group; _ } :: _ when t.beside = [] -> Grouping.single ~sort group | _ -> None
 
 (* This is how drivers count: one group of all documents, and nobody has to look at them for that. *)
 let counting t =

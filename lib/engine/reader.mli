@@ -55,11 +55,11 @@ val list : 'a listed -> bytes:int -> give:('it -> 'a) -> size:('a -> int) -> 'it
 
 val all_listed : 'a listed -> 'a list
 
-val with_score : ?only:string list -> ?score:float -> Raw.t -> Bson.t
-(** The document, see {!Query.Scored}. *)
+val with_beside : ?only:string list -> Observer.query -> ?score:float -> Raw.t -> Bson.t
+(** The document, with what lies beside it if this query asks for that, see {!Query.Scored}. *)
 
-val project : ?scored:bool -> ?only:string list -> Observer.query -> ?score:float -> Raw.t -> Bson.t
-(** @param scored the score stays with it, as with {!with_score}
+val project : ?keep:bool -> ?only:string list -> Observer.query -> ?score:float -> Raw.t -> Bson.t
+(** @param keep what lies beside it stays there, as with {!with_beside}
     @param only for who asks for no more than what is at these paths, if there is no projection *)
 
 val is_whole : Observer.query -> bool

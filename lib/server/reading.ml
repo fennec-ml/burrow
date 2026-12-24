@@ -13,10 +13,13 @@ let find_fields =
         ("returnKey", Flag); ("showRecordId", Flag); ("tailable", Flag); ("awaitData", Flag); ("noCursorTimeout", Flag); ("allowPartialResults", Flag);
         ("allowDiskUse", Flag); ("oplogReplay", Flag); ("mirrored", Flag) ])
 
-(* Whether it wants the keys. Most do not, and what they say is looked through once. *)
-let wants_keys cmd =
-  let one wanted = function "showRecordId", v when Expr.truthy v -> Ask.refuse_option "showRecordId" | "returnKey", v -> Expr.truthy v | _ -> wanted in
-  List.fold_left one false (Bson.fields cmd)
+let wants_keys cmd = Fields.flag cmd "returnKey"
+
+(* What is shown of a document. Where it lies comes last, unless the projection says something of a field with this name itself. *)
+let shown cmd =
+  let fields = Fields.object_ cmd "projection" and name = "$recordId" in
+  if (not (Fields.flag cmd "showRecordId")) || Bson.get fields name <> None then fields
+  else Bson.Document (Bson.fields fields @ [ (name, Bson.doc [ ("$meta", Bson.str "recordId") ]) ])
 
 let refuse_in_aggregation name = Refused.refuse 168 "Option %s not supported in aggregation." name
 
@@ -24,6 +27,7 @@ let refuse_in_aggregation name = Refused.refuse 168 "Option %s not supported in 
 let not_on_a_view cmd =
   if Fields.flag cmd "tailable" then Refused.refuse 168 "Tailable cursors are not supported in aggregation.";
   if List.exists (fun name -> Scored.is_asked (Fields.object_ cmd name)) [ "projection"; "sort" ] then Scored.refuse "textScore";
+  if Fields.object_ cmd "sort" = Document [] && List.mem "sortKey" (Scored.asked (Fields.object_ cmd "projection")) then Scored.refuse "sortKey";
   List.iter (fun name -> if Fields.there cmd name && Fields.object_ cmd name <> Document [] then refuse_in_aggregation name) [ "min"; "max" ];
   List.iter (fun name -> if Fields.flag cmd name then refuse_in_aggregation name) [ "returnKey"; "showRecordId"; "noCursorTimeout"; "allowPartialResults" ]
 
@@ -54,6 +58,8 @@ let check_tail (ask : Ask.t) =
   if Fields.flag cmd "singleBatch" then Refused.refuse 2 "cannot use tailable option with the 'singleBatch' option";
   if ask.transaction <> None then Refused.refuse 72 "It is illegal to open a tailable cursor in a transaction"
 
+let check_places c cmd = match Engine.kind c with Series _ when Fields.flag cmd "showRecordId" -> refuse_in_aggregation "showRecordId" | _ -> ()
+
 let check_keys c cmd ~tailable =
   let is_meta = function _, Bson.Document [ ("$meta", _) ] -> true | _ -> false in
   match Engine.kind c with
@@ -70,7 +76,7 @@ let check_find (ask : Ask.t) found =
   | Some (_, c) ->
     let wants_keys = wants_keys cmd in
     if tailable then begin no_tail_of_texts ask c; check_tail ask; check_capped ask c end;
-    if wants_keys then check_keys c cmd ~tailable;
+    if wants_keys then check_keys c cmd ~tailable else check_places c cmd;
     wants_keys
   | None -> if tailable then check_tail ask; wants_keys cmd
 
@@ -88,7 +94,7 @@ let find (ask : Ask.t) =
   let found = Ask.existing ask name in
   let wants_keys = check_find ask found in
   let vars = Ask.vars ask ?of_:found cmd in
-  let sort = Fields.object_ cmd "sort" and filter = Fields.object_ cmd "filter" and fields = Fields.object_ cmd "projection" in
+  let sort = Fields.object_ cmd "sort" and filter = Fields.object_ cmd "filter" and fields = shown cmd in
   let skip = Fields.number cmd "skip" and limit = Fields.number cmd "limit" and min, max = Hint.keys cmd in
   let first source =
     let docs = Option.value ~default:Batches.usual (Fields.number cmd "batchSize") in

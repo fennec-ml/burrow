@@ -11,10 +11,13 @@ let index_of ~digits s =
 
 let is_reference name = name = "$ref" || name = "$id" || name = "$db"
 
+(* what a mongod puts into documents itself *)
+let is_known = function "$recordId" | "$sortKey" | "$searchSortValues" | "$searchScore" | "$searchRootDocumentId" -> true | name -> is_reference name
+
 let check_name ?(alone = false) ?(of_ = "Consider using $getField or $setField for a field path with '.' or '$'.") name =
   let refuse code why = Refused.refuse code "%s :: caused by :: FieldPath field names may not %s." of_ why in
   if name = "" then refuse 15998 "be empty strings";
-  if Bson.is_operator_key name && not (is_reference name) then refuse 16410 ("start with '$', given '" ^ name ^ "'");
+  if Bson.is_operator_key name && not (is_known name) then refuse 16410 ("start with '$', given '" ^ name ^ "'");
   if String.contains name '\000' then refuse 16411 "contain null bytes";
   if alone && String.contains name '.' then refuse 16412 ("contain '.', given '" ^ name ^ "'")
 

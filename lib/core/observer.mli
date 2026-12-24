@@ -17,7 +17,9 @@ type query = {
   projection : Query.Projection.t;
   collation : Query.Collation.t option;
   scored : bool;  (** the order or the projection asks how well a document answers the [$text], see {!Query.Scored} *)
-  score : (Bson.t -> float option) option;  (** then, for documents that come without it, see {!val-query} *)
+  beside : string list;
+      (** what else is asked for: how far a document is, and those of {!Query.Scored.of_records} that whoever finds the documents knows, see {!Query.Vars.t} *)
+  tell : (Bson.t -> Bson.t) option;  (** see {!val-told} *)
 }
 
 val query :
@@ -35,11 +37,18 @@ val matching : ?limit:int -> Query.Matcher.t -> query
 val wanted : query -> int
 (** How many of the documents in order it needs to know at most, [max_int] for all. *)
 
+val looks_beside : query -> bool
+(** Whether anything is asked for that is no field of a document. *)
+
+val told : query -> Bson.t -> Bson.t
+(** With what can be found out from a document beside it, if the query asks for it and it is not there yet: how far it is, and its score, if the query was made
+    with a text index. *)
+
 val project : query -> Bson.t -> Bson.t
-(** Without the score that the document may have. For several, give the query once. *)
+(** Without what may lie beside the document. For several, give the query once. *)
 
 val project_changed : after:bool -> query -> Bson.t -> Bson.t
-(** Of the document that the query has found and changed, as it was or as it is [after] that.
+(** Of the document that the query has found and changed, as it was or as it is [after] that. Beside it lies what was {!val-told} of it when it was found.
     @raise Query.Refused.Refused if a new one is to be shown by what the old one had: [emails.$] *)
 
 (** {2 Moves} *)

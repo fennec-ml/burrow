@@ -15,6 +15,9 @@ val of_entry : string * string -> string
 (** Where the document of an entry of an index lies.
     @raise Store.Damaged if the entry does not say it *)
 
+val shown : string -> Bson.t
+(** As [{$meta: "recordId"}] shows it: a number, or bytes that say nothing but whether two are the same. *)
+
 val next : Catalog.t -> _ Catalog.work -> Catalog.collection -> Bson.t -> string
 (** For a new document with this [_id].
     @raise Query.Refused.Refused if that cannot be one, and if nothing can be written there *)

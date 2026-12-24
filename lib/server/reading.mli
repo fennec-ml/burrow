@@ -12,6 +12,9 @@ val check_find : Ask.t -> (Engine.t * Engine.collection) option -> bool
 (** Whether it wants what an index has of the documents, see {!Return_key}; [explain] asks the same.
     @raise Query.Refused.Refused for what it says that cannot be done in this collection, or in none *)
 
+val shown : Bson.t -> Bson.t
+(** The projection of a [find], and with [showRecordId] what that adds to it. *)
+
 val no_texts : Ask.t -> string -> Bson.t -> unit
 (** For a selector where there is no collection of this name.
     @raise Query.Refused.Refused (27) if it has a [$text] *)

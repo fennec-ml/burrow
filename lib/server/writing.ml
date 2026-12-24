@@ -459,7 +459,8 @@ let changed (ask : Ask.t) into tx =
   let flag = Fields.flag cmd and c = into.collection in
   let filters = match Fields.list cmd "arrayFilters" with [] -> None | l -> Some l in
   let query = Fields.object_ cmd "query" and sort = Fields.object_ cmd "sort" and fields = Fields.object_ cmd "fields" in
-  let show = Observer.project_changed ~after:(flag "new") (Observer.query ~vars (Backend.query ~selector:query ~sort ~fields ())) in
+  let shown = Observer.query ~vars:{ vars with meta = Scored.lost } (Backend.query ~selector:query ~sort ~fields ()) in
+  let show = Observer.project_changed ~after:(flag "new") shown in
   let hint, selector, sort = hinted into tx (Bson.get cmd "hint") query sort in
   let what = if flag "remove" then `Remove else `Update (changes_of "Update" (Bson.get cmd "update")) in
   let read () =
@@ -487,7 +488,9 @@ let check_find_and_modify cmd =
     if flag "upsert" then Refused.refuse 9 "Cannot specify both 'upsert'=true and 'remove'=true";
     if flag "new" then Refused.refuse 9 "Cannot specify both 'new'=true and 'remove'=true; 'remove' always returns the deleted document"
   end
-  else if Bson.get cmd "update" = None then Refused.refuse 9 "Either an update or remove=true must be specified"
+  else if Bson.get cmd "update" = None then Refused.refuse 9 "Either an update or remove=true must be specified";
+  if List.mem "sortKey" (Scored.asked (Fields.object_ cmd "fields")) then
+    Refused.refuse 2 "Cannot use a $meta sortKey projection in findAndModify commands."
 
 let find_and_modify (ask : Ask.t) =
   let cmd = ask.cmd in

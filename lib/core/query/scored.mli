@@ -18,7 +18,7 @@ val put : float option -> Bson.t -> Bson.t
 (** With the score of a text, or as it is, if there is none. *)
 
 val find : string -> Bson.t -> Bson.t
-(** {!none} where there is none. *)
+(** {!none} where there is none, but nothing at all for the key of an order: [[]]. *)
 
 val none : Bson.t
 (** As an expression has a field that is missing. *)
@@ -37,6 +37,9 @@ val field : string
 val asked : Bson.t -> string list
 (** The names in a projection, a sort or stages. *)
 
+val asks : Bson.t -> bool
+(** Whether there are any, which takes no longer than to look at them. *)
+
 val is_asked : Bson.t -> bool
 (** Whether that of a text is among them: ["textScore"], or ["score"], which is the one of whatever gave one last. *)
 
@@ -46,8 +49,34 @@ val names : string list
 val text : (string * Vars.known) list
 (** What there is behind a [$text]. *)
 
+val of_records : (string * Vars.known) list
+(** What a collection of the engine can say of the documents that it finds: where each lies, and by what it was sorted, if it was. *)
+
+val of_collection : (string * Vars.known) list -> (string * Vars.known) list
+(** Those of {!of_records}. *)
+
+val are_there : (string * Vars.known) list -> string list
+(** The names of those that are not {!Vars.Lost}. *)
+
+val opened : (string * Vars.known) list -> (string * Vars.known) list
+(** The same behind a stage that MongoDB cannot do before what comes there. *)
+
+val among : string list -> (string * 'a) list -> (string * 'a) list
+(** Those of these names. *)
+
+val of_find : (string * Vars.known) list -> is_near:bool -> sort:Bson.t -> Bson.t -> (string * Vars.known) list
+(** What a projection asks for of all that is known where the documents lie, if a query sorts them like that; and how far they are, if it has a [$near]. What is
+    lost is a mistake if the order asks for it. *)
+
 val lost : (string * Vars.known) list
 (** Nothing, where it is no mistake to ask: in the [$expr] of a selector, and in an update. *)
+
+val by : (string * Vars.known) list -> Bson.t -> string option
+(** What an order goes by that asks for one of them, the greatest first: the name under which to {!find} it. *)
+
+val reader : (string * Vars.known) list -> string -> (Bson.t -> Bson.t) option
+(** What a [{$meta: name}] reads of a document. MongoDB refuses what no stage has said of it, and leaves out what is only there at times: then there is none.
+    @raise Refused.Refused *)
 
 val refuse : string -> 'a
 (** For who asks for it by this name where it is not.
@@ -73,6 +102,24 @@ val along :
 
 val given : wanted:string list -> later:stage list -> stage -> string list
 (** What a stage puts beside a document, or in the case of a [$text] and a [$geoNear] is to put there, given the stages behind it. *)
+
+val placed : string list -> distance:float -> place:Bson.t -> Bson.t -> Bson.t
+(** With what a [$geoNear] is to put there. *)
+
+val told_score : (Bson.t -> float option) -> Bson.t -> Bson.t
+(** With its score, unless that is there. *)
+
+val told_by : (string * Vars.known) list -> Geo.centre -> string -> (Bson.t -> Bson.t) option
+(** With what is asked of a [$near] in this field, unless that is there: none if nothing is. *)
+
+val told : (Bson.t -> Bson.t) option -> Bson.t -> Bson.t
+(** With what this one says of it, if there is one. *)
+
+val all_told : (Bson.t -> Bson.t) option -> ('a * Bson.t) Seq.t -> ('a * Bson.t) Seq.t
+(** The same for each of them. *)
+
+val by_chance : string list -> Flow.stage -> Flow.stage
+(** The same for a [$sample]: it has a number for each document. *)
 
 val needed : stage list -> string list
 (** What stages ask of the documents that come to the first of them. *)

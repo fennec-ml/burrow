@@ -123,4 +123,4 @@ let refuse_option name = Refused.refuse 72 "Burrow does not have the option '%s'
 
 let vars ask ?tx:within ?of_ t =
   let said = Vars.make ?collation:(Fields.object_opt t "collation") [] and tx = match within with None -> tx ask | tx -> tx in
-  Variables.of_let (match of_ with Some (e, c) -> Engine.vars e ?tx c said | None -> said) (Fields.object_ ask.cmd "let")
+  Variables.of_let (match of_ with Some (e, c) -> Engine.vars e ?tx c said | None -> { said with meta = Scored.of_records }) (Fields.object_ ask.cmd "let")

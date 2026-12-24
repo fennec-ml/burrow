@@ -29,15 +29,15 @@ let best_first name = { name = Scored.field; path = Path.of_names [ Scored.field
 let compile ?alone ?(vars = Vars.none) (spec : Bson.t) =
   let field fields (name, (v : Bson.t)) =
     if List.exists (fun f -> f.name = name) fields then refuse 7472500 "$sort key must not contain duplicate keys: '%s'" name;
-    match v with
-    | Document [ ("$meta", String (("textScore" | "score" | "geoNearDistance") as name)) ] when List.mem_assoc name vars.meta ->
-      best_first (if List.assoc name vars.meta = Lost then "" else name) :: fields
-    | _ ->
+    match Scored.by vars.meta v with
+    | Some name -> best_first name :: fields
+    | None ->
       let dir = direction name v in
       ignore (Path.names name);
       { name; path = Path.parse name; dir } :: fields
   in
   match spec with
+  | Document [] when Option.is_none vars.collation -> none
   | Document fields when List.compare_length_with fields 32 > 0 -> refuse 13103 "too many compound keys"
   | Document fields -> make ?alone ?collation:vars.collation (List.rev (List.fold_left field [] fields))
   | _ -> refuse 15973 "the $sort key specification must be an object"
