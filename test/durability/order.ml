@@ -66,6 +66,16 @@ let is_note s = kind s = 0x3165746f4e4b5242L
 let is_record s = kind s = 0x31636e79534b5242L
 let state_in s ~file = { id = u64 s 8; pages = pages_of file (String.sub s 32 136) }
 let commit_in note = Filename.basename (String.sub note 184 (String.index_from note 184 '\000' - 184))
+
+(* as burrow_sum *)
+let sum s = String.fold_left (fun sum c -> Int64.mul (Int64.logxor sum (Int64.of_int (Char.code c))) 0x100000001b3L) 0xcbf29ce484222325L s
+
+(* A power failure may leave a part of a decision, or another one in its place. *)
+let is_decision name s =
+  String.length s >= 32
+  && String.get_int64_le s 0 = 0x316c6c41734b5242L
+  && String.get_int64_le s 16 = sum ("/" ^ name)
+  && String.get_int64_le s 24 = sum (String.sub s 0 24)
 let places_of_notes = [ 1024; 1024 + 1008; 1024 + (2 * 1008) ]
 let places_of_records = [ 16384; 32768 ]
 
@@ -220,7 +230,7 @@ let begin_with t before =
     db.notes <- List.filter_map one places_of_notes
   in
   let was_decided dir name = Hashtbl.replace t.decisions name { dir; decided = from_the_start; named = from_the_start } in
-  each (fun dir name s -> if kind_of name = "commit" && String.length s >= 32 then was_decided dir name);
+  each (fun dir name s -> if kind_of name = "commit" && is_decision name s then was_decided dir name);
   each (fun dir name s -> if name = "data.mdb" then write (database t dir) 0 s);
   each (fun dir name s -> if name = "sync.mdb" then let db = database t dir in notes db (Bytes.to_string db.file) ~saved:(records db s))
 
