@@ -83,7 +83,7 @@ starts. MongoDB's C driver is built in, so the machine where the program runs ne
   links `burrow.text`.
 - **The order of a language.** A `collation` of a query, an index or a whole collection compares texts as people do: without case or accents if you like,
   and `10` after `9`.
-- **Money** as `Decimal128`: sums and conditions are exact, and take little longer than with doubles.
+- **Money** as `Decimal128`: sums and conditions are exact, and take less than twice as long as with doubles.
 - **Live queries** on every kind of database, also with `sort` and `limit`: what is there now, and then the whole list anew or only what has changed, whoever has
   written it. With 10 000 of them on one collection, a write asks only those whose value it has.
 - **Transactions** as a plain function: `Burrow_db.transaction (fun () -> …)`.
