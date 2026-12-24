@@ -14,8 +14,10 @@ module Make (S : Backend.S) = struct
     index chunks "files_id_1_n_1" [ "files_id"; "n" ] ~unique:true;
     { files; chunks; chunk_size }
 
-  let file id = Bson.Document [ ("_id", Object_id id) ]
-  let of_file id = ("files_id", Bson.Object_id id)
+  (* what other programs have put there can have a text of any kind as its _id *)
+  let id_of text = Option.value ~default:(Bson.String text) (Bson.object_id_of_string text)
+  let file id = Bson.Document [ ("_id", id_of id) ]
+  let of_file id = ("files_id", id_of id)
 
   let remove t id =
     ignore (S.remove t.files (file id));

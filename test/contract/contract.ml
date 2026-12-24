@@ -414,6 +414,7 @@ let files db =
   equal "the newest of a name" (Some (Bson.Object_id id)) (Option.bind (Files.named files "parts") (fun d -> Bson.get d "_id"));
   Files.remove files id;
   equal "removed" (None, false) (Files.get files id, Files.read files id ignore);
+  equal "by an id that none has" (None, None, false) (Files.get files "x", Files.stat files "x", Files.read files "x" ignore);
   equal "with its pieces" 0 (count (collection db "fs.chunks") (doc [ ("files_id", Object_id id) ]))
 
 let creating db =

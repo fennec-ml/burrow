@@ -34,6 +34,7 @@ let open_already t name =
   match Names.find_opt name (Atomic.get t.asked) with Some engine when not (Engine.is_closed engine) -> Some engine | _ -> None
 
 let too_many_files = 264
+let cannot_be_opened = 38
 
 (* To look into a directory takes a file as well, and this process can have as many open as it may. *)
 let entries t =
@@ -42,7 +43,9 @@ let entries t =
     let rec all found = match Unix.readdir directory with name -> all (name :: found) | exception End_of_file -> found in
     Fun.protect ~finally:(fun () -> Unix.closedir directory) (fun () -> all [])
   | exception Unix.Unix_error (ENOENT, _, _) -> []
-  | exception Unix.Unix_error (((EMFILE | ENFILE) as e), _, _) -> Query.Refused.refuse too_many_files "%s cannot be read: %s" t.dir (Unix.error_message e)
+  | exception Unix.Unix_error (e, _, _) ->
+    let code = match e with EMFILE | ENFILE -> too_many_files | _ -> cannot_be_opened in
+    Query.Refused.refuse code "%s cannot be read: %s" t.dir (Unix.error_message e)
 
 (* Many a disk takes "Shop" for "shop", and some "strasse" for "straße": what counts is what the directory is called, or a link to it. *)
 let is_called t name dir = Filename.basename dir = name || List.mem name (entries t)
@@ -115,7 +118,7 @@ let change t name dir f =
 
 (* damaged, written by another version, or not ours to read or to make; or this process has as many files open as it may *)
 let to_open name f =
-  let refuse ?(code = 38) why = Query.Refused.refuse code "the database %s cannot be opened: %s" name why in
+  let refuse ?(code = cannot_be_opened) why = Query.Refused.refuse code "the database %s cannot be opened: %s" name why in
   try f () with
   | Burrow_lmdb.Error (n, why) when Store.no_file_to_open n -> refuse ~code:too_many_files why
   | Burrow_lmdb.Error (_, why) | Engine.Other_format why | Sys_error why | Query.Refused.Refused (_, why) -> refuse why

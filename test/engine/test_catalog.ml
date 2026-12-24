@@ -59,6 +59,7 @@ let%test_unit "what cannot be opened says which it is, and what to do" =
       is "a file where a directory should be" (at name ^ ": Not a directory") (open_ name);
       check "and by its name" (contains (why (get "file")) (at "file" ^ ": Not a directory")))
     [ "file"; "file/main" ];
+  is "a file with the databases" (at "file" ^ " cannot be read: Not a directory") (fun sw -> ignore (Databases.get (Databases.at ~sw (at "file")) "main"));
   with_db ~dir:(at "old") ignore;
   let store = Store.open_ ~durability:No_sync (at "old") in
   Store.write store (fun txn -> Store.put txn (Store.db txn "meta") "format" "4");
