@@ -111,13 +111,15 @@ let fill_texts ~share t way c (index : Catalog.index) text =
   in
   let gather documents = Elsewhere.able (fun () -> Texts.gather text documents ~pause:(fun () -> if not (Elsewhere.go ()) then way.pause ())) in
   let rec tidy ~all = if not (way.write (fun w -> Texts.tidy w index ~all)) then begin way.pause (); tidy ~all end in
+  (* whoever has begun it before, and may have ended in the middle of it, has put some of them there *)
+  let is_begun = way.write (fun w -> Store.entries w.txn (Catalog.to_write index) > 0) in
   let rec go from =
     let documents, next = read ~left:share from in
     let put = gather documents in
     way.write (fun w ->
         let there = Hashtbl.create 16 in
         List.iter (fun id -> Hashtbl.replace there id ()) (written index);
-        put w index ~without:(Hashtbl.mem there));
+        put w index ~without:(fun id -> Hashtbl.mem there id || (is_begun && Texts.is_there w index text id)));
     way.pause ();
     tidy ~all:false;
     Option.iter go next
