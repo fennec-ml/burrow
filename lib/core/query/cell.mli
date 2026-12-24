@@ -23,6 +23,9 @@ val deepest : int
 val above : t -> int -> t
 (** The one on a higher level, that is a smaller number, which this one is in. *)
 
+val holds : t -> t -> bool
+(** Whether the second one is a part of the first, or the same. *)
+
 val parts : t -> t list
 (** The four that it consists of, in the order of their keys. *)
 
@@ -45,10 +48,16 @@ val of_point : Globe.t -> t
 
 val on_plane : frame -> float -> float -> t
 
+val over : frame -> int -> left:float -> low:float -> right:float -> high:float -> t list
+(** Cells that cover a part of a face, up to four, all of one size and as small as that can be. *)
+
 val half : frame -> t -> float
 (** Of its width. *)
 
 val middle : frame -> t -> float * float
+
+val along : frame -> float -> int -> float
+(** One of these two, without the pair: from {!half} and the [x] or [y] of a cell. *)
 
 (** {2 Keys} *)
 
@@ -59,6 +68,9 @@ val point : t -> string
 
 val first : t -> string
 (** The least key of a point in it. *)
+
+val compare : t -> t -> int
+(** By {!first}. *)
 
 val behind : t -> string
 (** The next after all of them. *)

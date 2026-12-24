@@ -3,6 +3,10 @@ type t = { face : int; level : int; x : int; y : int }
 let deepest = 28
 let above t level = { t with level; x = t.x lsr (t.level - level); y = t.y lsr (t.level - level) }
 
+let holds whole t =
+  let deeper = t.level - whole.level in
+  t.face = whole.face && deeper >= 0 && t.x lsr deeper = whole.x && t.y lsr deeper = whole.y
+
 let parts t =
   let part x y = { t with level = t.level + 1; x = (2 * t.x) + x; y = (2 * t.y) + y } in
   [ part 0 0; part 0 1; part 1 0; part 1 1 ]
@@ -15,6 +19,14 @@ let sphere = { on_plane = false; from = -1.; width = 2. }
 let plane ~from ~until = { on_plane = true; from; width = until -. from }
 let whole face = { face; level = 0; x = 0; y = 0 }
 let faces frame = if frame.on_plane then [ whole Cube.faces ] else List.init Cube.faces whole
+
+(* The bits of x and y come by turns, and that of x first. So it is x that decides, unless the first bit in which the two differ is a higher one in y. *)
+let compare a b =
+  let start t n = n lsl (deepest - t.level) in
+  let x = start a a.x and x' = start b b.x and y = start a a.y and y' = start b b.y in
+  let across = x lxor x' and up = y lxor y' in
+  if a.face <> b.face then Int.compare a.face b.face else if across < up && across < across lxor up then Int.compare y y' else Int.compare x x'
+
 let in_a_row = 1 lsl deepest
 
 let at { from; width; _ } face u v =
@@ -28,12 +40,16 @@ let of_point p =
 
 let on_plane frame x y = at frame Cube.faces x y
 
-let half frame t = 0.5 *. frame.width /. float_of_int (1 lsl t.level)
+let over frame face ~left ~low ~right ~high =
+  let rec go a b =
+    if b.x - a.x > 1 || b.y - a.y > 1 then go (above a (a.level - 1)) (above b (b.level - 1))
+    else List.sort_uniq compare [ a; { a with y = b.y }; { b with y = a.y }; b ]
+  in
+  go (at frame face left low) (at frame face right high)
 
-let middle frame t =
-  let half = half frame t in
-  let along n = Unfused.add frame.from (float_of_int ((2 * n) + 1)) half in
-  (along t.x, along t.y)
+let[@inline] half frame t = 0.5 *. frame.width /. float_of_int (1 lsl t.level)
+let[@inline] along frame half n = Unfused.add frame.from (float_of_int ((2 * n) + 1)) half
+let middle frame t = let half = half frame t in (along frame half t.x, along frame half t.y)
 
 (* ---- keys -----------------------------------------------------------------------------------------
 

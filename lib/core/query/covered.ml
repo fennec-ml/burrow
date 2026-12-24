@@ -19,9 +19,17 @@ let rec joined : (Bounds.range * bool) list -> (Bounds.range * bool) list = func
 (* What is no point is found by the cells that are in one of these, and by those that one of these is in. *)
 let around cells =
   let itself (cell : Cell.t) = between (Cell.first_area cell) (Cell.behind_area cell) in
-  let above = List.sort_uniq compare (List.concat_map (fun (cell : Cell.t) -> List.init cell.level (Cell.above cell)) cells) in
   let one cell = Bounds.Between (Cell.area cell ~inside:false, Key_codec.successor (Cell.area cell ~inside:true)) in
-  Bounds.union (List.map itself cells @ List.map one above)
+  (* they are in the order of their keys: what one of them is in together with any before it, it is in together with the last one *)
+  let rec above last found (cell : Cell.t) =
+    if cell.level = 0 then found
+    else
+      let whole = Cell.above cell (cell.level - 1) in
+      if Cell.holds whole last then found else above last (one whole :: found) whole
+  in
+  let add (last, found) cell = (cell, above last found cell) in
+  let on_no_face : Cell.t = { face = -1; level = 0; x = 0; y = 0 } in
+  Bounds.union (List.map itself cells @ snd (List.fold_left add (on_no_face, []) cells))
 
 (* the keys of all points come before those of what is none *)
 let of_cells areas cells ~points =

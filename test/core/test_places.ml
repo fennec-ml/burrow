@@ -73,6 +73,86 @@ let%test_unit "and on the plane" =
   let frame = Cell.plane ~from:(-200.) ~until:200. in
   covering_has_all ~frame ~area:on_plane ~cell:(fun _ x y -> Cell.on_plane frame x y) ~is_on:(fun x -> Float.abs x < 200.) ~is_in:(fun area _ x y -> Area.at area x y <> Outside)
 
+(* as one comes to them from the whole faces: the first one is divided, and those of its parts that are on the border wait behind all others *)
+let from_above frame areas ~most =
+  let sides cells = List.filter_map (fun cell -> match Cover.side frame areas cell with Outside -> None | side -> Some (cell, side = Inside)) cells in
+  let rec divide n found = function
+    | [] -> found
+    | ((cell : Cell.t), _) :: rest when n + 3 > most || cell.level = Cell.deepest -> divide n ((cell, false) :: found) rest
+    | (cell, _) :: rest ->
+      let parts = sides (Cell.parts cell) in
+      let inside, border = List.partition snd parts in
+      divide (n - 1 + List.length parts) (inside @ found) (rest @ border)
+  in
+  let inside, border = List.partition snd (List.rev (sides (Cell.faces frame))) in
+  let cells = divide (List.length inside + List.length border) inside border in
+  List.sort (fun (a, _) (b, _) -> String.compare (Cell.first a) (Cell.first b)) cells
+
+(* a place and a size of which a face or one of its cells may have its border there *)
+let on_a_line (frame : Cell.frame) =
+  let line () = let level = Random.int 12 in (float_of_int (Random.int ((1 lsl level) + 1)) /. float_of_int (1 lsl level)) +. if Random.bool () then 0. else any (10. ** -.Random.float 10.) in
+  let at () = frame.from +. (frame.width *. line ()) in
+  (at (), at (), frame.width *. (10. ** -.Random.float 11.))
+
+let%test_unit "a covering that begins near an area is the one from above" =
+  Random.init 7;
+  let same ?(more = []) frame area =
+    let areas = area :: more and most = if Random.bool () then 16 else 1 + Random.int 40 in
+    let cells = Cover.cells frame areas ~most in
+    check "the same cells" (cells = from_above frame areas ~most);
+    let is_of (cell, inside) area = match Cover.side frame [ area ] cell with Outside -> false | Border -> not inside | Inside -> true in
+    check "each is of all areas" (List.for_all (fun cell -> List.for_all (is_of cell) areas) cells)
+  in
+  for _ = 1 to 3000 do
+    same Cell.sphere (on_sphere ());
+    (let u, v, far = on_a_line Cell.sphere in
+     let middle = Globe.unit (Cube.from (Random.int Cube.faces) { x = u; y = v; z = 1. }) in
+     let most = Globe.chord_of far in
+     let circle = Area.cap middle ~least:(if Random.int 4 = 0 then Random.float 2. *. most else 0.) ~most in
+     same Cell.sphere circle;
+     same Cell.sphere circle ~more:[ Area.cap middle ~least:0. ~most:(Random.float 2. *. most) ];
+     let corner () = Globe.unit { x = middle.x +. any far; y = middle.y +. any far; z = middle.z +. any far } in
+     same Cell.sphere (Area.round [ Area.figure (Line [| middle; corner () |]); Area.figure (Point (corner ())) ]));
+    let frame = Cell.plane ~from:(-200.) ~until:200. in
+    same frame (on_plane ());
+    (* where rounding is more than what a cell is wider for it *)
+    let frame = if Random.bool () then frame else Cell.plane ~from:1e6 ~until:1000001. in
+    let x, y, far = on_a_line frame in
+    same frame (match Random.int 3 with 0 -> Box [| x; y; x +. far; y +. far |] | 1 -> Disc [| x; y; 0.; far |] | _ -> Area.flat [| (x, y); (x +. far, y); (x, y -. far) |])
+  done
+
+let%test_unit "a covering is not much larger than what it covers" =
+  Random.init 9;
+  let size (cell, _) =
+    let u, v = Cell.middle Cell.sphere cell and width = 2. *. Cell.half Cell.sphere cell in
+    width *. width /. ((1. +. (u *. u) +. (v *. v)) ** 1.5)
+  in
+  (* a circle, or a ring, and how many times as large its cells may be on average *)
+  let larger ~hole ~cells far most =
+    let all = Globe.chord_of far and n = 300 in
+    let least = hole *. all in
+    let one _ =
+      let covering = Cover.cells Cell.sphere [ Area.cap (point (place ())) ~least ~most:all ] ~most:cells in
+      List.fold_left (fun sum cell -> sum +. size cell) 0. covering /. (Float.pi *. (all -. least))
+    in
+    let mean = List.fold_left ( +. ) 0. (List.init n one) /. float_of_int n in
+    if mean > most then fail (Printf.sprintf "%g times as large, with %g and %d cells" mean far cells)
+  in
+  larger ~hole:0. ~cells:16 1e-5 2.4;
+  larger ~hole:0. ~cells:16 0.5 2.7;
+  larger ~hole:0. ~cells:200 0.01 1.2;
+  larger ~hole:0.8 ~cells:200 0.01 2.4
+
+let%test_unit "what is inside of a figure is so whatever else is there" =
+  Random.init 8;
+  for _ = 1 to 300 do
+    let middle = place () and far = 10. ** (Random.float 3. -. 2.) in
+    let one = Area.figure (Shape.polygon [ ring middle far 20 ]) and other = Area.figure (Line (ring middle (0.5 *. far) 5)) in
+    let is_inside figures cell = Cover.side Cell.sphere [ Area.round figures ] cell = Inside in
+    let cells = Cover.cells Cell.sphere [ Area.round [ one ] ] ~most:60 in
+    List.iter (fun (cell, _) -> check "the same" (is_inside [ one ] cell = is_inside [ one; other ] cell)) cells
+  done
+
 let%test_unit "a circle on the sphere is found in degrees, too" =
   Random.init 3;
   let frame = Cell.plane ~from:(-180.) ~until:180. in
@@ -137,6 +217,8 @@ let%test_unit "keys of cells" =
     let inside = Random.bool () in
     check "areas too" (between (Cell.area part ~inside) (Cell.first_area cell) (Cell.behind_area cell));
     check "and no others" (between (Cell.area other ~inside) (Cell.first_area cell) (Cell.behind_area cell) = (other.level >= level && within other));
+    let is_as_its_key a b = Int.compare (Cell.compare a b) 0 = Int.compare (String.compare (Cell.first a) (Cell.first b)) 0 in
+    check "in the order of their keys" (is_as_its_key cell other && is_as_its_key other cell && is_as_its_key part cell && is_as_its_key part (Cell.above deep level));
     check "inside is next to it" (Cell.area part ~inside:false < Cell.area part ~inside:true);
     check "so long" (String.length (Cell.area part ~inside) = Cell.size)
   done
