@@ -201,7 +201,7 @@ val rename : t -> [ `W ] work -> collection -> collection -> unit
 (** The other, which is not there or was just dropped, takes its tables, and this one is not there any more. Nothing is copied. *)
 
 val lies : t -> _ Store.txn -> collection -> Store.db option
-(** Where its documents were in a state that this catalog has gone through. *)
+(** Where its documents were in a state that this catalog has gone through. A time series has none: what lies there are buckets. *)
 
 val numbered : t -> int -> Store.db option
 (** The table of the documents of a collection, by the number that it had in such a state. *)

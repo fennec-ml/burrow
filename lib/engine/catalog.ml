@@ -250,7 +250,8 @@ let empty_arrays (spec : Query.Key.spec) ~of_rows = if of_rows then Measured.arr
 let know t number table = t.tables <- Numbers.add number table t.tables
 
 let lies t txn c =
-  Option.bind (Store.get txn t.meta (collection_key c.name)) (fun data -> Numbers.find_opt (number_in (Codec.decode data)) t.tables)
+  let its_table data = let doc = Codec.decode data in if Kind.is_series (Kind.of_options doc) then None else Numbers.find_opt (number_in doc) t.tables in
+  Option.bind (Store.get txn t.meta (collection_key c.name)) its_table
 
 let filling ~ready = if ready then None else Some (Filling.create ())
 

@@ -35,6 +35,10 @@ let write dir what =
        | "make again" ->
          Engine.drop_collection db "t";
          ignore (Engine.insert_many db c (List.init 5 (fun n -> doc n [])))
+       | "a time series" ->
+         Engine.drop_collection db "t";
+         Engine.create_collection db c ~kind:(Kind.series "at") ();
+         ignore (Engine.insert db c (d [ ("at", Bson.Date 0L) ]))
        | "swap" ->
          List.iter (Engine.drop_collection db) [ "t"; "u" ];
          ignore (Engine.insert db (Engine.collection db "u") (doc 21 []));
@@ -95,6 +99,18 @@ let%test_unit "observers hear of each step" =
           check "the index is known" (Engine.index_names c = [ "n_1" ]);
           step 3 [ "-1"; "-3"; "-4" ]);
       stop ())
+
+let%test_unit "nothing is left for an observer of what is a time series now" =
+  let dir = directory () in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" and there = Hashtbl.create 8 in
+      ignore (Engine.insert_many db c (List.init 3 (fun n -> doc n [])));
+      let changes = Observer.by_fields ~added:(Hashtbl.replace there) ~changed:(fun id f _ -> Hashtbl.replace there id f) ~removed:(Hashtbl.remove there) in
+      ignore (Engine.observe db c (Backend.query ()) changes : unit -> unit);
+      check_eq "at first" ~show:string_of_int ~expected:3 ~got:(Hashtbl.length there);
+      (* no fiber here goes on before all of it has happened *)
+      check "it ended well" (ended (spawn dir "a time series") = WEXITED 0);
+      wait_until "to hear that they are gone" (fun () -> Hashtbl.length there = 0))
 
 let%test_unit "what is read in parts ends with its collection" =
   List.iter
