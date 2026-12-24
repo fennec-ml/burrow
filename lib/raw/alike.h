@@ -66,6 +66,7 @@ static inline int is_short(int type) {
 }
 
 static inline int same_bytes(bytes a, bytes b, size_t n) {
+  if (n > 64) return memcmp(a, b, n) == 0;
   if (n >= 8) {
     for (size_t i = 0; i + 8 < n; i += 8) if (load64(a + i) != load64(b + i)) return 0;
     return load64(a + n - 8) == load64(b + n - 8);
