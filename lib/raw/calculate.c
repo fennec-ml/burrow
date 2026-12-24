@@ -31,7 +31,8 @@ typedef struct {
   uint32_t n_folds;
   int is_used;          /* something has come to it, */
   uint32_t helpers;     /* and so many can help with that, until they are called, */
-  int is_worth_it;      /* whatever OCaml has to do */
+  int is_worth_it;      /* whatever OCaml has to do, */
+  int is_shared;        /* and they were */
   size_t steps;         /* what was done alone, */
   uint64_t asked_at, here, there; /* and how long it took here lately, and OCaml to say what only it knows */
   portion portion;
@@ -221,7 +222,7 @@ static enum next take_and_go_on(calculation *c, value letters, size_t *steps, in
 static void share(calculation *c) {
   const int is_worth_it = c->is_worth_it || c->there / 2 <= c->here;
   if (!c->many) c->many = many_of(&c->asked, c->folds, c->n_folds, c->portion.own.scan, c->helpers);
-  if (c->many && is_worth_it) call_others(c->many);
+  if (c->many && is_worth_it) { call_others(c->many); c->is_shared = 1; }
   if (!c->many || is_worth_it) c->helpers = 0;
   c->here = c->there = 0;
 }
@@ -240,7 +241,7 @@ value burrow_calculate_rest(value v) {
   return Val_unit;
 }
 
-value burrow_calculate_was_shared(value v) { return Val_bool(Calculation_val(v)->many != NULL); }
+value burrow_calculate_was_shared(value v) { return Val_bool(Calculation_val(v)->is_shared); }
 
 static enum next go_on(calculation *c, value collation, int *rc) {
   const value letters = letters_of(collation);

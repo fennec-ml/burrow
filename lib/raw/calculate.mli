@@ -12,7 +12,7 @@ val close : t -> unit
 
 (** {2 What comes to it}
 
-    Each of these can come after the other, unless it {!was_shared}. *)
+    Each of these can come after the other, but nothing after a {!follow} with helpers. *)
 
 val follow : ?helpers:int -> t -> Scan.t -> unit
 (** All documents that this scan leads to, and that pass the test if there is one. If they are many, {!Helpers.most} threads help, unless most of the work
@@ -20,7 +20,7 @@ val follow : ?helpers:int -> t -> Scan.t -> unit
     @param helpers so many of them, whatever the work is *)
 
 val was_shared : t -> bool
-(** Whether they did. Then nothing else can come. *)
+(** Whether they were called. *)
 
 val read : t -> Source.t -> unit
 (** The same with all of a source, which has the fields of {!Burrow_core.Query.Calculation.t} in the same order. *)

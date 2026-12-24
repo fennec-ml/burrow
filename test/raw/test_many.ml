@@ -169,13 +169,17 @@ let%test_unit "much for OCaml first, or last" =
   let sums = List.init 20 (fun k -> sum (Printf.sprintf "s%d" k) (Bson.str "$b")) in
   let first = ("first", d [ ("$first", cond (d [ ("$lt", Bson.array [ Bson.str "$a"; Bson.int 5 ]) ]) (d [ ("$year", Bson.str "$at") ]) Bson.Null) ]) in
   let by = Option.get (compiled (d [ ("$group", d (("_id", Bson.str "$a") :: sum "sum" (cond (d [ ("$isNumber", Bson.str "$b") ]) (Bson.str "$b") (d [ ("$year", Bson.str "$b") ])) :: first :: sums)) ])) in
-  List.iter (fun is_odd ->
+  List.iter (fun (is_shared, is_odd) ->
       let one n = Codec.encode (d [ ("a", Bson.int (n mod 9000)); ("b", if is_odd n then a_date n else Bson.Float (float_of_int n /. 7.)); ("at", a_date n) ]) in
       with_tables (fill (List.init 60_000 one)) (fun txn records _ ->
           let calculated = calculated txn records [ Support.records records [ everything ] ] by in
           let alone, _ = calculated ~helpers:0 in
-          for _ = 1 to 3 do check "the same" (fst (calculated ~helpers:if_worth_it) = alone) done))
-    [ (fun n -> n < 20_000); (fun n -> n >= 40_000); (fun n -> n / 10_000 mod 2 = 0); (fun _ -> true) ]
+          for _ = 1 to 3 do
+            let found, others_helped = calculated ~helpers:if_worth_it in
+            check "the same" (found = alone);
+            check "others have helped" (others_helped || not is_shared)
+          done))
+    [ (true, fun n -> n < 20_000); (true, fun n -> n >= 40_000); (true, fun n -> n / 10_000 mod 2 = 0); (false, fun _ -> true) ]
 
 let%test_unit "documents that only OCaml can tell of" =
   Random.init 14;
