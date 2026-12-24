@@ -21,7 +21,7 @@ let breaking t ?(times = 1) names f = failing t "failCommand" ~times (commands n
 let unreachable what ~maybe_done f =
   check_raises what (function Unreachable u -> u.maybe_done = maybe_done | _ -> false) f
 
-let%test_unit "a write whose answer is lost is sent again, and done once [budget 30s: it starts a mongod]" =
+let%test_unit "a write whose answer is lost is sent again, and done once" =
   on_both (fun t ->
       let c = collection t.db "c" in
       ignore (insert c (d [ ("_id", s "a"); ("n", i 0) ]));
@@ -38,7 +38,7 @@ let%test_unit "a write whose answer is lost is sent again, and done once [budget
           (w.modified, w.removed) = (1, 1));
       check_eq "all of it once" ~expected:(Some 3, 3) ~got:(number c "a", count c (d [])))
 
-let%test_unit "what cannot be sent twice is not, and the program hears that it may be done [budget 30s: it starts a mongod]" =
+let%test_unit "what cannot be sent twice is not, and the program hears that it may be done" =
   on_both (fun t ->
       let c = collection t.db "c" and all = d [] in
       ignore (insert c (one "a"));
@@ -50,7 +50,7 @@ let%test_unit "what cannot be sent twice is not, and the program hears that it m
       let away = collection (connect ~sw:t.sw "mongodb://127.0.0.1:1/x?serverSelectionTimeoutMS=100") "c" in
       unreachable "it was not sent" ~maybe_done:false (fun () -> insert away (one "b")))
 
-let%test_unit "a write may take as long as it takes, if only the server lives [budget 30s: it starts a mongod]" =
+let%test_unit "a write may take as long as it takes, if only the server lives" =
   on_server (fun t ->
       let soon = "&heartbeatFrequencyMS=500&connectTimeoutMS=1000&serverSelectionTimeoutMS=3000" in
       let c = collection (with_options t soon) "c" in
@@ -59,7 +59,7 @@ let%test_unit "a write may take as long as it takes, if only the server lives [b
       check_eq "updated" ~expected:1 ~got:(update c ~multi:false ~upsert:false slowly (more 1));
       check_eq "once" ~expected:(Some 1) ~got:(number c "a"))
 
-let%test_unit "reads are sent again, and a cursor that broke says so [budget 30s: it starts a mongod]" =
+let%test_unit "reads are sent again, and a cursor that broke says so" =
   on_both (fun t ->
       let open_cursors () =
         let rec at d = function [] -> Bson.as_float d | name :: path -> Option.bind (Bson.get d name) (fun d -> at d path) in
@@ -77,7 +77,7 @@ let%test_unit "reads are sent again, and a cursor that broke says so [budget 30s
       settle (fun () -> open_cursors () <= before);
       check "the server keeps nothing of it" (open_cursors () <= before))
 
-let%test_unit "a transaction is done once, whatever breaks [budget 30s: it starts a mongod]" =
+let%test_unit "a transaction is done once, whatever breaks" =
   on_both (fun t ->
       let c = collection t.db "c" in
       ignore (insert_many c [ one "a"; one "b" ]);
@@ -93,7 +93,7 @@ let%test_unit "a transaction is done once, whatever breaks [budget 30s: it start
       failing t "failCommand" ~times:1 (commands [ "commitTransaction" ] [ shutting ]) both;
       check_eq "three of them" ~expected:(Some 3, Some 3) ~got:(number c "a", number c "b"))
 
-let%test_unit "transactions of several fibers run at the same time [budget 30s: it starts a mongod]" =
+let%test_unit "transactions of several fibers run at the same time" =
   on_server (fun t ->
       let c = collection t.db "c" in
       (* the first of them would make the collection, and the others would have to wait for that *)
@@ -112,7 +112,7 @@ let%test_unit "transactions of several fibers run at the same time [budget 30s: 
       Eio.Fiber.List.iter one_of_three [ 1; 2; 3 ];
       check_eq "all" ~expected:4 ~got:(count c (d [])))
 
-let%test_unit "one connection is enough for everybody [budget 30s: it starts a mongod]" =
+let%test_unit "one connection is enough for everybody" =
   on_both (fun t ->
       let c = collection (with_options t "&maxPoolSize=1") "c" in
       ignore (insert_many c (List.init 300 (fun n -> d [ ("n", i n) ])));
@@ -129,7 +129,7 @@ let%test_unit "one connection is enough for everybody [budget 30s: it starts a m
           (fun () -> for n = 1 to 20 do ignore (insert c (d [ ("other", i n) ])) done) ];
       check_eq "all is there" ~expected:(5, 20, 600) ~got:(count c (d [ ("t", i 1); ("n", i 1) ]), count c (d [ ("other", d [ ("$gte", i 1) ]) ]), !inner))
 
-let%test_unit "a fiber that is cancelled does not wait for the server [budget 30s: it starts a mongod]" =
+let%test_unit "a fiber that is cancelled does not wait for the server" =
   on_both (fun t ->
       let c = collection t.db "c" in
       ignore (insert c (one "a"));
@@ -140,7 +140,7 @@ let%test_unit "a fiber that is cancelled does not wait for the server [budget 30
           check "at once" (Unix.gettimeofday () -. began < 0.5));
       check_eq "and others go on" ~expected:1 ~got:(count c (d [])))
 
-let%test_unit "wherever the address sends reads, a cursor stays at its server, and a transaction with the primary [budget 30s: it starts a mongod]" =
+let%test_unit "wherever the address sends reads, a cursor stays at its server, and a transaction with the primary" =
   on_both (fun t ->
       let c = collection (with_options t "&readPreference=secondaryPreferred") "c" in
       ignore (insert_many c (List.init 300 (fun n -> d [ ("n", i n) ])));
@@ -152,7 +152,7 @@ let%test_unit "wherever the address sends reads, a cursor stays at its server, a
           check_eq "in a transaction" ~expected:301 ~got:(count c (d []))))
 
 (* a server before 8.0 has no command for writes of several kinds *)
-let%test_unit "writes of several kinds, also where the server has no command for that [budget 30s: it starts a mongod]" =
+let%test_unit "writes of several kinds, also where the server has no command for that" =
   on_both (fun t ->
       let c = collection t.db "c" in
       let some =
@@ -170,8 +170,8 @@ let%test_unit "writes of several kinds, also where the server has no command for
       failing t "failCommand" ~times:1 (commands [ "bulkWrite" ] [ ("errorCode", i 59) ]) does;
       does ())
 
-let%test_unit "more than fits into one command [budget 60s: it writes 120 000 documents]" =
-  on_both ~seconds:60. (fun t ->
+let%test_unit "more than fits into one command" =
+  on_both (fun t ->
       let c = collection t.db "c" in
       check_eq "120 000 at once" ~expected:120_000 ~got:(List.length (insert_many c (List.init 120_000 (fun n -> d [ ("_id", i n) ]))));
       let large n = Backend.Update { selector = d [ ("_id", i n) ]; change = set [ ("large", s (String.make 9_000_000 'x')) ]; multi = false; upsert = false; filters = [] } in

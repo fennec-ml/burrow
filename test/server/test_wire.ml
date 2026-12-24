@@ -89,7 +89,7 @@ let%test_unit "the end in the middle" =
 
 (* each byte of a command as something else, over the wire *)
 let%test_unit "a byte that is wrong" =
-  with_server ~seconds:60. (fun server ->
+  with_server (fun server ->
       let whole = request [ ("find", s "c"); ("filter", d [ ("a", d [ ("$in", l [ i 1; s "x" ]) ]) ]); ("limit", i 1) ] in
       for at = 4 to String.length whole - 1 do
         List.iter

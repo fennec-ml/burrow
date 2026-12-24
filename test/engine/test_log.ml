@@ -166,13 +166,17 @@ let%test_unit "up to when all is there" =
 let%test_unit "who waits for one that is just ending does not wait for the next" =
   with_db ~log:logged (fun db ->
       let c = Engine.collection db "t" and has_ended = ref false and late = ref false in
-      let seen, tell = Eio.Promise.create () in
+      let begun, begin_ = Eio.Promise.create () and seen, tell = Eio.Promise.create () in
       let large () =
-        ignore (Engine.insert_many db c (List.init 5000 (fun n -> doc n [ ("text", s (String.make 1000 'x')) ])));
+        let tx = Engine.begin_txn db in
+        Eio.Promise.resolve begin_ ();
+        ignore (Engine.insert_many db ~tx c (List.init 5000 (fun n -> doc n [ ("text", s (String.make 1000 'x')) ])));
+        Engine.commit_txn db tx;
         has_ended := true
       in
       (* it goes on until the other one has seen what it waits for *)
       let long () =
+        Eio.Promise.await begun;
         let tx = Engine.begin_txn db in
         ignore (Engine.insert db ~tx c (doc 5000 []));
         Eio.Fiber.first (fun () -> Eio.Promise.await seen) (fun () -> Eio_unix.sleep 10.; late := true);

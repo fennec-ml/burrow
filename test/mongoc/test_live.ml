@@ -22,7 +22,7 @@ let sees what seen n =
 
 let connections t = match Bson.get (t.admin [ ("serverStatus", i 1) ]) "connections" with Some c -> Option.get (Bson.get_int c "current") | None -> 0
 
-let%test_unit "many collections share one stream [budget 30s: it starts a mongod]" =
+let%test_unit "many collections share one stream" =
   on_both (fun t ->
       let all = List.init 20 (fun n -> Burrow_db.collection t.db (Printf.sprintf "c%d" n)) in
       let begin_ c = add c 0; let _, seen, _ = watch c in (c, seen) in
@@ -34,7 +34,7 @@ let%test_unit "many collections share one stream [budget 30s: it starts a mongod
       List.iter (fun (_, seen) -> sees "both" seen 2) watched;
       check "with a few connections" (connections t < before + 5))
 
-let%test_unit "a document is never told of as it was before [budget 30s: it starts a mongod]" =
+let%test_unit "a document is never told of as it was before" =
   on_both (fun t ->
       let c = Burrow_db.collection t.db "c" and one = d [ ("_id", s "a") ] in
       (* the stream is there, and what is written now is still to come when the next one observes *)
@@ -52,7 +52,7 @@ let%test_unit "a document is never told of as it was before [budget 30s: it star
       done;
       first.stop ())
 
-let%test_unit "a fence waits for what this program wrote, and for nothing else [budget 30s: it starts a mongod]" =
+let%test_unit "a fence waits for what this program wrote, and for nothing else" =
   on_both (fun t ->
       let c = Burrow_db.collection t.db "c" in
       let at_once () = let opened = ref false in Burrow_db.fence c (fun () -> opened := true); !opened in
@@ -91,7 +91,7 @@ let cut_off t =
     (match Bson.get ops "cursor" with Some c -> Option.get (Bson.get_list c "firstBatch") | None -> []);
   !killed
 
-let%test_unit "a stream that breaks is opened again, and nothing is missed [budget 30s: it starts a mongod]" =
+let%test_unit "a stream that breaks is opened again, and nothing is missed" =
   on_both (fun t ->
       let c = Burrow_db.collection t.db "c" in
       let h, seen, _ = watch c in
@@ -144,7 +144,7 @@ let shows_all what c ?(selector = d []) seen =
   settle (fun () -> List.for_all is_shown there);
   check (what ^ ", as it is") (List.for_all is_shown there)
 
-let%test_unit "live queries that begin while others write [budget 30s: it starts a mongod]" =
+let%test_unit "live queries that begin while others write" =
   on_both (fun t ->
       with_journal t @@ fun () ->
       let c = Burrow_db.collection t.db "c" and opened = ref [] in
@@ -153,7 +153,7 @@ let%test_unit "live queries that begin while others write [budget 30s: it starts
       while_others_write t (fun () -> List.iter observe (List.init 10 Fun.id));
       List.iter (fun (n, (_, seen, _)) -> shows_all "of its kind" c ~selector:(kind n) seen) !opened)
 
-let%test_unit "a stream that has to begin anew while others write [budget 30s: it starts a mongod]" =
+let%test_unit "a stream that has to begin anew while others write" =
   on_both (fun t ->
       with_journal t @@ fun () ->
       let c = Burrow_db.collection t.db "c" in
@@ -166,7 +166,7 @@ let%test_unit "a stream that has to begin anew while others write [budget 30s: i
         shows_all "all of them" c seen
       done)
 
-let%test_unit "a collection that is dropped, and a database [budget 30s: it starts a mongod]" =
+let%test_unit "a collection that is dropped, and a database" =
   on_both (fun t ->
       let c = Burrow_db.collection t.db "c" and other = Burrow_db.collection t.db "other" in
       let run = Client.run (Client.connect ~sw:t.sw t.uri) ~db:t.name in
@@ -184,7 +184,7 @@ let%test_unit "a collection that is dropped, and a database [budget 30s: it star
       sees "and again" others 1;
       a.stop (); b.stop ())
 
-let%test_unit "a collection that takes the place of another [budget 30s: it starts a mongod]" =
+let%test_unit "a collection that takes the place of another" =
   on_server (fun t ->
       let c = Burrow_db.collection t.db "c" and next = Burrow_db.collection t.db "next" in
       let h, seen, _ = watch c in
@@ -198,7 +198,7 @@ let%test_unit "a collection that takes the place of another [budget 30s: it star
       h.stop ())
 
 (* The documents of a transaction are one point in time, and these are more than the 16 MB of one answer. *)
-let%test_unit "a fence waits for all of a large transaction [budget 30s: it starts a mongod]" =
+let%test_unit "a fence waits for all of a large transaction" =
   on_server (fun t ->
       let c = Burrow_db.collection t.db "c" in
       let h, seen, _ = watch c in
@@ -210,7 +210,7 @@ let%test_unit "a fence waits for all of a large transaction [budget 30s: it star
       check_eq "all of them" ~expected:3000 ~got:!there;
       h.stop ())
 
-let%test_unit "from several domains at once [budget 30s: it starts a mongod]" =
+let%test_unit "from several domains at once" =
   on_both (fun t ->
       let domains = Eio.Stdenv.domain_mgr t.env in
       Eio.Fiber.List.iter

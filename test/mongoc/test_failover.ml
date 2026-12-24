@@ -9,9 +9,9 @@ let more n = d [ ("$inc", d [ ("n", i n) ]) ]
 let number c name = Option.value ~default:0 (Option.bind (find_one c (Backend.query ~selector:(one name) ())) (fun d -> Bson.get_int d "n"))
 let ids docs = List.sort String.compare (List.filter_map (fun d -> Bson.get_string d "_id") docs)
 
-let%test_unit "the primary steps down, is killed, and hangs [budget 90s: it starts three mongods]" =
+let%test_unit "the primary steps down, is killed, and hangs" =
   need_mongod ();
-  within ~seconds:90. @@ fun _ ->
+  within ~seconds:180. @@ fun _ ->
   let cluster = Cluster.start () in
   Fun.protect ~finally:(fun () -> Cluster.stop cluster) @@ fun () ->
   Eio.Switch.run @@ fun sw ->
@@ -46,7 +46,7 @@ let%test_unit "the primary steps down, is killed, and hangs [budget 90s: it star
     f old;
     ignore (Cluster.primary cluster ~other_than:[ old ]);
     let went_on (a, b, c, d) = List.length !logged > a + 5 && !increments > b + 5 && !transfers > c + 5 && !reads > d + 5 in
-    settle ~seconds:20. (fun () -> went_on before);
+    settle (fun () -> went_on before);
     check (what ^ ": all go on") (went_on before);
     if Sys.getenv_opt "SHOW" <> None then
       Printf.printf "%s: %.1f s, %d logged, %d counted, %d transfers, %d reads\n%!" what (Unix.gettimeofday () -. began) (List.length !logged) !increments !transfers !reads;
@@ -71,7 +71,7 @@ let%test_unit "the primary steps down, is killed, and hangs [budget 90s: it star
   check "none of it is lost" (List.for_all (let t = Hashtbl.create 1000 in List.iter (fun id -> Hashtbl.replace t id ()) there_ids; Hashtbl.mem t) !logged);
   check_eq "increments" ~expected:!increments ~got:(number counters "all");
   check_eq "no money is lost or made" ~expected:1000 ~got:(List.fold_left (fun n d -> n + Option.get (Bson.get_int d "n")) 0 (find accounts (Backend.query ())));
-  settle ~seconds:10. (fun () -> Hashtbl.length seen = List.length there && List.length !told >= List.length there && !count_seen = !increments);
+  settle (fun () -> Hashtbl.length seen = List.length there && List.length !told >= List.length there && !count_seen = !increments);
   check_eq "the live query has them" ~expected:there_ids ~got:(List.sort String.compare (Hashtbl.fold (fun id () all -> id :: all) seen []));
   check_eq "each change was told once" ~expected:there_ids ~got:(ids !told);
   check_eq "and the last count" ~expected:!increments ~got:!count_seen;

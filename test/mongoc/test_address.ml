@@ -7,7 +7,7 @@ let with_options t options = connect ~sw:t.sw (t.uri ^ options)
 let one name = d [ ("_id", s name) ]
 let rec at d = function [] -> Some d | name :: path -> Option.bind (Bson.get d name) (fun d -> at d path)
 
-let%test_unit "how reads are isolated, for queries, transactions and live queries [budget 30s: it starts a mongod]" =
+let%test_unit "how reads are isolated, for queries, transactions and live queries" =
   on_server (fun t ->
       let try_one level =
         let c = collection (with_options t ("&readConcernLevel=" ^ level)) level in
@@ -22,7 +22,7 @@ let%test_unit "how reads are isolated, for queries, transactions and live querie
       List.iter try_one [ "local"; "majority"; "snapshot" ];
       refused 2 (fun () -> find (collection (with_options t "&readConcernLevel=no") "c") (Backend.query ())))
 
-let%test_unit "one connection, and a change stream has its own [budget 30s: it starts a mongod]" =
+let%test_unit "one connection, and a change stream has its own" =
   on_server (fun t ->
       let c = collection (with_options t "&maxPoolSize=1&appName=lonely") "c" in
       let seen = ref 0 in
@@ -44,7 +44,7 @@ let%test_unit "one connection, and a change stream has its own [budget 30s: it s
       check_eq "connections, which have the name of the program" ~expected:4 ~got:(List.length connections);
       h.stop ())
 
-let%test_unit "who waits too long for a connection goes without [budget 30s: it starts a mongod]" =
+let%test_unit "who waits too long for a connection goes without" =
   on_server (fun t ->
       let c = collection (with_options t "&maxPoolSize=1&waitQueueTimeoutMS=100") "c" in
       ignore (insert c (one "a"));
@@ -55,7 +55,7 @@ let%test_unit "who waits too long for a connection goes without [budget 30s: it 
         (fun () -> check_raises "in the queue" (function Unreachable { maybe_done = false; _ } -> true | _ -> false) (fun () -> insert c (one "c")));
       check_eq "the first was slow, and in time all the same" ~expected:2 ~got:(count c (d [])))
 
-let%test_unit "and what it wanted is not done [budget 30s: it starts a mongod]" =
+let%test_unit "and what it wanted is not done" =
   on_server (fun t ->
       let c = collection (with_options t "&maxPoolSize=2&waitQueueTimeoutMS=1") "c" in
       let write n = match insert c (d [ ("n", i n) ]) with _ -> 1 | exception Unreachable { maybe_done = false; _ } -> 0 in
@@ -63,7 +63,7 @@ let%test_unit "and what it wanted is not done [budget 30s: it starts a mongod]" 
       check "some had to wait" (List.mem 0 done_);
       check_eq "as many as were told so" ~expected:(List.fold_left ( + ) 0 done_) ~got:(count (collection t.db "c") (d [])))
 
-let%test_unit "answers are compressed, with what both know [budget 30s: it starts a mongod]" =
+let%test_unit "answers are compressed, with what both know" =
   on_server (fun t ->
       let through_zlib () = Option.bind (at (t.admin [ ("serverStatus", i 1) ]) [ "network"; "compression"; "zlib"; "compressor"; "bytesIn" ]) Bson.as_float in
       let before = through_zlib () in
@@ -73,7 +73,7 @@ let%test_unit "answers are compressed, with what both know [budget 30s: it start
       check "through zlib" (through_zlib () > Option.map (( +. ) 100_000.) before);
       check_eq "without any" ~expected:1 ~got:(count (collection (with_options t "&compressors=snappy,zstd") "c") (d [])))
 
-let%test_unit "writes that nobody confirms [budget 30s: it starts a mongod]" =
+let%test_unit "writes that nobody confirms" =
   on_server (fun t ->
       let c = collection (with_options t "&w=0") "c" in
       ignore (insert c (one "a"));

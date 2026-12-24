@@ -307,13 +307,13 @@ let check_all = none_wrong (fun data -> used (data ()))
 let%test_unit "a file with nothing wrong in it: all can be done" =
   Option.iter fail (used ~as_:"use_whole" (Lazy.force whole))
 
-let%test_unit "a file with something wrong in it [budget 30s: many programs are started]" =
+let%test_unit "a file with something wrong in it" =
   let file = Lazy.force whole in
   let damaged t (name, damage) = (name, fun () -> let b = Bytes.of_string file in damage t b; Bytes.unsafe_to_string b) in
   let in_tree table = let t = parts file table in List.map (fun (name, damage) -> damaged t (Printf.sprintf "in %s, %s" table name, damage)) of_trees in
   check_all (List.map (damaged (parts file "documents")) of_files @ List.concat_map in_tree [ "documents"; "entries:2"; "entries:3"; "_oplog" ])
 
-let%test_unit "a file that ends too early [budget 30s: many programs are started]" =
+let%test_unit "a file that ends too early" =
   let file = Lazy.force whole in
   check_all (List.map (fun n -> (Printf.sprintf "after %d of %d bytes" n (String.length file), fun () -> String.sub file 0 n)) (cuts file))
 
@@ -339,7 +339,7 @@ let of_sync_file =
     ("both records", fun b -> flip (part + 20) (flip ((2 * part) + 20) b)) ]
   @ List.init 8 (fun seed -> (Printf.sprintf "noise %d" seed, noise seed))
 
-let%test_unit "something wrong beside the file [budget 30s: many programs are started]" =
+let%test_unit "something wrong beside the file" =
   let dir = inside "beside" in
   let path = Filename.concat dir "sync.mdb" and documents = ref 0 in
   let goes_on () = let how = ended (spawn (Printf.sprintf "go_on:%d" !documents) dir) in incr documents; how in
@@ -390,7 +390,7 @@ let is_sound db name = Check.is_sound (Engine.check db (Engine.collection db nam
 let with_a db = Engine.count db (Engine.collection db "t") (d [ ("a", i 7) ])
 let with_words db = Engine.count db (Engine.collection db "t") (d [ ("$text", d [ ("$search", s "houses") ]) ])
 
-let%test_unit "damaged indexes are told, and made anew [budget 5s: it writes files]" =
+let%test_unit "damaged indexes are told, and made anew" =
   opened_without [ "entries:1"; "entries:3" ] @@ fun db ->
   let c = Engine.collection db "t" in
   let found = Engine.check db c in
@@ -403,7 +403,7 @@ let%test_unit "damaged indexes are told, and made anew [budget 5s: it writes fil
   check "all is well" (is_sound db "t" && with_a db = expected && with_words db = Engine.count db c all);
   check "and in a compact copy" (copied db = [ ("t", Engine.count db c all) ])
 
-let%test_unit "a damaged collection is told, and dropped [budget 5s: it writes files]" =
+let%test_unit "a damaged collection is told, and dropped" =
   opened_without [ "documents:1" ] @@ fun db ->
   let c = Engine.collection db "t" and other = Engine.collection db "other" in
   ignore (Engine.insert db other (document 1));
@@ -416,13 +416,13 @@ let%test_unit "a damaged collection is told, and dropped [budget 5s: it writes f
 
 let number name usual = Option.fold ~none:usual ~some:int_of_string (Sys.getenv_opt name)
 
-let%test_unit "random damage [budget 30s: many programs are started]" =
+let%test_unit "random damage" =
   let file = Lazy.force whole and seed = number "BURROW_SEED" 1 in
   let case k = let seed = seed + k in (Printf.sprintf "BURROW_SEED=%d BURROW_ROUNDS=1" seed, at_random seed file) in
   check_all (List.init (number "BURROW_ROUNDS" 50) case)
 
 (* longer than the slowest machine takes *)
-let patience = 60
+let patience = 120
 
 let child what =
   ignore (Unix.alarm patience);

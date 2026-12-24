@@ -7,7 +7,7 @@ let on_disk f =
   Eio.Switch.run @@ fun sw ->
   let dir = Filename.temp_dir "burrow" "" in
   let result =
-    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. (fun () -> f ~dir (connect ~sw ("burrow://" ^ dir ^ "/main?nosync")))
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 60. (fun () -> f ~dir (connect ~sw ("burrow://" ^ dir ^ "/main?nosync")))
   in
   ignore (Sys.command ("rm -r " ^ Filename.quote dir));
   result

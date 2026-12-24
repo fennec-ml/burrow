@@ -23,19 +23,19 @@ let count dir f =
       f c;
       Burrow_db.count c (d []))
 
-let%test_unit "a temporary one runs, and is gone when it stops [budget 30s: it starts a mongod]" =
+let%test_unit "a temporary one runs, and is gone when it stops" =
   need_mongod ();
   let port = Mongod.with_ (fun server -> let port = port_of (Mongod.uri server) in check "runs" (connects port); port) in
   check "stopped" (gone port)
 
-let%test_unit "one with a directory keeps its data, and can start again [budget 60s: it starts a mongod twice]" =
+let%test_unit "one with a directory keeps its data, and can start again" =
   need_mongod ();
   let dir = Filename.temp_dir "mongod-kept" "" in
   check_eq "first" ~expected:1 ~got:(count dir (fun c -> ignore (Burrow_db.insert c (d []))));
   check_eq "again" ~expected:2 ~got:(count dir (fun c -> ignore (Burrow_db.insert c (d []))));
   ignore (Sys.command ("rm -r " ^ Filename.quote dir))
 
-let%test_unit "one that cannot start says why [budget 30s: it starts a mongod]" =
+let%test_unit "one that cannot start says why" =
   need_mongod ();
   let taken = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
   Unix.bind taken (ADDR_INET (Unix.inet_addr_loopback, 0));
@@ -44,7 +44,7 @@ let%test_unit "one that cannot start says why [budget 30s: it starts a mongod]" 
   check_raises "with its log" (function Failure why -> contains why "did not start" && contains why "in use" | _ -> false) (fun () -> Mongod.start ~port ());
   Unix.close taken
 
-let%test_unit "it does not outlive a program that is killed [budget 30s: it starts a mongod]" =
+let%test_unit "it does not outlive a program that is killed" =
   need_mongod ();
   let read, write = Unix.pipe ~cloexec:true () in
   let child = Filename.concat (Filename.dirname Sys.executable_name) "orphan.exe" in

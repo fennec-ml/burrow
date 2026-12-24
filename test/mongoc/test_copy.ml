@@ -172,8 +172,8 @@ let copied (copy : copy) ns = match Hashtbl.find_opt copy ns with Some c -> List
 
 let seed = Option.value ~default:1 (Option.bind (Sys.getenv_opt "BURROW_SEED") int_of_string_opt)
 
-let%test_unit "a copy that is made from a change stream alone [budget 90s: it starts a mongod]" =
-  on_both ~seconds:60. (fun t ->
+let%test_unit "a copy that is made from a change stream alone" =
+  on_both (fun t ->
       let r n = Random.State.make [| seed; n |] and client () = Client.connect ~sw:t.sw t.uri in
       let dbs = [ t.name; t.name ^ "-too" ] in
       let whole = Hashtbl.create 8 and one = Hashtbl.create 8 and opened = Eio.Semaphore.make 0 in

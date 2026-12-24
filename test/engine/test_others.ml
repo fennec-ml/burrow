@@ -9,7 +9,7 @@ let store dir = Store.open_ ~map_size:(1 lsl 26) ~durability:No_sync dir
 let make_file dir name = close_out (open_out (Filename.concat dir name))
 
 let wait_for_file dir name =
-  let limit = Unix.gettimeofday () +. 20. in
+  let limit = Unix.gettimeofday () +. patience in
   while not (Sys.file_exists (Filename.concat dir name)) && Unix.gettimeofday () < limit do Unix.sleepf 0.001 done
 
 (* Between two steps it waits until there is a document with their number in "ready". *)
@@ -17,7 +17,7 @@ let write dir what =
   eio (fun sw ->
       let db = Engine.open_ ~sw ~durability:(if what = "killed" then Relaxed else No_sync) dir in
       let c = Engine.collection db "t" and ready = Engine.collection db "ready" in
-      let wait_for n = check "in time" (Engine.await db ~of_:ready ~seconds:20. (fun () -> Engine.find_one db ready (doc n [])) <> None) in
+      let wait_for n = check "in time" (Engine.await db ~of_:ready ~seconds:patience (fun () -> Engine.find_one db ready (doc n [])) <> None) in
       (match what with
        | "steps" ->
          wait_for 1;
@@ -62,7 +62,7 @@ let with_other dir what f =
 (* ---- what is heard here ---------------------------------------------------------------------------------------- *)
 
 let wait_until what f =
-  let limit = Unix.gettimeofday () +. 20. in
+  let limit = Unix.gettimeofday () +. patience in
   while not (f ()) do if Unix.gettimeofday () > limit then fail ("it takes too long: " ^ what); Eio_unix.sleep 0.001 done
 
 let%test_unit "observers hear of each step" =
@@ -138,7 +138,7 @@ let%test_unit "who waits is woken, and does not look before" =
       let there () = incr looked; if Engine.count db c all = 5 then Some () else None in
       with_other dir "steps" (fun () ->
           let waits () =
-            check "woken" (Engine.await db ~of_:c ~seconds:20. there <> None);
+            check "woken" (Engine.await db ~of_:c ~seconds:patience there <> None);
             check_eq "what it has written is in the log" ~show:string_of_int ~expected:5 ~got:(List.length (List.filter (fun (e : Oplog.entry) -> e.ns = "t" && e.what <> Command (d [ ("create", all) ])) (tail db)))
           in
           Eio.Fiber.both waits (fun () -> Eio_unix.sleep 0.3; ignore (Engine.insert db ready (doc 1 [])));

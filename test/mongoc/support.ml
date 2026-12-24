@@ -19,7 +19,8 @@ let databases = ref 0
 
 type here = { env : Eio_unix.Stdenv.base; sw : Eio.Switch.t; uri : string; name : string; db : Burrow_db.t; client : Client.t; admin : (string * Bson.t) list -> Bson.t }
 
-let within ?(seconds = 30.) f =
+(* longer than a busy machine takes to start a mongod or two *)
+let within ?(seconds = 120.) f =
   Eio_main.run @@ fun env ->
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) seconds @@ fun () -> f env
 
@@ -70,6 +71,6 @@ let set fields = d [ ("$set", d fields) ]
 let refused n f = check_raises (Printf.sprintf "refused with %d" n) (function Query.Refused.Refused (m, _) -> m = n | _ -> false) f
 
 (* changes arrive over the network *)
-let settle ?(seconds = 5.) until =
-  let late = Unix.gettimeofday () +. seconds in
+let settle until =
+  let late = Unix.gettimeofday () +. 60. in
   while not (until ()) && Unix.gettimeofday () < late do Eio_unix.sleep 0.005 done

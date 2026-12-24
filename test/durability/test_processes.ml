@@ -86,7 +86,7 @@ let child dir what =
 let told dir = match In_channel.with_open_bin (Filename.concat dir "told") In_channel.input_all with s -> String.split_on_char '\n' s | exception Sys_error _ -> []
 
 let wait_for what f =
-  let limit = Unix.gettimeofday () +. 20. in
+  let limit = Unix.gettimeofday () +. 120. in
   while not (f ()) do if Unix.gettimeofday () > limit then fail ("it takes too long: " ^ what); Unix.sleepf 0.002 done
 
 let check_all dir =

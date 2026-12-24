@@ -317,7 +317,7 @@ let%test_unit "a killed process loses nothing that it was told is written" =
     try In_channel.with_open_bin (Filename.concat dir "told") In_channel.input_all |> String.split_on_char '\n' |> List.filter_map int_of_string_opt
     with Sys_error _ -> []
   in
-  let limit = Unix.gettimeofday () +. 20. in
+  let limit = Unix.gettimeofday () +. patience in
   while List.compare_length_with (told ()) 200 < 0 && Unix.gettimeofday () < limit do Unix.sleepf 0.01 done;
   Unix.kill pid Sys.sigkill;
   ignore (ended pid);

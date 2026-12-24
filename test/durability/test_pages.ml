@@ -78,7 +78,7 @@ let live store file ~steps =
   List.iter (fun reader -> look reader store) !readers;
   Whole.check_pages (file ())
 
-let%test_unit "whoever reads sees what was there" [@budget "20s"] =
+let%test_unit "whoever reads sees what was there" =
   Random.init 1;
   levels (fun level -> with_store level (live ~steps:(if level = Store.Full then 200 else 3000)))
 

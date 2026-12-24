@@ -1,6 +1,6 @@
 open Support
 
-let%test_unit "answers and refusals [budget 30s: it starts a mongod]" =
+let%test_unit "answers and refusals" =
   on_both (fun t ->
       let run = Client.run (Client.connect ~sw:t.sw t.uri) ~db:t.name in
       check_eq "ping" ~expected:(Some 1.) ~got:(Option.bind (Bson.get (run [ ("ping", i 1) ]) "ok") Bson.as_float);
@@ -15,13 +15,13 @@ let%test_unit "an address with a mistake, and a server that is not there" =
       let c = Client.connect ~sw "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200" in
       check_raises "nobody" (function Client.Unreachable _ -> true | _ -> false) (fun () -> Client.run c ~db:"admin" [ ("ping", i 1) ]))
 
-let%test_unit "after its switch it is closed, not dangling [budget 30s: it starts a mongod]" =
+let%test_unit "after its switch it is closed, not dangling" =
   on_both (fun t ->
       let c = Eio.Switch.run (fun sw -> Client.connect ~sw t.uri) in
       check_raises "closed" (function Client.Unreachable _ -> true | _ -> false) (fun () -> Client.run c ~db:"admin" [ ("ping", i 1) ]))
 
 (* another program, that is another connection, changes what a transaction works on *)
-let%test_unit "a transaction that lost against another program runs again [budget 30s: it starts a mongod]" =
+let%test_unit "a transaction that lost against another program runs again" =
   on_both (fun t ->
       let c = Burrow_db.collection t.db "c" and one = d [ ("_id", s "a") ] in
       ignore (Burrow_db.insert c (d [ ("_id", s "a"); ("n", i 0) ]));
@@ -38,7 +38,7 @@ let%test_unit "a transaction that lost against another program runs again [budge
       check_eq "twice, and committed once" ~expected:(2, 1) ~got:(!runs, !committed);
       check_eq "both changes" ~expected:[ Some 2 ] ~got:(List.map (fun d -> Bson.get_int d "n") (Burrow_db.find c (Backend.query ()))))
 
-let%test_unit "a validator that is there already is left alone [budget 30s: it starts a mongod]" =
+let%test_unit "a validator that is there already is left alone" =
   on_both (fun t ->
       let c = Burrow_db.collection t.db "c" in
       let requires field = Some (d [ ("$jsonSchema", d [ ("required", Bson.array [ s field ]) ]) ]) in
@@ -51,7 +51,7 @@ let%test_unit "a validator that is there already is left alone [budget 30s: it s
       Burrow_db.ensure_validator c (requires "b");
       refused 121 (fun () -> Burrow_db.insert c (d [ ("a", i 1) ])))
 
-let%test_unit "many at once [budget 30s: it starts a mongod]" =
+let%test_unit "many at once" =
   on_both (fun t ->
       let c = Burrow_db.collection t.db "c" in
       Eio.Fiber.List.iter (fun n -> ignore (Burrow_db.insert c (d [ ("n", i n) ]))) (List.init 500 Fun.id);

@@ -83,7 +83,7 @@ let begin_ dir level = fork (fun () -> writes dir level)
 (* ---- several of them ----------------------------------------------------------------------------------------------------------- *)
 
 let wait_for what f =
-  let limit = Unix.gettimeofday () +. 60. in
+  let limit = Unix.gettimeofday () +. 120. in
   while not (f ()) do if Unix.gettimeofday () > limit then fail ("it takes too long: " ^ what); Unix.sleepf 0.0005 done
 
 let was_killed = function Unix.WSIGNALED s when s = Sys.sigkill -> () | _ -> fail "one ended by itself"

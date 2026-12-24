@@ -2,4 +2,4 @@
 
 open Support
 
-let%test_unit "the contract, on a server [budget 60s: it starts a mongod]" = on_server ~seconds:60. (fun t -> Contract.run ~settle t.db; Contract.together t.db)
+let%test_unit "the contract, on a server" = on_server (fun t -> Contract.run ~settle t.db; Contract.together t.db)

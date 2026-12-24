@@ -78,4 +78,7 @@ let again name child =
     let env = Array.append (Unix.environment ()) [| Printf.sprintf "BURROW_CHILD=%s:%s:%s" name dir what |] in
     Unix.create_process_env Sys.executable_name [| Sys.executable_name |] env input output Unix.stderr
 
+(* A busy machine can take a minute to start a program. Nobody waits longer than it takes, so this is only for what never comes. *)
+let patience = 120.
+
 let rec ended pid = match Unix.waitpid [] pid with _, status -> status | exception Unix.Unix_error (EINTR, _, _) -> ended pid

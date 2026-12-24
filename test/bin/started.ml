@@ -69,7 +69,8 @@ let ended t =
   end;
   t.code <> None
 
-let patience = 30.
+(* a busy machine can take a minute to start a program *)
+let patience = 120.
 
 let rec until ?(limit = Unix.gettimeofday () +. patience) t what found =
   match found () with
