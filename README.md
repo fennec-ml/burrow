@@ -49,7 +49,8 @@ $ dune exec ./shop.exe
 {_id: "6tEsYckjzEQENQmd2", paid: true, total: 40}
 ```
 
-Start it again, and there are two orders. The directory of the database is made if it is not there.
+Start it again, and there are two orders. The directory of the database is made if it is not there. To look into it, say `burrow --dbpath /tmp/shop` and
+`mongosh main`, also while the program runs.
 
 ## An address for each place
 
