@@ -991,15 +991,19 @@ let expiring (c : collection) =
   in
   by_kind @ List.filter_map by_index c.indexes
 
-(* What an open transaction has changed stays until the next pass. *)
-let heeded t f = try Some (submit t ~alone:false (fun w -> heeding t w f)) with Held _ -> None
+exception Stays
+
+(* What an open transaction has changed stays until the next pass. Others write in between, and all stays if [rule] does not hold any more. *)
+let heeded t c rule f =
+  let remove w = if List.mem rule (expiring c) then heeding t w f else raise Stays in
+  try Some (submit t ~alone:false remove) with Held _ -> None
 
 (* some of them, and whether these were the last *)
-let expire_some t c old =
+let expire_some t c rule old =
   let ids = List.filter_map (fun d -> Bson.get d "_id") (find t c ~limit:at_a_time ~fields:(Bson.doc [ ("_id", Bson.int 1) ]) old) in
   let remove ids =
     let these = Bson.doc [ ("_id", Bson.doc [ ("$in", Bson.array ids) ]) ] in
-    heeded t (fun w -> Write.remove t.write w c ~multi:true (Bson.doc [ ("$and", Bson.array [ these; old ]) ]))
+    heeded t c rule (fun w -> Write.remove t.write w c ~multi:true (Bson.doc [ ("$and", Bson.array [ these; old ]) ]))
   in
   match if ids = [] then Some 0 else remove ids with
   | Some gone -> (gone, List.compare_length_with ids at_a_time < 0)
@@ -1007,20 +1011,20 @@ let expire_some t c old =
 
 let expire t =
   let now = Unix.gettimeofday () in
-  let expire_by (c : collection) (field, seconds, of_these) =
+  let expire_by (c : collection) ((field, seconds, of_these) as rule) =
     let before = Int64.of_float ((now -. seconds) *. 1000.) in
+    let buckets w = match Catalog.series w c with Some series -> Packing.expire t.write w c series ~before ?of_these () | None -> raise Stays in
     let some () =
       match c.kind with
-      | Series series -> Option.value ~default:(0, true) (heeded t (fun w -> Packing.expire t.write w c series ~before ?of_these ()))
-      | _ -> expire_some t c (Bson.doc [ ("$and", Bson.array (Bson.doc [ (field, Bson.doc [ ("$lt", Date before) ]) ] :: Option.to_list of_these)) ])
+      | Series _ -> Option.value ~default:(0, true) (heeded t c rule buckets)
+      | _ -> expire_some t c rule (Bson.doc [ ("$and", Bson.array (Bson.doc [ (field, Bson.doc [ ("$lt", Date before) ]) ] :: Option.to_list of_these)) ])
     in
-    (* others write in between *)
     let rec go () =
       let gone, all = some () in
       t.expired <- t.expired + gone;
       if not all then (breathe (); go ())
     in
-    go ()
+    try go () with Stays -> ()
   in
   t.passes <- t.passes + 1;
   (* a copy hears what is gone *)

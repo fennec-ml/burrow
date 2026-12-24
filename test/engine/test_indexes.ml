@@ -231,6 +231,21 @@ let%test_unit "documents that expire" =
       Engine.expire db;
       check_ids "the old ones are gone" [ "2"; "3"; "4" ] (Engine.find db c all))
 
+(* They go some at a time, and others can write in between. *)
+let%test_unit "no more of them go when nothing says so any more" =
+  let left_after change =
+    with_db (fun db ->
+        let filled name most = let c = Engine.collection db name in ignore (Engine.insert_many db c (List.init most (fun n -> doc n [ ("at", Bson.Date 0L) ]))); c in
+        let c = filled "t" 2500 and _ = filled "u" 10 in
+        index ~expire_after:60. db c [ ("at", up) ];
+        let once_it_has_begun () = while Engine.count db c all = 2500 do Eio.Fiber.yield () done; change db c in
+        Eio.Fiber.both (fun () -> Engine.expire db) once_it_has_begun;
+        Engine.count db c all)
+  in
+  check "all of them otherwise" (left_after (fun _ _ -> ()) = 0);
+  check "the index is gone" (left_after (fun db c -> Engine.drop_index db c ~name:"at_1") > 0);
+  check_eq "another collection has its name" ~show:string_of_int ~expected:10 ~got:(left_after (fun db _ -> Engine.rename_collection db ~replace:true "u" ~into:"t"))
+
 let%test_unit "when they expire can change" =
   let dir = directory () in
   let ago seconds : Bson.t = Date (Int64.of_float ((Unix.gettimeofday () -. seconds) *. 1000.)) in
