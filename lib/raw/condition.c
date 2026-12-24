@@ -35,7 +35,7 @@ struct condition {
 };
 
 /* What is several values, or not to be known here is left to filter.c, and all that is of another type than what is asked for does not pass. */
-#define FOR_FILTER (ONE_TYPE(INSIDE) | ONE_TYPE(ODD) | ONE_TYPE(ARRAY) | ONE_TYPE(POINTER))
+#define FOR_FILTER (ONE_TYPE(INSIDE) | ONE_TYPE(ODD) | ONE_TYPE(ARRAY))
 
 /* ---- constants ------------------------------------------------------------------------------------------------------- */
 

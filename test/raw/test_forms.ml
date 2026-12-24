@@ -51,8 +51,11 @@ let%test_unit "what is asked of types" =
            Code_with_scope ("f", []); d []; Bson.array []; Bson.array [ Null ]; Bson.array [ Int 1; Min_key ] ]
   in
   let of_types codes = d [ ("a", d [ ("$type", Bson.array (List.map Bson.int codes)) ]) ] and codes = -1 :: 127 :: List.init 19 succ in
+  (* what a pointer of old is read as *)
+  let pointed = {|{"$ref": "x", "$id": {"$oid": "000000000000000000000061"}}|} in
   let conditions =
-    List.map Ejson.of_string
+    List.map (fun condition -> Ejson.of_string (Printf.sprintf condition pointed)) [ {|{"a": {"$eq": %s}}|}; {|{"a": {"$in": [%s, 3]}}|}; {|{"a": {"$gte": %s}}|} ]
+    @ List.map Ejson.of_string
       [ {|{"a": null}|}; {|{"a": {"$ne": null}}|}; {|{"a": {"$exists": true}}|}; {|{"a": {"$exists": false}}|}; {|{"a": {"$in": [null]}}|};
         {|{"$expr": {"$eq": ["$a", null]}}|}; {|{"$expr": {"$ne": ["$a", null]}}|}; {|{"$expr": {"$gt": ["$a", null]}}|} ]
     @ List.map (fun code -> of_types [ code ]) codes
