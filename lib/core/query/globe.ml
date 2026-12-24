@@ -6,7 +6,9 @@ let earth = 6378100. (* MongoDB's, in metres *)
 let same (a : t) (b : t) = a.x = b.x && a.y = b.y && a.z = b.z
 
 let dot a b = add (products a.x b.x a.y b.y) a.z b.z
-let cross a b = { x = products a.y b.z (-.a.z) b.y; y = products a.z b.x (-.a.x) b.z; z = products a.x b.y (-.a.y) b.x }
+let cross a b =
+  let x = products a.y b.z (-.a.z) b.y and y = products a.z b.x (-.a.x) b.z and z = products a.x b.y (-.a.y) b.x in
+  { x; y; z }
 let plus a b = { x = a.x +. b.x; y = a.y +. b.y; z = a.z +. b.z }
 let minus a b = { x = a.x -. b.x; y = a.y -. b.y; z = a.z -. b.z }
 let times k a = { x = k *. a.x; y = k *. a.y; z = k *. a.z }
@@ -37,7 +39,8 @@ let everywhere = { middle = { x = 0.; y = 0.; z = 1. }; cosine = -2. }
 let around points =
   let middle = unit (Array.fold_left plus { x = 0.; y = 0.; z = 0. } points) in
   let least = Array.fold_left (fun least p -> let c = dot middle p in if c < least then c else least) 1. points in
-  if least < 0.01 then everywhere else { middle; cosine = add (least -. 1e-14) (-4e-9) (sqrt (add 1. least (-.least))) }
+  let cosine = add (least -. 1e-14) (-4e-9) (sqrt (add 1. least (-.least))) in
+  if least < 0.01 then everywhere else { middle; cosine }
 
 let is_in c p = dot c.middle p >= c.cosine
 

@@ -1,6 +1,8 @@
 ; The same files next to another engine.
 
-(copy_files engine/engine.js)
+(copy_files
+ (files engine/engine.js)
+ (enabled_if %{bin-available:js_of_ocaml}))
 
 (copy_files
  (files
