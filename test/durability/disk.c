@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -87,8 +88,11 @@ static file file_in(const char *dir, const char *name) {
   return file_at(path);
 }
 
+/* What somebody else has removed has no name any more, and nobody finds it after a power failure. Linux would tell its old one, and a word behind that. */
 static file file_of(int fd) {
   char path[PATH_MAX] = "";
+  struct stat st;
+  if (fstat(fd, &st) || !st.st_nlink) return (file){ OTHER, 0 };
 #ifdef __APPLE__
   if (fcntl(fd, F_GETPATH, path)) *path = 0;
 #else
