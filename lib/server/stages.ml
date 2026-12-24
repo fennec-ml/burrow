@@ -84,11 +84,21 @@ let described ({ spec; arrays; _ } as index : Plan.about) =
    for. *)
 let has_keys asked = asked.min <> None || asked.max <> None
 
-let bounds_of asked (index : Plan.about) selector scan =
-  match asked.kind with
-  | _ when has_keys asked -> Index_bounds.none
-  | Series series -> Index_bounds.of_scan ~told:Bucket_query.told index.spec (Bucket_query.maybe series selector) scan
-  | _ -> Index_bounds.of_scan index.spec selector scan
+let bounds_of asked selector =
+  let known = ref [] in
+  let places (index : Plan.about) =
+    match (List.assq_opt index.spec !known, asked.kind) with
+    | Some places, _ -> places
+    | None, kind ->
+      let places =
+        match kind with
+        | Series series -> Index_bounds.places ~told:Bucket_query.told index.spec (Bucket_query.maybe series selector)
+        | _ -> Index_bounds.places index.spec selector
+      in
+      known := (index.spec, places) :: !known;
+      places
+  in
+  fun (index : Plan.about) scan -> if has_keys asked then Index_bounds.none else Index_bounds.of_scan (places index) index.spec scan
 
 (* Where an index is of no use for what is asked, MongoDB has the conditions as they were read. *)
 let filter asked (plan : plan) rest =
@@ -127,7 +137,10 @@ let said asked (index : Plan.about) bounds (condition : Bson.t) =
     in
     let plan = Plan.choose alone matcher Sorter.none ~reading:true ~wanted:max_int in
     (* of an array each entry is another element, and only one of the conditions is met by those that are read *)
-    let is_the_one () = List.for_all (fun scan -> Index_bounds.same field (Index_bounds.of_scan spec matcher scan) bounds) plan.scans in
+    let is_the_one () =
+      let known = Index_bounds.places spec matcher in
+      List.for_all (fun scan -> Index_bounds.(same field (of_scan known spec scan)) bounds) plan.scans
+    in
     let has_arrays = List.exists2 (fun (f : Key.field) arrays -> f.name = field && arrays <> 0) index.spec.fields index.arrays in
     plan.exact && ((not has_arrays) || is_the_one ())
   | _ -> false
@@ -210,7 +223,7 @@ let records bounds =
 
 let of_records asked (plan : plan) (scan : _ Plan.scan) read =
   let index = id_index asked and backwards = scan.backwards in
-  let bounds = bounds_of asked index (matcher asked) scan in
+  let bounds = bounds_of asked (matcher asked) index scan in
   let selected = Parsed.together (conditions asked) in
   if is_clustered asked then
     if Plan.is_everything scan then whole_collection asked ~filter:selected ~backwards ~bounds:[] read
@@ -226,7 +239,7 @@ let of_records asked (plan : plan) (scan : _ Plan.scan) read =
 let approached asked (n : Plan.about Plan.nearest) read =
   let selector = matcher asked and conditions = conditions asked and spec = n.index.spec and entries = all_entries read in
   let bounds =
-    Index_bounds.of_scan spec selector
+    Index_bounds.(of_scan (places spec selector)) spec
       { (Plan.scan (Entries n.index) [ Plan.run n.begins ]) with values = n.beside; certain = n.certain }
   in
   let scan = index_scan asked n.index bounds ~conditions ~backwards:false ~read:entries ~given:(min entries read.looked_at) in
@@ -252,6 +265,9 @@ let shares (plan : plan) read =
   let share at (scan : _ Plan.scan) = let n = List.length scan.runs in (at + n, (scan, Array.to_list (Array.sub read.entries at n))) in
   snd (List.fold_left_map share 0 plan.scans)
 
+(* A mongod merges no more than these. Of thousands nobody reads each. *)
+let most_apart = 200
+
 let each_run ((scan : _ Plan.scan), passed) = List.map2 (fun run n -> ({ scan with runs = [ run ] }, [ n ])) scan.runs passed
 
 (* several values of one field, each looked up by itself *)
@@ -276,11 +292,11 @@ let rest_of_either asked conditions scans =
   Parsed.together (List.filter left conditions)
 
 let by_scans asked (plan : plan) read =
-  let selector = matcher asked and conditions = conditions asked and shares = shares plan read in
+  let bounds_of = bounds_of asked (matcher asked) and conditions = conditions asked and shares = shares plan read in
   let is_alone = List.compare_length_with shares 1 = 0 in
   let of_index ?sure conditions ((scan : _ Plan.scan), passed) =
     let index = index_of asked scan and entries = List.fold_left ( + ) 0 passed in
-    let bounds = bounds_of asked index selector scan in
+    let bounds = bounds_of index scan in
     let given = if has_several index && is_alone then min entries (if Plan.sorts_entries plan then read.matched else read.looked_at) else entries in
     (index, bounds, index_scan asked index bounds ~conditions ?sure ~backwards:scan.backwards ~read:entries ~given)
   in
@@ -292,7 +308,7 @@ let by_scans asked (plan : plan) read =
   | [ (({ source = Records; _ } as scan), _) ] -> of_records asked plan scan read
   | [ (scan, _) ] when plan.each > 0 ->
     let index = index_of asked scan in
-    let bounds = Index_bounds.of_scan index.spec selector scan in
+    let bounds = bounds_of index scan in
     distinct_scan index bounds ~backwards:scan.backwards ~entries:(all_entries read) ~documents:read.looked_at ~given:read.matched
   | [ share ] when not plan.merged ->
     let index, bounds, input = of_index conditions share ~sure:plan.exact in
@@ -305,7 +321,8 @@ let by_scans asked (plan : plan) read =
     in
     let scans = List.map2 (of_index ~sure) each shares in
     let merged () =
-      let runs_of conditions share = List.map (of_index ~sure conditions) (each_run share) in
+      let runs = List.fold_left (fun n ((scan : _ Plan.scan), _) -> n + List.length scan.runs) 0 shares in
+      let runs_of conditions share = List.map (of_index ~sure conditions) (if runs > most_apart then [ share ] else each_run share) in
       several "SORT_MERGE" [ ("sortPattern", asked.sort) ] (List.concat (List.map2 runs_of each shares))
     in
     let input = if plan.merged then merged () else several "OR" [] scans in
@@ -524,7 +541,8 @@ let count ?work asked plan =
       | { stage = "FETCH"; filter; inputs = [ { stage = "IXSCAN"; filter = of_id; _ } ]; _ }, [ scan ]
         when filter = nothing && of_id = nothing && read.looked_at = 0 && one_range plan && (is_multikey (index_of asked scan) || not (has_several (index_of asked scan))) ->
         let index = index_of asked scan in
-        counted (count_scan asked index (Index_bounds.of_scan index.spec (matcher asked) scan) ~read:(all_entries read) ~given:(given + asked.skip))
+        let bounds = Index_bounds.(of_scan (places index.spec (matcher asked)) index.spec scan) in
+        counted (count_scan asked index bounds ~read:(all_entries read) ~given:(given + asked.skip))
       | { stage = "FETCH"; filter; inputs = [ found ]; _ }, _ when filter = nothing && read.looked_at = 0 -> counted (planned_apart asked found)
       | input, _ -> counted (planned_apart asked input)))
 

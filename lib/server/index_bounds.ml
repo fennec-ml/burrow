@@ -86,7 +86,7 @@ let kind_of (v : Bson.t) : (Bson.t * end_) option =
   | Code _ -> Some (Code "", (Code_with_scope ("", []), false))
   | _ -> None
 
-let places ~told values =
+let placed ~told values =
   let complement = Key_codec.complement and after s = Option.value ~default:"" (Key_codec.successor s) in
   let once place end_ map = if Keys.mem place map then map else Keys.add place end_ map in
   let begins place end_ all =
@@ -160,8 +160,9 @@ let paths (spec : Key.spec) =
   | Some { at; _ } -> List.map Bson.str at
   | None -> []
 
-let of_scan ?(told = Fun.id) (spec : Key.spec) selector (scan : _ Plan.scan) =
-  let places = places ~told (paths spec @ named (Matcher.node selector)) in
+let places ?(told = Fun.id) spec selector = placed ~told (paths spec @ named (Matcher.node selector))
+
+let of_scan places (spec : Key.spec) (scan : _ Plan.scan) =
   let id = List.filter (fun (id : Key.field) -> not (List.exists (fun (f : Key.field) -> f.name = id.name) spec.fields)) Key.id.fields in
   let rows = List.map (intervals places (spec.fields @ id)) (List.concat_map Plan.all_ranges scan.runs) in
   let distinct l =

@@ -1,7 +1,7 @@
 (** Which values of an index a query reads, as MongoDB writes it.
 
     {[
-      Index_bounds.shown (Index_bounds.of_scan spec selector scan)
+      Index_bounds.(shown (of_scan (places spec selector) spec scan))
       (* { city: [ "[\"Bonn\", \"Bonn\"]" ], age: [ "(18, inf]" ] } *)
     ]}
 
@@ -15,8 +15,14 @@ open Burrow
 
 type t
 
-val of_scan : ?told:(Bson.t -> Bson.t) -> Query.Key.spec -> Query.Matcher.t -> 'i Query.Plan.scan -> t
-(** @param told what a value is shown as *)
+type places
+
+val places : ?told:(Bson.t -> Bson.t) -> Query.Key.spec -> Query.Matcher.t -> places
+(** Where the values that a selector names lie among the keys of an index. That is the same for all scans of it, and there can be thousands of both.
+
+    @param told what a value is shown as *)
+
+val of_scan : places -> Query.Key.spec -> 'i Query.Plan.scan -> t
 
 val none : t
 

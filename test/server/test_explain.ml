@@ -111,6 +111,24 @@ let%test_unit "a find of many" =
       says "not all that are read" ~found:5000 ~read:10_000 [ ("filter", d [ ("n", i 1) ]) ];
       says "in another order" ~found:10_000 ~read:10_000 [ ("sort", d [ ("n", i 1) ]) ])
 
+(* Each of them is a way of its own through the index, which are merged. Nobody else is answered while that is written down. *)
+let%test_unit "a find of many values" =
+  with_client (fun _ run ->
+      ignore (run [ ("insert", s "c"); ("documents", l (List.init 3000 (fun n -> d [ ("_id", i n); ("n", i n); ("m", i (n * 7919 mod 3001)) ]))) ]);
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ index "n_1_m_1" [ ("n", i 1); ("m", i 1) ] ]) ]);
+      let of_ n = [ ("find", s "c"); ("filter", d [ ("n", d [ ("$in", l (List.init n i)) ]) ]); ("sort", d [ ("m", i 1) ]); ("limit", i 5) ] in
+      let stages n = get "executionStats.executionStages.inputStage.inputStage" (explained run (of_ n)) in
+      let ways merge = match Bson.get_list merge "inputStages" with Some ways -> List.map (get "indexBounds.n") ways | None -> [] in
+      let merge = stages 200 in
+      is "merged" "stage" (s "SORT_MERGE") merge;
+      check "each has its own" (ways merge = List.init 200 (fun n -> l [ s (Printf.sprintf "[%d, %d]" n n) ]));
+      let began = Unix.gettimeofday () in
+      let merge = stages 3000 in
+      check "at once" (Unix.gettimeofday () -. began < 5.);
+      is "merged as well" "stage" (s "SORT_MERGE") merge;
+      check "all in one" (match ways merge with [ Array all ] -> List.length all = 3000 | _ -> false);
+      is "and as many documents" "nReturned" (i 5) merge)
+
 let%test_unit "other commands" =
   with_client (fun _ run ->
       ignore (run [ ("insert", s "c"); ("documents", l docs) ]);
