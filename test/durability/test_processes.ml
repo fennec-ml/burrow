@@ -29,13 +29,16 @@ let spawn dir what =
 let rec ended pid = match Unix.waitpid [] pid with _, status -> status | exception Unix.Unix_error (EINTR, _, _) -> ended pid
 let kill pid = Unix.kill pid Sys.sigkill; ignore (ended pid)
 
-let index db c = Engine.ensure_index db c ~name:"n" ~keys:(d [ ("n", i 1) ]) ~unique:false ~sparse:false
+let index ?options db c name keys = Engine.ensure_index db c ~name ~keys:(d keys) ~unique:false ~sparse:false ?options
 
 (* Several fibers write until the process is killed, and say what has returned: each time a document and a measurement. The documents are
    changed and removed later, but for every third one. *)
 let writes db told =
   let c = Engine.collection db "t" and series = Engine.collection db "s" in
-  index db c;
+  index db c "n" [ ("n", i 1) ];
+  (* each of them packs what another one may only have noted *)
+  Catalog.some_notes := 20;
+  index db c "columns" [ ("$**", Bson.str "columnstore") ] ~options:[ ("wildcardProjection", d [ ("n", i 1) ]) ];
   Engine.create_collection db series ~kind:(Kind.series ~meta:"of" "at") ();
   let me = Unix.getpid () in
   let fiber f () =
