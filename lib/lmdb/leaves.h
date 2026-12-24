@@ -13,6 +13,7 @@
 #define expect_twigs burrow_expect_twigs
 #define find_all burrow_find_all
 #define leaves_are_far burrow_leaves_are_far
+#define so_many_together burrow_so_many_together
 #define walk_around burrow_walk_around
 #define walk_estimate burrow_walk_estimate
 #define walk_between burrow_walk_between
@@ -27,7 +28,10 @@
 
 typedef struct { MDB_val key, data; int sure; /* for whoever reads them, nothing here looks at it */ } entry;
 
-enum { LONGEST_KEY = 4096 /* longer than any that LMDB takes */, TOGETHER = 32 /* as many as [find_all] looks up in one go */ };
+enum { LONGEST_KEY = 4096 /* longer than any that LMDB takes */ };
+
+/* As many as [find_all] looks up in one go, and as [MOST_TOGETHER] if they come from the disk, which brings many in the time of one. */
+enum { TOGETHER = 32, MOST_TOGETHER = 128 };
 
 /* What is on its way for somebody who goes through a table; see ahead.c. A leaf is known by what [left] is when the way is there. */
 typedef struct {
@@ -101,6 +105,9 @@ typedef struct {
   int step;
   uint32_t trusts, pace; /* so many times before the next look at the clock, and how many it were after the last one; see is_time_to_look */
 } finder;
+
+/* One of those two: what holds for the last ones that were looked up. */
+uint32_t so_many_together(const MDB_txn *txn);
 
 /* The data for each key, and where the key itself lies; data.mv_data is NULL if there is no such record. */
 int find_all(finder *f, MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n);

@@ -13,6 +13,10 @@ val take : ?most:int -> t -> Scan.t -> Query.Selector.test option -> Query.Sorte
     key.
     @param most it comes back when about so many documents were looked at, or before *)
 
+val is_full : t -> Scan.t -> bool
+(** Whether it has more than are wanted, and does not know of some whether they count. Then [take] takes in no more, but asks these, and that goes on when the scan is
+    at its end. *)
+
 val add : t -> Raw.t -> key:string -> unit
 (** One of those, if it counts, with [Query.Sorter.t]'s fields as [Key_codec.encode] has them, turned around where it goes down. *)
 
@@ -25,7 +29,7 @@ val sure : t -> int
 val fetched : t -> int
 (** How many documents it has looked up itself. *)
 
-(** When all of the scan was taken in, they come in order. As with {!Scan.next}, it can be none before the end. *)
+(** When all of the scan was taken in, and it is not full, they come in order. As with {!Scan.next}, it can be none before the end. *)
 
 val at_end : t -> bool
 

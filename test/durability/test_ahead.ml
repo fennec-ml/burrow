@@ -134,6 +134,32 @@ let%test_unit "documents that are looked up: each of them" =
                   check_asked (Printf.sprintf "documents of %d bytes" size) ~size ~few:3 ~more:(3 * found) ~wanted (file ()) asked))))
     [ (100_000, 200); (10_000, 6_000) ]
 
+(* One of fifty counts, and that only the documents say. As many are asked for at once as it takes to find those that are missing. *)
+let%test_unit "a few that are looked for among many" =
+  let n = 6_000 and size = 6_000 in
+  let doc n = Bson.doc [ ("_id", Bson.int n); ("a", Bson.int (n mod 2)); ("by", Bson.int (n * 7919 mod 10_007)); ("open", Bson.bool (n mod 50 < 2)); ("text", Bson.str (record size n)) ] in
+  with_directory (fun dir _ ->
+      Eio_main.run (fun _ ->
+          Eio.Switch.run (fun sw ->
+              let db = Engine.open_ ~sw ~durability:No_sync dir in
+              let c = Engine.collection db "c" and up = Bson.int 1 in
+              Engine.ensure_index db c ~name:"i" ~keys:(Bson.doc [ ("a", up); ("by", up) ]) ~unique:false ~sparse:false;
+              ignore (Engine.insert_many db c (List.init n doc));
+              let look what sort =
+                let effort = Effort.make () in
+                let found, _, looks =
+                  with_disk Far (fun () -> Engine.find db ~effort ~hint:"i" ~sort:(Bson.doc sort) ~limit:20 c (Bson.doc [ ("a", up); ("open", Bson.bool true) ]))
+                in
+                let documents = Effort.documents effort in
+                check_eq what ~show:string_of_int ~expected:20 ~got:(List.length found);
+                check (Printf.sprintf "%s: %d looks for %d documents" what looks documents) (documents > 200 && looks <= documents / 2)
+              in
+              look "in any order" [];
+              look "in that of the index" [ ("by", up) ];
+              look "sorted by what the entries have" [ ("by", Bson.int (-1)); ("_id", up) ];
+              look "sorted by more than that" [ ("by", up); ("text", up) ];
+              look "sorted by something else" [ ("text", up) ])))
+
 (* Each of them reads a piece somewhere, and so the leaves are asked for by whoever knows where the next pieces are. One alone has begun it, and what has been
    asked for by then is asked for again: no more than are on their way for one at a time, which are 512, and a few where two pieces meet. *)
 let%test_unit "a calculation that is shared out: the leaves of all pieces, once" =

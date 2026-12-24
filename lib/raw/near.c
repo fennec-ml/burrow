@@ -48,6 +48,7 @@ typedef struct {
   uint32_t n, room;
   set seen;
   size_t steps, keys, documents; /* what was looked at */
+  size_t counted; /* of the documents */
   uint32_t together; /* so many documents are looked up at once */
   items *found, *doubts;
   waiting behind; /* the last document that was given before this search began, if it has a key */
@@ -200,7 +201,7 @@ static int is_in_range(const near *s, double far) {
 
 /* looks up what the next entries lead to */
 static void fetch(near *s, value path, value test, uint32_t most) {
-  entry next[TOGETHER];
+  entry next[MOST_TOGETHER];
   uint32_t n = 0;
   while (n < most && s->n > 0 && s->next[0].kind == ENTRY) {
     waiting w = pop(s);
@@ -221,11 +222,13 @@ static void fetch(near *s, value path, value test, uint32_t most) {
     double far = 0;
     answer known = a == YES ? measured(s, path, document(&found), &far) : MAYBE;
     found.sure = a == YES;
+    if (known == NO || (known == YES && !is_in_range(s, far))) continue;
+    s->counted++;
     if (known == MAYBE) s->doubts->items[s->doubts->count++] = found;
-    else if (known == YES && is_in_range(s, far)) push_document(s, &found, far);
+    else push_document(s, &found, far);
   }
   s->steps += work / A_STEP;
-  s->together = so_many_after(s->together, work, 0, 0);
+  s->together = so_many_after(s->together, so_many_together(s->txn), work, n, 0, 0);
 }
 
 /* Goes on until so many are found, or some that only OCaml knows more of, or it has taken long enough. [test] is a Selector.test, or
@@ -238,8 +241,8 @@ value burrow_near_go(value v, value path, value test, value certain, value wante
   for (size_t until = s->steps + STEPS; s->n > 0 && s->steps < until && s->found->count < most && size < BYTES && s->doubts->count == 0;) {
     int kind = s->next[0].kind;
     if (kind == ENTRY) {
-      uint32_t left = most - s->found->count;
-      fetch(s, path, test, left < s->together ? left : s->together);
+      const uint32_t enough = so_many_for(most - s->found->count, s->documents, s->counted);
+      fetch(s, path, test, enough < s->together ? enough : s->together);
       continue;
     }
     waiting w = pop(s);
@@ -319,7 +322,7 @@ value burrow_near_open(value txn, value records, value way, value from, value at
   uint32_t runs = (uint32_t)asked.ranges, room = (uint32_t)Long_val(at_once);
   count_values(&asked, values);
   size_t key = Is_some(behind) ? string_size(Field(Some_val(behind), 1)) : 0;
-  near *s = malloc(sizeof(near) + 2 * sizeof(items) + ((size_t)room + TOGETHER) * sizeof(item) + size_of(&asked) + key);
+  near *s = malloc(sizeof(near) + 2 * sizeof(items) + ((size_t)room + MOST_TOGETHER) * sizeof(item) + size_of(&asked) + key);
   if (!s) caml_raise_out_of_memory();
   memset(s, 0, offsetof(near, lo));
   s->txn = (MDB_txn *)Nativeint_val(txn);
@@ -335,14 +338,14 @@ value burrow_near_open(value txn, value records, value way, value from, value at
   s->found = (items *)(s + 1);
   s->found->room = room;
   s->doubts = (items *)&s->found->items[room];
-  s->doubts->room = TOGETHER;
+  s->doubts->room = MOST_TOGETHER;
   s->found->count = s->doubts->count = 0;
-  begin_copy(&s->asked, &asked, &s->doubts->items[TOGETHER]);
+  begin_copy(&s->asked, &asked, &s->doubts->items[MOST_TOGETHER]);
   for_each(r, begins) copy_range(&s->asked, r);
   copy_values(&s->asked, values);
   s->runs = runs;
   if (Is_some(behind)) {
-    char *to = (char *)&s->doubts->items[TOGETHER] + size_of(&asked);
+    char *to = (char *)&s->doubts->items[MOST_TOGETHER] + size_of(&asked);
     memcpy(to, String_val(Field(Some_val(behind), 1)), key);
     s->behind = (waiting){ .far = Double_val(Field(Some_val(behind), 0)), .kind = DOCUMENT_AT, .key = to, .key_size = (uint32_t)key };
     s->least = fmax(s->least, s->behind.far * (1 - 1e-12));

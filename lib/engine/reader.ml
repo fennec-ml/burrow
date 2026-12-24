@@ -136,11 +136,13 @@ let sorting (w : _ Catalog.work) records selector order ~wanted ?(most = max_int
   let spent () = Scan.spent scan + Sort.fetched sort in
   let foretells = foretells way.plan in
   let is_lost () = let spent = spent () and found = Int.min wanted (Sort.sure sort) in spent > most || is_lost ~foretells ~most ~spent ~found ~wanted in
-  while not (Scan.at_end scan || is_lost ()) do
+  let take () =
     Catalog.keep_pace w;
     List.iter (fun raw -> if matches raw then Sort.add sort raw ~key:(key raw)) (Sort.take sort scan test order ~most:((most / 8) + 1))
-  done;
-  let is_done = Scan.at_end scan and before = Scan.documents scan and spent_before = Scan.spent scan in
+  in
+  let is_open () = (not (Scan.at_end scan)) || Sort.is_full sort scan in
+  while is_open () && not (is_lost ()) do take () done;
+  let is_done = not (is_open ()) and before = Scan.documents scan and spent_before = Scan.spent scan in
   close_scan ();
   if not is_done then begin close (); None end
   else begin

@@ -14,18 +14,22 @@ typedef struct { uint32_t count, room; item items[]; } items;
    entries or documents, and gives no more than so many things at once, or documents that have about so many BYTES. */
 enum { STEPS = 4096, GIVEN = 256, A_STEP = 8 /* of the work of a filter */, BYTES = 1 << 20 };
 
-/* as many as have room in so many bytes, if they are as large as others were; one at least */
-static inline uint32_t so_many_in(size_t bytes, size_t size, uint32_t others) {
-  const size_t n = size > 0 ? bytes * others / size : TOGETHER;
-  return n == 0 ? 1 : n < TOGETHER ? (uint32_t)n : TOGETHER;
+/* So many documents are looked up at once at first, and then four times as many each time, up to those that are best looked up [together]. But all of them have to be done in
+   one go: that depends on how much work it was to ask as many others, and on the size of those that were found. */
+enum { AT_FIRST = 8 };
+static inline uint32_t so_many_after(uint32_t before, uint32_t together, size_t work, uint32_t asked, size_t size, uint32_t found) {
+  size_t most = 4 * (size_t)before < together ? 4 * before : together;
+  if (work * most > TOO_MUCH / 2 * (size_t)asked) most = TOO_MUCH / 2 * (size_t)asked / work;
+  if (size * most > BYTES * (size_t)found) most = BYTES * (size_t)found / size;
+  return most > 0 ? (uint32_t)most : 1;
 }
 
-/* So many documents are looked up at once at first, and then twice as many each time, but all have to be done in one go: one if the others were much work,
-   and no more than what one go gives if they were large. */
-enum { AT_FIRST = 8 };
-static inline uint32_t so_many_after(uint32_t before, size_t work, size_t size, uint32_t others) {
-  const uint32_t most = work > TOO_MUCH / 2 ? 1 : so_many_in(BYTES, size, others);
-  return 2 * before < most ? 2 * before : most;
+/* And to find so many more of those that count, as many as it takes if they come as often as they did among those that were asked. But a few of these do not say much:
+   so it is no more than they were, unless all that are looked up have to count. */
+static inline uint32_t so_many_for(uint32_t missing, size_t asked, size_t counted) {
+  const double n = (double)missing * (double)(asked + 1) / (double)(counted + 1);
+  const uint32_t most = asked < missing ? missing : asked < MOST_TOGETHER ? (uint32_t)asked : MOST_TOGETHER;
+  return n < most ? (uint32_t)n : most;
 }
 
 static inline raw document(const item *i) { return (raw){ i->document.mv_data, (uint32_t)i->document.mv_size, DOCUMENT }; }

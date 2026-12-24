@@ -121,6 +121,7 @@ static __attribute__((noinline)) void look_ahead(walk *w) {
 /* ---- pages that are needed now, or soon ------------------------------------------------------------------------------------------------------- */
 
 int leaves_are_far(const MDB_txn *txn) { return is_far(txn->mt_env, LEAVES); }
+uint32_t so_many_together(const MDB_txn *txn) { return is_far(txn->mt_env, LEAVES) || is_far(txn->mt_env, VALUES) ? MOST_TOGETHER : TOGETHER; }
 
 void expect_twigs(const MDB_txn *txn, const twig *twigs, uint32_t n) {
   stretch next[AT_ONCE];
@@ -148,9 +149,9 @@ static inline void judge(const MDB_env *env, trust t, stretch *others, uint32_t 
 /* Documents that have pages of their own, and where it is to be written what is in them. */
 typedef struct {
   uint32_t n, pages;
-  stretch at[TOGETHER];
-  MDB_node *node[TOGETHER];
-  MDB_val *into[TOGETHER];
+  stretch at[MOST_TOGETHER];
+  MDB_node *node[MOST_TOGETHER];
+  MDB_val *into[MOST_TOGETHER];
 } values;
 
 static stretch pages_of(const MDB_node *node) {

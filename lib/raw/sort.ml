@@ -3,6 +3,7 @@ type t = nativeint
 external create : wanted:int -> t = "burrow_sort_create"
 external close : t -> unit = "burrow_sort_close" [@@noalloc]
 external take : t -> Scan.t -> Query.Selector.test option -> Query.Sorter.t -> most:int -> unit = "burrow_sort_take"
+external is_full : t -> Scan.t -> bool = "burrow_sort_full" [@@noalloc]
 external add : t -> Raw.t -> key:string -> unit = "burrow_sort_add"
 external taken : t -> int = "burrow_sort_taken" [@@noalloc]
 external sure : t -> int = "burrow_sort_sure" [@@noalloc]

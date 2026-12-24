@@ -251,6 +251,51 @@ let%test_unit "scans" =
           fail (Printf.sprintf "%d found, %d expected (%s, %s)" (List.length found) (List.length expected) (if backwards then "backwards" else "forwards") (if once = Never then "all" else "once"))
       done)
 
+(* Who looks for a few of which hardly any count has many looked up at once. What was not needed is there for the next call, whatever that wants to know. *)
+let%test_unit "a few at a time, in steps of any length" =
+  Random.init 10;
+  let n = 3000 and asked = ref 0 and kept = ref 0 in
+  with_table (fun txn table ->
+      let index = Option.get (L.dbi_open txn "entries" ~create:true) in
+      let docs = Array.init n (fun k -> d [ ("n", Bson.int (k * 7919 mod 100)) ]) in
+      Array.iteri (fun k doc -> L.put txn table (key k) (Codec.encode doc)) docs;
+      let place k = k * 31 mod n in
+      put_entries txn index (List.init n (fun k -> (key (place k), key k)));
+      let below most = d [ ("n", d [ ("$lt", Bson.int most) ]) ] in
+      let only_ocaml most = d [ ("$expr", d [ ("$gt", Bson.array [ Bson.int most; Bson.str "$n" ]) ]) ] in
+      for _ = 1 to 400 do
+        let most = Random_bson.pick [ 0; 1; 3; 30; 100 ] and backwards = Random.bool () in
+        let selector = Random_bson.pick [ None; Some (below most); Some (d [ ("$or", Bson.array [ below (most / 2); only_ocaml most ]) ]) ] in
+        let matcher = Option.map Query.Matcher.compile selector in
+        let counts doc = Option.fold matcher ~none:true ~some:(fun m -> Query.Matcher.matches m doc) and test = Option.map Raw.test matcher in
+        let matches (raw : Raw.t) = raw.sure || counts (Raw.decode raw) in
+        let through_index = Random.bool () in
+        let run : Scan.run = { table = (if through_index then index else table); index = through_index; prefix = 0; ranges = nowhere_inside [ everything ]; values = []; inside = [] } in
+        let scan = Scan.open_ txn ~records:table (how Never) ~at_once:(1 + Random.int 256) [ { backwards; runs = [ run ]; certain = false; key = None } ] in
+        let all = List.init n Fun.id in
+        let all = if through_index then List.sort (fun a b -> compare (place a) (place b)) all else all in
+        let left = ref (List.filter (fun k -> counts docs.(k)) (if backwards then List.rev all else all)) in
+        let leave k = left := List.filteri (fun i _ -> i >= k) !left in
+        let few = !asked + 40 in
+        while not (Scan.at_end scan) do
+          let before = Scan.documents scan and most = if !asked < few then Random_bson.pick [ 1; 1; 2; 5; 25 ] else 300 in
+          (match Random.int 5 with
+           | 0 when selector = None -> leave (Scan.skip scan ~most:(Random.int 50))
+           | 1 -> let sure, others = Scan.count scan test in leave (sure + List.length (List.filter matches others))
+           | _ ->
+             let steps = Random_bson.pick [ None; None; Some 1; Some 40 ] in
+             let found = List.filter matches (Scan.next ?steps scan test ~most) in
+             check "the next ones" (List.map Raw.key found = List.map key (List.filteri (fun i _ -> i < List.length found) !left));
+             if found <> [] && Scan.documents scan = before then incr kept;
+             leave (List.length found));
+          incr asked
+        done;
+        check "none is missing" (!left = []);
+        check (Printf.sprintf "%d of %d were looked at" (Scan.documents scan) n) (Scan.documents scan <= n);
+        Scan.close scan
+      done);
+  check (Printf.sprintf "%d of %d found something without a look" !kept !asked) (!kept > 40)
+
 (* entries of several values, some of them turned around, of which some have to be in ranges *)
 let%test_unit "values in keys" =
   Random.init 6;
@@ -517,7 +562,7 @@ let%test_unit "entries of an index" =
 (* An index can have all that they are sorted by. Then they come as they would without it, and few of them are looked at. *)
 let%test_unit "sorting by entries" =
   Random.init 9;
-  let entries_taken = ref 0 and spared = ref 0 and left_open = ref 0 and passed_over = ref 0 and ended = ref 0 in
+  let entries_taken = ref 0 and spared = ref 0 and left_open = ref 0 and passed_over = ref 0 and ended = ref 0 and full = ref 0 in
   with_table (fun txn table ->
       let index = Option.get (L.dbi_open txn "entries" ~create:true) in
       let names = [ "a"; "b"; "c"; "d" ] in
@@ -623,11 +668,15 @@ let%test_unit "sorting by entries" =
           let by_document raw = String.concat "" (List.map turned (Query.Sorter.keys order (Raw.decode raw))) in
           let matches raw = counts (Raw.decode raw) in
           let most = if Random.int 3 = 0 then Some (Random_bson.pick [ 0; 1; 100; 1000 ]) else None in
-          while not (Scan.at_end scan) do
+          (* those that have not said whether they count are asked before the first ones are given, or then *)
+          let settles = Random.bool () in
+          while (not (Scan.at_end scan)) || (settles && Sort.is_full sort scan) do
+            if Scan.at_end scan then incr full;
             let before = Scan.documents scan + Sort.fetched sort in
             List.iter (fun (raw : Raw.t) -> incr left_open; if raw.sure || matches raw then Sort.add sort raw ~key:(by_document raw)) (Sort.take sort scan test order ?most);
             let looked_at = Scan.documents scan + Sort.fetched sort - before in
-            Option.iter (fun most -> check (Printf.sprintf "%d looked at, and not %d" looked_at most) (looked_at < Int.max 64 most + 32)) most
+            (* and once more so many together, as if they came from a disk *)
+            Option.iter (fun most -> check (Printf.sprintf "%d looked at, and not %d" looked_at most) (looked_at < Int.max 64 most + 128)) most
           done;
           let others = Option.map (fun _ -> matches) selector in
           let found = List.map Raw.decode (those_of ?others sort test ~skip ~limit) in
@@ -648,9 +697,9 @@ let%test_unit "sorting by entries" =
         done
       done);
   check
-    (Printf.sprintf "%d entries, %d times not all documents, %d left to OCaml, %d times over some entries, %d times to the end before that" !entries_taken !spared !left_open
-       !passed_over !ended)
-    (!entries_taken > 100_000 && !spared > 1000 && !left_open > 500 && !passed_over > 50 && !ended > 100)
+    (Printf.sprintf "%d entries, %d times not all documents, %d left to OCaml, %d times over some entries, %d times to the end before that, %d times full there" !entries_taken
+       !spared !left_open !passed_over !ended !full)
+    (!entries_taken > 100_000 && !spared > 1000 && !left_open > 500 && !passed_over > 50 && !ended > 100 && !full > 100)
 
 (* One call does not take all of them. *)
 let%test_unit "very many values in a document" =

@@ -40,6 +40,7 @@ struct taker {
 int next_entries(scan *s, value test, uint32_t wanted, size_t steps, taker *by);
 void records_of(const scan *s, MDB_txn **txn, MDB_dbi *records);
 const sort_key *sort_key_of(const scan *s); /* that of the entries which come next, or NULL */
+int scan_is_over(const scan *s);
 
 /* ---- in pieces, for several threads ----------------------------------------------------------------------
 

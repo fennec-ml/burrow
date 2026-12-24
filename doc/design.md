@@ -205,7 +205,8 @@ of a projection that computes nothing C makes the result by copying (`Shown`), b
 A page that is not in memory has to come from the disk, and in the time that one takes there could come dozens. So whoever goes through a table asks for the
 next leaves before they are needed, and whoever looks up many documents asks for all of their pages before waiting for the first (`ahead.c`). Only the system
 knows what is in memory, and to ask it takes longer than the work on most pages, so the clock decides: who has waited asks, and as long as everything is there
-nobody does.
+nobody does. If only a few documents are wanted, and hardly any count, as many are looked up at once as it should take to find those that are missing, as far as the
+others tell. Those that were not needed yet are there for the next call.
 
 ## Places
 

@@ -38,6 +38,8 @@ typedef struct {
   finder finder;
   uint32_t together; /* so many of them are fetched at once */
   size_t fetched;
+  size_t asked_of, counted; /* so many were asked whether they count, and so many may */
+  size_t brought; /* so many documents came from the scan */
 } sort;
 
 #define Sort_val(v) ((sort *)Nativeint_val(v))
@@ -222,9 +224,9 @@ value burrow_sort_close(value v) {
   return Val_unit;
 }
 
-/* Fetches the documents of those that have none yet, TOGETHER at most, and asks those that are not sure whether they count. One that is gone does not. */
+/* Fetches the documents of those that have none yet, MOST_TOGETHER at most, and asks those that are not sure whether they count. One that is gone does not. */
 static void look_at(sort *s, item *some, uint32_t n, value test, enum answer *counts, size_t *work, size_t *size) {
-  entry at[TOGETHER];
+  entry at[MOST_TOGETHER];
   uint32_t m = 0;
   for (uint32_t i = 0; i < n; i++) if (!some[i].document.mv_data) at[m++].key = some[i].key;
   if (m > 0) check(find_all(&s->finder, s->txn, s->records, at, m));
@@ -233,27 +235,31 @@ static void look_at(sort *s, item *some, uint32_t n, value test, enum answer *co
   for (uint32_t i = 0, k = 0; i < n; i++) {
     if (!some[i].document.mv_data) some[i].key = at[k].key, some[i].document = at[k++].data;
     counts[i] = !some[i].document.mv_data ? NO : some[i].sure || test == Val_none ? YES : passes(Some_val(test), document(&some[i]), work);
+    s->asked_of++;
+    s->counted += counts[i] != NO;
     some[i].sure = counts[i] == YES;
     *size += some[i].document.mv_size;
   }
-  s->together = so_many_after(s->together, *work - before, *size - others, n);
+  s->together = so_many_after(s->together, so_many_together(s->txn), *work - before, n, *size - others, n);
 }
 
 /* On with a full pile, for so many steps. What only OCaml can say goes to the items. It is to be called again if the pile is full still. */
 static void settle(sort *s, value test, items *left, size_t until) {
   pile *p = &s->piles[s->count - 1];
   uint32_t known = 0, at = 0, steps = 0;
+  const uint32_t few = s->wanted < AT_FIRST ? (uint32_t)s->wanted : AT_FIRST;
   size_t work = 0, size = 0;
   sort_lines(p->texts.at, p->lines, p->count);
   while (known < s->wanted && at < p->count && left->count < left->room && size < BYTES && steps + work / A_STEP < until) {
-    item some[TOGETHER];
-    enum answer counts[TOGETHER];
-    uint32_t place[TOGETHER], n = 0, to = at;
+    item some[MOST_TOGETHER];
+    enum answer counts[MOST_TOGETHER];
+    uint32_t place[MOST_TOGETHER], n = 0, to = at;
     const uint32_t room = left->room - left->count, most = room < s->together ? room : s->together;
-    /* as many as are missing if all of them count, and if one has to be fetched, a few */
-    for (; to < p->count && n < most && (known + to - at < s->wanted || (n > 0 && n < AT_FIRST)); to++) {
+    /* as many as are missing, and if one has to be fetched, a few */
+    for (size_t missing = s->wanted - known, enough = so_many_for(missing, s->asked_of, s->counted); to < p->count && n < most && (n < enough || (n > 0 && n < few)); to++) {
       const item it = item_of_line(p, &p->lines[to]);
       if (!it.sure) some[n] = it, place[n++] = to;
+      else if (missing > 0) enough = --missing > 0 ? so_many_for(missing, s->asked_of, s->counted) : 0;
     }
     look_at(s, some, n, test, counts, &work, &size);
     for (uint32_t i = 0; at < to; at++) {
@@ -286,6 +292,13 @@ static void settle(sort *s, value test, items *left, size_t until) {
   s->taker.has_enough = 0;
 }
 
+/* Whether there are more than are wanted, and some of them have not said yet whether they count. */
+static int is_full(const sort *s, const scan *from) {
+  return s->taker.has_enough || (s->open > 0 && scan_is_over(from) && s->count == 1 && s->wanted <= MOST_CUT && s->wanted < s->piles->count);
+}
+
+value burrow_sort_full(value v, value from) { return Val_bool(is_full(Sort_val(v), scan_of(from))); }
+
 /* Sorter.t */
 enum { FIELDS = 0, COLLATION = 5 };
 
@@ -299,19 +312,21 @@ value burrow_sort_take(value v, value from, value test, value order, value most)
   const value fields = Field(order, FIELDS), letters = letters_of(Field(order, COLLATION));
   const uint32_t paths = length(fields);
   records_of(scan_of(from), &s->txn, &s->records);
-  if (s->taker.has_enough) {
+  if (is_full(s, scan_of(from))) {
     all->count = 0;
     settle(s, test, all, steps);
     return Val_unit;
   }
-  /* where documents are fetched to be sorted, a pile is cut before the next ones come: fewer of these will do then */
+  /* where documents are fetched to be sorted, a pile is cut before the next ones come: fewer of these will do then, but the more were cut before the less that changes */
   const sort_key *key = sort_key_of(scan_of(from));
   if (key && (s->asks_all || !key->is_whole)) {
     const pile *p = with_room(s);
     if (!p) caml_raise_out_of_memory();
-    if (s->most - p->count < wanted) wanted = (uint32_t)(s->most - p->count);
+    const size_t enough = s->most - p->count + (s->bounded ? s->brought / 8 : 0);
+    if (enough < wanted) wanted = (uint32_t)enough;
   }
   check(next_entries(scan_of(from), test, wanted, steps, &s->taker));
+  s->brought += all->count;
   for (uint32_t i = 0; i < all->count; i++) {
     const item *found = &all->items[i];
     pile *p = with_room(s);
@@ -411,9 +426,9 @@ value burrow_sort_next(value v, value test, value most, value steps_, value only
   if (Bool_val(only_keys) || s->seen == 0) while (n < all && s->count) found[n++] = next_of_all(s);
   for (uint32_t steps = 0; n < all && s->count && size < BYTES && steps + work / A_STEP < until;) {
     item *some = &found[n];
-    enum answer counts[TOGETHER];
+    enum answer counts[MOST_TOGETHER];
     /* if nothing is asked of them, all of them are given */
-    uint32_t m = 0, at_once = test == Val_none ? TOGETHER : s->together;
+    uint32_t m = 0, at_once = test == Val_none ? so_many_together(s->txn) : s->together;
     while (m < at_once && n + m < all && s->count) some[m++] = next_of_all(s);
     look_at(s, some, m, test, counts, &work, &size);
     for (uint32_t i = 0; i < m; i++) if (counts[i] != NO) found[n++] = some[i];

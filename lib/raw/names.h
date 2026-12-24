@@ -168,6 +168,7 @@
 #define next_entries burrow_next_entries
 #define next_slice burrow_next_slice
 #define records_of burrow_records_of
+#define scan_is_over burrow_scan_is_over
 #define scan_of burrow_scan_of
 #define scan_of_pieces burrow_scan_of_pieces
 #define sort_key_of burrow_sort_key_of

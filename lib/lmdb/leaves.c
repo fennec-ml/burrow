@@ -375,8 +375,8 @@ size_t walk_between(const walk *start, const walk *w) {
 
 /* ---- many at once --------------------------------------------------------------------------- */
 
-/* Looking up one key is waiting for memory, a few times over, and nothing else can go on meanwhile. So TOGETHER keys take each
-   step at the same time: what the next step needs of all of them is on its way when the first one comes to it. */
+/* Looking up one key is waiting for memory, a few times over, and nothing else can go on meanwhile. So many keys take each step
+   at the same time: what the next step needs of all of them is on its way when the first one comes to it. */
 
 /* The entry looked for is among the [among] from [at] on. [first] and [last] are the ends of the key, eight bytes each. */
 typedef struct { MDB_page *page; pgno_t number; uint32_t at, among; uint64_t first, last; } search;
@@ -428,7 +428,7 @@ static int go_down(finder *f, search *s, uint32_t n, int height) {
   const MDB_env *env = c->mc_txn->mt_env;
   const int far = n > 1 && is_far(env, height), looks = !far && height == LEAVES && n >= 8 && is_time_to_look(f);
   const trust there = looks ? trusted(n) : (trust){ 0, 0 };
-  stretch pages[TOGETHER];
+  stretch pages[MOST_TOGETHER];
   if (far) f->trusts = f->pace = 0;
   for (uint32_t i = 0; i < n; i++) s[i].number = NODEPGNO(NODEPTR(s[i].page, s[i].at));
   if (far || looks) for (uint32_t i = 0; i < n; i++) pages[i] = (stretch){ s[i].number, 1 };
@@ -464,7 +464,7 @@ static int read_found(MDB_cursor *c, const search *s, entry *wanted, uint32_t n)
 
 static int look_up(finder *f, entry *wanted, uint32_t n) {
   MDB_cursor *c = Cursor(f);
-  search s[TOGETHER];
+  search s[MOST_TOGETHER];
   int rc;
   for (uint32_t i = 0; i < n; i++) {
     const MDB_val *key = &wanted[i].key;
@@ -508,13 +508,14 @@ int find_all(finder *f, MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n) 
     for (uint32_t i = 0; i < n; i++) wanted[i].data = (MDB_val){ 0, NULL };
     return MDB_SUCCESS;
   }
+  const uint32_t most = so_many_together(txn);
   for (uint32_t m = 1; n > 0 && rc == MDB_SUCCESS; wanted += m, n -= m)
     if (is_beside(f, &wanted->key)) {
       rc = read_node(Cursor(f), NODEPTR((MDB_page *)f->leaf, f->at), wanted);
       f->row++;
       m = 1;
     } else {
-      m = f->row >= 8 ? 1 : n < TOGETHER ? n : TOGETHER;
+      m = f->row >= 8 ? 1 : n < most ? n : most;
       f->row = 0;
       rc = look_up(f, wanted, m);
     }

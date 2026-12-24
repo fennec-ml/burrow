@@ -43,6 +43,8 @@ struct scan {
   uint32_t each; /* only one document for all keys that begin with the same values, so many */
   uint64_t nulls; /* bit by bit, the values that must not be null for that */
   uint32_t together; /* so many documents are looked up at once */
+  uint32_t first, last; /* of those that were looked up, for they are still to be asked: enough were found before */
+  size_t asked_of, counted; /* so many were asked whether they count, and so many may */
   enum { NEVER, IF_SEVERAL, ALWAYS } once; /* as in scan.mli */
   int ended;
   size_t steps, documents; /* what was looked at */
@@ -50,6 +52,7 @@ struct scan {
   set seen;
   MDB_val group; /* the key of the last entry, if [each] */
   uint8_t ahead[LONGEST_KEY]; /* the key that a run goes on to */
+  entry looked_up[MOST_TOGETHER];
   items *found;
 };
 
@@ -58,6 +61,7 @@ struct scan {
 items *items_of(value v) { return Scan_val(v)->found; }
 scan *scan_of(value v) { return Scan_val(v); }
 void records_of(const scan *s, MDB_txn **txn, MDB_dbi *records) { *txn = s->txn, *records = s->records; }
+int scan_is_over(const scan *s) { return s->ended && s->first == s->last; }
 const sort_key *sort_key_of(const scan *s) { return !s->ended && s->part->key.fields ? &s->part->key : NULL; }
 
 /* ---- the values in a key ------------------------------------------------------------------------ */
@@ -259,9 +263,9 @@ static int leave_behind(scan *s, const sort_key *key, const MDB_val *last, int *
 /* If there is only little to leave behind each time, it is tried after so many. */
 enum { SELDOM = 1024 };
 
-/* What the next entries lead to: the keys of documents and, if [fetch], the documents. It can be nothing before the end. Those that
-   are sure are only counted with [passed], and those that [by] takes are not among them. */
-static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch, size_t *passed, taker *by) {
+/* What the next entries lead to: the keys of documents, or those of the collection with their documents. It can be nothing before the end. Those that are sure are only
+   counted with [passed], and those that [by] takes are not among them. */
+static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, size_t *passed, taker *by) {
   const sort_key *key = by && s->part->key.fields ? &s->part->key : NULL;
   if (key && most > by->left) most = by->left;
   int index = s->part->index, rc = in_part(s, into, most, n);
@@ -305,11 +309,23 @@ static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch, 
       by->left = by->stride;
     }
   }
-  if (!fetch) return MDB_SUCCESS;
-  s->documents += *n;
-  if (!index) return MDB_SUCCESS;
-  s->steps += *n;
-  return find_all(&s->finder, s->txn, s->records, into, *n);
+  return MDB_SUCCESS;
+}
+
+/* The next documents, so many at most. Of the entries of an index as many are read as it takes to look up all of them at once. */
+static int look_up(scan *s, uint32_t most, size_t *passed, taker *by) {
+  const part *of = s->part;
+  uint32_t n = 0;
+  int rc;
+  s->first = s->last = 0;
+  do {
+    rc = advance(s, s->looked_up + n, most - n, &s->last, passed, by);
+    n = s->last += n;
+  } while (rc == MDB_SUCCESS && of->index && n < most && s->steps < s->until && s->part == of && !(by && by->has_enough));
+  s->documents += n;
+  if (rc != MDB_SUCCESS || !of->index) return rc;
+  s->steps += n;
+  return find_all(&s->finder, s->txn, s->records, s->looked_up, n);
 }
 
 /* on behind all keys that begin with the same values as the last one, unless it has a null where that does not say enough */
@@ -353,36 +369,44 @@ static void begin_with(scan *s, size_t steps) { s->until = s->steps + (steps < S
 #define NOT_ASKED Val_int(1)
 
 static int go_on(scan *s, value test, uint32_t wanted, size_t *sure, taker *by) {
-  entry next[TOGETHER];
   size_t size = 0;
-  uint32_t n;
   items *b = s->found;
   int rc = MDB_SUCCESS;
   b->count = 0;
-  while (rc == MDB_SUCCESS && s->steps < s->until && b->count < wanted && size < BYTES && !s->ended && !(by && by->has_enough)) {
-    if (sure && s->part->certain && by_the_leaf(s)) {
-      size_t passed = 0;
-      rc = pass_over(s, PASSED * STEPS, &passed);
-      *sure += passed;
-      continue;
-    }
-    uint32_t left = wanted - b->count, room = so_many_in(BYTES - size, size, b->count), most = s->each ? 1 : left < s->together ? left : s->together;
-    if (most > room) most = room;
+  while (rc == MDB_SUCCESS && s->steps < s->until && b->count < wanted && size < BYTES && !scan_is_over(s) && !(by && by->has_enough)) {
     size_t work = 0;
-    if ((rc = advance(s, next, most, &n, 1, sure, by)) != MDB_SUCCESS) break;
-    for (uint32_t i = 0; i < n && rc == MDB_SUCCESS; i++) {
-      if (!next[i].data.mv_data) continue;
-      item found = { next[i].key, next[i].data, 1 };
-      enum answer a = next[i].sure || test == Val_none ? YES : test == NOT_ASKED ? MAYBE : passes(Some_val(test), document(&found), &work);
+    if (s->first == s->last) {
+      if (sure && s->part->certain && by_the_leaf(s)) {
+        size_t passed = 0;
+        rc = pass_over(s, PASSED * STEPS, &passed);
+        *sure += passed;
+        continue;
+      }
+      const uint32_t enough = s->each ? 1 : so_many_for(wanted - b->count, s->asked_of, s->counted);
+      if ((rc = look_up(s, enough < s->together ? enough : s->together, sure, by)) != MDB_SUCCESS) break;
+    }
+    const entry *next = s->looked_up;
+    const size_t before = b->count + (sure ? *sure : 0);
+    uint32_t i = s->first;
+    for (const uint32_t n = s->last; i < n;) {
+      const entry *e = &next[i++];
+      if (!e->data.mv_data) continue;
+      item found = { e->key, e->data, 1 };
+      enum answer a = e->sure || test == Val_none ? YES : test == NOT_ASKED ? MAYBE : passes(Some_val(test), document(&found), &work);
       if (a == NO) continue;
       found.sure = a == YES;
-      if (found.sure && s->each) rc = leave_group(s);
+      if (found.sure && s->each && (rc = leave_group(s)) != MDB_SUCCESS) break;
       if (sure && found.sure) { ++*sure; continue; }
       b->items[b->count++] = found;
       size += found.document.mv_size;
+      if (b->count == wanted) break;
     }
+    const uint32_t asked = i - s->first;
+    s->first = i;
+    s->asked_of += asked;
+    s->counted += b->count + (sure ? *sure : 0) - before;
     s->steps += work / A_STEP;
-    s->together = so_many_after(s->together, work, size, b->count);
+    s->together = so_many_after(s->together, so_many_together(s->txn), work, asked, size, b->count);
   }
   return rc;
 }
@@ -403,7 +427,7 @@ value burrow_scan_count(value v, value test) {
 
 int next_documents(scan *s, uint32_t wanted, const items **found) {
   *found = s->found;
-  if (s->ended) return MDB_NOTFOUND;
+  if (scan_is_over(s)) return MDB_NOTFOUND;
   begin_with(s, STEPS);
   return go_on(s, NOT_ASKED, wanted < s->found->room ? wanted : s->found->room, NULL, NULL);
 }
@@ -437,7 +461,7 @@ int begin_cuts(cuts *c, scan *of, size_t *pieces) {
   uint32_t leaves;
   int rc;
   *c = (cuts){ .of = of, .entries = (uint32_t)entries };
-  if (of->ended || of->runs_end - of->runs != 1 || p->end - p->at != 1 || of->once || of->each || of->asked.n_places) return MDB_INCOMPATIBLE;
+  if (of->ended || of->first < of->last || of->runs_end - of->runs != 1 || p->end - p->at != 1 || of->once || of->each || of->asked.n_places) return MDB_INCOMPATIBLE;
   if ((rc = walk_ready(of->txn, of->records, 1, &leaves)) != MDB_SUCCESS) return rc;
   if ((rc = walk_ready(of->txn, of->runs->table, c->entries, &c->leaves)) != MDB_SUCCESS) return rc;
   *pieces = entries_of(of, ENOUGH * entries) / entries;
@@ -513,13 +537,14 @@ value burrow_scan_skip(value v, value most) {
   scan *s = Scan_val(v);
   size_t all = Long_val(most) < PASSED * STEPS ? Long_val(most) : PASSED * STEPS, passed = 0;
   begin_with(s, STEPS);
+  for (; passed < all && s->first < s->last; passed++) s->first++;
   while (s->steps < s->until && passed < all && !s->ended) {
     size_t left = all - passed, n;
     if (by_the_leaf(s)) check(pass_over(s, left, &n));
     else {
       entry next[TOGETHER];
       uint32_t m = 0;
-      check(advance(s, next, left < TOGETHER ? (uint32_t)left : TOGETHER, &m, 0, NULL, NULL));
+      check(advance(s, next, left < TOGETHER ? (uint32_t)left : TOGETHER, &m, NULL, NULL));
       s->steps++;
       n = m;
     }
@@ -530,7 +555,7 @@ value burrow_scan_skip(value v, value most) {
 
 value burrow_scan_items(value v) { return raw_list(items_of(v)->items, items_of(v)->count); }
 
-value burrow_scan_ended(value v) { return Val_bool(Scan_val(v)->ended); }
+value burrow_scan_ended(value v) { return Val_bool(scan_is_over(Scan_val(v))); }
 value burrow_scan_documents(value v) { return Val_long(Scan_val(v)->documents); }
 
 /* There is a step for each document. Five others take as long as one if something is asked of entries, or ten. */
