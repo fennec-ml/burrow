@@ -124,6 +124,7 @@ let parse_burrow rest =
       Error "a burrow:// address ends in an absolute path, the last part of it the database: burrow:///var/lib/app/main"
     else Ok ()
   in
+  (* burrow://tmp/shop/main has a slash too few. As a host called tmp it would open a port, and look for the files in /shop. *)
   let is_plain = function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' -> true | _ -> false in
   let* () =
     if authority <> "" && authority <> "localhost" && String.for_all is_plain authority then

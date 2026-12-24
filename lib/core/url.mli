@@ -3,7 +3,8 @@
     - [:memory:] keeps it in memory, and it is gone with the process.
     - [burrow:///var/lib/app/main] keeps it on disk in this process. The last part of the path is the name of the database, and has no dots and spaces, as in
       MongoDB.
-    - [burrow://user:password@127.0.0.1:27017/var/lib/app/main] does the same and lets mongosh and drivers in on that port.
+    - [burrow://user:password@127.0.0.1:27017/var/lib/app/main] does the same and lets mongosh and drivers in on that port. A host of a single word needs
+      one, but for [localhost]: in [burrow://var/lib/app/main] a slash is missing.
     - [mongodb://…] and [mongodb+srv://…] are a MongoDB server.
 
     Options of a [burrow://] address: [sync=full], [sync=relaxed] or [sync=none] says what a write waits for, see
