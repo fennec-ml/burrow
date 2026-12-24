@@ -187,11 +187,12 @@ let parse_mongo uri rest =
   (* a login may have any sign but @ as it is *)
   let rest = match cut '@' rest with _, Some rest -> rest | rest, None -> rest in
   let hosts, options = cut '?' rest in
-  let db = match cut '/' hosts with _, Some db when db <> "" -> decode db | _ -> default_db in
+  let hosts, db = match cut '/' hosts with hosts, Some db when db <> "" -> (hosts, decode db) | hosts, _ -> (hosts, default_db) in
   let options = Option.value ~default:"" options in
   (* with another @ behind it, this is a piece of a password, which nobody is to read in a log *)
   let is_login = String.contains options '@' in
-  match List.find_map (mistake ~is_login) (String.split_on_char '&' options) with Some why -> Error why | None -> Ok (Mongo { uri; db })
+  if String.contains hosts '@' then Error "an @ of the user or the password is written as %40"
+  else match List.find_map (mistake ~is_login) (String.split_on_char '&' options) with Some why -> Error why | None -> Ok (Mongo { uri; db })
 
 let parse s =
   let s = String.trim s in

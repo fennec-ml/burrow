@@ -75,4 +75,4 @@ let%test_unit "what is wrong is told without the login" =
       match parse address with
       | Error why when Hunt_unit.contains why "secret" -> failwith why
       | _ -> ())
-    [ "burrow://ops:secret/x"; "mongodb://ops:p@h?secret=1@h/x"; "mongodb://ops:pass?secret"; "burow://ops:secret@h/x" ]
+    [ "burrow://ops:secret/x"; "mongodb://ops:p@h?secret=1@h/x"; "mongodb://ops:pass?secret"; "mongodb://ops:p@secret@h/x"; "burow://ops:secret@h/x" ]

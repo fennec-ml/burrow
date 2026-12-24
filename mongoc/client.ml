@@ -1,6 +1,7 @@
 exception Unreachable = Burrow_db.Driver.Unreachable
 
-let unreachable why = raise (Unreachable { why; maybe_done = false })
+let away ?(maybe_done = false) why = Unreachable { why = Advice.unreachable why; maybe_done }
+let unreachable why = raise (away why)
 
 type time = int
 type t = { pool : Raw.pool; ask : (Raw.inbox -> int -> Raw.job) -> Raw.outcome; time : time Atomic.t }
@@ -70,8 +71,8 @@ let understood ~within ({ answer; _ } as o : Raw.outcome) =
     | 0, None -> None
     | 0, Some e -> Some (refusal e)
     | 1, _ when list answer "writeErrors" <> [] -> None
-    | 1, _ -> Some (Query.Refused.Refused (o.code, o.why))
-    | whose, _ -> Some (Unreachable { why = o.why; maybe_done = whose = 3 })
+    | 1, _ -> Some (Query.Refused.Refused (o.code, Advice.refused o.code o.why))
+    | whose, _ -> Some (away ~maybe_done:(whose = 3) o.why)
   in
   let says label = List.mem (Bson.String label) (list answer "errorLabels") in
   let again = says "TransientTransactionError" || (within && o.whose <> 3 && says "RetryableError") in
