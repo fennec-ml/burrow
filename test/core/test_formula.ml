@@ -146,6 +146,43 @@ let%test_unit "a condition is a gate, behind all that can fail before it" =
     ~gates:1 [] ~fields:[ "b"; "c"; "a" ] ~results:[ 6 ]
     [ Field (0, 0); Field (0, 1); Call (Abs, [| 1 |]); Field (0, 2); Call (More, [| 0; 3 |]); Call (Both, [| 4; 2 |]); Call (After, [| 2; 5 |]) ]
 
+(* Where each condition begins, at which path, and with what: a field of the documents, or something made. *)
+let%test_unit "the condition of a selector goes along its own path" =
+  let ask stages expected =
+    let formula, paths = Option.get (compiled ~front:(front stages) []) in
+    let one = function
+      | Meets { test = At { path; _ }; asked; value } ->
+        let begins = match asked with The_field -> "field" | The_value -> "value" | In_the_value -> "in" in
+        Some (Printf.sprintf "%s %s %s" begins (Query.Path.to_string path) (match formula.nodes.(value) with Field (_, n) -> List.nth paths n | _ -> "made"))
+      | _ -> None
+    in
+    check_eq (String.concat ", " stages) ~show:(String.concat ", ") ~expected ~got:(List.filter_map one (Array.to_list formula.nodes))
+  in
+  ask [ {|{"$set": {"x": {"$abs": "$a"}}}|}; {|{"$match": {"x": {"$gt": 5}}}|} ] [ "value x made" ];
+  (* it is only somewhere else *)
+  ask [ {|{"$set": {"x": "$a"}}|}; {|{"$match": {"x": 5}}|} ] [ "field a a" ];
+  ask [ {|{"$set": {"x": "$a"}}|}; {|{"$match": {"x.0.b": 5}}|} ] [ "field a.0.b a.0.b" ];
+  ask [ {|{"$replaceRoot": {"newRoot": "$a.b"}}|}; {|{"$match": {"c.0": 5}}|} ] [ "field a.b.c.0 a.b.c.0" ];
+  ask [ {|{"$set": {"x": "$$ROOT"}}|}; {|{"$match": {"x.a.b": 5}}|} ] [ "field a.b a.b" ];
+  (* an expression makes an array of all that is at such a path, and the condition goes on in that *)
+  ask [ {|{"$set": {"x": "$a.b"}}|}; {|{"$match": {"x.c": 5}}|} ] [ "in c a.b" ];
+  (* what is not there needs no condition *)
+  ask [ {|{"$replaceRoot": {"newRoot": {"p": "$a", "q": {"r": {"$abs": "$b"}}}}}|}; {|{"$match": {"p.c": 5, "q.r": 6, "q.s": 7, "a": 8}}|} ]
+    [ "field a.c a.c"; "value q.r made" ];
+  (* beside what is made all is as it was, also in an array *)
+  ask [ {|{"$set": {"o.p": {"$abs": "$a"}}}|}; {|{"$match": {"$or": [{"o.q": 5}, {"o.p": 6}, {"b": 7}]}}|} ] [ "field o.q o.q"; "value o.p made"; "field b b" ];
+  ask [ {|{"$project": {"o.q": 1}}|}; {|{"$match": {"$or": [{"o.q.c": 5}, {"o.p": 6}, {"b": 7}]}}|} ] [ "field o.q.c o.q.c" ]
+
+let%test_unit "what C does not know of a selector is not asked there" =
+  let is_known ask = Option.is_some (compiled ~front:(front [ {|{"$set": {"x": {"$abs": "$a"}}}|}; ask ]) []) in
+  List.iter (fun ask -> check ask (is_known ask))
+    [ {|{"$match": {"x": {"$regex": "^a"}}}|}; {|{"$match": {"x": {"$in": [1, null, {"$regularExpression": {"pattern": "abc", "options": "i"}}]}}}|};
+      {|{"$match": {"x": {"$elemMatch": {"a": {"$gt": 5}, "b": {"$exists": false}}}}}|}; {|{"$match": {"x": {"$not": {"$size": 3}}}}|} ];
+  List.iter (fun ask -> check ask (not (is_known ask)))
+    [ {|{"$match": {"x": {"$regex": "a.*b"}}}|}; {|{"$match": {"x": {"$in": [1, {"$regularExpression": {"pattern": "a|b", "options": ""}}]}}}|};
+      {|{"$match": {"x": {"$mod": [2, 0]}}}|}; {|{"$match": {"$or": [{"x": 5}, {"x": {"$bitsAllSet": 3}}]}}|};
+      {|{"$match": {"x": {"$elemMatch": {"a": {"$not": {"$mod": [2, 0]}}}}}}|}; {|{"$match": {"$jsonSchema": {"required": ["x"]}}}|} ]
+
 let%test_unit "with one stage that only OCaml knows there is no formula" =
   let is_known stage = Option.is_some (compiled ~front:(front [ stage ]) [ expression {|"$x"|} ]) in
   check "this one is known" (is_known {|{"$set": {"x": {"$abs": "$a"}}}|});

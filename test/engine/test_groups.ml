@@ -28,7 +28,10 @@ let before =
     [ stage "$project"
         (d [ ("a", d [ ("$mod", l [ s "$a"; i 50 ]) ]);
              ("b", d [ ("$cond", l [ d [ ("$gt", l [ s "$b"; i 20 ]) ]; twice; d [ ("$strLenCP", d [ ("$toString", s "$a") ]) ] ]) ]) ]) ];
-    [ stage "$unset" (s "m"); stage "$set" (d [ ("b", d [ ("$toInt", s "$b") ]) ]) ] ]
+    [ stage "$unset" (s "m"); stage "$set" (d [ ("b", d [ ("$toInt", s "$b") ]) ]) ];
+    [ stage "$set" (d [ ("x", twice) ]); stage "$match" (d [ ("x", d [ ("$gt", i 10); ("$ne", i 14) ]); ("a", d [ ("$lt", i 200) ]) ]) ];
+    [ stage "$set" (d [ ("x", d [ ("y", twice) ]) ]);
+      stage "$match" (d [ ("$or", l [ d [ ("x.y", i 16) ]; d [ ("x.y", d [ ("$mod", l [ i 5; i 1 ]) ]) ] ]) ]) ] ]
 
 let%test_unit "whatever is read, as values and as bytes" =
   with_db (fun db ->

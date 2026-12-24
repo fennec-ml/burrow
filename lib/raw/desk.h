@@ -41,6 +41,8 @@ struct desk {
   buffer room;           /* for a moment */
   uint64_t never;        /* the turn of what is constant */
   const batch *batch;
+  const vector *fields;  /* as its source has them, for conditions */
+  uint32_t asked_at_once; /* so many rows, by one of those */
   const uint64_t *chosen;
   arena **kept;          /* what was made for them goes there, or NULL */
   uint32_t from, until;  /* the rows whose values are there */
@@ -72,6 +74,14 @@ static inline int stop(desk *f, enum outcome why) { f->why = why; return 0; }
 /* ---- what they do with it ---------------------------------------------------------------------------------------- */
 
 static inline uint32_t lanes(uint64_t rows) { return rows ? 64 - (uint32_t)__builtin_clzll(rows) : 0; }
+
+/* the first so many of them */
+static inline uint64_t first_ones(uint64_t rows, uint32_t n) {
+  uint64_t some = 0;
+  if (n >= 64) return rows;
+  for_each_bit(i, rows) { if (n-- == 0) break; some |= 1ull << i; }
+  return some;
+}
 
 /* Room for the values of a node, with those that are known by now. NULL if it has to stop. */
 static inline slot *room_of(desk *f, state *s) {
@@ -176,11 +186,12 @@ int compute_number(desk *f, const node *n, state *s, uint64_t rows);
 int compute_choice(desk *f, const node *n, state *s, uint64_t rows);
 int compute_piece(desk *f, const node *n, state *s, uint64_t rows);
 
-/* The same for one that is true or false. */
+/* The same for one that is true or false: a call, or a condition. */
 int decide_truth(desk *f, const node *n, state *s, uint64_t rows);
+int decide_meets(desk *f, const node *n, state *s, uint64_t rows);
 
 static inline int is_truth(const node *n) {
-  if (n->kind != CALL) return 0;
+  if (n->kind != CALL) return n->kind == MEETS;
   switch (n->operator) {
     case EQUAL: case DIFFERENT: case LESS: case AT_MOST: case MORE: case AT_LEAST: case BOTH: case EITHER: case NOT: case IS_NUMBER: case IS_ARRAY: case IS_AMONG:
       return 1;

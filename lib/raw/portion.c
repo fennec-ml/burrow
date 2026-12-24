@@ -300,7 +300,7 @@ static enum outcome next_ones(portion *p) {
 
 static int begin_computing(portion *p) {
   const inquiry *q = p->asked;
-  if (!own_vectors(p) || !compute_for(p->desk, &p->now, p->chosen, p->kept)) return 0;
+  if (!own_vectors(p) || !compute_for(p->desk, &p->now, p->came, p->chosen, p->kept)) return 0;
   for (uint32_t i = q->n_fields; i < q->n_columns; i++) p->vectors[i] = *computed(p->desk, i - q->n_fields);
   return 1;
 }
@@ -356,6 +356,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
       p->arrived += count_bits(p->chosen, p->now.rows);
       if (p->asked->is_number) { p->stage = READ; break; }
       if (from->fill && (*rc = from->fill(from, &p->now)) != MDB_SUCCESS) return MORE;
+      p->came = p->now.fields;
       p->is_known = p->now.plain;
       if (p->together < ROWS) p->together += p->together / 4 + 1;
       p->done = 0;

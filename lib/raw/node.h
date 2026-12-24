@@ -4,6 +4,7 @@
 #define BURROW_NODE_H
 
 #include "among.h"
+#include "condition.h"
 #include "formula.h"
 
 /* those of Formula.operator, in their order */
@@ -15,7 +16,7 @@ enum operator {
 };
 
 /* and those of Formula.node, the first one apart */
-enum kind_of_node { A_CONSTANT, A_FIELD, A_PLACE, SO_FAR, OUTER, ALONG, OBJECT, CALL, A_WALK, REDUCE, NOT_KNOWN };
+enum kind_of_node { A_CONSTANT, A_FIELD, A_PLACE, SO_FAR, OUTER, ALONG, OBJECT, CALL, A_WALK, REDUCE, MEETS, NOT_KNOWN };
 
 /* What is done with each element: it PASSES, or it BECOMES something else. */
 typedef struct { enum { PASSES_IF, BECOMES } how; uint32_t node; } step;
@@ -30,7 +31,7 @@ typedef struct {
   uint32_t n_parts;
   int field;             /* A_FIELD: -1 for the row itself */
   slot constant;
-  value path;            /* ALONG */
+  value path;            /* ALONG, MEETS */
   const name *names;     /* OBJECT: of each part */
   const among *among;    /* IS_AMONG: the constants among which it is, unless one of them has no short key, and how many there are */
   uint32_t n_among;
@@ -38,6 +39,8 @@ typedef struct {
   const step *steps;
   uint32_t n_steps, of_each; /* what it does with each element, and the node with what comes of that */
   uint32_t turns, first, next; /* REDUCE: a level, and two nodes */
+  const condition *condition;  /* MEETS, */
+  enum { THE_FIELD, THE_VALUE, IN_THE_VALUE } asked; /* and where its path is with the value, as in Formula.asked */
 } node;
 
 typedef struct {

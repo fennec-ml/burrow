@@ -16,6 +16,9 @@ val parse : ?digits:bool -> string -> t
 val of_names : string list -> t
 (** Fields with these very names, dots and all, each inside of the one before. *)
 
+val under : string list -> t option -> t option
+(** The same, and in the last one of them this path. *)
+
 val to_string : t -> string
 
 val compare : t -> t -> int

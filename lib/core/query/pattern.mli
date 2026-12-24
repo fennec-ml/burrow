@@ -27,6 +27,9 @@ val exec : t -> from:int -> string -> (int * int) array option
 (** The first match at or after the byte [from]: where it starts and ends, then each group, with [(-1, -1)] for one that took
     no part. *)
 
+val is_text : t -> bool
+(** Whether it is nothing but a text to look for, at the beginning or anywhere, which lib/raw does in C. *)
+
 val prefix : t -> (string * bool) option
 (** What every matching text begins with, for a pattern like [^abc], and whether all that begin so match. *)
 

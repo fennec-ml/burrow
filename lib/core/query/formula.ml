@@ -81,6 +81,9 @@ type node =
   | Call of operator * int array
   | Over of operator * over
   | Reduce of { over : over; turns : int; first : int; next : int }
+  | Meets of { test : Selector.test; asked : asked; value : int }
+
+and asked = The_field | The_value | In_the_value
 
 type rows = Documents | Elements_of of { input : int; loose : bool } | Turns_over of int
 type level = { above : int; rows : rows; paths : Path.t array }
@@ -96,6 +99,8 @@ let most_nodes = 2000
 
 (* The work of one expression, which can stand in an aggregation that has little to do. *)
 let most_looks = 10_000
+
+let is_long path = let rec go n (path : Path.t) = n > longest || Option.fold ~none:false ~some:(go (n + 1)) path.rest in go 1 path
 
 exception Too_large
 
@@ -164,9 +169,16 @@ let rec hash_of_path hash (path : Path.t) =
 let hash_of level = function
   | At path -> hash_of_path level path
   | Is (Call (_, parts) | Object (_, parts)) -> Array.fold_left mix level parts
+  | Is (Meets { value; _ }) -> mix level value
   | Is node -> Hashtbl.hash node
 
-let is_same a b = match (a, b) with At a, At b -> Path.compare a b = 0 | Is a, Is b -> a = b | At _, Is _ | Is _, At _ -> false
+(* There are functions in a test, and nobody can compare those. *)
+let is_same a b =
+  match (a, b) with
+  | At a, At b -> Path.compare a b = 0
+  | Is (Meets a), Is (Meets b) -> a.value = b.value && a.test == b.test
+  | Is a, Is b -> a = b
+  | At _, Is _ | Is _, At _ -> false
 
 let height_on parts = 1 + List.fold_left (fun height made -> Int.max height made.height) 0 parts
 
@@ -369,6 +381,72 @@ let whole b = function
   | Came -> add b 0 (Is (Field (0, -1)))
   | Replaced made -> made
   | Changed { from; others; parts } -> whole_part b from ~others parts ~before:[]
+
+(* ---- what a selector asks ------------------------------------------------------------------------------------------ *)
+
+let rec each_condition ~others holds : Selector.test -> bool = function
+  | At { condition; _ } | Value { condition; _ } -> holds condition
+  | All l | Any l | Not_all l | None_of l -> List.for_all (each_condition ~others holds) l
+  | Whole _ | Asks _ -> others
+
+let rec is_by collation : Selector.condition -> bool = function
+  | Collated { by; _ } -> Option.fold ~none:false ~some:(( == ) by) collation
+  | Not l | Element { inner = Itself l; _ } -> List.for_all (is_by collation) l
+  | Element { inner = Within test; _ } -> each_condition ~others:true (is_by collation) test
+  | _ -> true
+
+(* Whether lib/raw/filter.c knows what it says of most values. If not, there is no use in asking that. *)
+let rec is_asked_there : Selector.condition -> bool = function
+  | Eq _ | Lt _ | Lte _ | Gt _ | Gte _ | Exists | Type _ | Size _ | Never | Beyond _ -> true
+  | In (_, patterns) -> List.for_all Pattern.is_text patterns
+  | Regex pattern -> Pattern.is_text pattern
+  | Mod _ | Bits _ | Place _ | Near _ -> false
+  | Collated { condition; _ } -> is_asked_there condition
+  | Not l | Element { inner = Itself l; _ } -> List.for_all is_asked_there l
+  | Element { inner = Within test; _ } -> each_condition ~others:false is_asked_there test
+
+(* One of them, and whether it holds where there is nothing. *)
+type condition = { test : Selector.test; missing : bool }
+
+let on path { test; _ } : Selector.test = match test with At at when not (is_long path) -> At { at with path } | _ -> raise_notrace Not_known
+let under names path = Option.get (Path.under names path)
+let meets b asked value test = if is_unknown value then unknown b else of_parts b [ value ] (fun parts -> Meets { test; asked; value = parts.(0) })
+let of_field b path c = meets b The_field (field b 0 (Path.unnumbered path)) (on path c)
+
+(* The path goes on in something that is made, or it ends with that. *)
+let rec inside b (path : Path.t option) c made =
+  match (path, made.it) with
+  | _, At { name; rest = None; _ } -> of_field b (under [ name ] path) c
+  | Some path, Is (Field (0, -1)) -> of_field b path c
+  | Some { name; rest; _ }, Is (Object (names, parts)) -> (
+    match Array.find_index (String.equal name) names with Some k -> inside b rest c (part b parts.(k)) | None -> constant b (Bool c.missing))
+  | Some path, _ -> meets b In_the_value made (on path c)
+  | None, _ -> meets b The_value made c.test
+
+(* What [at] is for an expression this is for a condition. *)
+let rec met b root (path : Path.t) c =
+  look b;
+  match root with
+  | Came -> of_field b path c
+  | Replaced { it = At names; _ } -> of_field b (under (names_in names) (Some path)) c
+  | Replaced made -> inside b (Some path) c made
+  | Changed { from; others; parts } -> met_in_part b from ~others parts ~before:[] path c
+
+(* In an array each document has these parts, and only OCaml knows what that means for the condition, unless it finds the same as before or nothing. But for
+   one that holds where there is nothing it matters how many documents there are, and a number in the path can be that of one of them. *)
+and met_in_part b from ~others parts ~before (path : Path.t) c =
+  let of_one made = if before = [] then made else call b Choose [ call b Is_array [ at b from before ]; unknown b; made ] in
+  let of_all made = if c.missing || path.index >= 0 then of_one made else made in
+  match find_part b path.name parts with
+  | Some Kept -> of_all (met b from (under before (Some path)) c)
+  | None when others -> of_all (met b from (under before (Some path)) c)
+  | None | Some Gone -> of_all (constant b (Bool c.missing))
+  | Some (Made made) -> of_one (inside b path.rest c made)
+  | Some (Inside parts) -> (
+    let before = before @ [ path.name ] in
+    match path.rest with
+    | None -> meets b The_value (whole_part b from ~others parts ~before) c.test
+    | Some rest -> met_in_part b from ~others parts ~before rest c)
 
 (* ---- terms ------------------------------------------------------------------------------------------------------ *)
 
@@ -601,6 +679,7 @@ let look_at b ~node ~level =
   | Object (_, parts) | Call (_, parts) -> Array.iter node parts
   | Over (_, o) -> over o
   | Reduce { over = o; turns; first; next } -> over o; level turns; node first; node next
+  | Meets { value; _ } -> node value
 
 (* Many nodes were only on the way to others, and their fields and levels are not needed either. Those that are get the numbers that they have then. *)
 let finish b ~field ~gates results : t =
@@ -649,6 +728,7 @@ let finish b ~field ~gates results : t =
     | Is (Call (op, parts)) -> Call (op, all parts)
     | Is (Over (op, o)) -> Over (op, over o)
     | Is (Reduce { over = o; turns; first; next }) -> Reduce { over = over o; turns = levels.(turns); first = nodes.(first); next = nodes.(next) }
+    | Is (Meets meets) -> Meets { meets with value = nodes.(meets.value) }
   in
   let made = Array.of_list (List.map node needed) in
   let level i : level =
@@ -690,13 +770,14 @@ type front = { root : root; gates : made list; failing : made list }
 (* What goes over arrays is left to OCaml here: there is no use in it if that has to compute all the rest as well. *)
 let known b root e = match one b root e with Some made when b.n_levels = 1 -> made | _ -> raise_notrace Not_known
 
-let rec holds b root : Selector.test -> made = function
+let rec holds b collation root : Selector.test -> made = function
   | Asks e | Value { expr = e; _ } -> known b root e
-  | All l -> call b Both (List.map (holds b root) l)
-  | Any l -> call b Either (List.map (holds b root) l)
-  | Not_all l -> call b Not [ holds b root (All l) ]
-  | None_of l -> call b Not [ holds b root (Any l) ]
+  | At { path; missing; condition; _ } as test when is_by collation condition && is_asked_there condition -> met b root path { test; missing }
   | At _ | Whole _ -> raise_notrace Not_known
+  | All l -> call b Both (List.map (holds b collation root) l)
+  | Any l -> call b Either (List.map (holds b collation root) l)
+  | Not_all l -> call b Not [ holds b collation root (All l) ]
+  | None_of l -> call b Not [ holds b collation root (Any l) ]
 
 (* It is open if nothing fails and this holds. *)
 let gate b failing made =
@@ -713,9 +794,9 @@ let rec parts_of_tree b root (tree : Projection.tree) =
   in
   List.map (fun (name, node) -> (name, part node)) tree.nodes
 
-let through b { root; gates; failing } (stage : Pipeline.stage) =
+let through b collation { root; gates; failing } (stage : Pipeline.stage) =
   match stage.kind with
-  | Match { asks; _ } -> { root; gates = gate b failing (holds b root (Matcher.test asks)) :: gates; failing = [] }
+  | Match { asks; _ } -> { root; gates = gate b failing (holds b collation root (Matcher.test asks)) :: gates; failing = [] }
   | Change (Some (Fields p)) ->
     let parts = parts_of_tree b root (Projection.tree p) in
     { root = Changed { from = root; others = Projection.fate p "" = Stays; parts }; gates; failing = failing @ List.concat_map (failing_in b) (all_made parts) }
@@ -725,10 +806,10 @@ let through b { root; gates; failing } (stage : Pipeline.stage) =
     { root = Replaced made; gates; failing = (failing @ match made.it with Is (Object _) -> failing_in b made | _ -> [ is_document () ]) }
   | _ -> raise_notrace Not_known
 
-let compile ~field ?(front = []) ?(is_told = Fun.const true) exprs =
+let compile ~field ?collation ?(front = []) ?(is_told = Fun.const true) exprs =
   let b = begin_ () in
   let made () =
-    let { root; gates; failing } = List.fold_left (through b) { root = Came; gates = []; failing = [] } front in
+    let { root; gates; failing } = List.fold_left (through b collation) { root = Came; gates = []; failing = [] } front in
     let results = List.map (one b root) exprs in
     let told = List.filteri (fun k _ -> is_told k) results in
     let failing = List.filter (fun made -> not (List.memq made (List.filter_map Fun.id told))) failing in

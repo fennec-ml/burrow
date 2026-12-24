@@ -189,17 +189,27 @@ static void begin_quickly(condition *c, arena **all) {
   }
 }
 
-const condition *condition_of(value test, arena **all) {
+static condition *new_condition(arena **all) {
   condition *c = allot(all, sizeof(condition));
+  return c ? memset(c, 0, sizeof(condition)) : NULL;
+}
+
+static const condition *of_one(int field, value test, arena **all) {
+  condition *c = new_condition(all);
   if (!c) return NULL;
-  memset(c, 0, sizeof(condition));
+  c->field = field;
+  c->test = test;
+  begin_quickly(c, all);
+  return c;
+}
+
+const condition *condition_on(value at, arena **all) { return of_one(0, at, all); }
+
+const condition *condition_of(value test, arena **all) {
+  if (Is_block(test) && Tag_val(test) == Of_field) return of_one(Int_val(Field(test, 0)), Field(test, 1), all);
+  condition *c = new_condition(all);
+  if (!c) return NULL;
   if (Is_long(test)) { c->kind = UNSURE; return c; }
-  if (Tag_val(test) == Of_field) {
-    c->field = Int_val(Field(test, 0));
-    c->test = Field(test, 1);
-    begin_quickly(c, all);
-    return c;
-  }
   c->kind = Tag_val(test) == All || Tag_val(test) == Not_all ? IN_ALL : IN_ANY;
   c->opposite = Tag_val(test) == Not_all || Tag_val(test) == None_of;
   const condition **next = &c->parts;

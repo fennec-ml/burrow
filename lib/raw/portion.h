@@ -74,6 +74,7 @@ typedef struct {
   slot **slots;   /* and of each field what is there, if OCaml has said something of it */
   enum stage stage;
   batch now;
+  const vector *came; /* its fields as the source has them, once all are there */
   uint32_t done, at_once, together; /* so many rows are decided at once at most, and grouped */
   uint64_t chosen[WORDS], doubted[WORDS];
   int is_wrong;   /* and it is the last one, for OCaml has come to a mistake in it */

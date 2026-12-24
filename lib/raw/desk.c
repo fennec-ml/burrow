@@ -192,7 +192,7 @@ int decide_by(desk *f, uint32_t which, uint64_t rows, uint64_t *yes, uint64_t *u
   const uint64_t left = rows & ~s->decided;
   if (left) {
     const node *n = node_at(f, which);
-    if (is_truth(n)) { if (!may_go_on(f, left) || !decide_truth(f, n, s, left)) return 0; }
+    if (is_truth(n)) { if (!may_go_on(f, left) || !(n->kind == MEETS ? decide_meets : decide_truth)(f, n, s, left)) return 0; }
     else {
       const slot *v = values_of(f, which, left);
       if (!v) return 0;
@@ -231,7 +231,7 @@ int have_arguments(desk *f, const node *n, uint64_t rows, uint64_t usual, int un
 desk *desk_of(const formula *p, arena **all) {
   desk *f = allot(all, sizeof(desk));
   if (!f) return NULL;
-  *f = (desk){ .formula = p, .all = all, .at_once = 64, .much_work = MUCH_WORK, .much_made = MUCH_MADE, .too_much_made = TOO_MUCH_MADE };
+  *f = (desk){ .formula = p, .all = all, .at_once = 64, .asked_at_once = 64, .much_work = MUCH_WORK, .much_made = MUCH_MADE, .too_much_made = TOO_MUCH_MADE };
   f->states = allot(all, p->n_nodes * sizeof(state) + 1);
   f->levels = allot(all, p->n_levels * sizeof(rows_of_level));
   f->vectors = allot(all, p->n_results * sizeof(vector) + 1);
@@ -258,7 +258,7 @@ void end_computing(desk *f) {
   l->made = NULL;
 }
 
-int compute_for(desk *f, const batch *b, const uint64_t *chosen, arena **kept) {
+int compute_for(desk *f, const batch *b, const vector *fields, const uint64_t *chosen, arena **kept) {
   rows_of_level *l = &f->levels[0];
   if (b->rows > f->n_slots) {
     f->n_slots = room_for(b->rows);
@@ -271,6 +271,7 @@ int compute_for(desk *f, const batch *b, const uint64_t *chosen, arena **kept) {
   end_computing(f);
   f->kept = kept;
   f->batch = b;
+  f->fields = fields;
   f->chosen = chosen;
   f->finished = 0;
   f->from = f->until = 0;
@@ -283,14 +284,6 @@ int compute_for(desk *f, const batch *b, const uint64_t *chosen, arena **kept) {
 }
 
 vector *computed(desk *f, uint32_t expression) { return &f->vectors[expression]; }
-
-/* The first so many of them. */
-static uint64_t first_ones(uint64_t rows, uint32_t n) {
-  uint64_t some = 0;
-  if (n >= 64) return rows;
-  for_each_bit(i, rows) { if (n-- == 0) break; some |= 1ull << i; }
-  return some;
-}
 
 /* What each expression has for these rows of the word. What one has too much of [alone] only OCaml knows. Whoever is sure to stay behind a gate needs
    nothing more, and where only OCaml knows whether it is open, all is computed. */

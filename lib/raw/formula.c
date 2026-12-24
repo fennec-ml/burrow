@@ -96,6 +96,17 @@ static int read_node(node *nodes, node *n, value v, const level *levels, arena *
       if (!read_over(n, Field(v, 1), all)) return 0;
       n->level = levels[n->over].above;
       return 1;
+    case MEETS: {
+      uint32_t *part = allot(all, sizeof(uint32_t));
+      if (!part || !(n->condition = condition_on(Field(v, 0), all))) return 0;
+      *part = (uint32_t)Long_val(Field(v, 2));
+      n->path = Field(Field(v, 0), 0);
+      n->asked = Int_val(Field(v, 1));
+      n->parts = part;
+      n->n_parts = 1;
+      n->level = nodes[*part].level;
+      return 1;
+    }
     case REDUCE:
       if (!read_over(n, Field(v, 0), all)) return 0;
       n->turns = (uint32_t)Long_val(Field(v, 1));

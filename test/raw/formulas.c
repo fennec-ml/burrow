@@ -33,7 +33,7 @@ value burrow_test_compute(value from, value made, value fields, value collation,
       for_each_row(row, b.chosen, b.rows) s->document(s, row, &documents[row]);
       b.documents = documents;
     }
-    if (!compute_for(f, &b, b.chosen, NULL)) caml_failwith("no memory");
+    if (!compute_for(f, &b, b.fields, b.chosen, NULL)) caml_failwith("no memory");
     while (next < b.rows) {
       const enum outcome o = compute(f, letters_of(collation), &until, &steps);
       if (o == PAUSE) { pauses++; continue; }

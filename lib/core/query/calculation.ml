@@ -19,9 +19,6 @@ type result =
 type column = { reads : string list option; value : Bson.t -> Bson.t }
 type t = { fields : Path.t array; deciding : int; test : test option; computed : (Formula.t * (int -> column)) option; result : result }
 
-(* Whoever follows a path calls itself for each name, and can have a small stack. *)
-let is_long path = let rec go n (path : Path.t) = n > Formula.longest || Option.fold ~none:false ~some:(go (n + 1)) path.rest in go 1 path
-
 (* Each has the number in the order in which they came first. *)
 module Numbered (Of : Map.OrderedType) = struct
   module Numbers = Map.Make (Of)
@@ -48,21 +45,9 @@ module Results = Numbered (Int)
 
 (* ---- the test --------------------------------------------------------------------------------------- *)
 
-(* Of texts it says what one collation says. *)
-let rec is_by collation : Selector.condition -> bool = function
-  | Collated { by; _ } -> Option.fold ~none:false ~some:(( == ) by) collation
-  | Not l | Element { inner = Itself l; _ } -> List.for_all (is_by collation) l
-  | Element { inner = Within test; _ } -> is_all_by collation test
-  | _ -> true
-
-and is_all_by collation : Selector.test -> bool = function
-  | At { condition; _ } | Value { condition; _ } -> is_by collation condition
-  | All l | Any l | Not_all l | None_of l -> List.for_all (is_all_by collation) l
-  | Whole _ | Asks _ -> true
-
 let rec of_test ?collation number : Selector.test -> test = function
   | (At { path; condition; _ } | Value { path; condition; _ }) as test ->
-    if is_long path || not (is_by collation condition) then Unsure else Field (number path, test)
+    if Formula.is_long path || not (Formula.is_by collation condition) then Unsure else Field (number path, test)
   | All l -> All (List.map (of_test ?collation number) l)
   | Any l -> Any (List.map (of_test ?collation number) l)
   | Not_all l -> Not_all (List.map (of_test ?collation number) l)
@@ -99,7 +84,7 @@ let going_through front =
 
 (* The results of the formula begin with the gates, and those of the expressions that come to the same are one. Of what nobody knows but [Expr.run]
    that is not said. With where each expression has its value, and what each result is. *)
-let formula_of number front wanted =
+let formula_of ?collation number front wanted =
   let is_told k = wanted.(k).is_told in
   let of_all (made : Formula.t) =
     let results = Results.none () and node k = made.results.(made.gates + k) in
@@ -123,7 +108,7 @@ let formula_of number front wanted =
     let places = Array.map (function Computed n -> Computed (made.gates + n) | field -> field) places in
     (places, if results = [||] then None else Some ({ made with results }, column))
   in
-  Option.map of_all (Formula.compile ~field:number ~front ~is_told (List.map (fun wanted -> wanted.expr) (Array.to_list wanted)))
+  Option.map of_all (Formula.compile ~field:number ?collation ~front ~is_told (List.map (fun wanted -> wanted.expr) (Array.to_list wanted)))
 
 (* ---- a group ------------------------------------------------------------------------------------------ *)
 
@@ -168,11 +153,12 @@ let of_grouping ?collation ?test ?(front = []) (g : Grouping.t) =
     let result = Groups { by = Array.of_list (List.map place by); folds = Folds.all all; elements = None; outputs } in
     { fields = Fields.all fields; deciding; test; computed; result }
   in
-  Option.map make (if Dynarray.length wanted = 0 && List.is_empty front then Some ([||], None) else formula_of number front (Dynarray.to_array wanted))
+  let is_plain = Dynarray.length wanted = 0 && List.is_empty front in
+  Option.map make (if is_plain then Some ([||], None) else formula_of ?collation number front (Dynarray.to_array wanted))
 
 let of_order ?collation ?test order ~skip ~most =
   let paths = Sorter.paths order in
-  if List.exists is_long paths then None
+  if List.exists Formula.is_long paths then None
   else
     let test, deciding, number, fields = beginning ?collation test in
     let places = Array.of_list (List.map number paths) in
@@ -197,7 +183,7 @@ let column t n =
   | _ -> let e = Expr.compile (String ("$" ^ Path.to_string t.fields.(n))) in { reads = Expr.reads e; value = Expr.run e }
 
 let of_values ?collation ?test path =
-  if is_long path then None
+  if Formula.is_long path then None
   else
     let test, deciding, number, fields = beginning ?collation test in
     let by = [| number path |] in

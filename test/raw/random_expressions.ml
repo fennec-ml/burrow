@@ -213,6 +213,42 @@ let made =
 let kept = [ "n"; "m"; "k"; "f"; "s"; "w"; "l"; "o"; "r"; "o.p"; "o.t"; "r.q"; "items"; "items.p"; "deep"; "x"; "y"; "q" ]
 let some_of all n = List.sort_uniq compare (List.init (1 + Random.int n) (fun _ -> pick all))
 
+(* What a selector asks: often of what a stage has made, or of something in it or beside it, and also of single elements. *)
+let asked =
+  [ ("n", Number); ("k", Number); ("s", Text); ("w", Date); ("f", Truth); ("o.p", Number); ("o.t", Text); ("o.x", Number); ("o.q", Number); ("r.t", Text);
+    ("r.q", Number); ("q.p", Number); ("q.t", Text); ("x.y", Number); ("x.a", Number); ("p", Number); ("t", Text); ("l", Number); ("l.0", Number);
+    ("o", Object); ("items.p", Number); ("items.x", Truth); ("items.0.p", Number); ("items.1", Object); ("deep.items.q", Number); ("deep.0.items.t", Text) ]
+
+let condition kind : Bson.t =
+  let value () = match Random.int 12 with 0 -> value 1 | 1 -> Bson.Null | _ -> of_kind kind in
+  match Random.int 16 with
+  | 0 | 1 -> value ()
+  | 2 | 3 | 4 | 5 | 6 -> d [ (pick [ "$gt"; "$gte"; "$lt"; "$lte" ], value ()) ]
+  | 7 -> d [ ("$gte", value ()); ("$lt", value ()) ]
+  | 8 -> d [ ("$ne", value ()) ]
+  | 9 -> d [ (pick [ "$in"; "$nin" ], Bson.array (List.init (Random.int 5) (fun _ -> value ()))) ]
+  | 10 -> d [ ("$exists", Bson.Bool (Random.bool ())) ]
+  | 11 -> d [ ("$type", s (pick [ "number"; "string"; "date"; "array"; "object"; "null" ])) ]
+  | 12 -> d [ ("$not", d [ ("$lt", value ()) ]) ]
+  | 13 -> d [ ("$elemMatch", if Random.bool () then d [ ("$gt", value ()) ] else d [ (pick [ "p"; "q"; "t" ], value ()) ]) ]
+  | 14 -> d [ ("$regex", s (pick [ "^p"; "a"; "e"; "^o" ])) ]
+  | _ -> if Random.int 4 = 0 then d [ ("$mod", Bson.array [ Int 2; Int 0 ]) ] else d [ ("$size", Bson.Int (Random.int 3)) ]
+
+let rec selector vars depth =
+  let clause () =
+    let of_document (name, kind) = if String.starts_with ~prefix:"CURRENT." name then Some (String.sub name 8 (String.length name - 8), kind) else None in
+    let made = List.filter_map of_document vars in
+    let name, kind = pick (if made <> [] && Random.int 3 > 0 then made else asked) in
+    (name, condition (if Random.int 9 = 0 then pick kinds else kind))
+  in
+  let some most = Bson.array (List.init (1 + Random.int most) (fun _ -> selector vars (depth - 1))) in
+  match Random.int (if depth = 0 then 6 else 10) with
+  | 6 -> alone "$or" (some 3)
+  | 7 -> alone (pick [ "$and"; "$nor" ]) (some 2)
+  | 8 -> alone "$expr" (one_of Truth vars)
+  | 9 -> d [ clause (); ("$expr", one_of Truth vars) ]
+  | _ -> d (List.init (if Random.int 4 = 0 then 2 else 1) (fun _ -> clause ()))
+
 (* A stage, with what the later ones can name behind it. *)
 let stage vars =
   let computed n =
@@ -220,7 +256,7 @@ let stage vars =
     let value (name, kind) = (name, one_of (if Random.int 9 = 0 then pick kinds else kind) vars) in
     (List.map value made, List.map (fun (name, kind) -> ("CURRENT." ^ name, kind)) made @ vars)
   in
-  match Random.int 12 with
+  match Random.int 14 with
   | 0 | 1 | 2 | 3 -> let fields, vars = computed 3 in (d [ (pick [ "$set"; "$addFields" ], d fields) ], vars)
   | 4 | 5 ->
     let fields, vars = computed 3 in
@@ -239,7 +275,7 @@ let stage vars =
     in
     let stage = if Random.bool () then alone "$replaceWith" root else alone "$replaceRoot" (d [ ("newRoot", root) ]) in
     (stage, [ ("CURRENT.p", Number); ("CURRENT.q", Number); ("CURRENT.t", Text) ])
-  | _ -> (alone "$match" (alone "$expr" (one_of Truth vars)), vars)
+  | _ -> (alone "$match" (if Random.int 4 = 0 then alone "$expr" (one_of Truth vars) else selector vars 2), vars)
 
 (* a group, and what is done with a document before *)
 let stages () =

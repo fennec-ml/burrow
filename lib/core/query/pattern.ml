@@ -390,6 +390,7 @@ let compile ?(options = "") pattern =
 
 let properties = Letters.properties
 let source t = (t.pattern, t.options)
+let is_text t = Option.is_some t.plain
 let prefix t = match t.regex.node with Seq (At Start :: Text s :: rest) -> Some (s, rest = []) | _ -> None
 
 let run t ~from text =

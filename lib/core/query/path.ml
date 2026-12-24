@@ -40,10 +40,8 @@ let parse ?(digits = false) path =
   in
   Option.get (go (String.split_on_char '.' path))
 
-let rec of_names = function
-  | [] -> invalid_arg "Path.of_names"
-  | [ name ] -> { name; index = -1; rest = None }
-  | name :: rest -> { name; index = -1; rest = Some (of_names rest) }
+let rec under names path = match names with [] -> path | name :: names -> Some { name; index = -1; rest = under names path }
+let of_names names = match under names None with Some path -> path | None -> invalid_arg "Path.of_names"
 
 let rec compare a b =
   match (String.compare a.name b.name, a.rest, b.rest) with

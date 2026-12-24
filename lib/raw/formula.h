@@ -24,9 +24,10 @@ int needs_documents(const formula *p);
 desk *desk_of(const formula *p, arena **all);
 void forget_desk(desk *f);
 
-/* From now on it computes for the rows of this batch that are [chosen]. Both stay where they are for as long. What is made for them goes to [kept] in the end, and
-   is given back only if that is NULL. False without memory. */
-int compute_for(desk *f, const batch *b, const uint64_t *chosen, arena **kept);
+/* From now on it computes for the rows of this batch that are [chosen]. In its [fields], as their source has given them, conditions go into arrays by
+   themselves; in those of the batch there can be by now what an expression makes of that. All of it stays where it is for as long. What is made for the rows
+   goes to [kept] in the end, and is given back only if that is NULL. False without memory. */
+int compute_for(desk *f, const batch *b, const vector *fields, const uint64_t *chosen, arena **kept);
 
 /* Goes on with that. DONE: all rows before [*until] have their values, and these are there until the next call. Those are all rows, unless so many have too much
    memory, and then the same call goes on with the others. PAUSE: it has taken long enough, and the same call goes on as well. [*steps] get more by what it took,

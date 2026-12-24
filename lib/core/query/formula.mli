@@ -105,6 +105,15 @@ type node =
   | Over of operator * over  (** the same as [Call] of an array of all these values *)
   | Reduce of { over : over; turns : int; first : int; next : int }
       (** what is there [first], and then for each element the [next] one: a node of the level [turns] *)
+  | Meets of { test : Selector.test; asked : asked; value : int }
+      (** Whether a document passes this {!Selector.At}, which goes its own way along a path: it looks into an array, and takes a number for one of the
+          elements. *)
+
+(** Where the path of a condition is with the value that it is asked of. *)
+and asked =
+  | The_field  (** both are the same field of the documents *)
+  | The_value  (** the path ends there *)
+  | In_the_value  (** it goes on in there *)
 
 (** What the rows are. *)
 type rows =
@@ -122,8 +131,9 @@ type t = {
   gates : int;  (** So many of the results, the first ones, have to be true for a row that counts. The later ones are not asked where one is not. *)
 }
 
-val compile : field:(Path.t -> int) -> ?front:Pipeline.t -> ?is_told:(int -> bool) -> Expr.t list -> t option
+val compile : field:(Path.t -> int) -> ?collation:Collation.t -> ?front:Pipeline.t -> ?is_told:(int -> bool) -> Expr.t list -> t option
 (** @param field gives a number to each field of the documents that is needed, always the same for the same path
+    @param collation the one by which all has been compiled
     @param front
       Stages through which each document goes before anything is computed of it: they let it through, or make another one of it. What they compute
       are nodes like all others, each [$match] is a gate, and so is one more if something can fail behind the last of them.
@@ -131,6 +141,12 @@ val compile : field:(Path.t -> int) -> ?front:Pipeline.t -> ?is_told:(int -> boo
       whether somebody asks {!Expr.run} for the value of this expression wherever the formula has none, for each document that counts. Then no gate
       is needed for what only it can fail in.
     @return [None] if a stage does something of which only {!Expr.run} knows *)
+
+val is_by : Collation.t option -> Selector.condition -> bool
+(** Whether it says of texts nothing but what this collation does, for who has the letters of one only. *)
+
+val is_long : Path.t -> bool
+(** Whether it has more names than {!longest}: who follows it calls itself for each, and can have a small stack. *)
 
 val longest : int
 (** So many names a path may have here. *)

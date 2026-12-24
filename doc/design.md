@@ -322,6 +322,11 @@ What a pipeline or a `distinct` asks of very many documents is such data as well
 after the other is tested and calculated with (`condition.c`, `group.c`). Between the two there are only columns of values (`batch.h`), so whoever calculates
 does not know where they come from.
 
+Expressions are data, too (`Formula.t`): a list of operations, each on what those before it have given, and what occurs twice is there once. C does them for 64
+rows at a time (`desk.c`), and for each row only what somebody asks for, so a `$cond` computes nothing in vain. What the stages before a `$group` make of a
+document are more operations in the same list, and a `$match` among them is a gate: a row that does not get through counts no more. Where C does not know what
+comes out for one row, OCaml says what that one has there, or that it is a mistake.
+
 What becomes of the documents that count is said there too: groups, an order and the first of it (`ordered.c`), or only how many they are. And groups are such
 a source again (`grouped.c`). So the stages behind a `$group` go on with the groups as others do with documents (`Chain`), and none of them is made into a
 document but for a stage that is OCaml's, or in the end. For a client these are written once, by C.

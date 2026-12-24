@@ -67,6 +67,7 @@
 /* condition.h */
 #define ask_rows burrow_ask_rows
 #define condition_of burrow_condition_of
+#define condition_on burrow_condition_on
 /* found.h */
 #define raw_list burrow_raw_list
 /* decimal.h */
@@ -180,6 +181,7 @@
 #define count_results burrow_count_results
 #define count_gates burrow_count_gates
 #define decide_by burrow_decide_by
+#define decide_meets burrow_decide_meets
 #define decide_truth burrow_decide_truth
 #define decimal_number burrow_decimal_number
 #define desk_of burrow_desk_of

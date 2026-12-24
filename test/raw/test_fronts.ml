@@ -45,7 +45,7 @@ let%test_unit "random stages in front of a random group" =
   odd := 0;
   let counts = { groups = 0; failed = 0; same_failure = 0; not_known = 0; known = 0 } in
   with_table (fun txn table ->
-      for round = 1 to 4000 do
+      for round = 1 to 5000 do
         let vars = vars (Random_bson.pick (None :: None :: None :: None :: collations)) in
         let asked = Random_expressions.stages () in
         match Query.Aggregate.compile ~vars asked with
@@ -96,7 +96,16 @@ let known =
        {"$group": {"_id": null, "y": {"$sum": "$y"}, "n": {"$sum": 1}}}]|};
     {|[{"$match": {"$nor": [{"$expr": {"$gt": ["$n", "$m"]}}, {"$expr": {"$eq": ["$k", "$n"]}}]}}, {"$group": {"_id": "$s", "n": {"$sum": "$n"}}}]|};
     {|[{"$match": {"$or": [{"$expr": {"$gt": ["$n", "$m"]}}, {"$and": [{"$expr": {"$gt": ["$m", 3]}}, {"$expr": "$f"}]}]}},
-       {"$group": {"_id": "$s", "n": {"$sum": "$n"}}}]|} ]
+       {"$group": {"_id": "$s", "n": {"$sum": "$n"}}}]|};
+    (* which a selector says *)
+    {|[{"$set": {"x": {"$add": ["$n", "$m"]}}}, {"$match": {"x": {"$gt": 9, "$lt": 100}, "s": "paid"}}, {"$group": {"_id": "$x", "n": {"$sum": 1}}}]|};
+    {|[{"$set": {"x": {"$add": ["$n", 1]}}}, {"$match": {"$or": [{"x": {"$in": [8, null]}}, {"o.t": "x", "x": {"$ne": 3.25}}]}},
+       {"$group": {"_id": "$s", "n": {"$sum": "$x"}}}]|};
+    {|[{"$set": {"x": {"a": "$l", "b": {"$multiply": ["$n", 2]}}, "o.p": {"$abs": "$n"}}},
+       {"$match": {"x.a": {"$gt": 2}, "x.b": {"$lt": 50}, "o.p": {"$gte": 7}, "o.t": {"$exists": true}, "x.a.0": 3, "x.c": null}},
+       {"$group": {"_id": "$s", "n": {"$sum": "$x.b"}}}]|};
+    {|[{"$project": {"x": {"$ifNull": ["$z", {"p": "$o", "q": "$l"}]}, "s": 1}}, {"$match": {"x.p.t": "x", "x.q": {"$size": 3}, "n": null, "s": {"$ne": null}}},
+       {"$group": {"_id": "$s", "n": {"$sum": "$x.p.p"}}}]|} ]
 
 let%test_unit "what C knows" =
   let empty, documents, _ = Test_formulas.usual in
@@ -224,6 +233,94 @@ let%test_unit "random stages, while there is little room" =
     (Printf.sprintf "%d values, and %d that C does not know, %d mistakes, and %d times it stops and %d times it has too much" counts.values counts.odd
        counts.failed counts.pauses counts.parts)
     (counts.values > 50_000 && counts.odd < counts.values && counts.failed > 1000 && counts.pauses > 100 && counts.parts > 100)
+
+(* ---- what a selector asks of something made -------------------------------------------------------------------------------- *)
+
+(* A selector goes its own way along a path: it looks into arrays, and takes a number for one of the elements, too. An expression makes an array of all that it
+   finds there. So each of these conditions is asked at each path behind each of these stages, and what an expression finds there is asked for beside it. *)
+let%test_unit "a selector goes its own way in what is made" =
+  Random.init 71;
+  let values =
+    [ "null"; "5"; "7.5"; {|"x"|}; {|{"b": 5}|}; {|{"b": [1, 5]}|}; {|{"b": {"c": 5}}|}; {|{"b": [{"c": 5}, {"c": [5, 6]}]}|}; "[]"; "[5]"; "[1, 7]";
+      "[[5], 1]"; {|[{"b": 5}]|}; {|[{"b": [5, 6]}, {"b": 1}]|}; {|[{"c": 1}, 5]|}; {|[{"b": {"c": 5}}, {"b": null}]|}; {|[[{"b": 5}]]|};
+      {|{"0": {"b": 5}}|}; "[null]"; {|{"b": null}|}; {|{"b": []}|}; {|[{"x": 5}]|}; {|{"c": 5}|} ]
+  in
+  let before =
+    [ {|{"$set": {"x": "$a"}}|}; {|{"$set": {"x": {"$ifNull": ["$a", 5]}}}|}; {|{"$set": {"x": {"p": "$a", "q": {"$abs": "$n"}}}}|};
+      {|{"$set": {"x": {"p": "$a"}}}, {"$set": {"x.p.b": "$n"}}|}; {|{"$set": {"a.x": "$n"}}|}; {|{"$set": {"a.b": {"$add": ["$n", 0]}}}|};
+      {|{"$set": {"a.b.c": "$n"}}|}; {|{"$project": {"a.b": 1}}|}; {|{"$unset": "a.b"}|}; {|{"$unset": "a"}|}; {|{"$project": {"a": 1, "x": "$a.b"}}|};
+      {|{"$replaceRoot": {"newRoot": {"_id": "$_id", "a": "$a", "x": {"b": "$n"}}}}|}; {|{"$set": {"x": "$$ROOT"}}|} ]
+  in
+  let paths =
+    [ "a"; "a.b"; "a.0"; "a.0.b"; "a.b.c"; "a.b.0"; "a.x"; "x"; "x.b"; "x.0"; "x.0.b"; "x.b.c"; "x.p"; "x.p.b"; "x.p.0"; "x.p.b.c"; "x.q"; "x.a.b"; "n" ]
+  in
+  let conditions =
+    [ "5"; "null"; {|{"$gt": 4}|}; {|{"$lt": 6}|}; {|{"$ne": 5}|}; {|{"$exists": true}|}; {|{"$exists": false}|}; {|{"$size": 1}|}; {|{"$type": "array"}|};
+      {|{"$type": "object"}|}; {|{"$type": "int"}|}; {|{"$in": [1, null]}|}; {|{"$nin": [5, "x"]}|}; {|{"$elemMatch": {"b": 5}}|};
+      {|{"$elemMatch": {"$gt": 4}}|}; {|{"$not": {"$gt": 4}}|}; {|{"b": 5}|} ]
+  in
+  let values = None :: List.map (fun json -> Bson.get (Ejson.of_string (Printf.sprintf {|{"v": %s}|} json)) "v") values in
+  let number n = if n mod 9 = 4 then Bson.Int (n mod 8) else Float (float_of_int (n mod 17) /. 2.) in
+  let doc n v = d (("_id", Bson.Int n) :: ("n", number n) :: Option.to_list (Option.map (fun v -> ("a", v)) v)) in
+  let docs = List.mapi doc (List.concat (List.init 4 (Fun.const values))) in
+  let counts = { groups = 0; failed = 0; same_failure = 0; not_known = 0; known = 0 } and results = Test_formulas.counted () in
+  odd := 0;
+  with_table (fun txn table ->
+      fill txn table docs;
+      let one n before path condition =
+        let asked = stages (Printf.sprintf {|[%s, {"$match": {"%s": %s}}, {"$group": {"_id": "$_id", "v": {"$last": "$%s"}}}]|} before path condition path) in
+        let pipeline = Query.Aggregate.compile asked in
+        same_groups counts txn table pipeline ~asked docs;
+        let same (formula, fields, column) = same_results results txn table ~what:(show (Array asked)) formula fields column docs in
+        if n mod 3 = 0 then Option.iter same (computed pipeline)
+      in
+      let all = List.concat_map (fun before -> List.concat_map (fun path -> List.map (fun condition -> (before, path, condition)) conditions) paths) before in
+      List.iteri (fun n (before, path, condition) -> one n before path condition) all);
+  (* only of some that are in an array whose documents a stage has changed *)
+  let all = counts.known * List.length docs in
+  check (Printf.sprintf "%d groups, %d values of %d documents that C does not know, %d that it does not do" counts.groups !odd all counts.not_known)
+    (counts.groups > 100_000 && !odd < all / 8 && counts.not_known = 0 && counts.failed = 0);
+  check (Printf.sprintf "%d values and gates, %d that C does not know" results.values results.odd) (results.odd < results.values / 8 && results.failed = 0)
+
+let%test_unit "the texts of a selector go by its own collation" =
+  let vars = vars (List.hd collations) in
+  let asked = stages {|[{"$set": {"x": "$s"}}, {"$match": {"x": "PAID"}}, {"$group": {"_id": null}}]|} in
+  let front, by, _ = Option.get (Query.Aggregate.grouping (Query.Aggregate.compile ~vars asked)) in
+  let is_known collation = Option.is_some (Query.Calculation.of_grouping ?collation ~front by) in
+  check "C has the letters of one" (is_known vars.collation);
+  check "and of no other" (not (is_known None))
+
+(* What is much for some of them together is not too much for each, and nobody has to wait for all of them. *)
+let%test_unit "a condition that is too much for one document" =
+  let list n = Bson.array (List.init n Bson.int) in
+  let docs = List.init 70 (fun n -> d [ ("_id", Bson.Int n); ("o", d [ ("l", list (if n = 30 then 300_000 else if n mod 3 = 1 then 60_000 else n)) ]) ]) in
+  with_table (fun txn table ->
+      fill txn table docs;
+      List.iter
+        (fun (x, path) ->
+          let json = Printf.sprintf {|[{"$set": {"x": %s}}, {"$match": {"%s": {"$ne": -1}}}, {"$group": {"_id": "$_id"}}]|} x path in
+          let got, odd, _ = ask txn table json in
+          check "all of them" (Result.map List.length got = Ok 70);
+          check_eq (x ^ ": one is left to OCaml") ~show:string_of_int ~expected:1 ~got:odd;
+          let formula, fields, _ = Option.get (computed (Query.Aggregate.compile (stages json))) in
+          let source = Test_formulas.recode fields 0 (all txn table ()) (List.map (Fun.const 1) docs) false 1 in
+          let _, pauses, _ = Test_formulas.compute source formula fields None true in
+          ignore (Test_formulas.close source);
+          check (Printf.sprintf "%s: it stops %d times" x pauses) (pauses > 5))
+        [ ({|"$o.l"|}, "x"); ({|{"$ifNull": ["$o.l", 1]}|}, "x"); ({|{"$ifNull": ["$o", 1]}|}, "x.l") ])
+
+(* Of what is in a DBPointer only OCaml knows. *)
+let%test_unit "a selector that comes to a DBPointer in something made" =
+  let doc n = By_hand.(document [ of_value (Bson.Int n) "_id"; (if n mod 3 = 0 then of_value (Bson.Int n) else object_ [ pointer "a" "p" ]) "o" ]) in
+  with_table (fun txn table ->
+      fill_encoded txn table (List.init 90 doc);
+      List.iter
+        (fun x ->
+          let json = Printf.sprintf {|[{"$set": {"x": %s}}, {"$match": {"x.p.$id": {"$exists": true}}}, {"$group": {"_id": "$_id"}}]|} x in
+          let got, odd, _ = ask txn table json in
+          check "those that have one" (Result.map List.length got = Ok 60);
+          check_eq (x ^ ": each is left to OCaml") ~show:string_of_int ~expected:60 ~got:odd)
+        [ {|"$o"|}; {|{"$ifNull": ["$o", 1]}|} ])
 
 (* For some documents alone it is more than there may be. Those are not known, and all the others are. *)
 let%test_unit "a gate that has too much of one document" =
