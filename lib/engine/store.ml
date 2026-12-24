@@ -27,6 +27,7 @@ type +'m txn = {
   store : t;
   is_draft : bool;
   mutable held : held list;
+  mutable users : int; (* so many are in the middle of doing something in it, for they may have to wait, and go on then *)
   mutable writes : int;
   mutable spoilt : exn option; (* see [spoil] *)
   mutable over : bool;
@@ -199,13 +200,20 @@ let rec with_a_place ?(until = infinity) f x =
     Waiting.a_moment ();
     with_a_place ~until:(Float.min until (now +. patience)) f x
 
-let fresh ?(is_draft = false) store raw = { raw; store; is_draft; held = []; writes = 0; spoilt = None; over = false; begun = None }
+let fresh ?(is_draft = false) store raw = { raw; store; is_draft; held = []; users = 0; writes = 0; spoilt = None; over = false; begun = None }
 
 let forget_way txn = if Option.is_some txn.begun then txn.begun <- None
 
 (* a child may write, and what was held lies elsewhere then *)
 let let_go txn = List.iter (fun h -> h.release ()) txn.held; txn.held <- []
 let end_ txn = let_go txn; forget_way txn; txn.over <- true
+
+let using txn f =
+  txn.users <- txn.users + 1;
+  let leave () = txn.users <- txn.users - 1; if txn.users = 0 then let_go txn in
+  match f () with x -> leave (); x | exception e -> leave (); raise e
+
+let is_used txn = txn.users > 0
 let is_over txn = txn.over
 
 (* each takes some 50 KB and a place *)
@@ -233,7 +241,7 @@ let usage t =
       { used_bytes; free_bytes = Int64.of_int (L.free_bytes txn.raw); map_bytes; disk_bytes; disk_free_bytes })
 
 let begin_read ?(wait = true) t = let txn = fresh t (if wait then with_a_place reading t else reading t) in push t.kept txn.raw; txn
-let go_on t txn f = within t (fun () -> f txn)
+let go_on t txn f = within t (fun () -> using txn (fun () -> f txn))
 let stay t = enter t; let left = Atomic.make false in fun () -> if not (Atomic.exchange left true) then leave t
 
 let rec take_one kept txn =

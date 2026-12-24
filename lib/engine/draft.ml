@@ -37,7 +37,7 @@ let end_ d =
 
 let using d f =
   let leave = Store.stay d.real.store in
-  Fun.protect ~finally:leave (fun () -> if Atomic.get d.is_over then invalid_arg "Engine: this transaction is over"; f ())
+  Fun.protect ~finally:leave (fun () -> if Atomic.get d.is_over then invalid_arg "Engine: this transaction is over"; Store.using d.txn f)
 
 let check_whole d = Store.check_whole d.txn
 let read d f = using d (fun () -> check_whole d; f d.own.catalog (d.txn :> [ `R | `W ] Store.txn))

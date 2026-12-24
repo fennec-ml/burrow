@@ -39,6 +39,26 @@ let%test_unit "an aborted one leaves nothing, in memory neither" =
       ignore (Engine.insert db c (doc 1 []));
       count "the new one again" 1 (Engine.count db c all))
 
+let%test_unit "what a question holds is given back once it is over, and not only at the end of the transaction" =
+  with_docs (List.init 500 (fun n -> doc n [ ("tags", l [ i n; i 0 ]) ])) (fun db c ->
+      let ask db ?tx c () = ignore (Engine.aggregate db ?tx c [ d [ ("$unwind", s "$tags") ]; d [ ("$limit", i 3) ] ]) in
+      let nothing_is_left what ask =
+        ask ();
+        let held = Store.held () in
+        for _ = 1 to 5 do ask () done;
+        count what held (Store.held ())
+      in
+      let tx = Engine.begin_txn db and snapshot = Engine.begin_txn ~snapshot:true db and draft = Engine.draft db in
+      nothing_is_left "in a session" (ask db ~tx c);
+      nothing_is_left "in a snapshot" (ask db ~tx:snapshot c);
+      nothing_is_left "in a draft" (ask draft (Engine.collection draft "t"));
+      let asked = ref 0 in
+      let others_ask tx () = incr asked; if !asked mod 100 = 1 then ask db ~tx c () in
+      List.iter (fun tx -> count "not while somebody is in the middle of another one" 500 (List.length (Engine.find db ~tx ~pace:(others_ask tx) c all))) [ tx; snapshot ];
+      check "they were" (!asked > 4);
+      Engine.end_draft draft;
+      List.iter (Engine.abort_txn db) [ tx; snapshot ])
+
 let%test_unit "a session that is over is not used again" =
   with_docs [ d [ ("_id", i 1) ] ] (fun db c ->
       let insert ?tx n = ignore (Engine.insert db ?tx c (d [ ("_id", i n) ])) in

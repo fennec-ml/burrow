@@ -148,6 +148,20 @@ let%test_unit "what a transaction writes" =
       transaction (fun () -> ignore (insert c (of_json {|{"_id": 5, "subject": "tea"}|})));
       finds c "or there" [ 1; 2; 3; 5 ] tea)
 
+let%test_unit "what it takes to find them is told in a transaction, too" =
+  with_engine (fun engine ->
+      index (filled (embedded engine)) {|{"subject": "text", "body": "text"}|};
+      let took tx =
+        let effort = Burrow.Effort.make () in
+        ignore (Engine.find engine ?tx ~effort (Engine.collection engine "mails") (of_json {|{"$text": {"$search": "tea"}}|}));
+        (Burrow.Effort.keys effort, Burrow.Effort.documents effort)
+      in
+      let tx = Engine.begin_txn engine in
+      let show (keys, documents) = Printf.sprintf "%d keys, %d documents" keys documents in
+      check_eq "as at rest" ~show ~expected:(took None) ~got:(took (Some tx));
+      check "which is something" (took (Some tx) > (0, 0));
+      Engine.abort_txn engine tx)
+
 let%test_unit "pipelines" =
   everywhere (fun db ->
       let c = filled db in

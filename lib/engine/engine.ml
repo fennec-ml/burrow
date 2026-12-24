@@ -44,9 +44,8 @@ type t = {
   draft : (Draft.t * t) option; (* this is one of them, of that engine *)
 }
 
-(* A transaction to write in, whose end is [awaited] when the database is closed, or not. [uses]: how many are in the middle of doing something with it, for they may
-   have to wait, and go on with it then. *)
-and writing = { work : Write.work; within : t; awaited : bool; mutable uses : int }
+(* A transaction to write in, whose end is [awaited] when the database is closed, or not. *)
+and writing = { work : Write.work; within : t; awaited : bool }
 
 (* one that somebody has begun, and in which thread *)
 and held = { it : writing; since : float; by : int }
@@ -330,24 +329,20 @@ let submit t ~alone body = match t.draft with Some (draft, _) -> Draft.write dra
 
 type session = Writing of writing | Reading of { at : [ `R ] Store.txn; catalog : Catalog.t }
 
-let session within work = Writing { work; within; awaited = true; uses = 0 }
+let session within work = Writing { work; within; awaited = true }
 let this_thread () = Thread.id (Thread.self ())
 let is_over () = invalid_arg "Engine: this transaction is over"
 
 let going_on it =
   let is_closed = Atomic.get it.within.closed in
-  if is_closed && (Store.is_over it.work.txn || not (it.awaited || it.uses > 0)) then raise Closed;
+  if is_closed && (Store.is_over it.work.txn || not (it.awaited || Store.is_used it.work.txn)) then raise Closed;
   if Store.is_over it.work.txn then is_over ()
 
 let to_write = function
   | Writing it -> going_on it; it
   | Reading _ -> Query.Refused.refuse 20 "nothing can be written into a snapshot"
 
-let using it f =
-  it.uses <- it.uses + 1;
-  match f it.work with
-  | v -> it.uses <- it.uses - 1; v
-  | exception e -> it.uses <- it.uses - 1; raise e
+let using it f = Store.using it.work.txn (fun () -> f it.work)
 
 let written_in tx f = using (to_write tx) f
 
@@ -412,7 +407,7 @@ let begin_writing t ~awaited =
   lock t;
   match if Atomic.get t.closed then raise Closed else begin_ t with
   | work ->
-    let it = { work; within = t; awaited; uses = 0 } in
+    let it = { work; within = t; awaited } in
     t.held <- Some { it; since = Unix.gettimeofday (); by = this_thread () };
     Writing it
   | exception e -> unlock t; raise e
@@ -1560,8 +1555,8 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
 (* Who has begun it may be the one that closes, and then nobody ends it any more. Whoever is in the middle of doing something with it comes to the end of that before. *)
 let rec end_held t =
   match t.held with
-  | Some { it = { awaited = false; work; uses; _ }; by; _ } when by = this_thread () ->
-    if uses = 0 then end_txn t (fun () -> give_up work) else begin Waiting.a_moment (); end_held t end
+  | Some { it = { awaited = false; work; _ }; by; _ } when by = this_thread () ->
+    if Store.is_used work.txn then begin Waiting.a_moment (); end_held t end else end_txn t (fun () -> give_up work)
   | _ -> ()
 
 let ended t ~already close_store =

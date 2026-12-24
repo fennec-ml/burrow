@@ -155,6 +155,13 @@ val stay : t -> unit -> unit
 val end_read : t -> [ `R ] txn -> unit
 (** Of one that is over already, it is nothing. *)
 
+val using : _ txn -> (unit -> 'a) -> 'a
+(** For each question in one that goes on after it. A scan stays where it is once there is enough, and the memory of all these is given back as soon as nobody
+    is in the middle of something. *)
+
+val is_used : _ txn -> bool
+(** Somebody is in the middle of something. *)
+
 val is_over : _ txn -> bool
 (** It must not be used any more: what it is made of can be another one by now. *)
 
