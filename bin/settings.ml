@@ -93,9 +93,9 @@ let tls given =
       [ ("disabled", `Off); ("allowTLS", `Both); ("allowSSL", `Both); ("preferTLS", `Both); ("preferSSL", `Both); ("requireTLS", `Only); ("requireSSL", `Only) ]
   in
   match (mode, named "net.tls.certificateKeyFile") with
-  | `Off, Some _ -> refuse 2 "need to enable TLS via the sslMode/tlsMode flag when using TLS configuration parameters"
+  | `Off, Some _ -> refuse 2 "--tlsCertificateKeyFile does nothing by itself: --tlsMode requireTLS says that clients have to encrypt"
   | `Off, None -> None
-  | _, None -> refuse 2 "need tlsCertificateKeyFile or certificateSelector when TLS is enabled"
+  | _, None -> refuse 2 "--tlsMode needs --tlsCertificateKeyFile, a file in PEM with the certificate of the server and its private key"
   | mode, Some certificate ->
     let disabled = List.map String.trim (String.split_on_char ',' (Option.value ~default:"" (named "net.tls.disabledProtocols"))) in
     let versions = List.filter_map (fun (name, v) -> if List.mem name disabled then None else Some v) [ ("TLS1_2", `TLS_1_2); ("TLS1_3", `TLS_1_3) ] in

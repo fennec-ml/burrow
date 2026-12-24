@@ -1,8 +1,8 @@
 type t = { path : string; lock : Unix.file_descr; temporary : bool; was_in_use : bool }
 
-exception Unusable of { name : string; why : string }
+exception Unusable of { name : string; why : string; plain : string }
 
-let unusable name fmt = Printf.ksprintf (fun why -> raise (Unusable { name; why })) fmt
+let unusable ?plain name fmt = Printf.ksprintf (fun why -> raise (Unusable { name; why; plain = Option.value ~default:why plain })) fmt
 let ( / ) = Filename.concat
 
 (* It has the name that it has with mongod, for there are programs that remove it. *)
@@ -12,25 +12,29 @@ let lock_name = "mongod.lock"
 
 (* It holds as long as the process lives, however it ends. What is written in it says who has it, and nothing after an end as it
    should be. *)
+let holder fd =
+  ignore (Unix.lseek fd 0 SEEK_SET);
+  let text = Bytes.create 20 in
+  int_of_string_opt (String.trim (Bytes.sub_string text 0 (Unix.read fd text 0 20)))
+
 let lock path =
   let file = path / lock_name in
   let fd =
     try Unix.openfile file [ O_RDWR; O_CREAT; O_CLOEXEC ] 0o600
     with Unix.Unix_error (e, _, _) ->
       unusable "DBPathInUse"
+        ~plain:(Printf.sprintf "cannot write to %s: %s. The directory has to belong to the user that burrow runs as" path (Unix.error_message e))
         "Unable to create/open the lock file: %s (%s). Ensure the user executing mongod is the owner of the lock file and has the appropriate permissions." file
         (Unix.error_message e)
   in
   match Unix.lockf fd F_TLOCK 0 with
   | () -> fd
   | exception Unix.Unix_error (e, _, _) ->
+    let who = Option.fold ~none:"" ~some:(Printf.sprintf ", process %d") (holder fd) in
     Unix.close fd;
-    unusable "DBPathInUse" "Unable to lock the lock file: %s (%s). Another mongod instance is already running on the %s directory" file (Unix.error_message e) path
-
-let holder fd =
-  ignore (Unix.lseek fd 0 SEEK_SET);
-  let text = Bytes.create 20 in
-  int_of_string_opt (String.trim (Bytes.sub_string text 0 (Unix.read fd text 0 20)))
+    unusable "DBPathInUse"
+      ~plain:(Printf.sprintf "another server has %s%s. burrow --dbpath %s --shutdown ends it" path who (Filename.quote path))
+      "Unable to lock the lock file: %s (%s). Another mongod instance is already running on the %s directory" file (Unix.error_message e) path
 
 let hold fd =
   Unix.ftruncate fd 0;

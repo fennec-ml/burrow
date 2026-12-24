@@ -83,17 +83,27 @@ let is_local : Eio.Net.Sockaddr.stream -> bool = function
     let ip = Unix.string_of_inet_addr (Eio_unix.Net.Ipaddr.to_unix ip) in
     ip = "::1" || List.exists (fun prefix -> String.starts_with ~prefix ip) [ "127."; "::ffff:127." ]
 
+type language = Tls | Plain | Nothing
+
 (* The first bytes of TLS say what it is. As the length of a message they would be far more than a client begins with. *)
-let rec speaks_tls flow ~tries =
+let rec language flow ~tries =
   match Eio_unix.Resource.fd_opt flow with
-  | None -> true
-  | Some fd ->
+  | None -> Tls
+  | Some fd -> (
     let first = Bytes.create 3 in
-    let n = Eio_unix.Fd.use_exn "peek" fd (fun fd -> Eio_unix.await_readable fd; Unix.recv fd first 0 3 [ MSG_PEEK ]) in
-    if n = 3 || n = 0 || tries = 0 then n = 3 && Bytes.get first 0 = '\022' && Bytes.get first 1 = '\003' && Bytes.get first 2 <> '\000'
-    else begin Eio_unix.sleep 0.05; speaks_tls flow ~tries:(tries - 1) end
+    match Eio_unix.Fd.use_exn "peek" fd (fun fd -> Eio_unix.await_readable fd; Unix.recv fd first 0 3 [ MSG_PEEK ]) with
+    | 0 -> Nothing
+    | n when n < 3 && tries > 0 -> Eio_unix.sleep 0.05; language flow ~tries:(tries - 1)
+    | n -> if n = 3 && Bytes.get first 0 = '\022' && Bytes.get first 1 = '\003' && Bytes.get first 2 <> '\000' then Tls else Plain)
 
 exception Silent
+exception No_tls of string
+
+let () =
+  Printexc.register_printer (function
+    | Silent -> Some "the client did not begin to speak TLS"
+    | No_tls why -> Some why
+    | _ -> None)
 
 (* who has not begun to speak TLS by then does not mean to *)
 let patience = 30.
@@ -104,7 +114,14 @@ let client t ?tls ~plain_too flow address =
   let peer = host_and_port (Eio_unix.Net.sockaddr_to_unix address) and reached = prepare flow and local = is_local address in
   let tell what = t.hear { at = Unix.gettimeofday (); connection = 0; peer; user = None; what } in
   let serve flow = Connection.serve t.server flow ~local ~reached ~hear:t.hear peer in
-  let encrypted config () = if not plain_too || speaks_tls flow ~tries:100 then Some (Tls_eio.server_of_flow config (Wire.beneath_tls t.server.arrivals flow)) else None in
+  let encrypted config () =
+    match language flow ~tries:100 with
+    | Tls -> (
+      try Some (Tls_eio.server_of_flow config (Wire.beneath_tls t.server.arrivals flow))
+      with End_of_file -> raise (No_tls "the client ended the connection while TLS was being agreed on, as one does that does not trust the certificate"))
+    | Plain when not plain_too -> raise (No_tls "the client does not speak TLS, without which nobody is let in here")
+    | Plain | Nothing (* it has gone already, as who only looks whether the port is open *) -> None
+  in
   if t.clients >= t.server.most_connections then begin Counts.turn_away t.server.counts; tell Turned_away end
   else begin
     t.clients <- t.clients + 1;

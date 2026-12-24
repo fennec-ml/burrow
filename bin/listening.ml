@@ -1,6 +1,6 @@
 open Bson
 
-exception Impossible of string
+exception Impossible of { said : string; plain : string }
 
 let system_error = function
   | Unix.Unix_error (e, _, _) -> Some e
@@ -10,6 +10,13 @@ let system_error = function
 
 (* Not every C library has these words, by which programs know that they have to try another port. *)
 let why e = match system_error e with Some EADDRINUSE -> "Address already in use" | Some e -> Unix.error_message e | None -> Printexc.to_string e
+
+let in_plain_words address e =
+  match system_error e with
+  | Some EADDRINUSE -> Printf.sprintf "%s is taken by another program, which may be a mongod: end that one, or take another port with --port" address
+  | Some EACCES -> Printf.sprintf "%s is not for everybody, as no port below 1024 is: take another one with --port" address
+  | Some EADDRNOTAVAIL -> Printf.sprintf "%s is no address of this machine: --bind_ip says where to listen" address
+  | _ -> Printf.sprintf "%s: %s" address (why e)
 
 let with_permissions permissions f =
   let before = Unix.umask (lnot permissions land 0o777) in
@@ -28,7 +35,8 @@ let start log server ~net (settings : Settings.t) =
     | reached -> say 23015 "Listening on" (named reached); Some reached
     | exception ((Unix.Unix_error _ | Eio.Io _) as e) ->
       if system_error e <> Some EAFNOSUPPORT then
-        raise (Impossible (Printf.sprintf "%s :: caused by :: setup bind :: caused by :: %s" (Burrow_server.shown address) (why e)));
+        (let shown = Burrow_server.shown address in
+         raise (Impossible { said = Printf.sprintf "%s :: caused by :: setup bind :: caused by :: %s" shown (why e); plain = in_plain_words shown e }));
       say ~severity:Warning 2 "This machine has no addresses of this kind" (named address);
       None
   in

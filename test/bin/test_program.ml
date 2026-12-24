@@ -115,7 +115,15 @@ let%test_unit "on a terminal it says in plain words where it is, and how it ends
   Fun.protect ~finally:(fun () -> signal t Sys.sigkill; ignore (code t)) (fun () ->
       until t "it is there" (fun () -> if contains "Ctrl-C ends it." (said t) then Some () else None);
       says "what to type" "mongosh mongodb://127.0.0.1:" (said t);
-      check "nothing for programs" (entries (said t) = []))
+      check "nothing for programs" (entries (said t) = []));
+  serving [ "--memory" ] (fun _ port ->
+      let t = start ~terminal:true [ "--memory"; "--port"; string_of_int port; "--nounixsocket" ] in
+      ignore (code t);
+      says "what to do about a port that is taken" "take another port with --port" (said t));
+  let t = start ~terminal:true [ "--memory"; "--auth"; "--port"; "0"; "--nounixsocket" ] in
+  Fun.protect ~finally:(fun () -> signal t Sys.sigkill; ignore (code t)) (fun () ->
+      until t "it is there" (fun () -> if contains "Ctrl-C ends it." (said t) then Some () else None);
+      says "how to make the first user" "db.createUser(" (said t))
 
 let%test_unit "whether it answers" =
   need_ports ();

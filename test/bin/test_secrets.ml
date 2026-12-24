@@ -66,9 +66,10 @@ let%test_unit "encrypted" =
   let server, _, server_key = signed "server" and own, _, own_key = signed "client" and other, _, other_key = certificate "stranger" in
   let both = file [ X509.Certificate.encode_pem server; X509.Private_key.encode_pem server_key ] and signers = file [ X509.Certificate.encode_pem authority ] in
   let required = [ "--memory"; "--tlsMode"; "requireTLS"; "--tlsCertificateKeyFile"; both ] in
-  serving required (fun _ port ->
+  serving required (fun t port ->
       with_client port ~tls:(client ()) alone;
-      fails "without encryption" (fun () -> with_client port alone));
+      fails "without encryption" (fun () -> with_client port alone);
+      says "which the log explains" "does not speak TLS" (await_line t 6));
   serving (required @ [ "--tlsCAFile"; signers ]) (fun _ port ->
       with_client port ~tls:(client ~own:(`Single ([ own ], own_key)) ()) alone;
       fails "with none" (fun () -> with_client port ~tls:(client ()) alone);

@@ -46,8 +46,8 @@ let%test_unit "what is wrong with one" =
   not_so 2 "net.port must be less than or equal to 65535" (fun () -> settings [ "--port"; "70000" ]);
   not_so 2 "--fork has to be used with --logpath" (fun () -> settings [ "--fork" ]);
   not_so 2 "unknown storage engine: rocksdb" (fun () -> settings [ "--storageEngine"; "rocksdb" ]);
-  not_so 2 "need to enable TLS" (fun () -> settings [ "--tlsCertificateKeyFile"; "x" ]);
-  not_so 2 "need tlsCertificateKeyFile" (fun () -> settings [ "--tlsMode"; "requireTLS" ])
+  not_so 2 "--tlsMode requireTLS" (fun () -> settings [ "--tlsCertificateKeyFile"; "x" ]);
+  not_so 2 "needs --tlsCertificateKeyFile" (fun () -> settings [ "--tlsMode"; "requireTLS" ])
 
 let%test_unit "where it listens" =
   hosts [ "127.0.0.1" ] (settings []);

@@ -10,6 +10,7 @@ let unexpected = 14
 (* ---- what it says of itself ------------------------------------------------------------------------------- *)
 
 let control ?severity ?startup log id message fields = Log.say log ?severity ?startup "CONTROL" id ~context:"initandlisten" message fields
+let tell log what = Log.tell log ("burrow: " ^ what)
 
 let build =
   Document
@@ -25,8 +26,12 @@ let introduce log (settings : Settings.t) data =
 
 let is_of_this_machine host = host = "::1" || host.[0] = '/' || String.starts_with ~prefix:"127." host
 
+let has_users databases =
+  let in_ admin = Option.map (fun users -> Burrow.Engine.count admin users (Document []) > 0) (Burrow.Engine.collection_opt admin "system.users") in
+  match Option.bind (Burrow.Databases.find databases "admin") in_ with has -> has = Some true | exception Query.Refused.Refused _ -> true
+
 (* what somebody has to know who starts it on a terminal *)
-let welcome (settings : Settings.t) data ~port ~is_begun =
+let welcome (settings : Settings.t) data databases ~port ~is_begun =
   let host = match settings.hosts with [] | ("0.0.0.0" | "::") :: _ -> "127.0.0.1" | host :: _ -> if String.contains host ':' then "[" ^ host ^ "]" else host in
   let options = if settings.tls = None then "" else "/?tls=true" in
   let where =
@@ -39,10 +44,16 @@ let welcome (settings : Settings.t) data ~port ~is_begun =
     | false, false -> "Whoever reaches it may do everything: --auth changes that."
     | false, true -> "Whoever reaches it has to log in."
   in
+  let first_user =
+    if (not settings.login_needed) || has_users databases then []
+    else
+      [ "There is no user yet. The first one is made on this machine, in mongosh:\n";
+        "  use admin\n  db.createUser({ user: \"root\", pwd: passwordPrompt(), roles: [\"root\"] })\n" ]
+  in
   let set = match settings.replica_set with Some name when not is_begun -> [ Printf.sprintf "The replica set %s begins with rs.initiate() in mongosh." name ] | _ -> [] in
   String.concat "\n"
     ([ Printf.sprintf "Burrow %s, in the place of a MongoDB %s:\n\n  mongosh mongodb://%s:%d%s\n" Version.text Burrow_server.version host port options; where; who ]
-    @ set @ [ "Ctrl-C ends it.\n" ])
+    @ first_user @ set @ [ "Ctrl-C ends it.\n" ])
 
 let warn log (settings : Settings.t) data =
   let warn id message = control log ~severity:Warning ~startup:true id message [] in
@@ -106,7 +117,7 @@ let serve log (settings : Settings.t) data databases told ~arguments ~ready ~sw 
    | Some configuration -> Replication.in_use log ~context:"initandlisten" ~first:true configuration
    | None -> if settings.replica_set <> None then Replication.none log);
   let port = Listening.start log server ~net settings in
-  ignore (Log.tell log (welcome settings data ~port ~is_begun:(Burrow_server.configuration server <> None)) : bool);
+  ignore (Log.tell log (welcome settings data databases ~port ~is_begun:(Burrow_server.configuration server <> None)) : bool);
   Option.iter write_pid settings.pid_file;
   control log 8423403 "mongod startup complete" [];
   ready ();
@@ -132,7 +143,7 @@ let live log (settings : Settings.t) data ~arguments ~first ~ready =
   match end_ with Some by -> ended log by | None -> serve log settings data databases told ~arguments ~ready ~sw ~net
 
 let ends log ?(severity = Log.Error) code id message ~why fields =
-  if not (Log.tell log ("burrow: " ^ why)) then control log ~severity id message fields;
+  if not (tell log why) then control log ~severity id message fields;
   code
 
 let error (code, why) = [ ("error", Document [ ("code", Int code); ("codeName", String (Burrow_server.error_name code)); ("errmsg", String why) ]) ]
@@ -153,9 +164,10 @@ let run_with log (settings : Settings.t) ~arguments ~first ~ready =
     let why = if settings.directory = None then "it has ended, and nothing is left of its data" else "it has ended, and everything is on the disk" in
     ends log ~severity:Info well 23138 "Shutting down" ~why [ ("exitCode", Int well) ]
   | exception Settings.Refused (code, why) -> refuse log (code, why)
-  | exception Data.Unusable { name; why } -> ends log no_data 20557 "DBException in initAndListen, terminating" ~why [ ("error", String (name ^ ": " ^ why)) ]
+  | exception Data.Unusable { name; why; plain } ->
+    ends log no_data 20557 "DBException in initAndListen, terminating" ~why:plain [ ("error", String (name ^ ": " ^ why)) ]
   | exception First_start.Failed (code, why) -> ends log ~severity:Fatal code 7 "The first start did not come to its end" ~why [ ("error", String why) ]
-  | exception Listening.Impossible why -> ends log no_address 20568 "Error setting up transport layer" ~why (error (9001, why))
+  | exception Listening.Impossible { said; plain } -> ends log no_address 20568 "Error setting up transport layer" ~why:plain (error (9001, said))
   | exception e -> let why = Printexc.to_string e in ends log ~severity:Fatal unexpected 4 "Burrow cannot go on" ~why [ ("error", String why) ]
 
 let run ?first (settings : Settings.t) ~arguments ~ready =

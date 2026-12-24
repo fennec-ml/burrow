@@ -68,7 +68,7 @@ v}
 From a replica set, [--oplog] and then [--oplogReplay] take along what others write meanwhile. If they write into a time series of a [mongod], the replay
 ends there, and what was written after it is missing.
 
-{1 Users}
+{1 Users and TLS}
 
 Without [--auth] whoever reaches the port may do everything, and only programs on the same machine reach it. For others, name an address with [--bind_ip], ask for a
 login with [--auth], and use [--tlsMode requireTLS]. As long as there is no user, the first one can be made from the same machine:

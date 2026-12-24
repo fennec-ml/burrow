@@ -59,10 +59,10 @@ let serve ?first ~arguments settings =
   if settings.fork then Background.run run else run ~ready:ignore
 
 let with_settings args f =
-  let complain why = prerr_endline why; prerr_endline "try 'burrow --help' for more information"; wrong_options in
+  let complain ?(code = wrong_options) why = prerr_endline why; prerr_endline "try 'burrow --help' for more information"; code in
   match Command_line.parse args with
   | exception Options.Wrong why -> complain why
-  | exception Command_line.Invalid_command word -> say "Invalid command: %s\n%s" word help; 1
+  | exception Command_line.Invalid_command word -> complain ~code:1 ("Invalid command: " ^ word)
   | { action = Show_help; _ } -> say "%s" help; 0
   | { action = Show_version; _ } -> say "%s" version; 0
   | line -> (
