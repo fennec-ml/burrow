@@ -3,14 +3,19 @@ open Support
 
 let code f = match f () with _ -> 0 | exception Query.Refused.Refused (code, _) -> code
 
-(* [f] is called when the build has begun, which goes on when it is done. What that is refused with, or 0. *)
+(* [f] is called when the build has begun, which goes on when it is done. What that is refused with, or 0. The build can be asked in the middle of what it
+   writes: it does not wait there, for nobody else can write before that is done, and [f] comes after it. *)
 let while_built db c names f =
-  let begun () = Engine.index_names ~unfinished:true c <> Engine.index_names c and go_on, resolve = Eio.Promise.create () in
+  let begun () = Engine.index_names ~unfinished:true c <> Engine.index_names c and is_done = ref false in
   let build () =
-    let step () = if begun () then Eio.Promise.await go_on in
+    let step () = if begun () then while not (!is_done || Engine.others_wait db) do Eio.Fiber.yield () done in
     Turns.taking step (fun () -> Engine.create_indexes db c (List.map (fun name -> Query.Key.spec ~name (d [ (name, up) ])) names))
   in
-  let meanwhile () = while not (begun ()) do Eio.Fiber.yield () done; Fun.protect ~finally:(Eio.Promise.resolve resolve) f in
+  let meanwhile () =
+    while not (begun ()) do Eio.Fiber.yield () done;
+    Engine.together db ignore;
+    Fun.protect ~finally:(fun () -> is_done := true) f
+  in
   fst (Eio.Fiber.pair (fun () -> code build) meanwhile)
 
 (* f db c, where [c] has more documents than are looked at in one transaction *)
