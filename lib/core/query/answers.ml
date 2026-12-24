@@ -24,13 +24,17 @@ let grow t =
   t.answers <- Array.make n [];
   t.in_vain <- 0
 
-let rec fit room = function [] -> true | doc :: rest -> let room = room - Codec.length doc in room >= 0 && fit room rest
+(* what has no size, because it is too much for any document, does not fit either *)
+let rec fit room = function
+  | [] -> room >= 0
+  | doc :: rest -> room >= 0 && ( match Codec.length doc with n -> fit (room - n) rest | exception Refused.Refused _ -> false)
 
 let keep t question answer =
   let n = Array.length t.questions in
   t.in_vain <- t.in_vain + 1;
   if t.in_vain > 2 * n && n < largest then grow t;
-  if fit (bytes / Array.length t.questions) answer then begin
+  (* the values that somebody asks by can be large as well *)
+  if fit (bytes / Array.length t.questions) (question :: answer) then begin
     let at = place t question in
     (match t.questions.(at) with Null -> () | before -> put t (beside at) before t.answers.(at));
     put t at question answer

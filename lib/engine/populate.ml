@@ -1,4 +1,5 @@
 open Query
+module Table = Fold.Table
 
 type join = { from : string; local : string; foreign : string; into : string; how : Joined.how; stages : Aggregate.t list }
 type step = Join of join | Match of Matcher.t | Show of Projection.t
@@ -64,18 +65,21 @@ let next how rows =
   and on left taken rest = if left <= 0 then (List.rev taken, rest) else some left taken rest in
   some !at_once [] rows
 
-(* Who asks alone is often one without the field, and the next one as well: what was found for them is not looked for again. *)
-let most_known = 1 lsl 16
+(* Who asks alone is often one without the field, and the next one as well: what was found for them is not looked for again. So many bytes are kept, and it
+   can be the values that are large. *)
+let most_known = 1 lsl 22
 
 let remembering ask =
-  let known = Hashtbl.create 16 and room = ref most_known in
+  let known = Table.create 16 and room = ref most_known in
   fun keys ->
-    match Hashtbl.find_opt known keys with
+    let asked = Bson.Document [ ("", Array keys) ] in
+    match Table.find_opt known asked with
     | Some found -> found
     | None ->
       let found = ask keys in
-      room := !room - 1 - List.length found;
-      if !room < 0 then (Hashtbl.reset known; room := most_known) else Hashtbl.add known keys found;
+      let size = match Codec.length asked with n -> n | exception Refused.Refused _ -> most_known in
+      room := !room - size - (72 * (1 + List.length found));
+      if !room < 0 then (Table.reset known; room := most_known) else Table.add known asked found;
       found
 
 let through join found ~alone ~joined ~run =

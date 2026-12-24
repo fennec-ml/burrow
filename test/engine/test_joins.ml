@@ -152,6 +152,22 @@ let%test_unit "and what many look for is not found for each of them" =
       (* for 108 of them both are the same *)
       check (Printf.sprintf "of two: %d found, %d read" found read) (found = 40_000 - (20 * 108) && read <= 1000))
 
+(* A value that is too long for a key is looked for alone. *)
+let%test_unit "nor for each of those that ask alone, as far as there is room" =
+  let read bytes =
+    with_db (fun db ->
+        let ours = Engine.collection db "ours" and its = Engine.collection db "its" and id n = s (string_of_int n ^ String.make bytes 'x') in
+        ignore (Engine.insert_many db its (List.init 60 (fun n -> d [ ("_id", id n) ])));
+        ignore (Engine.insert_many db ours (List.init 180 (fun n -> d [ ("_id", i n); ("x", id (n mod 60)) ])));
+        let join = d [ ("$lookup", d [ ("from", s "its"); ("localField", s "x"); ("foreignField", s "_id"); ("as", s "found") ]) ] in
+        let one = d [ ("$match", d [ ("found", d [ ("$size", i 1) ]) ]) ] and effort = Effort.make () in
+        let found = Engine.aggregate_encoded db ~effort ours [ join; one ] in
+        check "all are found" (List.length found = 180);
+        List.fold_left (fun n (look : Effort.look) -> if look.collection = "its" then n + look.documents else n) 0 (Effort.looks effort))
+  in
+  check_eq "each once" ~show:string_of_int ~expected:60 ~got:(read 1000);
+  check_eq "each time, for they are too large to be kept" ~show:string_of_int ~expected:180 ~got:(read 100_000)
+
 let%test_unit "what is another one each time" =
   with_both (fun db c ->
       let view name pipeline = Engine.create_collection db (Engine.collection db name) ~kind:(Kind.view ~on:"others" (List.map (parsed ~at:"") pipeline)) () in
