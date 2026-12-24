@@ -184,10 +184,10 @@ let pow op (a : Bson.t) (b : Bson.t) =
     Num.(of_decimal (Decimal_math.pow (to_decimal a) power)))
   else
     let () = zero_and (Num.to_float b < 0.) in
-    let n = Num.long b in
-    (* of 0, 1 and -1 it only matters whether that is even; of others no power above the 62nd fits *)
-    let n = if n <> 0L && Int64.abs (Num.long a) <= 1L then Int64.add 2L (Int64.rem n 2L) else n in
-    match if Num.is_whole a && Num.is_whole b && n >= 0L && n <= 62L then whole_power (Int 1) a (Int64.to_int n) else None with
+    let base = Num.long a and n = Num.long b in
+    (* of 0, 1 and -1 it only matters whether that is even; of others the last one that fits is the 63rd of -2 *)
+    let n = if n <> 0L && base >= -1L && base <= 1L then Int64.add 2L (Int64.rem n 2L) else n in
+    match if Num.is_whole a && Num.is_whole b && n >= 0L && n <= 63L then whole_power (Int 1) a (Int64.to_int n) else None with
     | Some p -> of_type_of (if is_int b then a else b) (Num.long p)
     | None -> float (Float.pow (Num.to_float a) (Num.to_float b))
 

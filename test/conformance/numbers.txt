@@ -37,6 +37,12 @@
 => {"v":{"$numberLong":"4611686018427387904"},"t":"long"}
 {"$pow":[2,63]}
 => {"v":{"$numberDouble":"9223372036854775808.0"},"t":"double"}
+{"$pow":[-2,63]}
+=> {"v":{"$numberLong":"-9223372036854775808"},"t":"long"}
+{"$pow":[{"$numberLong":"-9223372036854775808"},1]}
+=> {"v":{"$numberLong":"-9223372036854775808"},"t":"long"}
+{"$pow":[{"$numberLong":"-9223372036854775808"},2]}
+=> {"v":{"$numberDouble":"8.507059173023462e+37"},"t":"double"}
 {"$pow":[{"$numberLong":"2"},{"$numberDouble":"3.0"}]}
 => {"v":{"$numberDouble":"8.0"},"t":"double"}
 {"$pow":[-2,{"$numberDouble":"0.5"}]}
