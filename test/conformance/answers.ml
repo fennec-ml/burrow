@@ -39,7 +39,8 @@ let rec like (mongod : B.t) (v : B.t) : B.t =
 
 (* of these it has the types of the numbers too, and every digit *)
 let exact =
-  [ "update"; "changes"; "events"; "output"; "stages"; "joins"; "numbers"; "arrays"; "texts"; "collations"; "transactions"; "specifications" ]
+  [ "update"; "changes"; "events"; "output"; "stages"; "joins"; "numbers"; "arrays"; "texts"; "collations"; "transactions"; "specifications";
+    "fusion" ]
 
 let is_exact topic = List.mem topic exact
 

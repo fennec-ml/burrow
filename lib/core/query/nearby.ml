@@ -2,7 +2,12 @@ open Refused
 open Options
 
 let name = "$geoNear"
-let not_first () = refuse 40603 "%s was not the first stage in the pipeline" name
+let not_first () = refuse 40603 "%s was not the first stage in the pipeline after optimization. Is optimization disabled or inhibited?" name
+
+let check_place ~behind (stages : Pipeline.t) =
+  let is_one (stage : Pipeline.stage) = match stage.kind with Near _ -> true | _ -> false in
+  if List.exists is_one (match stages with _ :: later when not behind -> later | _ -> stages) then not_first ()
+
 let no_collection ns = refuse 26 "%s needs a collection to run, but %s does not exist" name ns
 let known = [ "near"; "distanceField"; "spherical"; "maxDistance"; "minDistance"; "query"; "distanceMultiplier"; "includeLocs"; "key"; "uniqueDocs" ]
 let retired = [ ("limit", 50858); ("num", 50857); ("start", 50856) ]
@@ -35,9 +40,10 @@ let limit option v =
 (* The operator that asks for the same, and what it means, as long as the variables have the values of now. *)
 let start vars o =
   let near =
-    match constant ~vars 5860402 (need ~missing:5860400 any o "near") with
-    | (Document _ | Array _) as near -> near
-    | _ -> refuse 5860401 "%s requires near argument to be a GeoJSON object or a legacy point(array)" name
+    match Option.map (constant ~vars 5860402) (any o "near") with
+    | Some ((Document _ | Array _) as near) -> near
+    | Some _ -> refuse 5860401 "%s requires near argument to be a GeoJSON object or a legacy point(array)" name
+    | None -> refuse 5860400 "%s requires a 'near' argument" name
   in
   let limits = List.filter_map (fun (option, code) -> Option.map (fun e -> limit option (constant ~vars code e)) (any o option)) [ ("minDistance", 7555701); ("maxDistance", 7555702) ] in
   let operator = ((if Option.fold ~none:false ~some:Expr.truthy (any o "spherical") then "$nearSphere" else "$near"), near) in
@@ -63,7 +69,7 @@ let within ~vars ~distance ~times (centre : Geo.centre) asked =
 
 (* ---- the stages ---------------------------------------------------------------------------------------------- *)
 
-let stages ~vars ~indexes spec : Pipeline.t =
+let stages ~vars ~wanted ~indexes spec : Pipeline.t =
   List.iter (fun (option, code) -> if Bson.get spec option <> None then refuse code "%s no longer supports the '%s' parameter" name option) retired;
   let o = read name known spec ~wrong:10065 ~unknown:2 in
   let start = if mentions vars spec then fun () -> start vars o else Fun.const (start vars o) in
@@ -100,7 +106,8 @@ let stages ~vars ~indexes spec : Pipeline.t =
         (fun doc ->
           let d, v = Geo.nearest centre at doc in
           last := Float.max d !last;
-          set place v (set distance (Bson.Float (!last *. times)) doc))
+          let beside = List.filter (fun (name, _) -> List.mem name wanted) [ ("geoNearDistance", Bson.Float !last); ("geoNearPoint", v) ] in
+          Scored.set beside (set place v (set distance (Bson.Float (!last *. times)) doc)))
         out
   in
   let tops = List.filter_map (Option.map List.hd) [ distance; place ] in
@@ -108,4 +115,4 @@ let stages ~vars ~indexes spec : Pipeline.t =
   let reads = match field Pipeline.nobody with field -> Some [ field ] | exception Refused _ -> None in
   let found = { Pipeline.name; spec; kind = Near find; reads; fate = Fun.const Projection.Stays; flow = in_order } in
   let told = { found with kind = Change None; fate; flow = tell } in
-  found :: Pipeline.matching ~vars (Pipeline.conditions query) :: (if tops = [] then [] else [ told ])
+  found :: Pipeline.matching ~vars (Pipeline.conditions query) :: (if tops = [] && wanted = [] then [] else [ told ])

@@ -59,6 +59,9 @@ val together : Bson.t list -> Bson.t
 val matching : ?vars:Vars.t -> Bson.t list -> stage
 (** A [$match] of these conditions. *)
 
+val inside : Bson.t -> (string option * Bson.t list) list
+(** The pipelines within a stage, each with the collection that it reads, if it is said to read one. *)
+
 val others : Bson.t list -> string list
 (** The collections that stages read besides the one they begin with. *)
 

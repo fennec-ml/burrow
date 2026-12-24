@@ -300,8 +300,13 @@ let part_or default name parts = Option.value ~default:(Constant default) (part 
 (* Names of MongoDB's own variables begin with a capital. One of them can be given another value. *)
 let check_name ?(own = false) name =
   let letter = function 'a' .. 'z' | 'A' .. 'Z' | '\128' .. '\255' -> true | _ -> false in
-  let is_name = name <> "" && letter name.[0] && (own || name = "CURRENT" || name.[0] < 'A' || name.[0] > 'Z') in
-  if not (is_name && String.for_all (fun c -> letter c || (c >= '0' && c <= '9') || c = '_') name) then refuse 9 "'%s' is no name for a variable" name
+  if name = "" then refuse 9 "empty variable names are not allowed";
+  if not (letter name.[0] && (own || name = "CURRENT" || name.[0] < 'A' || name.[0] > 'Z')) then
+    refuse 9 "'%s' starts with an invalid character for a user variable name" name;
+  let check c =
+    if not (letter c || (c >= '0' && c <= '9') || c = '_') then refuse 9 "'%s' contains an invalid character for a variable name: '%c'" name c
+  in
+  String.iter check name
 
 type variable = { slot : int; term : t }
 

@@ -9,9 +9,11 @@ open Burrow
 
 type t = private {
   ns : string;  (** the name of what the client asks *)
-  base : Engine.collection;  (** never a view *)
+  of_ : Engine.collection;  (** what the client asks *)
+  base : Engine.collection;  (** the one below, which is never a view *)
+  view : Bson.t list;  (** the stages by which the first is made of the second *)
   raw : bool;  (** it is a time series, and its buckets are read as a [mongod] has them, and not the measurements *)
-  stages : Bson.t list;  (** those of the views as well *)
+  stages : Bson.t list;  (** those of the client *)
   vars : Query.Vars.t;  (** what they are read with *)
   sort : Bson.t option;  (** [{$natural: -1}], for documents that no stage begins to sort *)
   hint : string option;  (** the index that the client wants *)
@@ -26,6 +28,9 @@ val make : Ask.t -> Engine.t * Engine.collection -> vars:Query.Vars.t -> ?hint:B
     @raise Query.Refused.Refused if there is no such index *)
 
 val compile : Ask.t -> t -> Query.Aggregate.t
+
+val for_engine : t -> Engine.collection * Bson.t list
+(** What {!Burrow.Engine.val-aggregate} is given for it. *)
 
 val needed : Query.Aggregate.t -> Bson.t
 (** The projection that leaves what these stages ask for. *)

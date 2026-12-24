@@ -34,6 +34,7 @@ module Output = Output
 module Text_index = Text_index
 module Text_way = Text_way
 module Scored = Scored
+module Scoring = Scoring
 module Wildcard = Wildcard
 
 (** {1 Places} *)
@@ -53,6 +54,8 @@ module Flaw = Flaw
 (* What the database on disk needs, and nobody else meets. The documentation does not show it. *)
 
 module Schema = Schema
+module Declared = Declared
+module Named = Named
 module Json_schema = Json_schema
 module Message = Message
 module Key_pattern = Key_pattern
@@ -68,6 +71,7 @@ module Facts = Facts
 module Placed = Placed
 module Covered = Covered
 module Nearby = Nearby
+module Fusion = Fusion
 module Overlap = Overlap
 module Side = Side
 module Leaf = Leaf

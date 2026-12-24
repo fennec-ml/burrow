@@ -27,9 +27,12 @@ let refuse_to_observe w (c : Catalog.collection) =
 
 (* ---- what there can be ----------------------------------------------------------------------------- *)
 
-let check_others w known stages =
+let check_others ?of_ w known stages =
   let check name = Option.iter (fun (c : Catalog.collection) -> ignore (vars (Catalog.kind w c) c known)) (Catalog.find w name) in
-  List.iter check (Aggregate.others stages)
+  List.iter check (Aggregate.others stages);
+  let is_series c = Catalog.series w c <> None in
+  let own = Option.fold ~none:false ~some:(fun c -> is_series (fst (below w c))) of_ in
+  Fusion.check_measured ~own ~is_measured:(fun name -> Option.fold ~none:false ~some:is_series (Catalog.find w name)) stages
 
 let read_from (view : Kind.view) = view.on :: Aggregate.others view.pipeline
 
@@ -43,6 +46,14 @@ let all_read w names =
   in
   List.fold_left add [] names
 
+let rec refuse_scores stages =
+  let refuse what = Refused.refuse 167 "%s is currently unsupported in a view definition" what in
+  let one stage =
+    (match stage with Bson.Document [ ("$score", _) ] -> refuse "$score" | _ -> if Fusion.is_one stage then refuse "$rankFusion and $scoreFusion");
+    List.iter (fun (_, stages) -> refuse_scores stages) (Aggregate.inside stage)
+  in
+  List.iter one stages
+
 let check_stages ~shown name pipeline =
   let writes n : Bson.t -> unit = function
     | Document [ (("$out" | "$merge") as stage, _) ] ->
@@ -55,10 +66,14 @@ let check_stages ~shown name pipeline =
     (match pipeline with
      | Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 167 "$changeStream cannot be used in a view definition"
      | _ -> ());
-    Aggregate.compile pipeline
+    Aggregate.compile ~vars:{ Vars.none with meta = Scored.lost } pipeline
   in
+  ignore (Fusion.names ~first:0 pipeline);
+  refuse_scores pipeline;
   match compiled () with
   | _ -> ()
+  (* what there is beside the documents, and that a $geoNear is not where it can be, is told to whoever reads the view *)
+  | exception Refused.Refused ((40218 | 40603), _) -> ()
   | exception Refused.Refused (code, why) when code <> 40324 -> Refused.refuse code "Invalid pipeline for view %s :: caused by :: %s" (shown name) why
 
 (* Views that read from each other have the same collation. *)

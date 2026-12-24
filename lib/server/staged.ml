@@ -1,23 +1,38 @@
 open Burrow
 open Query
 
-type t = { ns : string; base : Engine.collection; raw : bool; stages : Bson.t list; vars : Vars.t; sort : Bson.t option; hint : string option }
+type t = {
+  ns : string;
+  of_ : Engine.collection;
+  base : Engine.collection;
+  view : Bson.t list;
+  raw : bool;
+  stages : Bson.t list;
+  vars : Vars.t;
+  sort : Bson.t option;
+  hint : string option;
+}
 
 let is_made ask c = Engine.is_view c || Ask.is_raw ask c
 
 (* What an index asks for that was named is about the collection: so it comes before the stages of a view. *)
 let make (ask : Ask.t) (e, c) ~vars ?hint ?(sort = Bson.Document []) stages =
   let tx = Ask.tx ask in
-  let base, below = Engine.below e ?tx c in
+  let base, view = Engine.below e ?tx c in
   let order = Hint.order hint sort in
-  { ns = Ask.namespace ask (Engine.name c); base; raw = Ask.is_raw ask c; stages = below @ stages; vars;
+  { ns = Ask.namespace ask (Engine.name c); of_ = c; base; view; raw = Ask.is_raw ask c; stages; vars;
     sort = (if Hint.is_natural order then Some order else None); hint = Hint.name ?tx base hint }
 
 let compile (ask : Ask.t) t =
-  let pipeline = Aggregate.compile ~vars:t.vars ~indexes:(Engine.indexes ?tx:(Ask.tx ask) t.base) t.stages in
-  match Engine.kind t.base with
-  | Series _ when Text_index.is_asked_in (fst (Aggregate.split pipeline)).selector -> Text_index.not_first ()
-  | _ -> pipeline
+  let is_series = Kind.is_series (Engine.kind t.base) in
+  Fusion.check_measured ~own:(is_series && not t.raw) ~is_measured:(Fun.const false) t.stages;
+  let indexes = Engine.indexes ?tx:(Ask.tx ask) t.base in
+  let pipeline = Aggregate.compile ~vars:t.vars ~indexes ~from:(Engine.name t.of_) ~view:t.view t.stages in
+  if is_series && Aggregate.is_by_text pipeline then Text_index.not_first ();
+  pipeline
+
+(* What reads the documents more than once has to know them by their name, and that is the one of the view. *)
+let for_engine t = if Fusion.is_in t.stages then (t.of_, t.stages) else (t.base, t.view @ t.stages)
 
 let at_a_time = 1000
 
@@ -33,12 +48,14 @@ let over_buckets (ask : Ask.t) e t =
   Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ~vars:t.vars (through ask (buckets e t) Fun.id) t.stages
 
 let all (ask : Ask.t) e t =
+  let c, stages = for_engine t in
   if t.raw then over_buckets ask e t
-  else Engine.aggregate e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:t.hint ~vars:t.vars ?sort:t.sort t.base t.stages
+  else Engine.aggregate e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:t.hint ~vars:t.vars ?sort:t.sort c stages
 
 let all_encoded (ask : Ask.t) e t =
+  let c, stages = for_engine t in
   if t.raw then List.map Limits.encode_made (over_buckets ask e t)
-  else Engine.aggregate_encoded e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:t.hint ~vars:t.vars ?sort:t.sort t.base t.stages
+  else Engine.aggregate_encoded e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:t.hint ~vars:t.vars ?sort:t.sort c stages
 
 let during ask t all = Batches.during (Batches.command "aggregate" t.ns) ~understood:(fun () -> ignore (compile ask t)) all
 let results ask e t = during ask t (fun () -> all ask e t)

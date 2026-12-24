@@ -57,16 +57,16 @@ let matching ?vars conditions =
 
 (* ---- what they read ------------------------------------------------------------------------- *)
 
-let rec others stages = List.concat_map read_by stages
-
-and read_by : Bson.t -> string list = function
-  | Document [ (("$lookup" | "$graphLookup"), spec) ] -> Option.to_list (Bson.get_string spec "from") @ within spec
-  | Document [ ("$unionWith", String name) ] -> [ name ]
-  | Document [ ("$unionWith", spec) ] -> Option.to_list (Bson.get_string spec "coll") @ within spec
-  | Document [ ("$facet", Document facets) ] -> List.concat_map (function _, Bson.Array stages -> others stages | _ -> []) facets
+let inside : Bson.t -> (string option * Bson.t list) list =
+  let pipeline spec = Option.value ~default:[] (Bson.get_list spec "pipeline") in
+  function
+  | Document [ (("$lookup" | "$graphLookup"), spec) ] -> [ (Bson.get_string spec "from", pipeline spec) ]
+  | Document [ ("$unionWith", String name) ] -> [ (Some name, []) ]
+  | Document [ ("$unionWith", spec) ] -> [ (Bson.get_string spec "coll", pipeline spec) ]
+  | Document [ ("$facet", Document facets) ] -> List.map (fun (_, stages) -> (None, match stages with Bson.Array l -> l | _ -> [])) facets
   | _ -> []
 
-and within spec = others (Option.value ~default:[] (Bson.get_list spec "pipeline"))
+let rec others stages = List.concat_map (fun (name, stages) -> Option.to_list name @ others stages) (List.concat_map inside stages)
 
 let rec are_steady host stages = List.for_all Options.is_steady stages && List.for_all (fun name -> are_steady host (host.view name)) (others stages)
 

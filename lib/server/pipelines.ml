@@ -94,16 +94,16 @@ let written_over ask ~ns ~vars output docs last =
   written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ~vars docs last)
 
 (* over documents that are of no collection *)
-let over (ask : Ask.t) ~ns ~vars docs stages =
+let over (ask : Ask.t) ?behind ~ns ~vars docs stages =
   let read stages =
     match Ask.engine_opt ask with
-    | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ~vars docs stages
-    | None -> Aggregate.run ~host:(Ask.host ask) (Aggregate.compile ~vars stages) docs
+    | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ~vars ?behind docs stages
+    | None -> Aggregate.run ~host:(Ask.host ask) (Aggregate.compile ~vars ?behind stages) docs
   in
   let before, last = last_apart stages in
-  match Aggregate.output (Aggregate.compile ~vars last) with
+  match if output stages = None then None else Aggregate.output (Aggregate.compile ~vars last) with
   | None ->
-    let understood () = ignore (Aggregate.compile ~vars stages) in
+    let understood () = ignore (Aggregate.compile ~vars ?behind stages) in
     Batches.made ask ~ns (Batches.during (Batches.command "aggregate" ns) ~understood (fun () -> read stages))
   | Some output -> written_over ask ~ns ~vars output (List.to_seq (read before)) last
 
@@ -121,9 +121,12 @@ let refuse_in_transaction stages =
 
 (* ---- over a collection ---------------------------------------------------------------------------------------- *)
 
-let need_collection : Bson.t list -> 'a = function
+let need_collection ~vars : Bson.t list -> 'a = function
   | [] -> Refused.refuse 73 "{aggregate: 1} is not valid for an empty pipeline."
-  | stage :: _ -> Refused.refuse 73 "{aggregate: 1} is not valid for '%s'; a collection is required." (name_of stage)
+  | stage :: _ as stages ->
+    let refuse () = Refused.refuse 73 "{aggregate: 1} is not valid for '%s'; a collection is required." (Change_stages.first_of stage) in
+    (match Aggregate.compile ~vars stages with _ -> () | exception Refused.Refused (73, _) -> ());
+    refuse ()
 
 (* What a stream is asked for, and what is to be done with its events. The collation of the collection is none for what happens in it. *)
 let stream (ask : Ask.t) only spec rest =
@@ -145,7 +148,8 @@ let of_collection ask (e, c) ~vars ~ns ~docs stages =
   | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e whole)
   | Some output when ask.snapshot = None && (target ask).db = ask.db && not whole.raw ->
     written ask ~ns output (fun _ tx ->
-        Engine.aggregate e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:whole.hint ~vars ?sort:whole.sort whole.base whole.stages)
+        let c, stages = Staged.for_engine whole in
+        Engine.aggregate e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:whole.hint ~vars ?sort:whole.sort c stages)
   | Some output -> let before, last = last_apart stages in written_over ask ~ns ~vars output (Staged.read ask e (source before)) last
 
 let run (ask : Ask.t) only stages =
@@ -159,8 +163,8 @@ let run (ask : Ask.t) only stages =
     let found = Option.bind only (Ask.existing ask) in
     let vars = Ask.vars ask ?of_:found ask.cmd in
     match (Sources.of_ ask ~vars only stages, only, found) with
-    | Some (docs, rest), _, _ -> over ask ~ns ~vars docs rest
-    | None, None, _ -> need_collection stages
+    | Some (docs, rest), _, _ -> over ask ~behind:true ~ns ~vars docs rest
+    | None, None, _ -> need_collection ~vars stages
     | None, _, Some there -> of_collection ask there ~vars ~ns ~docs stages
     | None, Some name, None ->
       let pipeline = Aggregate.compile ~vars stages in

@@ -47,7 +47,7 @@ let%test_unit "what the page says is here, is" =
       in
       all "{2 In a query}" ~least:34 in_query;
       all "{2 In an update}" ~least:15 (fun name -> if List.mem name [ "$each"; "$position"; "$slice"; "$sort" ] then in_update "$push" else in_update name);
-      all "{2 Stages}" ~least:37 as_stage;
+      all "{2 Stages}" ~least:40 as_stage;
       all "{2 Expressions}" ~least:171 as_expression;
       all "{2 In [$group]}" ~least:24 in_group;
       all "{2 In [$setWindowFields]}" ~least:36 in_window)

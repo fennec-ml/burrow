@@ -29,9 +29,9 @@ let unset : Bson.t -> string list = function
   | Array l -> List.map (function Bson.String name -> name | _ -> refuse 31120 "$unset specification must be a string or an array containing only string values") l
   | _ -> refuse 31002 "$unset specification must be a string or an array"
 
-(* What is made of a document has its score. *)
+(* What is known of a document is known of what is made of it. *)
 let scored (vars : Vars.t) change =
-  if vars.meta <> Scores then change
+  if not (Scored.is_beside vars.meta) then change
   else { change with how = With_score change.how; fate = (fun name -> if name == Scored.field then Stays else change.fate name) }
 
 let change ?(vars = Vars.none) ?late name spec =
@@ -47,10 +47,12 @@ let change ?(vars = Vars.none) ?late name spec =
 let names =
   [ "$match"; "$project"; "$addFields"; "$set"; "$unset"; "$replaceRoot"; "$replaceWith"; "$sort"; "$skip"; "$limit"; "$sample"; "$count"; "$group"; "$sortByCount";
     "$bucket"; "$bucketAuto"; "$unwind"; "$redact"; "$lookup"; "$graphLookup"; "$unionWith"; "$facet"; "$setWindowFields"; "$fill"; "$densify"; "$geoNear";
+    "$score"; "$rankFusion"; "$scoreFusion"; "$setMetadata";
     "$documents"; "$out"; "$merge"; "$collStats"; "$indexStats"; "$planCacheStats"; "$currentOp"; "$listSessions"; "$listLocalSessions"; "$queryStats";
     "$querySettings"; "$changeStream"; "$changeStreamSplitLargeEvent"; "$search"; "$searchMeta"; "$vectorSearch"; "$listSearchIndexes" ]
 
 let of_spec : Bson.t -> string * Bson.t = function
+  | Document [ ("$setMetadata", _) ] -> refuse 5491300 "$setMetadata' is not allowed in user requests"
   | Document [ ((name, _) as stage) ] -> if List.mem name names then stage else refuse 40324 "Unrecognized pipeline stage name: '%s'" name
   | Document _ -> refuse 40323 "A pipeline stage specification object must contain exactly one field."
   | _ -> refuse 14 "Each element of the 'pipeline' array must be an object"
@@ -106,9 +108,8 @@ let unwind (spec : Bson.t) : Flow.stage =
     in
     { out with push }
 
-(* What the expression says of each document inside of a document. For it that one is the current one, the root stays. The score is there if it was [asked]
-   for before. *)
-let redact ?(vars = Vars.none) ?(asked = false) e : Flow.stage =
+(* What the expression says of each document inside of a document. For it that one is the current one, the root stays, and so does what is known of it. *)
+let redact ?(vars = Vars.none) e : Flow.stage =
   let root = ref Bson.Null and whole = ref Bson.Null in
   let constant name = (name, ref (Bson.String (String.lowercase_ascii name))) in
   let decide = Expr.compile ~vars:(Vars.and_ [ ("ROOT", root); constant "KEEP"; constant "PRUNE"; constant "DESCEND" ] vars) e in
@@ -124,7 +125,7 @@ let redact ?(vars = Vars.none) ?(asked = false) e : Flow.stage =
     | Array l -> Some (Array (List.filter_map visible l))
     | v -> Some v
   in
-  Flow.filter_map (fun doc -> root := Scored.bare doc; whole := (if asked then doc else !root); visible !whole)
+  Flow.filter_map (fun doc -> root := Scored.bare doc; whole := doc; Option.map (Scored.carry doc) (visible !root))
 
 (* The first so many in the order of what each is worth, or all of them. *)
 let first ?(prefix = Fun.const 0) compare worth most : Flow.stage =
@@ -169,17 +170,21 @@ let count (spec : Bson.t) : Flow.stage =
 (* As with an aggregation, the names of all come first and then what each is given; what is not for updates comes last. *)
 let update ?(vars = Vars.none) stages =
   check_length stages;
-  let vars = Expr.at_one_time { vars with meta = Missing } in
-  let read (name, spec) =
+  let vars = Expr.at_one_time vars and specs = List.map of_spec stages in
+  let known, behind = Scored.along ~wanted:(Scored.asked (Array stages)) ~in_facet:false ~later:[] Scored.lost specs in
+  let read (meta, _) (name, spec) =
+    let vars = { vars with meta } in
     match name with
     | "$set" | "$addFields" -> `Sets [ Projection.add_fields ~stage:name ~vars ~late:true spec ]
-    | _ -> `Other (name, change ~vars ~late:true name spec)
+    | "$score" -> let score = Scoring.read ~vars ~late:true spec in `Other (name, if Scoring.is_of_each score then Some (Scoring.each score) else None)
+    | _ -> `Other (name, Option.map (fun change -> apply change.how) (change ~vars ~late:true name spec))
   in
   let join stage rest = match (stage, rest) with `Sets a, `Sets b :: rest -> `Sets (a @ b) :: rest | _ -> stage :: rest in
   let changes = function
     | `Sets l -> Projection.in_turn l
-    | `Other (_, Some change) -> apply change.how
+    | `Other (_, Some change) -> change
     | `Other (name, None) -> refuse 72 "%s is not allowed to be used within an update" name
   in
-  let changes = List.map changes (List.fold_right join (List.map read (List.map of_spec stages)) []) in
+  let changes = List.map changes (List.fold_right join (List.map2 read known specs) []) in
+  let changes = if Scored.is_beside behind then changes @ [ Scored.bare ] else changes in
   fun doc -> List.fold_left (fun doc change -> change doc) doc changes

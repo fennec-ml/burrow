@@ -382,8 +382,9 @@ val below : t -> ?tx:session -> collection -> collection * Bson.t list
     @raise Query.Refused.Refused (165) if there are too many above each other *)
 
 val aggregate_over :
-  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?vars:Query.Vars.t -> Bson.t Seq.t -> Bson.t list -> Bson.t list
-(** The same over documents that are in no collection, as those of [$documents]. *)
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?vars:Query.Vars.t -> ?behind:bool -> Bson.t Seq.t -> Bson.t list -> Bson.t list
+(** The same over documents that are in no collection, as those of [$documents].
+    @param behind such a stage comes before these, so that none of them is the first *)
 
 val plan :
   t -> ?tx:session -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?skip:int -> ?limit:int ->

@@ -23,7 +23,7 @@ let variable scope name =
     match (name, Vars.find scope.vars name) with
     | "NOW", _ -> Constant (Date (now scope))
     | _, Some cell -> if scope.vars.fixed then Constant !cell else Computed { form = Cell cell; run = (fun _ -> !cell) }
-    | ("ROOT" | "CURRENT"), None -> if scope.vars.meta <> Unknown then Computed { form = Root; run = (fun env -> Scored.bare env.root) } else root
+    | ("ROOT" | "CURRENT"), None -> if scope.vars.meta <> [] then Computed { form = Root; run = (fun env -> Scored.bare env.root) } else root
     | "REMOVE", None -> Constant missing
     | "CLUSTER_TIME", None -> Constant (Timestamp { t = Int64.to_int (Int64.div (now scope) 1000L); i = 1 })
     | "USER_ROLES", None -> Constant (Array [])

@@ -22,7 +22,8 @@ let not_fields =
 
 let not_stages =
   [ "$currentOp"; "$indexStats"; "$listLocalSessions"; "$listSessions"; "$planCacheStats"; "$listSearchIndexes"; "$fill"; "$search"; "$searchMeta"; "$vectorSearch";
-    "$changeStreamSplitLargeEvent"; "$listClusterCatalog"; "$listMqlEntities"; "$listSampledQueries"; "$querySettings"; "$queryStats"; "$score" ]
+    "$changeStreamSplitLargeEvent"; "$listClusterCatalog"; "$listMqlEntities"; "$listSampledQueries"; "$querySettings"; "$queryStats"; "$score"; "$rankFusion";
+    "$scoreFusion" ]
 
 let not_of_a_stream = [ "showExpandedEvents"; "showSystemEvents"; "showRawUpdateDescription" ]
 

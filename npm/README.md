@@ -240,7 +240,7 @@ From MongoDB:
 - An update of many documents happens for all of them or for none.
 - Nothing expires: `expireAfterSeconds` is only remembered.
 - Which letters are the same without regard to case is what JavaScript says, whose Unicode can be newer than that of MongoDB.
-- `$where`, `$function`, text indexes, vector search and collations are not there, and are refused.
+- `$where`, `$function`, text indexes, vector search, `$score`, `$rankFusion`, `$scoreFusion` and collations are not there, and are refused.
 
 ## Where it runs
 

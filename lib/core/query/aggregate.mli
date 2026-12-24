@@ -13,10 +13,13 @@
 
 type t
 
-val compile : ?vars:Vars.t -> ?indexes:Key.spec list -> Bson.t list -> t
+val compile : ?vars:Vars.t -> ?indexes:Key.spec list -> ?from:string -> ?view:Bson.t list -> ?behind:bool -> Bson.t list -> t
 (** Reads all the stages, checks that each stands where it may, and arranges them so that documents that nobody wants are left out as soon as
     they can be, as MongoDB does it. What comes of it can be run as often as one likes, by several fibers and domains at the same time too.
     @param indexes those of the collection, one of which tells [$geoNear] the field
+    @param from the name by which a {!host} knows the collection, if there is one: a [$rankFusion] reads it once for each of its pipelines
+    @param view stages that go before these, if that is a view
+    @param behind the documents come from a stage before these, as from a [$documents], so that none of them is the first one
     @raise Refused.Refused *)
 
 type stage = Pipeline.stage
@@ -45,6 +48,9 @@ val run : ?most:int -> ?host:host -> ?into:Output.writing -> t -> Bson.t Seq.t -
     @param host {!nobody} unless given
     @param into takes what comes out, one document after the other, so that nothing is in the list
     @raise Refused.Refused where MongoDB fails on a document *)
+
+val inside : Bson.t -> (string option * Bson.t list) list
+(** The pipelines within a stage, each with the collection that it reads, if it is said to read one. *)
 
 val others : Bson.t list -> string list
 (** The collections that stages read besides the one they begin with. *)
@@ -75,7 +81,7 @@ val of_find : ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> Bson.
 (** The stages that do the same as a find with this selector. An order as [{$natural: 1}] is none that a stage could make. *)
 
 val scored : t -> bool
-(** Whether it begins with a [$text], and something in it asks for the score: then the documents are to come to {!val-run} with it, see {!Scored}. *)
+(** Whether something asks for the score of the [$text] that it begins with: then the documents are to come to {!val-run} with it, see {!Scored}. *)
 
 val is_empty : t -> bool
 (** Whether documents come out as they go in. *)
@@ -85,6 +91,9 @@ val copied : t -> Projection.t option
 
 val is_near : t -> bool
 (** Whether it begins with a [$geoNear]. *)
+
+val is_by_text : t -> bool
+(** Whether it begins with a [$text]. *)
 
 val check_measurements : is_measured:(string -> bool) -> t -> unit
 (** Of a time series, see {!Nearby.check_measurements}. *)

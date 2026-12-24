@@ -3,8 +3,8 @@
 Burrow is measured by a [mongod] 8.3. Every command, stage and operator of MongoDB's manual is on this page, so look for the name of what you need. What is not
 here is refused, with MongoDB's number for it, and so is an option that would make a difference: nothing is passed over in silence.
 
-Queries, updates and pipelines are the same everywhere: in a program, in memory, through the port, and in JavaScript, which has no texts and collations. Commands,
-change streams, views, capped collections and time series are for those who come through the port.
+Queries, updates and pipelines are the same everywhere: in a program, in memory, through the port, and in JavaScript, which has no texts, scores and
+collations. Commands, change streams, views, capped collections and time series are for those who come through the port.
 
 {1 What is not here}
 
@@ -12,8 +12,8 @@ change streams, views, capped collections and time series are for those who come
 {- {b JavaScript}: [$where] [$function] [$accumulator] [mapReduce]. An [$expr] does most of what they are for.}
 {- {b Encrypted fields}: [$encStrContains] [$encStrEndsWith] [$encStrNormalizedEq] [$encStrStartsWith] [cleanupStructuredEncryptionData]
    [compactStructuredEncryptionData]. Nor is the option [encryptedFields].}
-{- {b The search of Atlas}: [$listSearchIndexes] [$rankFusion] [$score] [$scoreFusion] [$search] [$searchMeta] [$vectorSearch] [createSearchIndexes]
-   [dropSearchIndex] [listSearchIndexes] [updateSearchIndex]. Indexes of texts with [$text] are here.}
+{- {b The search of Atlas}: [$listSearchIndexes] [$search] [$searchMeta] [$vectorSearch] [createSearchIndexes] [dropSearchIndex] [listSearchIndexes]
+   [updateSearchIndex]. Indexes of texts with [$text] are here.}
 {- {b Shards and other members}: [$listClusterCatalog] [$listSampledQueries] [$shardedDataDistribution] [analyzeShardKey] [cleanupOrphaned]
    [configureQueryAnalyzer] [flushRouterConfig] [getClusterParameter] [getShardMap] [getShardVersion] [setClusterParameter] [appendOplogNote]
    [replSetAbortPrimaryCatchUp] [setIndexCommitQuorum]. Nor is anything that [sh] does in [mongosh].}
@@ -68,6 +68,7 @@ pipeline.
 {- {b Fewer and in an order}: [$limit] [$sample] [$skip] [$sort]}
 {- {b Several into one}: [$bucket] [$bucketAuto] [$count] [$facet] [$group] [$sortByCount]}
 {- {b Neighbours}: [$densify] [$fill] [$setWindowFields]}
+{- {b Scores, and what several searches have found}: [$rankFusion] [$score] [$scoreFusion]}
 {- {b Other collections}: [$documents] [$geoNear] [$graphLookup] [$lookup] [$merge] [$out] [$unionWith]}
 {- {b Of a server}: [$changeStream] [$changeStreamSplitLargeEvent] [$collStats] [$currentOp] [$indexStats] [$listLocalSessions] [$listSessions]
    [$planCacheStats] [$querySettings] [$queryStats]}}

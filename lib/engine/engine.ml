@@ -707,9 +707,9 @@ let below t ?tx c =
   ((match tx with Some (Reading _) -> c | Some (Writing _) | None -> collection t c.name), stages)
 
 (* a pipeline over a view is one over the collection below it, with the stages of the view before its own *)
-let unfolded w ~vars c stages =
-  let c, below = Views.below w c in
-  (c, Query.Aggregate.compile ~vars ~indexes:(Reader.indexes w c) (below @ stages))
+let unfolded w ~vars (view : Catalog.collection) stages =
+  let c, below = Views.below w view in
+  (c, Query.Aggregate.compile ~vars ~indexes:(Reader.indexes w c) ~from:view.name ~view:below stages)
 
 let from_view t w ~vars ?sort ?into ?written c stages =
   let c, pipeline = unfolded w ~vars c stages in
@@ -771,9 +771,9 @@ let write_out t ?tx ?pace ?effort ?hint (o : Query.Output.t) ~reads (run : ?into
 
 let through_stages ?written t ?tx ?pace ?effort ?hint ?vars ?sort c stages =
   let vars = vars_of t ?tx c vars in
-  let pipeline = Query.Aggregate.compile ~vars ~indexes:(indexes ?tx c) stages and hint = index_of c hint in
+  let pipeline = Query.Aggregate.compile ~vars ~indexes:(indexes ?tx c) ~from:c.name stages and hint = index_of c hint in
   let run ?into w c =
-    Views.check_others w vars stages;
+    Views.check_others ~of_:c w vars stages;
     if Views.is_one w c then from_view t w ~vars ?sort ?into ?written c stages else Reader.aggregate ?most:t.most ~vars ?sort ?into ?written w c pipeline
   in
   match Query.Aggregate.output pipeline with
@@ -788,9 +788,9 @@ let aggregate_encoded t ?tx ?pace ?effort ?hint ?vars ?sort c stages =
   let made = through_stages t ?tx ?pace ?effort ?hint ?vars ?sort c stages ~written:(fun batch -> all := List.fold_left one !all batch) in
   List.rev_append !all (List.map Limits.encode_made made)
 
-let aggregate_over t ?tx ?pace ?effort ?(vars = Query.Vars.none) docs stages =
+let aggregate_over t ?tx ?pace ?effort ?(vars = Query.Vars.none) ?behind docs stages =
   let vars = { vars with said = true } in
-  let pipeline = Query.Aggregate.compile ~vars stages in
+  let pipeline = Query.Aggregate.compile ~vars ?behind stages in
   let run ?into w = Views.check_others w vars stages; Reader.aggregate_over ?most:t.most ?into w docs pipeline in
   match Query.Aggregate.output pipeline with
   | None -> in_state t ?tx ?pace ?effort (fun w -> run w)

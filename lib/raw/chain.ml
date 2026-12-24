@@ -22,7 +22,9 @@ let step ~(vars : Vars.t) test (find : Aggregate.find) rest =
       | Some next, _ -> next
       | None, Some _ -> in_order Sorter.none ~skip:0 ~most:max_int
       | None, None -> Documents))
-  | { sort; skip; limit; _ } -> in_order (Sorter.compile ~vars sort) ~skip ~most:(Option.value ~default:max_int limit)
+  | { sort; skip; limit; _ } ->
+    (* no score lies beside a group, and to sort by one is no mistake *)
+    in_order (Sorter.compile ~vars:{ vars with meta = Scored.lost } sort) ~skip ~most:(Option.value ~default:max_int limit)
 
 let go_on ?(few = 16) ~hold ~pace ~(vars : Vars.t) t ~close stages ~give =
   let rec go t close stages =

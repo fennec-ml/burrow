@@ -45,8 +45,8 @@ val names : ?most:int -> string -> string list
     @param most how many there may be, {!val:most} if it is not given
     @raise Refused.Refused for more of them, and for names that MongoDB does not allow there: empty ones, and those that begin with [$] *)
 
-val check_name : ?alone:bool -> string -> unit
-(** The same for one name. *)
+val check_name : ?alone:bool -> ?of_:string -> string -> unit
+(** The same for one name. [of_] is what a refusal says before why. *)
 
 val is_reference : string -> bool
 (** [$ref], [$id] or [$db], the fields of a DBRef, which are allowed everywhere. *)

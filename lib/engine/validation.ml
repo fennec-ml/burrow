@@ -27,9 +27,7 @@ let rec operators (rule : Bson.t) =
 (* Those that put documents in an order, need an index, run a program or throw dice say nothing about one document by itself. *)
 let compile ?collation rule =
   let refuse = function
-    | "$near" | "$nearSphere" | "$geoNear" ->
-      Refused.refuse 5626500
-        "$geoNear, $near, and $nearSphere are not allowed in this context, as these operators require sorting geospatial data. If you do not need sort, consider using $geoWithin instead."
+    | "$near" | "$nearSphere" | "$geoNear" -> Matcher.refuse_order ()
     | ("$where" | "$text") as name -> Refused.refuse 2 "%s is not allowed in this context" name
     | "$function" -> Refused.refuse 4660800 "$function cannot be used inside a validator."
     | "$rand" | "$sampleRate" -> Refused.refuse 3040500 "$rand not allowed inside collection validators"

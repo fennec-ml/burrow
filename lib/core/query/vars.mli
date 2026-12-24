@@ -5,18 +5,18 @@
       Query.Matcher.compile ~vars selector
     ]} *)
 
-(** What there is to know of a document beside its fields. *)
-type meta =
-  | Unknown  (** nothing has found out anything of it, and it is a mistake to ask *)
-  | Scores  (** how well it answers a [$text], see {!Scored} *)
-  | Missing  (** there is nothing, but it is no mistake to ask: in the pipeline of an update, and in the [$expr] of a selector *)
+(** Whether something is known of the documents beside their fields, see {!Scored}. To ask for what is not is a mistake. *)
+type known =
+  | There  (** something is, though perhaps not of every one *)
+  | Before  (** only of those that came before a [$unionWith], or behind it, and MongoDB refuses to look *)
+  | Lost  (** of none any more, or never, but it is no mistake to ask *)
 
 type t = {
   named : Bson.t ref Map.Make(String).t;  (** variables, as [$lookup] gives them to its pipeline *)
   fixed : bool;  (** they keep the values that they have as long as anybody uses what is compiled with them, so that they are constants *)
   collation : Collation.t option;  (** what texts are compared by, and [None] for their bytes *)
   said : bool;  (** the query says which one, so that it does not matter what its collection has *)
-  meta : meta;
+  meta : (string * known) list;  (** by the name that [$meta] has for it *)
 }
 (** @canonical Burrow_core.Query.Vars.t *)
 

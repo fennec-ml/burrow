@@ -63,6 +63,9 @@ val unordered : t -> t
 val check_unordered : t -> unit
 (** @raise Refused.Refused if it has a [$near], for where nobody asks for an order *)
 
+val refuse_order : unit -> 'a
+(** How that is said. *)
+
 val distance : near -> Bson.t -> float
 (** How far the nearest place of a document is, and infinity if it has none. *)
 

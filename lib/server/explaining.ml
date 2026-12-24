@@ -117,7 +117,7 @@ let tell (ask : Ask.t) (asked : Asked.t) ~verbosity =
 let of_source (ask : Ask.t) ~vars (docs, rest) ~verbosity =
   let first = as_shown ask vars (List.hd (Fields.list ask.cmd "pipeline")) in
   let output, rest = List.partition Asked.writes rest in
-  let counts, pipeline = Aggregate.counted (Aggregate.compile ~vars rest) in
+  let counts, pipeline = Aggregate.counted (Aggregate.compile ~vars ~behind:true rest) in
   let work =
     if verbosity = Planner then None
     else

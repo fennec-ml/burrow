@@ -101,6 +101,16 @@ const commands = (name) => {
   return ({ $db = name, ...cmd }) => kept(db.getSiblingDB($db).runCommand(cmd, typed));
 };
 
+// with the words of a refusal
+const told = (f) => (c) => {
+  let answer;
+  try { answer = f(c); } catch (e) {
+    if (e.code === undefined) throw e;
+    answer = { error: e.code, says: e.message };
+  }
+  return answer;
+};
+
 // {in: "a1", …} is a statement in the first transaction of the client a, and begins it if it is the first of that name
 const statements = (name) => {
   const alone = commands(name), sessions = {}, last = {};
@@ -204,6 +214,7 @@ const topics = {
   },
   specifications,
   texts: commands("texts"),
+  fusion: told(commands("fusion")),
   collations: commands("collations"),
   buckets: commands("buckets"),
   transactions: statements("transactions"),

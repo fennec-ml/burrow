@@ -14,7 +14,8 @@ val check_length : Bson.t list -> unit
 
 (** {2 One document for each} *)
 
-(** What a document becomes: one with other fields, or what an expression makes of it, which has to be a document. In a search for texts it keeps the score. *)
+(** What a document becomes: one with other fields, or what an expression makes of it, which has to be a document. It keeps
+    what is {!Scored} beside it. *)
 type how = Fields of Projection.t | Root of Expr.t | With_score of how
 
 val apply : how -> Bson.t -> Bson.t
@@ -35,7 +36,7 @@ val update : ?vars:Vars.t -> Bson.t list -> Bson.t -> Bson.t
 (** {2 More of them, or fewer} *)
 
 val unwind : Bson.t -> Flow.stage
-val redact : ?vars:Vars.t -> ?asked:bool -> Bson.t -> Flow.stage
+val redact : ?vars:Vars.t -> Bson.t -> Flow.stage
 val count : Bson.t -> Flow.stage
 
 (** {2 In an order}

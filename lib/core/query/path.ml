@@ -11,10 +11,8 @@ let index_of ~digits s =
 
 let is_reference name = name = "$ref" || name = "$id" || name = "$db"
 
-let check_name ?(alone = false) name =
-  let refuse code why =
-    Refused.refuse code "Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not %s." why
-  in
+let check_name ?(alone = false) ?(of_ = "Consider using $getField or $setField for a field path with '.' or '$'.") name =
+  let refuse code why = Refused.refuse code "%s :: caused by :: FieldPath field names may not %s." of_ why in
   if name = "" then refuse 15998 "be empty strings";
   if Bson.is_operator_key name && not (is_reference name) then refuse 16410 ("start with '$', given '" ^ name ^ "'");
   if String.contains name '\000' then refuse 16411 "contain null bytes";
@@ -29,7 +27,7 @@ let names ?(most = most) path =
   if String.ends_with ~suffix:"." path then Refused.refuse 40353 "FieldPath must not end with a '.'.";
   if is_longer path ~than:most then Refused.refuse 15 "FieldPath is too long";
   let names = String.split_on_char '.' path in
-  List.iter check_name names;
+  List.iter (fun name -> check_name name) names;
   names
 
 let parse ?(digits = false) path =

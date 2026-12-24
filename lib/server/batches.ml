@@ -79,8 +79,8 @@ let keep (ask : Ask.t) ~ns ~no_timeout source =
   Cursors.add ask.server.cursors ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~asked:ask.cmd ~no_timeout
     ~left:(left ask source) source
 
-(* the collection of a cursor is gone, or there is no index for what was asked *)
-let before_it = [ 27; 175; 291; 51174; 51175; 51183 ]
+(* the collection of a cursor is gone, or there is no index for what was asked, or a stage reads from what it cannot *)
+let before_it = [ 27; 167; 175; 291; 51174; 51175; 51183; 10787901 ]
 
 let during ?(understood = ignore) what f =
   let told why = Printf.sprintf "Executor error during %s :: caused by :: %s" what why in

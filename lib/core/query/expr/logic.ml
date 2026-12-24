@@ -134,19 +134,17 @@ let let_ c =
     Computed { form = Let (List.map (fun (variable, part, _) -> (slot variable, part.term)) vars, body); run }
 
 let missing_at_times = [ "searchScoreDetails"; "searchHighlights"; "searchSequenceToken"; "indexKey"; "randVal"; "timeseriesBucketMinTime"; "timeseriesBucketMaxTime" ]
-let refused = [ "searchScore"; "vectorSearchScore"; "scoreDetails"; "geoNearDistance"; "geoNearPoint"; "recordId"; "sortKey" ]
 
-(* Nothing but a score is kept beside a document. MongoDB refuses what no stage has said of it, and leaves out what is only there at times. *)
+(* MongoDB refuses what no stage has said of a document, and leaves out what is only there at times. *)
 let meta c =
-  match (c.arg, c.scope.vars.meta) with
-  | String name, _ when List.mem name missing_at_times -> Constant missing
-  | String name, Missing when Scored.is_name name || List.mem name refused -> Constant missing
-  | String name, Scores when Scored.is_name name -> opaque (fun env -> Scored.find env.root)
-  | String name, _ when Scored.is_name name -> Scored.refuse name
-  | String "sortKey", _ -> refuse 2 "%s: there is no 'sortKey' here" c.op
-  | String name, _ when List.mem name refused -> refuse 40218 "%s: there is no '%s' here" c.op name
-  | String name, _ -> refuse (if name = "stream" then 9692105 else 17308) "%s knows no '%s'" c.op name
-  | v, _ -> needs 17307 c.op "a name" v
+  match c.arg with
+  | String name when List.mem name missing_at_times -> Constant missing
+  | String name -> (
+    match List.assoc_opt name c.scope.vars.meta with
+    | Some There -> opaque (fun env -> Scored.find name env.root)
+    | Some Lost -> Constant missing
+    | Some Before | None -> Scored.refuse name)
+  | _ -> refuse 17307 "%s only supports string arguments" c.op
 
 let find : string -> (call -> t) option = function
   | "$literal" | "$const" -> Some (fun c -> Constant c.arg)

@@ -7,6 +7,9 @@
 
 type t
 
+val first_of : Bson.t -> string
+(** Many stages are short for others, by which MongoDB names them: the first of those. *)
+
 val compile : ?vars:Query.Vars.t -> Bson.t list -> t
 (** @raise Query.Refused.Refused also for a stage that may not stand there *)
 

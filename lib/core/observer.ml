@@ -31,7 +31,7 @@ let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
   let selector = Matcher.compile ~vars q.selector in
   let asked = Matcher.text selector in
   let can_be_scored = Matcher.has_text selector in
-  let vars = if can_be_scored then { vars with meta = Scores } else vars in
+  let vars = if can_be_scored then { vars with meta = Scored.text } else vars in
   let projection = Projection.compile ~vars q.fields in
   if Projection.positional projection then Matcher.check_positional selector;
   let order = Sorter.of_find ~vars q.sort in
@@ -60,7 +60,7 @@ let wanted q = if q.limit = 0 then max_int else Num.sum q.skip q.limit
 
 let with_score q doc =
   match q.score with
-  | Some score when Scored.find doc == Scored.none -> Scored.put (score doc) doc
+  | Some score when Scored.find "textScore" doc == Scored.none -> Scored.put (score doc) doc
   | _ -> doc
 
 let project q =

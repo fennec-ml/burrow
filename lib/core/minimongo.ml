@@ -393,26 +393,27 @@ let observe_count t ?collation selector tell =
 (* The collation is one for all that a pipeline reads, whatever the default of another collection is. *)
 let aggregate ?others ?collation t stages =
   let vars = { (Vars.within (Atomic.get t.state).collation (Vars.make ?collation [])) with said = true } in
-  let pipeline = Aggregate.compile ~vars ~indexes:(indexes t) stages in
+  (* no other one has such a name *)
+  let itself = "\000" in
+  let pipeline = Aggregate.compile ~vars ~indexes:(indexes t) ~from:itself stages in
   let over host ?conditions ?into ~vars coll pipeline =
     let first, rest = Aggregate.split ~host ?conditions pipeline and s = Atomic.get coll.state in
     let query = Backend.query ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit () in
     let query = { (Observer.query ~vars ?collation:s.collation query) with scored = Aggregate.scored rest } in
     Aggregate.run ~host ?into rest (Seq.map snd (placed s query))
   in
-  let with_others other =
-    let rec host : Aggregate.host =
-      { run =
-          (fun ~vars name ->
-            let coll = other name in
-            fun ?asked conditions stages out -> ignore (over host ~conditions ~into:out ~vars coll (Aggregate.part ?asked ~vars stages)));
-        indexes = (fun name -> let coll = other name in Key.id_in (Atomic.get coll.state).collation :: indexes coll);
-        view = Fun.const [];
-        pace = None }
-    in
-    host
+  let named name = if name = itself then Some t else Option.map (fun other -> other name) others in
+  let rec host : Aggregate.host =
+    { run =
+        (fun ~vars name ->
+          match named name with
+          | Some coll -> fun ?asked conditions stages out -> ignore (over host ~conditions ~into:out ~vars coll (Aggregate.part ?asked ~vars stages))
+          | None -> Aggregate.nobody.run ~vars name);
+      indexes = (fun name -> Option.fold ~none:[] ~some:(fun coll -> Key.id_in (Atomic.get coll.state).collation :: indexes coll) (named name));
+      view = Fun.const [];
+      pace = None }
   in
-  let docs = lazy (over (Option.fold ~none:Aggregate.nobody ~some:with_others others) ~vars t pipeline) in
+  let docs = lazy (over host ~vars t pipeline) in
   match Aggregate.output pipeline with
   | None -> Lazy.force docs
   | Some o ->

@@ -17,9 +17,10 @@ val vars : Kind.t -> Catalog.collection -> Query.Vars.t -> Query.Vars.t
     all that is asked of it.
     @raise Query.Refused.Refused (167) for another one there *)
 
-val check_others : _ Catalog.work -> Query.Vars.t -> Bson.t list -> unit
-(** Whether the views among all that these stages read can be read with this collation.
-    @raise Query.Refused.Refused (167) *)
+val check_others : ?of_:Catalog.collection -> _ Catalog.work -> Query.Vars.t -> Bson.t list -> unit
+(** Whether the views among all that these stages read can be read with this collation, and whether no [$rankFusion] or [$scoreFusion] reads a time series.
+    @param of_ what the stages themselves read
+    @raise Query.Refused.Refused (167, 10557301, 10787901) *)
 
 val all_read : _ Catalog.work -> string list -> string list
 (** These collections and, for the views among them, all that those are made of. *)

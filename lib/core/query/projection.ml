@@ -185,7 +185,10 @@ let computing ?stage ~vars ?(late = false) read =
     read compute
   in
   let checked () =
-    try read ~late:true with Refused (code, why) as mistake -> ( match stage with Some name -> refuse code "Invalid %s :: caused by :: %s" name why | None -> raise mistake)
+    (* that something is not known of the documents is found out by who looks at all stages *)
+    try read ~late:true with
+    | Refused (code, why) as mistake -> (
+      match stage with Some name when code <> 40218 -> refuse code "Invalid %s :: caused by :: %s" name why | _ -> raise mistake)
   in
   if late then checked () else try read ~late with Refused _ as mistake -> ignore (checked ()); raise mistake
 

@@ -6,9 +6,8 @@ type t = { fields : field list; paths : Path.t list; backwards : bool; natural :
 
 let direction name (v : Bson.t) =
   match v with
-  | Document [ ("$meta", String (("searchScore" | "vectorSearchScore" | "geoNearDistance") as name)) ] -> Scored.refuse name
-  | Document [ ("$meta", String name) ] when Scored.is_name name -> Scored.refuse name
-  | Document [ ("$meta", kind) ] -> refuse 31138 "Illegal $meta sort: %s" (Bson.to_string kind)
+  | Document [ ("$meta", String (("textScore" | "score" | "geoNearDistance" | "searchScore" | "vectorSearchScore") as name)) ] -> Scored.refuse name
+  | Document [ ("$meta", kind) ] -> refuse 31138 "Illegal $meta sort: $meta: %s" (Bson.to_string kind)
   | Document (_ :: _ :: _ as l) when List.mem_assoc "$meta" l -> refuse 9 "Cannot have additional keys in a $meta sort specification"
   | Document _ -> refuse 17312 "$meta is the only expression supported by $sort"
   | _ -> (
@@ -25,13 +24,14 @@ let make ?(alone = true) ?(natural = false) ?(backwards = false) ?collation fiel
 
 let none = make []
 
-let best_first = { name = Scored.field; path = Path.of_names [ Scored.field ]; dir = -1 }
+let best_first name = { name = Scored.field; path = Path.of_names [ Scored.field; name ]; dir = -1 }
 
 let compile ?alone ?(vars = Vars.none) (spec : Bson.t) =
   let field fields (name, (v : Bson.t)) =
     if List.exists (fun f -> f.name = name) fields then refuse 7472500 "$sort key must not contain duplicate keys: '%s'" name;
     match v with
-    | Document [ ("$meta", String name) ] when vars.meta = Scores && Scored.is_name name -> best_first :: fields
+    | Document [ ("$meta", String (("textScore" | "score" | "geoNearDistance") as name)) ] when List.mem_assoc name vars.meta ->
+      best_first (if List.assoc name vars.meta = Lost then "" else name) :: fields
     | _ ->
       let dir = direction name v in
       ignore (Path.names name);

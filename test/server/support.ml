@@ -100,8 +100,9 @@ let commit = [ ("commitTransaction", i 1) ]
 let abort = [ ("abortTransaction", i 1) ]
 let transient = l [ s "TransientTransactionError" ]
 
-(* A command that says {in: "a1"} is a statement in the first transaction of the client a, and begins it if it is the first of that name. *)
-let as_recorded ?replica_set topic =
+(* A command that says {in: "a1"} is a statement in the first transaction of the client a, and begins it if it is the first of that name.
+   [alike]: refusals are compared with their words, after this has made of an answer what matters of it. *)
+let as_recorded ?replica_set ?alike topic =
   with_server ?replica_set (fun server ->
       let client = server.connect () and sessions = Hashtbl.create 4 in
       let statement ~db it fields =
@@ -123,6 +124,13 @@ let as_recorded ?replica_set topic =
       let answer cmd =
         let ours, fields = List.partition (fun (name, _) -> name = "$db" || name = "in") (Bson.fields cmd) in
         let db = match List.assoc_opt "$db" ours with Some (String db) -> db | _ -> topic in
-        match List.assoc_opt "in" ours with Some (String it) -> statement ~db it fields | _ -> kept (Client.run client ~db fields)
+        match List.assoc_opt "in" ours with
+        | Some (String it) -> statement ~db it fields
+        | _ -> (
+          match kept (Client.run client ~db fields) with
+          | answer -> answer
+          | exception Query.Refused.Refused (code, why) when alike <> None -> d [ ("error", i code); ("says", s why) ])
       in
-      Option.iter fail (Answers.differences (Answers.ask topic answer)))
+      let alike = Option.value ~default:Fun.id alike in
+      let rows = List.map (fun (r : Answers.row) -> { r with mongod = alike r.mongod; burrow = alike r.burrow }) (Answers.ask topic answer) in
+      Option.iter fail (Answers.differences rows))

@@ -190,7 +190,7 @@ and clause ~nested vars (name, (v : Bson.t)) =
   | "$nor" -> let l = list () in if List.exists (fun node -> texts node <> []) l then refuse 2 "text expression not allowed in nor" else Nor l
   | "$expr" | "$where" | "$text" | "$sampleRate" when nested -> refuse 2 "%s can only be applied to the top-level document" name
   (* it may ask for a score, but gets none *)
-  | "$expr" -> let test, known = Expr_condition.read (Expr.at_one_time { vars with meta = Missing }) v in Doc { reads = Expr.paths v; test; known }
+  | "$expr" -> let test, known = Expr_condition.read (Expr.at_one_time { vars with meta = Scored.lost }) v in Doc { reads = Expr.paths v; test; known }
   | "$jsonSchema" -> whole (Json_schema.compile v)
   | "$comment" -> And []
   | "$alwaysTrue" | "$alwaysFalse" ->
@@ -337,7 +337,12 @@ let unordered t =
   | None -> t
   | Some { field; centre; _ } -> { (with_node t (And [ Field (field, Place (Geo.reach centre)); t.node ])) with near = None }
 
-let check_unordered t = if Option.is_some t.near then refuse 5626500 "$geoNear, $near and $nearSphere are not allowed in this context"
+let refuse_order () =
+  refuse 5626500
+    "$geoNear, $near, and $nearSphere are not allowed in this context, as these operators require sorting geospatial data. If you do not need sort, consider \
+     using $geoWithin instead."
+
+let check_unordered t = if Option.is_some t.near then refuse_order ()
 let has_text t = t.has_text
 let text t = t.text
 let distance { field; centre; _ } = let path = Path.parse field in fun doc -> fst (Geo.nearest centre path doc)

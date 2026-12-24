@@ -779,7 +779,7 @@ and other w ~vars name =
   | None ->
     fun ?asked _ stages into ->
       let pipeline = Aggregate.part ?asked ~vars stages in
-      if Aggregate.is_near pipeline then Nearby.no_collection name else if Aggregate.scored pipeline then without_texts name;
+      if Aggregate.is_near pipeline then Nearby.no_collection name else if Aggregate.is_by_text pipeline then without_texts name;
       ignore (aggregate_over ~into w Seq.empty pipeline)
   | Some (c, []) -> fun ?asked conditions stages into -> ignore (aggregate ~is_part:true ~vars ~conditions ~into w c (Aggregate.part ?asked ~vars stages))
   | Some (c, view) ->
@@ -787,7 +787,7 @@ and other w ~vars name =
     fun ?asked conditions stages into ->
       let own = Aggregate.part ~vars stages in
       if Aggregate.is_near own then Nearby.not_first ();
-      if Aggregate.scored own || List.exists Text_index.is_asked_in conditions then Text_index.not_first ();
+      if Aggregate.is_by_text own || List.exists Text_index.is_asked_in conditions then Text_index.not_first ();
       ignore (aggregate ~is_part:true ~vars ~into w c (Aggregate.part ?asked ~after:(view, conditions) ~vars stages))
 
 and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into ?written (w : _ Catalog.work) c pipeline =
