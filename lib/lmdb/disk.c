@@ -236,6 +236,11 @@ int burrow_disk_sync_names(const char *dir) {
   return rc;
 }
 
+int burrow_disk_create(const char *path, int *file) {
+  *file = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  return *file < 0 ? errno : 0;
+}
+
 void burrow_disk_remove(const char *path) { unlink(path); }
 
 /* ---- reading -------------------------------------------------------------------------------------------------------- */

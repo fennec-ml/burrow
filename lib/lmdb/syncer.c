@@ -120,10 +120,11 @@ static int save(burrow_env *b) {
     rc = burrow_disk_order(data_file(b));
     if (!rc) rc = record_state(b, &r);
   }
-  if (!rc) burrow_settle(b, data_file(b), synced(b)); /* if it cannot now, it can the next time */
   pthread_mutex_lock(&b->mutex);
   if (!rc && b->pinned) burrow_pin(b->pin, r.state.id);
+  pthread_cond_broadcast(&b->done); /* nobody has to wait for the rest */
   pthread_mutex_unlock(&b->mutex);
+  if (!rc) burrow_settle(b, data_file(b), synced(b), 0); /* if it cannot now, it can the next time */
   mdb_txn_reset(b->next);
   return rc;
 }
@@ -250,7 +251,7 @@ int burrow_syncer_begin(burrow_env *b, uint64_t newest, int wait) {
   if (rc) return rc;
   if (!atomic_load(&s->syncs)) {
     if (atomic_load(&s->recorded[0]) || atomic_load(&s->recorded[1])) rc = forget(b, data_file(b));
-    if (!rc) burrow_settle(b, data_file(b), newest);
+    if (!rc) burrow_settle(b, data_file(b), newest, 0);
     return rc;
   }
   pthread_mutex_lock(&b->mutex);
@@ -272,7 +273,7 @@ void burrow_syncer_end(burrow_env *b, uint64_t id) {
 /* If this cannot be done now, the next one who writes does it. */
 void burrow_syncer_adopt(burrow_env *b, uint64_t id) {
   if (!atomic_load(&b->shared->syncs)) return;
-  burrow_settle(b, data_file(b), synced(b)); /* he may have saved it, and not have come any further */
+  burrow_settle(b, data_file(b), synced(b), 0); /* he may have saved it, and not have come any further */
   pthread_mutex_lock(&b->mutex);
   if (id > synced(b) && id > b->written && !start(b) && !reserve(b, &b->next)) {
     b->written = id;
@@ -353,7 +354,7 @@ static int come_back(burrow_env *b, int data, const char run[BURROW_RUN]) {
   if (!rc) rc = burrow_decided(b, data, &last.state);
   if (!rc && k >= 0) rc = record_state(b, &last);
   if (!rc && k >= 0) rc = burrow_state_restore(data, &last.state);
-  if (!rc) burrow_settle(b, data, last.state.id);
+  if (!rc) burrow_settle(b, data, last.state.id, 1);
   return rc;
 }
 

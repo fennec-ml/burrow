@@ -96,9 +96,13 @@ order: it waits.
 
 When a database has saved its state it needs the decision no longer and puts a mark into that file, and whoever puts the last mark deletes it. Both the file
 and the marks say which commit they are of: after a power failure there can be bytes of another file in their place, also of an older decision. The file lies in
-the directory of the first database, and if that is dropped meanwhile it stays there until the others are done. The next such commits do not wait for that,
-because there is room for three notes. When a fourth is needed, the disk has the second decision before anything of the fourth, for the third was put in order
-behind it. And whoever finds the second needs the first no more.
+the directory of the first database, and if that is dropped meanwhile it stays there until the others are done.
+
+The next such commits do not wait for that. When a database has put its part of the next one in order, the disk has the decision before it, and whoever finds
+that needs the older ones no more. So it puts the marks for those by itself. But only a note leads to the file of a decision, and if the power fails after the
+note is gone and before the disk has the mark, that file would stay there for ever. For this reason a note is written over only when the disk has the mark, or
+knows that the file is gone. Nobody waits for that either: there is room for four notes, which take turns, and by the time that a place is needed again the
+commits in between have put the mark in order with their own pages.
 
 A copy of a directory has the note as well. If it lies beside the others it finds the decision, but its mark does not count, for it is not the one that is
 waited for. If it lies anywhere else it finds none, and is as it was before that commit. What `Engine.backup` writes has no note.

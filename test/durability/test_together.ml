@@ -66,6 +66,9 @@ let check_all what there =
 let find db = List.map of_doc (Engine.find db (Engine.collection db "commits") (d []))
 let has n db = List.mem_assoc n (find db)
 
+let is_decision name = String.starts_with ~prefix:"commit-" (Filename.basename name)
+let has_decision dir = List.exists is_decision (Recorder.names dir)
+
 (* Each of them is opened by itself, one after the other. *)
 let look dir levels ~safe what =
   let commits (name, _) =
@@ -77,6 +80,8 @@ let look dir levels ~safe what =
   let is_there n = List.exists (fun (_, commits) -> List.mem_assoc n commits) there in
   List.iter (fun n -> if not (is_there n) then fail (Printf.sprintf "%s: commit %d has returned and is not there" what n)) safe
 
+let none_is_left dir what = if has_decision dir then fail (what ^ ": a decision stays behind")
+
 let is_safe (e : Recorder.event) = e.what = Safe
 let safe events ~before = List.filter_map (fun (e : Recorder.event) -> if is_safe e then Some e.at else None) (Array.to_list events) @ before
 
@@ -84,23 +89,23 @@ let safe events ~before = List.filter_map (fun (e : Recorder.event) -> if is_saf
 let starts = ref 0
 let start_anew () = incr starts; Recorder.run (Printf.sprintf "start %d" !starts)
 
-(* with files that nobody else has *)
-let look_elsewhere files levels ~safe what =
+(* With files that nobody else has. After a power failure nobody needs a decision any more when all of them have been opened. If they were [killed], it is
+   needed until somebody writes there again. *)
+let look_elsewhere ?(killed = false) files levels ~safe what =
   let dir = Children.directory "elsewhere" in
   Recorder.write_all dir files;
   look dir levels ~safe what;
-  Recorder.names dir
+  if not killed then none_is_left dir what
 
 (* They go on afterwards. *)
-let elsewhere files levels ~safe what =
-  ignore (look_elsewhere files levels ~safe what);
+let elsewhere ?killed files levels ~safe what =
+  look_elsewhere ?killed files levels ~safe what;
   let dir = Children.directory "elsewhere" in
   let pid = Children.fork (fun () -> with_all dir levels (fun dbs -> List.iter (fun (_, db) -> write_alone db) dbs; commit 1_000_000 dbs)) in
   if Children.is_killed (snd (Unix.waitpid [] pid)) then fail "nobody was to be killed";
-  look dir levels ~safe:(1_000_000 :: safe) (what ^ ", and they went on");
-  Recorder.names dir
-
-let is_decision name = String.starts_with ~prefix:"commit-" (Filename.basename name)
+  let what = what ^ ", and they went on" in
+  look dir levels ~safe:(1_000_000 :: safe) what;
+  none_is_left dir what
 
 (* A power failure after so many of the events. *)
 let power_fails ?(how = `Any) ?(go_on = true) dir levels (files, before) events ~at =
@@ -109,7 +114,7 @@ let power_fails ?(how = `Any) ?(go_on = true) dir levels (files, before) events 
   let left = if Random.bool () then Recorder.with_memory_of dir left else left in
   start_anew ();
   let look = if go_on then elsewhere else look_elsewhere in
-  Recorder.explained (fun () -> ignore (look left levels ~safe:(safe events ~before) (Printf.sprintf "a power failure at %d" at)));
+  Recorder.explained (fun () -> look left levels ~safe:(safe events ~before) (Printf.sprintf "a power failure at %d" at));
   left
 
 (* It fails while something is done with a decision, and this often. *)
@@ -179,8 +184,7 @@ let every_step ?(work = one) ?(or_some = 1) levels ~images =
     let killed = Children.is_killed (snd (Unix.waitpid [] (fork_until step dir levels work))) in
     let events = recorded files in
     let n = Array.length events and what = Printf.sprintf "killed at step %d" step in
-    let left = elsewhere (Recorder.read_all dir) levels ~safe:(safe events ~before:[ 1 ]) what in
-    check "nobody needs a decision any more" (not (List.exists is_decision left));
+    Recorder.explained_by events (fun () -> elsewhere ~killed (Recorder.read_all dir) levels ~safe:(safe events ~before:[ 1 ]) what);
     List.iter (fun how -> ignore (power_fails ~how dir levels (files, [ 1 ]) events ~at:n)) ([ `Worst; `Gone; `Best ] @ List.init images (Fun.const `Any));
     if killed then go (step + 1 + Random.int or_some) else step
   in
@@ -254,6 +258,29 @@ let%test_unit "what was only read is there with what was made of it" =
   let one k e = if is_safe e then ignore (power_fails ~how:`Worst ~go_on:false dir levels (files, [ 1 ]) events ~at:(k + 1)) in
   Array.iteri one events
 
+(* One is never safe from a power failure, and whatever is left of it does not matter: here it is nothing. The [safe] one needs no help from it.
+   What {!Order} looks for is only so where all are to be safe. *)
+let without_the_other levels safe =
+  let files = begun levels in
+  let dir = watched files in
+  let work dbs = for n = 2 to 9 do commit n dbs; if Random.int 3 = 0 then Engine.sync (List.assoc safe dbs) done in
+  check "it ended well" (not (Children.is_killed (snd (Unix.waitpid [] (Children.fork (fun () -> with_all dir levels work))))));
+  Recorder.watch "";
+  let events = Recorder.events () and alone = Children.directory "alone" in
+  for at = 0 to Array.length events do
+    let left = Recorder.left_of `Any files (Array.sub events 0 at) in
+    start_anew ();
+    Recorder.write_all alone (List.filter (fun (name, _) -> Filename.dirname name = safe) left);
+    Recorder.explained (fun () ->
+        ignore (Whole.check (Filename.concat alone safe));
+        none_is_left alone (Printf.sprintf "a power failure at %d" at))
+  done
+
+let%test_unit "with one that is not to be safe" =
+  Random.init 15;
+  without_the_other [ ("a", Store.Relaxed); ("b", No_sync) ] "a";
+  without_the_other [ ("a", Store.No_sync); ("b", Relaxed) ] "b"
+
 (* ---- when it is decided, and nothing else has happened yet ----------------------------------------------------------------------- *)
 
 (* The other tests may have left directories of more databases there. *)
@@ -268,7 +295,6 @@ let only_decided () =
   check "it was cut short" (Children.is_killed (snd (Unix.waitpid [] (Children.fork (fun () -> with_all dir a_and_b (commit 2))))));
   (dir, Recorder.left_of `Best files (recorded files))
 
-let has_decision dir = List.exists is_decision (Recorder.names dir)
 let with_one dir name f =
   let look () = with_all dir [ (name, Store.Relaxed) ] (fun dbs -> f (snd (List.hd dbs))) in
   check name (not (Children.is_killed (snd (Unix.waitpid [] (Children.fork look)))))
@@ -325,7 +351,7 @@ let%test_unit "one is empty after the commit, and goes at once" =
 (* What copies of all of them do is in each of the other tests. *)
 let%test_unit "one of them is copied" =
   Random.init 7;
-  let note file = String.sub (Option.get (Recorder.read_file file)) 1024 8 in
+  let has_notes file = String.exists (fun c -> c <> '\000') (String.sub (Option.get (Recorder.read_file file)) 1024 (4 * 768)) in
   let go_on n db = write n [ "c" ] db; Engine.sync db; write_alone db in
   let with_a_copy ~power =
     let dir, left = only_decided () in
@@ -344,9 +370,9 @@ let%test_unit "one of them is copied" =
     check "the second one needs the decision still" (has_decision dir);
     let backup db =
       check "and has the commit with it" (has 2 db);
-      check "a backup" (note (Filename.concat dir "b/data.mdb") <> String.make 8 '\000');
+      check "a backup" (has_notes (Filename.concat dir "b/data.mdb"));
       Engine.backup db ~compact:false (Filename.concat dir "d");
-      check "knows nothing of it" (note (Filename.concat dir "d/data.mdb") = String.make 8 '\000')
+      check "knows nothing of it" (not (has_notes (Filename.concat dir "d/data.mdb")))
     in
     with_one dir "b" backup;
     check "which is over then" (not (has_decision dir));
@@ -404,8 +430,7 @@ let while_another levels =
     check "the other one goes on" (not (Children.is_killed (snd (Unix.waitpid [] other))));
     List.iter Unix.close [ is_open; opened; is_over; over ];
     let events = recorded files in
-    let left = elsewhere (Recorder.read_all dir) levels ~safe:(safe events ~before:[ 1 ]) "another one went on" in
-    check "nobody needs a decision any more" (not (List.exists is_decision left));
+    Recorder.explained_by events (fun () -> elsewhere ~killed (Recorder.read_all dir) levels ~safe:(safe events ~before:[ 1 ]) "another one went on");
     for _ = 1 to 2 do ignore (power_fails dir levels (files, [ 1 ]) events ~at:(Random.int (Array.length events + 1))) done;
     fails_while_it_is_decided dir levels (files, [ 1 ]) events ~images:10;
     if killed then go (step + 1)
@@ -434,9 +459,7 @@ let two_meet levels (files, before) (first, second) =
   List.iter Unix.close [ are_open; opened; begins; begin_ ];
   let events = recorded files in
   let what = Printf.sprintf "%d steps, and then %d of the other one" first second in
-  Recorder.explained_by events (fun () ->
-      let left = look_elsewhere (Recorder.read_all dir) levels ~safe:(safe events ~before) what in
-      check "nobody needs a decision any more" (not (List.exists is_decision left)));
+  Recorder.explained_by events (fun () -> look_elsewhere (Recorder.read_all dir) levels ~safe:(safe events ~before) what);
   for _ = 1 to 4 do ignore (power_fails ~go_on:false dir levels (files, before) events ~at:(Random.int (Array.length events + 1))) done;
   fails_while_it_is_decided dir levels (files, before) events ~images:8
 
@@ -479,7 +502,7 @@ let session levels (files, before) ~times ~images =
   Children.some_die (works dir) [ levels; levels; levels ] ~moments ~times;
   Recorder.slow 0;
   let events = recorded files in
-  ignore (elsewhere (Recorder.read_all dir) levels ~safe:(safe events ~before) "all were killed");
+  elsewhere ~killed:true (Recorder.read_all dir) levels ~safe:(safe events ~before) "all were killed";
   let failure () =
     let at = Random.int (Array.length events + 1) in
     (power_fails dir levels (files, before) events ~at, safe (Array.sub events 0 at) ~before)

@@ -24,7 +24,7 @@ typedef struct {
 } burrow_state;
 
 /* What the processes that have the file open share: the first page of sync.mdb. */
-enum { BURROW_NOTES = 3 };
+enum { BURROW_NOTES = 4 };
 typedef struct {
   char run[BURROW_RUN]; /* when the rest was written; see [burrow_disk_run] */
   burrow_lock_word readers, writer, recorder;
@@ -38,7 +38,8 @@ typedef struct {
   /* The last state that a commit of several databases has made ready here, or 0; see together.c. Everybody who reads looks at it, and hardly anybody ever
      changes it: so it is not beside what each commit changes. */
   _Alignas(128) _Atomic uint64_t ready;
-  _Atomic uint64_t prepared[BURROW_NOTES]; /* and all those whose decisions are still needed */
+  _Atomic uint64_t prepared[BURROW_NOTES]; /* and all those whose decisions are still needed, each in the place of its note */
+  _Atomic uint32_t turn;                   /* the place of the last one */
 } burrow_shared;
 
 enum { BURROW_WANTED = 1, BURROW_SAFE };
@@ -184,7 +185,7 @@ int burrow_state_look(int data, size_t most);
 
 /* What these transactions of several databases have written is there from now on, in all of them, or it is in none. Each only has to be committed, and if
    this process cannot do that any more, another one does. After a power failure it is in all of them or in none, too. No other commit has this name. If
-   something comes back, all of them are over, and nothing has happened. */
+   something comes back, all of them are over, and nothing has happened. The list may have another order afterwards. */
 int burrow_prepare(MDB_txn **, int n, const char *name);
 
 /* Before somebody reads: what a process that was killed has left to do is done. */
@@ -197,8 +198,9 @@ int burrow_is_coming(burrow_env *);
 /* When the file is opened after a power failure: [last] is the last state that was saved here, and becomes the one that was decided later, if there is one. */
 int burrow_decided(burrow_env *, int data, burrow_state *last);
 
-/* This state is safe here without the decisions about it and those before it: they are needed no longer. */
-int burrow_settle(burrow_env *, int data, uint64_t id);
+/* This state is safe here without the decisions about it and those before it, and they get their marks. Whoever writes over the notes later sees to it that
+   the disk has those. But if somebody was killed, or the power has failed, nobody knows how far that had come: then it is made [certain]. */
+int burrow_settle(burrow_env *, int data, uint64_t id, int certain);
 
 /* 64 bits of FNV-1a, begun with [BURROW_SUM] */
 #define BURROW_SUM 0xcbf29ce484222325u

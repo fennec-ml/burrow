@@ -14,15 +14,24 @@
    The decision is needed until each of them has saved this state, or a later one. Then it puts a mark into the file, and whoever puts the last one deletes
    it. If the power fails before the disk has all of the file, anything can stand where the rest would be, also what another decision had there. So it says
    which one it is, and a mark is a number that nothing else is. The file lies in the directory of the first one, which stays so long if that database is
-   dropped. The next such commits do not wait for that. A later one stands for those before it as soon as the disk has its decision, and that was sent before
-   the next commit has put its pages in order. So of three notes the first is not needed any more.
+   dropped.
+
+   The next such commits do not wait for that. When one of them has put its pages in order, the disk has the decision before it, which stands for all that
+   are older: so it puts the marks for those. But nothing except its note leads to such a file, and if a mark was lost with the power and the note as well,
+   the file would lie there for ever. So a note is written over when the disk has the mark, or knows that the file is gone. For that there are four places
+   which take turns: the second commit after a note sends its mark, the third puts that in order together with its pages, and the fourth writes over the note.
+
+   One that is never to be safe from a power failure needs the decision, too, for its process can be killed, and it puts its mark. But nobody makes sure that
+   the disk has that, and after a power failure the database may be gone. So those that are to be safe come first, the file lies in the directory of the
+   first one of them, and whoever finds it when the system was started anew puts the marks of the others.
 
    Who copies the files with the means of the system copies the notes, too. All of them together have a copy of the decision as well, and are like after
    a power failure. One alone finds the decision if it lies beside the others, and nothing if it does not: then it is as it was before. */
 
-typedef struct { uint64_t kind, of, name, sum; } decision; /* and behind it the mark of each */
+/* Behind it is the mark of each. The first ones are those that are to be safe from a power failure. If there are others, it names the run of the system. */
+typedef struct { uint64_t kind, of, safe, run, name, sum; } decision;
 
-enum { NOTES = 1024 /* their place in the first page of the data file, where nothing else is */, A_PATH = 816 };
+enum { NOTES = 1024 /* their place in the first page of the data file, where nothing else is */, A_PATH = 576 };
 typedef struct {
   uint64_t kind;
   burrow_state state;
@@ -44,90 +53,166 @@ static int read_note(int data, int k, note *n) {
 }
 
 static uint64_t mark_of(const decision *d, uint64_t which) { return burrow_sum(d->sum, &which, sizeof which); }
-static decision decision_of(const char *path, uint64_t n) {
+static off_t place_of(uint64_t which) { return (off_t)(sizeof(decision) + which * sizeof(uint64_t)); }
+static int put_at(int file, const decision *d, uint64_t which) {
+  const uint64_t it = mark_of(d, which);
+  return burrow_disk_put(file, &it, sizeof it, place_of(which));
+}
+static decision decision_of(const char *path, uint64_t of, uint64_t safe, uint64_t run) {
   const char *name = strrchr(path, '/');
-  decision d = { DECIDED, n, sum_before(name, strlen(name)), 0 };
+  decision d = { DECIDED, of, safe, run, sum_before(name, strlen(name)), 0 };
   d.sum = sum_before(&d, offsetof(decision, sum));
   return d;
 }
-static int is_of(const decision *d, const char *path) { const decision it = decision_of(path, d->of); return memcmp(d, &it, sizeof it) == 0; }
+static int is_of(const decision *d, const char *path) {
+  const decision it = decision_of(path, d->of, d->safe, d->run);
+  return memcmp(d, &it, sizeof it) == 0;
+}
+static uint64_t run_of(int file) {
+  char run[BURROW_RUN];
+  return burrow_disk_run(file, run) ? 0 : sum_before(run, sizeof run);
+}
 
 static uint64_t name_of(burrow_env *b, const char *path) {
   const char *name = *path == '/' ? b->dir : strrchr(b->dir, '/');
   return sum_before(name, strlen(name));
 }
 
-/* The file that a note leads to, or -1 if nothing was decided. One that was not finished says nothing, and goes. */
-static int find(burrow_env *b, const note *n, char path[PATH_MAX], decision *d, int *file) {
+/* A copy has no say in what the others need. */
+static int is_own(burrow_env *b, const note *n) { return name_of(b, n->path) == n->name; }
+
+/* The file that a note leads to. */
+static int path_of(burrow_env *b, const note *n, char path[PATH_MAX]) {
   const int is_whole = n->path[0] == '/';
+  return snprintf(path, PATH_MAX, "%s%s%s", is_whole ? "" : b->dir, is_whole ? "" : "/", n->path) < PATH_MAX ? 0 : ENAMETOOLONG;
+}
+
+/* It is -1 if nothing was decided. */
+static int find(const note *n, const char *path, decision *d, int *file) {
   *file = -1;
-  if (snprintf(path, PATH_MAX, "%s%s%s", is_whole ? "" : b->dir, is_whole ? "" : "/", n->path) >= PATH_MAX) return ENAMETOOLONG;
   const int found = open(path, O_RDWR | O_CLOEXEC);
   if (found < 0) return errno == ENOENT || errno == ENOTDIR ? 0 : errno;
   const ssize_t size = pread(found, d, sizeof *d, 0);
   const int rc = size < 0 ? errno : 0;
   if (size == sizeof *d && is_of(d, path) && n->which < d->of) *file = found;
   else close(found);
-  if (!rc && *file < 0) burrow_disk_remove(path);
   return rc;
 }
 
-/* Nothing orders what goes to two disks. */
-static int are_apart(int data, int file) {
+/* Nothing orders what goes to two disks. What is gone is on none. */
+static int are_apart(int data, const char *path) {
   struct stat a, b;
-  return fstat(data, &a) || fstat(file, &b) || a.st_dev != b.st_dev;
+  if (stat(path, &b)) return errno != ENOENT && errno != ENOTDIR;
+  return fstat(data, &a) || a.st_dev != b.st_dev;
 }
 
-/* On its way to the disk, or there by now. */
-static int send(int file, const char *path, int certain) {
+/* On their way to the disk, or there by now: the names in the directory of this file or, if that is gone, too, in the one around it. */
+static int send_names(const char *path) {
   char dir[PATH_MAX];
-  snprintf(dir, sizeof dir, "%.*s", (int)(strrchr(path, '/') - path), path);
-  const int rc = burrow_disk_sync_names(dir);
+  int rc = ENOENT;
+  snprintf(dir, sizeof dir, "%s", path);
+  for (char *last; rc == ENOENT && (last = strrchr(dir, '/')) > dir; rc = burrow_disk_sync_names(dir)) *last = 0;
+  return rc;
+}
+
+static int send(int file, const char *path, int certain) {
+  const int rc = send_names(path);
   return rc ? rc : certain ? burrow_disk_sync(file) : burrow_disk_send(file);
 }
 
-/* With the last mark the file goes, and with it the directory of a database that was dropped meanwhile. */
-static int mark(int file, char *path, const decision *d, uint64_t which) {
-  uint64_t it = mark_of(d, which);
-  int rc = burrow_disk_put(file, &it, sizeof it, (off_t)(sizeof *d + which * sizeof it));
-  for (uint64_t k = 0; !rc && k < d->of; k++) {
-    const ssize_t size = pread(file, &it, sizeof it, (off_t)(sizeof *d + k * sizeof it));
-    if (size != sizeof it || it != mark_of(d, k)) return size < 0 ? errno : 0;
-  }
-  if (rc) return rc;
+/* What was not finished says nothing, and nobody is to find it again. */
+static int take_away(int data, const char *path) {
   burrow_disk_remove(path);
-  *strrchr(path, '/') = 0;
-  rmdir(path);
+  const int rc = send_names(path);
+  return rc ? rc : burrow_disk_order(data);
+}
+
+/* ---- when it is not needed any more ---------------------------------------------------------------------------------- */
+
+static int has_all_marks(int file, const decision *d) {
+  uint64_t some[64], n;
+  for (uint64_t k = 0; k < d->of; k += n) {
+    n = d->of - k < 64 ? d->of - k : 64;
+    if (!read_all(file, some, n * sizeof *some, place_of(k))) return 0;
+    for (uint64_t j = 0; j < n; j++) if (some[j] != mark_of(d, k + j)) return 0;
+  }
+  return 1;
+}
+
+/* With the last mark the file goes, and with it the directory of a database that was dropped meanwhile. */
+static int mark(int file, const char *path, const decision *d, uint64_t which) {
+  char dir[PATH_MAX];
+  const int rc = put_at(file, d, which);
+  if (rc || !has_all_marks(file, d)) return rc;
+  burrow_disk_remove(path);
+  snprintf(dir, sizeof dir, "%.*s", (int)(strrchr(path, '/') - path), path);
+  rmdir(dir);
   return 0;
 }
 
-/* Two can do this at the same time, and there may be another note in that place by then. */
-int burrow_settle(burrow_env *b, int data, uint64_t id) {
-  int rc = 0;
-  for (int k = 0; !rc && k < BURROW_NOTES; k++) {
-    char path[PATH_MAX];
-    decision d;
-    note n;
-    int file = -1;
-    uint64_t it = atomic_load(&b->shared->prepared[k]);
-    if (!it || it > id) continue;
-    if (read_note(data, k, &n) && n.state.id == it) rc = find(b, &n, path, &d, &file);
-    if (file >= 0) {
-      if (are_apart(data, file)) rc = burrow_disk_sync(data); /* what this state is safe by may be on its way */
-      if (!rc && name_of(b, n.path) == n.name) rc = mark(file, path, &d, n.which); /* a copy has no say in what the others need */
-      close(file);
-    }
-    if (!rc) atomic_compare_exchange_strong(&b->shared->prepared[k], &it, 0);
-  }
+static int put_mark(burrow_env *b, int data, const note *n) {
+  char path[PATH_MAX];
+  decision d;
+  int file = -1, rc = path_of(b, n, path);
+  if (!rc) rc = find(n, path, &d, &file);
+  if (file < 0) return rc;
+  const int another = are_apart(data, path);
+  if (another) rc = burrow_disk_sync(data); /* what this state is safe by may be on its way */
+  if (!rc && is_own(b, n)) rc = mark(file, path, &d, n->which);
+  if (!rc && another) rc = send(file, path, 1);
+  close(file);
   return rc;
 }
 
-/* No decision is needed here any more. */
+static int lie_together(const char *a, const char *b) {
+  const char *last = strrchr(a, '/');
+  const size_t dir = last ? (size_t)(last - a) : 0;
+  return strncmp(a, b, dir) == 0 && strrchr(b, '/') == (last ? b + dir : NULL);
+}
+
+/* The mark, or that the file is gone. The names around the file of the [later] one were sent after that. */
+static int send_mark(burrow_env *b, const note *n, const note *later) {
+  char path[PATH_MAX];
+  int rc = path_of(b, n, path);
+  if (rc) return rc;
+  const int file = open(path, O_RDWR | O_CLOEXEC);
+  if (file < 0 && errno != ENOENT && errno != ENOTDIR) return errno;
+  if (file < 0) return later && lie_together(n->path, later->path) ? 0 : send_names(path);
+  rc = burrow_disk_send(file);
+  close(file);
+  return rc;
+}
+
+/* The note in this place, if it is still the one of that state. Two can be at it at the same time, and there may be another one by then. */
+static int has_note(int data, int k, uint64_t id, note *n) { return read_note(data, k, n) && n->state.id == id; }
+static void let_go(burrow_env *b, int k, uint64_t id) { atomic_compare_exchange_strong(&b->shared->prepared[k], &id, 0); }
+
+int burrow_settle(burrow_env *b, int data, uint64_t id, int certain) {
+  int rc = 0, sent = 0;
+  for (int k = 0; !rc && k < BURROW_NOTES; k++) {
+    const uint64_t it = atomic_load(&b->shared->prepared[k]);
+    note n;
+    if (it && it <= id) {
+      if (has_note(data, k, it, &n)) rc = put_mark(b, data, &n);
+      if (!rc) let_go(b, k, it);
+    }
+    if (rc || !certain || !read_note(data, k, &n) || n.state.id > id) continue;
+    rc = send_mark(b, &n, NULL);
+    sent = 1;
+  }
+  const int ordered = sent ? burrow_disk_order(data) : 0;
+  return rc ? rc : ordered;
+}
+
+/* No decision is needed here any more, and the disk will know that before it hears that the database is gone. */
 static int settled(burrow_env *b) {
   uint64_t last = 0;
-  for (int k = 0; k < BURROW_NOTES; k++) if (atomic_load(&b->shared->prepared[k]) > last) last = atomic_load(&b->shared->prepared[k]);
+  for (int k = 0; k < BURROW_NOTES; k++) {
+    const uint64_t it = atomic_load(&b->shared->prepared[k]);
+    if (it > last) last = it;
+  }
   const int rc = last ? burrow_syncer_wait(b, last) : 0;
-  return rc ? rc : burrow_settle(b, b->lmdb->me_fd, last);
+  return rc ? rc : burrow_settle(b, b->lmdb->me_fd, UINT64_MAX, 1);
 }
 
 /* For who has the writer's lock: neither this state nor a later one is going to be there. */
@@ -140,21 +225,17 @@ static void not_ready(burrow_env *b, uint64_t id) {
 
 static burrow_env *env_of(MDB_txn *txn) { return txn->mt_env->me_userctx; }
 
-/* Where the next note goes: where none is needed, or that of the first. */
-static int a_place(burrow_env *b, int *place) {
-  uint64_t first = UINT64_MAX;
-  for (int k = 0; k < BURROW_NOTES; k++) {
-    const uint64_t it = atomic_load(&b->shared->prepared[k]);
-    if (it < first) { first = it; *place = k; }
-  }
-  return first ? burrow_settle(b, b->lmdb->me_fd, first) : 0;
-}
+/* The place of the next note, of the one after it, and so on. The last one is in the place before. */
+static int next_place(burrow_env *b, int later) { return (int)((atomic_load(&b->shared->turn) + 1u + (uint32_t)later) % BURROW_NOTES); }
 
 /* Everything but the meta page. It is [over] if LMDB has ended the transaction. */
 static int make_ready(MDB_txn *txn, const char *path, uint64_t which, int *over) {
   burrow_env *b = env_of(txn);
   note n;
-  int k = 0, rc = b->lmdb->me_psize < PAGE ? MDB_INCOMPATIBLE : a_place(b, &k);
+  const int k = next_place(b, 0);
+  const uint64_t there = atomic_load(&b->shared->prepared[k]);
+  int rc = b->lmdb->me_psize < PAGE ? MDB_INCOMPATIBLE : 0;
+  if (!rc && there) rc = burrow_settle(b, b->lmdb->me_fd, there, 1); /* it is still needed only if something went wrong */
   if (!rc) rc = txn->mt_flags & MDB_TXN_ERROR ? MDB_BAD_TXN : BURROW_WATCHED(txn, leave_freed(b, txn));
   if (rc) return rc;
   rc = BURROW_WATCHED(txn, mdb_txn_prepare(txn));
@@ -173,24 +254,50 @@ static int make_ready(MDB_txn *txn, const char *path, uint64_t which, int *over)
   return 0;
 }
 
+/* Those that are to be safe from a power failure come first, and this says how many they are. */
+static int safe_first(MDB_txn **txns, int n) {
+  int safe = 0;
+  for (int k = 0; k < n; k++) {
+    MDB_txn *it = txns[k];
+    if (!atomic_load(&env_of(it)->shared->syncs)) continue;
+    memmove(txns + safe + 1, txns + safe, (size_t)(k - safe) * sizeof *txns);
+    txns[safe++] = it;
+  }
+  return safe;
+}
+
 /* What was made ready comes to the disk before the decision. What is on [another] disk has to be there by now. */
-static int send_first(MDB_txn **txns, int n, int file, int *another) {
+static int send_first(MDB_txn **txns, int safe, int *another) {
   int rc = 0, last = -1;
-  for (int k = 0; k < n && !rc; k++) {
+  for (int k = 0; k < safe && !rc; k++) {
     const int data = txns[k]->mt_env->me_fd;
-    if (!atomic_load(&env_of(txns[k])->shared->syncs)) continue;
-    if (are_apart(data, file)) { rc = burrow_disk_sync(data); *another = 1; continue; }
+    if (are_apart(data, env_of(txns[0])->dir)) { rc = burrow_disk_sync(data); *another = 1; continue; }
     if (last >= 0) rc = burrow_disk_send(last);
     last = data;
   }
   return rc || last < 0 ? rc : burrow_disk_order(last);
 }
 
+/* The disk has the decision before this one by now, so this database does not need the one before that, nor any that is older. */
+static int leave_older(burrow_env *b) {
+  const uint64_t it = atomic_load(&b->shared->prepared[next_place(b, 2)]);
+  return it ? burrow_settle(b, b->lmdb->me_fd, it, 0) : 0;
+}
+
+/* The names were sent with this decision, and most of the time that says that the file of the older one is gone. If the disk does not hear of the mark, a small
+   file may be left after a power failure, and nothing else is wrong. */
+static void send_older(burrow_env *b) {
+  const int data = b->lmdb->me_fd;
+  note n, latest;
+  if (read_note(data, next_place(b, 2), &n) && read_note(data, next_place(b, 0), &latest)) send_mark(b, &n, &latest);
+}
+
 int burrow_prepare(MDB_txn **txns, int n, const char *name) {
+  const int safe = safe_first(txns, n);
   const char *first = env_of(txns[0])->dir;
   const size_t parent = (size_t)(strrchr(first, '/') + 1 - first);
   char path[PATH_MAX], beside[PATH_MAX + 3];
-  int rc = 0, over = 0, last = 0, file = -1, syncs = 0, another = 0, decided = 0;
+  int rc = 0, over = 0, last = 0, file = -1, another = 0, decided = 0;
   if (snprintf(path, sizeof path, "%s/commit-%s", first, name) >= (int)sizeof path) rc = ENAMETOOLONG;
   snprintf(beside, sizeof beside, "../%s", path + parent);
   for (int k = 0; k < n && !rc; k++) {
@@ -199,15 +306,19 @@ int burrow_prepare(MDB_txn **txns, int n, const char *name) {
     const int is_beside = strncmp(dir, first, parent) == 0 && !strchr(dir + parent, '/');
     rc = make_ready(txns[last = k], k == 0 ? path + strlen(first) + 1 : is_beside ? beside : path, (uint64_t)k, &over);
   }
-  if (!rc && (file = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) < 0) rc = errno;
-  for (int k = 0; k < n; k++) if (atomic_load(&env_of(txns[k])->shared->syncs)) syncs = 1;
-  if (!rc && syncs) rc = send_first(txns, n, file, &another);
-  const decision d = decision_of(path, (uint64_t)n);
+  if (!rc) rc = send_first(txns, safe, &another);
+  for (int k = 0; k < n && !rc; k++) rc = leave_older(env_of(txns[k]));
+  if (!rc) rc = burrow_disk_create(path, &file); /* and not before all notes are in order, for without them nobody would find it */
+  const decision d = decision_of(path, (uint64_t)n, (uint64_t)safe, !rc && safe && safe < n ? run_of(file) : 0);
   if (!rc) decided = !(rc = burrow_disk_put(file, &d, sizeof d, 0));
-  if (decided && syncs) rc = send(file, path, another);
+  if (decided && safe) rc = send(file, path, another);
   if (file >= 0) close(file);
-  if (!rc) return 0;
-  if (file >= 0 && !decided) burrow_disk_remove(path);
+  if (!rc) {
+    for (int k = 0; k < safe; k++) send_older(env_of(txns[k]));
+    for (int k = 0; k < n; k++) atomic_fetch_add(&env_of(txns[k])->shared->turn, 1);
+    return 0;
+  }
+  if (file >= 0 && !decided) take_away(env_of(txns[0])->lmdb->me_fd, path);
   for (int k = 0; k < n; k++) {
     burrow_env *b = env_of(txns[k]);
     if (decided) burrow_syncer_fail(b, rc); /* nobody knows whether the disk has it: that is seen when the files are opened anew */
@@ -220,21 +331,36 @@ int burrow_prepare(MDB_txn **txns, int n, const char *name) {
 
 /* ---- if whoever did that is gone ----------------------------------------------------------------------------------------- */
 
-int burrow_decided(burrow_env *b, int data, burrow_state *last) {
+/* Those that are not to be safe from a power failure need it only as long as the system runs. */
+static int mark_others(int file, const decision *d) {
   int rc = 0;
+  if (d->safe == d->of || d->run == run_of(file)) return 0;
+  for (uint64_t k = d->safe; !rc && k < d->of; k++) rc = put_at(file, d, k);
+  return rc;
+}
+
+int burrow_decided(burrow_env *b, int data, burrow_state *last) {
+  char path[PATH_MAX];
+  decision d;
+  note n;
+  int rc = 0, file, recorded = 1;
+  uint64_t latest = 0;
   for (int k = 0; !rc && k < BURROW_NOTES; k++) {
-    char path[PATH_MAX];
-    decision d;
-    note n;
-    int file;
-    if (!read_note(data, k, &n)) continue;
-    const int is_later = n.state.id > last->id;
-    if (is_later && !burrow_state_fits(data, &n.state)) continue;
-    if ((rc = find(b, &n, path, &d, &file)) || file < 0) continue;
-    /* If it is there already, somebody may have been killed in here when he had just recorded it, and the disk may not have that. */
-    rc = is_later ? send(file, path, 1) : burrow_disk_sync(b->file);
+    if (!read_note(data, k, &n) || n.state.id <= last->id || !burrow_state_fits(data, &n.state)) continue;
+    if ((rc = path_of(b, &n, path)) || (rc = find(&n, path, &d, &file))) continue;
+    if (file < 0) { if (is_own(b, &n)) rc = take_away(data, path); continue; }
+    rc = send(file, path, 1);
     close(file);
-    if (!rc && is_later) *last = n.state;
+    if (!rc) { *last = n.state; recorded = 0; }
+  }
+  for (int k = 0; !rc && k < BURROW_NOTES; k++) {
+    if (!read_note(data, k, &n) || n.state.id > last->id) continue;
+    if (n.state.id >= latest) { latest = n.state.id; atomic_store(&b->shared->turn, (uint32_t)k); }
+    if ((rc = path_of(b, &n, path)) || (rc = find(&n, path, &d, &file)) || file < 0) continue;
+    rc = mark_others(file, &d);
+    close(file);
+    /* Somebody may have been killed in here when he had just recorded this state, and the disk may not have that. */
+    if (!rc && recorded && !(rc = burrow_disk_sync(b->file))) recorded = 0;
     if (!rc) atomic_store(&b->shared->prepared[k], n.state.id);
   }
   return rc;
@@ -247,11 +373,19 @@ static int finish(burrow_env *b, MDB_txn *txn) {
   note n;
   MDB_meta m;
   int k = 0, rc = (int)atomic_load(&b->shared->error), file = -1;
+  const int data = b->lmdb->me_fd;
   while (k < BURROW_NOTES - 1 && atomic_load(&b->shared->prepared[k]) != txn->mt_txnid) k++;
-  if (!rc && read_note(b->lmdb->me_fd, k, &n) && n.state.id == txn->mt_txnid) rc = find(b, &n, path, &d, &file);
+  const int knows = !rc && has_note(data, k, txn->mt_txnid, &n);
+  if (knows && !(rc = path_of(b, &n, path))) rc = find(&n, path, &d, &file);
   const int decided = file >= 0;
-  if (decided && atomic_load(&b->shared->syncs)) rc = send(file, path, are_apart(b->lmdb->me_fd, file));
-  if (decided) close(file);
+  if (decided && atomic_load(&b->shared->syncs)) {
+    rc = send(file, path, are_apart(data, path));
+    /* He may not have come to the marks for those before it. */
+    if (!rc) rc = burrow_disk_order(data);
+    if (!rc) rc = burrow_settle(b, data, txn->mt_txnid - 1, 1);
+  }
+  if (decided) { close(file); atomic_store(&b->shared->turn, (uint32_t)k); }
+  else if (knows && !rc && is_own(b, &n)) rc = take_away(data, path);
   if (rc || !decided) {
     if (!rc) not_ready(b, txn->mt_txnid);
     mdb_txn_abort(txn);

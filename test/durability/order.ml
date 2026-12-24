@@ -66,7 +66,16 @@ let pages_of file meta =
 type state = { id : int; pages : (int, unit) Hashtbl.t }
 type note = { state : state; which : int; commit : string; place : int; noted : int }
 type record = { of_ : state option; at : int; recorded : int }
-type decision = { dir : string; decided : int; named : int }
+
+(* The file of a decision, which is there before it says anything. *)
+type decision = {
+  dir : string;
+  mutable decided : int;
+  mutable named : int; (* when its name was sent *)
+  mutable marks : (int * int) list; (* which, and when *)
+  mutable gone : int; (* when it was sent that it is *)
+  mutable is_there : bool;
+}
 
 let kind s = if String.length s < 176 then 0L else String.get_int64_le s 0
 let is_note s = kind s = 0x3165746f4e4b5242L
@@ -78,12 +87,14 @@ let commit_in note = Filename.basename (String.sub note 184 (String.index_from n
 let sum s = String.fold_left (fun sum c -> Int64.mul (Int64.logxor sum (Int64.of_int (Char.code c))) 0x100000001b3L) 0xcbf29ce484222325L s
 
 (* A power failure may leave a part of a decision, or another one in its place. *)
+let marks = 48
 let is_decision name s =
-  String.length s >= 32
+  String.length s >= marks
   && String.get_int64_le s 0 = 0x316c6c41734b5242L
-  && String.get_int64_le s 16 = sum ("/" ^ name)
-  && String.get_int64_le s 24 = sum (String.sub s 0 24)
-let places_of_notes = [ 1024; 1024 + 1008; 1024 + (2 * 1008) ]
+  && String.get_int64_le s 32 = sum ("/" ^ name)
+  && String.get_int64_le s 40 = sum (String.sub s 0 40)
+let note_size = 768
+let places_of_notes = List.init 4 (fun k -> 1024 + (k * note_size))
 let places_of_records = [ 16384; 32768 ]
 
 (* ---- what the disk may have ------------------------------------------------------------------------------------------------- *)
@@ -130,8 +141,9 @@ let may_come_back t db k =
   let of_ = List.map (may_have t db k) places_of_records in
   List.fold_left (fun found l -> List.concat_map (fun a -> List.map (fun b -> if later a b then b else a) l) found) [ None ] of_
 
-let is_decided t note k =
-  match Hashtbl.find_opt t.decisions note.commit with Some d -> d.named <> never && t.is_before d.decided k && t.is_before d.named k | None -> false
+let is_certain t at k = at <> never && t.is_before at k
+let was_decided t note = match Hashtbl.find_opt t.decisions note.commit with Some d -> d.decided <> never | None -> false
+let is_decided t note k = match Hashtbl.find_opt t.decisions note.commit with Some d -> is_certain t d.decided k && is_certain t d.named k | None -> false
 
 (* This database would have that commit without this note, by a record or because a later commit is there. *)
 let has_without t db note k =
@@ -141,10 +153,20 @@ let has_without t db note k =
 (* ---- the rules --------------------------------------------------------------------------------------------------------------- *)
 
 let needs_no_note t k what (name, db, note) =
-  if Hashtbl.mem t.decisions note.commit && not (has_without t db note k) then refuse t k "%s, and %s does not have %s without it" what name note.commit
+  if was_decided t note && not (has_without t db note k) then refuse t k "%s, and %s does not have %s without it" what name note.commit
 
 let part_of t commit =
   Hashtbl.fold (fun name db found -> List.filter_map (fun note -> if note.commit = commit then Some (name, db, note) else None) db.notes @ found) t.databases []
+
+(* Only a note leads to the file of a decision. So the disk knows by now that this one is gone, or it has the mark, and somebody else has a note. *)
+let leaves_no_file t k (name, note) =
+  let is_known (d : decision) =
+    let has_mark = List.exists (fun (which, at) -> which = note.which && is_certain t at k) d.marks in
+    is_certain t d.gone k || (has_mark && List.length (part_of t note.commit) > 1)
+  in
+  match Hashtbl.find_opt t.decisions note.commit with
+  | Some d when not (is_known d) -> refuse t k "the note of %s is written over, and %s may stay for ever" name note.commit
+  | _ -> ()
 
 (* all pages of a state are on the disk *)
 let needs_pages t k name db (state : state) what =
@@ -167,7 +189,7 @@ let into_data t name db k at data =
   done;
   if at < 2 * page && is_note data then begin
     let there, others = List.partition (fun note -> note.place = at) db.notes in
-    List.iter (fun note -> needs_no_note t k "another note takes its place" (name, db, note)) there;
+    List.iter (fun note -> needs_no_note t k "another note takes its place" (name, db, note); leaves_no_file t k (name, note)) there;
     let state = state_in data ~file:(Bytes.unsafe_to_string db.file) in
     db.notes <- { state; which = u64 data 168; commit = commit_in data; place = at; noted = k } :: others
   end
@@ -175,7 +197,7 @@ let into_data t name db k at data =
 let into_sync t name db k at data =
   let of_ = if is_record data then Some (state_in data ~file:(Bytes.unsafe_to_string db.file)) else None in
   let had_one = List.for_all Option.is_some (may_come_back t db k) in
-  let is_told (state : state) note = (not (Hashtbl.mem t.decisions note.commit)) || note.state.id > state.id || is_decided t note k in
+  let is_told (state : state) note = (not (was_decided t note)) || note.state.id > state.id || is_decided t note k in
   let one (state : state) =
     needs_pages t k name db state "it is recorded";
     List.iter (fun note -> if not (is_told state note) then refuse t k "%s has %s for sure, and the others may not" name note.commit) db.notes
@@ -191,17 +213,39 @@ let into_sync t name db k at data =
   in
   List.iter one (may_come_back t db k)
 
-let into_decision t dir commit k at =
-  let part = part_of t commit in
-  if at > 0 then List.iter (needs_no_note t k "this is a mark") (List.filter (fun (_, _, note) -> 32 + (8 * note.which) = at) part)
-  else begin
-    let one (name, db, note) =
-      if not (t.is_before note.noted k) then refuse t k "it is decided, and %s may not know what" name;
-      needs_pages t k name db note.state "it is decided"
-    in
-    List.iter one part;
-    Hashtbl.replace t.decisions commit { dir; decided = k; named = never }
+let made t dir commit =
+  match Hashtbl.find_opt t.decisions commit with
+  | Some d -> d
+  | None ->
+    let d = { dir; decided = never; named = never; marks = []; gone = never; is_there = true } in
+    Hashtbl.replace t.decisions commit d;
+    d
+
+let into_decision t dir commit k at data =
+  let part = part_of t commit and d = made t dir commit in
+  let is_known (name, _, note) = if not (t.is_before note.noted k) then refuse t k "there is a decision, and %s may not know of it" name in
+  if data = "" then List.iter is_known part
+  else if at > 0 then begin
+    let which = (at - marks) / 8 in
+    List.iter (needs_no_note t k "this is a mark") (List.filter (fun (_, _, note) -> note.which = which) part);
+    d.marks <- (which, k) :: d.marks
   end
+  else begin
+    List.iter (fun (name, db, note) -> needs_pages t k name db note.state "it is decided") part;
+    d.decided <- k
+  end
+
+(* The names in this directory are sent, or those in the one around it if this one is gone. *)
+let names_done t name k =
+  let one _ d =
+    if d.dir = name && d.is_there && d.named = never then d.named <- k;
+    if (not d.is_there) && d.gone = never && (d.dir = name || Filename.dirname d.dir = name) then d.gone <- k
+  in
+  Hashtbl.iter one t.decisions
+
+let removed t dir commit k =
+  List.iter (needs_no_note t k "the decision goes") (part_of t commit);
+  (made t dir commit).is_there <- false
 
 let step t k (e : event) =
   let name = Filename.dirname e.name and last = Filename.basename e.name in
@@ -209,14 +253,14 @@ let step t k (e : event) =
   | Written, Data -> let db = database t name in into_data t name db k e.at e.data; write db e.at e.data
   | Written, New -> if e.at = 0 then Hashtbl.remove t.databases name; write (database t name) e.at e.data
   | Written, Sync -> into_sync t name (database t name) k e.at e.data
-  | Written, Decision -> into_decision t name last k e.at
-  | Names_done, _ -> Hashtbl.filter_map_inplace (fun _ d -> Some (if d.dir = name && d.named = never then { d with named = k } else d)) t.decisions
-  | Removed, Decision -> List.iter (needs_no_note t k "the decision goes") (part_of t last)
+  | Written, Decision -> into_decision t name last k e.at e.data
+  | Names_done, _ -> names_done t name k
+  | Removed, Decision -> removed t name last k
   | _ -> ()
 
 (* What the disk has at first. Of an older record only the number counts, for its pages may have been used again. *)
 let begin_with t before =
-  let part s at = if String.length s >= at + 1008 then String.sub s at 1008 else "" in
+  let part s at = if String.length s >= at + note_size then String.sub s at note_size else "" in
   let each f = List.iter (fun (name, s) -> f (Filename.dirname name) (Filename.basename name) s) before in
   let records db s =
     let all = List.filter_map (fun at -> let r = part s at in if is_record r then Some (at, r) else None) places_of_records in
@@ -236,8 +280,11 @@ let begin_with t before =
     in
     db.notes <- List.filter_map one places_of_notes
   in
-  let was_decided dir name = Hashtbl.replace t.decisions name { dir; decided = from_the_start; named = from_the_start } in
-  each (fun dir name s -> if kind_of name = "commit" && is_decision name s then was_decided dir name);
+  let was_there dir name s =
+    let decided = if is_decision name s then from_the_start else never in
+    Hashtbl.replace t.decisions name { dir; decided; named = from_the_start; marks = []; gone = never; is_there = true }
+  in
+  each (fun dir name s -> if kind_of name = "commit" then was_there dir name s);
   each (fun dir name s -> if name = "data.mdb" then write (database t dir) 0 s);
   each (fun dir name s -> if name = "sync.mdb" then let db = database t dir in notes db (Bytes.to_string db.file) ~saved:(records db s))
 

@@ -337,7 +337,7 @@ int burrow_commit(MDB_txn *txn, uint64_t *id) {
   else txn->mt_records = state; /* LMDB keeps the transaction for the next one */
   burrow_time_given(b);
   burrow_syncer_end(b, *id);
-  if (is_ready && !rc && !atomic_load(&b->shared->syncs)) burrow_settle(b, b->lmdb->me_fd, *id);
+  if (is_ready && !rc && !atomic_load(&b->shared->syncs)) burrow_settle(b, b->lmdb->me_fd, *id, 0);
   return rc;
 }
 

@@ -252,6 +252,15 @@ int burrow_disk_sync_names(const char *dir) {
   return 0;
 }
 
+int burrow_disk_create(const char *path, int *file) {
+  enter();
+  *file = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  const int rc = *file < 0 ? errno : 0;
+  if (!rc) note(WRITTEN, file_of(*file), 0, NULL, 0);
+  leave();
+  return rc;
+}
+
 void burrow_disk_remove(const char *path) {
   char dir[PATH_MAX];
   const char *name = strrchr(path, '/') + 1;

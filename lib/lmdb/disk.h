@@ -29,6 +29,9 @@ int burrow_disk_publish(burrow_disk *, const void *meta, size_t size, off_t at);
 /* writes to any other file */
 int burrow_disk_put(int fd, const void *data, size_t size, off_t at);
 
+/* A file that was not there. */
+int burrow_disk_create(const char *path, int *file);
+
 /* All that was written to the file before this comes to the disk before anything that is written after it. */
 int burrow_disk_order(int fd);
 
