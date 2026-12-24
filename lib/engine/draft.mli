@@ -33,6 +33,9 @@ val write : t -> (Write.work -> 'a) -> 'a
 (** If something is refused in it, all that is left to do is to {!end_} it.
     @raise Query.Refused.Refused (112) if another one was faster *)
 
+val check_whole : t -> unit
+(** To be called before {!bring}. It raises what a {!write} has raised, and so does all that is read or written after that. *)
+
 val using : t -> (unit -> 'a) -> 'a
 (** For what looks into its catalog otherwise. The database is not closed meanwhile. *)
 

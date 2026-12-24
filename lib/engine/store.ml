@@ -28,6 +28,7 @@ type +'m txn = {
   is_draft : bool;
   mutable held : held list;
   mutable writes : int;
+  mutable spoilt : exn option; (* see [spoil] *)
   mutable over : bool;
   mutable begun : begun option;
 }
@@ -198,7 +199,7 @@ let rec with_a_place ?(until = infinity) f x =
     Waiting.a_moment ();
     with_a_place ~until:(Float.min until (now +. patience)) f x
 
-let fresh ?(is_draft = false) store raw = { raw; store; is_draft; held = []; writes = 0; over = false; begun = None }
+let fresh ?(is_draft = false) store raw = { raw; store; is_draft; held = []; writes = 0; spoilt = None; over = false; begun = None }
 
 let forget_way txn = if Option.is_some txn.begun then txn.begun <- None
 
@@ -244,6 +245,8 @@ let end_read t txn = if take_one t.kept txn.raw then recycle t txn
 
 let id txn = L.id txn.raw
 let writes txn = txn.writes
+let spoil txn e = if Option.is_none txn.spoilt then txn.spoilt <- Some e
+let check_whole txn = Option.iter raise txn.spoilt
 
 (* the first one of a process needs a place, too: it reads what is on the disk already *)
 let the_writer t = match not_failed L.write t.env with Some raw -> raw | None -> Waiting.aside (fun () -> not_failed L.write_waiting t.env)

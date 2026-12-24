@@ -302,6 +302,44 @@ let%test_unit "several writes as one, each of which can fail alone" =
           Engine.part tx (fun tx -> ignore (Engine.insert db ~tx fresh (doc 1 []))));
       count "in a collection made there" 1 (Engine.count db fresh all))
 
+(* A program may go on all the same. *)
+let%test_unit "what fails in the middle is not committed" =
+  let docs = List.init 5 (fun n -> doc n [ ("n", i n) ]) in
+  with_docs docs (fun db c ->
+      index ~unique:true db c [ ("n", up) ];
+      let through what transaction =
+        let some tx =
+          ignore (Engine.insert db ~tx c (doc 10 [ ("n", i 10) ]));
+          (* the second one finds the first in its way *)
+          refused 11000 (fun () -> Engine.update db ~tx c ~multi:true ~upsert:false all (set [ ("n", i 9) ]));
+          (* and whatever comes next hears the same again *)
+          refused 11000 (fun () -> Engine.insert db ~tx c (doc 11 [ ("n", i 11) ]));
+          refused 11000 (fun () -> Engine.count db ~tx c all);
+          refused 11000 (fun () -> Engine.part tx ignore)
+        in
+        refused 11000 (fun () -> transaction some);
+        check_docs (what ^ " leaves nothing") docs (Engine.find db c all)
+      in
+      through "one that is ended by hand" (fun some -> let tx = Engine.begin_txn db in some tx; Engine.commit_txn db tx);
+      through "a function" (fun some -> Engine.together db some);
+      through "one of several databases" (fun some -> Engine.in_all [ db ] (fun tx -> some (tx db)));
+      through "a part" (fun some -> Engine.together db (fun tx -> Engine.part tx some)))
+
+let%test_unit "and those that are written together with it do not hear of that" =
+  let numbered = List.map (fun n -> doc n [ ("n", i n) ]) in
+  let docs = numbered [ 0; 1; 2; 3; 4 ] in
+  with_docs docs (fun db c ->
+      index ~unique:true db c [ ("n", up) ];
+      let insert doc () = Engine.together db (fun tx -> ignore (Engine.insert db ~tx c doc)) in
+      let fail tx = refused 11000 (fun () -> Engine.update db ~tx c ~multi:true ~upsert:false all (set [ ("n", i 9) ])) in
+      let going_on () = refused 11000 (fun () -> Engine.together db fail) in
+      (* they all wait for this one *)
+      let tx = Engine.begin_txn db and others = numbered [ 10; 11 ] in
+      Eio.Fiber.both
+        (fun () -> Eio.Fiber.all (going_on :: List.map insert others))
+        (fun () -> Eio.Fiber.yield (); Engine.abort_txn db tx);
+      check_docs "theirs is there" (docs @ others) (Engine.find db c all))
+
 let%test_unit "who holds the database can see that others wait" =
   with_docs [ doc 1 [] ] (fun db c ->
       let tx = Engine.begin_txn db in

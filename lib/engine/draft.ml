@@ -39,7 +39,8 @@ let using d f =
   let leave = Store.stay d.real.store in
   Fun.protect ~finally:leave (fun () -> if Atomic.get d.is_over then invalid_arg "Engine: this transaction is over"; f ())
 
-let read d f = using d (fun () -> f d.own.catalog (d.txn :> [ `R | `W ] Store.txn))
+let check_whole d = Store.check_whole d.txn
+let read d f = using d (fun () -> check_whole d; f d.own.catalog (d.txn :> [ `R | `W ] Store.txn))
 let has_written d = d.touched <> [] || Oplog.count d.log > 0
 
 let names d =
@@ -133,6 +134,7 @@ let look d fresh =
 
 let write d body =
   using d @@ fun () ->
+  check_whole d;
   let w = Catalog.work d.own.catalog ~log:d.log d.txn and fresh = ref [] in
   w.guard <- Some (guard d fresh);
   match
@@ -148,8 +150,11 @@ let write d body =
     List.iter (fun after -> after ()) (List.rev w.after);
     List.iter (fun (c, _) -> if not (List.memq c d.touched) then d.touched <- c :: d.touched) w.touched;
     v
-  (* it can have come too late with what it had written before that *)
-  | exception (Refused.Refused _ as e) -> look d !fresh; raise e
+  | exception e ->
+    Store.spoil d.txn e;
+    (* it can have come too late with what it had written before that *)
+    (match e with Refused.Refused _ -> look d !fresh | _ -> ());
+    raise e
 
 (* ---- the end --------------------------------------------------------------------------------------------------------- *)
 

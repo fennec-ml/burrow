@@ -63,7 +63,7 @@ let waits ?(rows = 0) (w : work) (index : Catalog.index) =
   (w.written + rows >= 8 || not (Catalog.is_settled w index)) && index.building = None && index.spec.text = None && not (Key.guards index.spec)
 
 let most_bytes = 16 lsl 20
-let most_notes = 4096
+let most_notes () = 4 * !Catalog.some_notes
 
 let forget = List.iter (function Waiting (_, entries) -> Filling.back entries | Found _ | Noted _ -> ())
 
@@ -163,7 +163,7 @@ let write catalog (w : work) c ~id moves =
   Option.iter (fun effort -> Effort.write effort ~entered:(sum entered moves) ~left:(sum left moves)) w.effort;
   w.written <- w.written + 1;
   if List.exists (fun (_, entries) -> Filling.bytes entries > most_bytes) w.gathered then Catalog.settle w;
-  if w.notes >= most_notes then Catalog.pack_columns w
+  if w.notes >= most_notes () then Catalog.pack_columns w
 
 (* ---- of documents that are there ---------------------------------------------------------------------------- *)
 

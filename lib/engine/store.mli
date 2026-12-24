@@ -171,6 +171,12 @@ val commit_child : [ `W ] txn -> into:[ `W ] txn -> unit
 val writes : _ txn -> int
 (** How many there have been, tried ones included. *)
 
+val spoil : [ `W ] txn -> exn -> unit
+(** Something has ended with this in the middle, and a part of it is written. *)
+
+val check_whole : _ txn -> unit
+(** To be called before anything else is done with it, and before it is committed. It raises the first one that {!spoil} was told of. *)
+
 val commit : [ `W ] txn -> int
 (** From now on everybody sees it, but see {!confirm}. Gives its number, or 0 if it wrote nothing and leaves it to the next. *)
 

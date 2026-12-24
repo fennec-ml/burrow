@@ -131,6 +131,7 @@ let seal t ?by ?share ?time (w : Write.work) =
 
 (* the last that is written, and where the log ends then *)
 let close t ?by (w : Write.work) =
+  Store.check_whole w.txn;
   Catalog.pack w;
   Catalog.write_texts w;
   Catalog.pack_columns w;
@@ -181,6 +182,7 @@ let after t { id; known; _ } =
 
 (* What [body] writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 let inside (w : Write.work) body =
+  Store.check_whole w.txn;
   Catalog.settle w;
   let txn = Store.child w.txn in
   let child =
@@ -189,7 +191,7 @@ let inside (w : Write.work) body =
       texts = Text_writer.within w.texts txn; columns = w.columns; notes = w.notes;
       pace = w.pace; effort = w.effort; hint = w.hint; misfit = w.misfit; unchecked = w.unchecked; verbatim = w.verbatim; guard = w.guard }
   in
-  match let v = body child in Catalog.settle child; v with
+  match let v = body child in Store.check_whole txn; Catalog.settle child; v with
   | exception e -> w.clash <- child.clash; w.invalid <- child.invalid; give_up child; raise e
   | v ->
     (match Store.commit_child child.txn ~into:w.txn with
@@ -349,6 +351,13 @@ let using it f =
 
 let written_in tx f = using (to_write tx) f
 
+(* Of what ends in the middle a part is written, and a program may go on all the same. *)
+let whole_in tx f =
+  let it = to_write tx in
+  Store.check_whole it.work.txn;
+  let before = Store.writes it.work.txn in
+  try using it f with e -> if Store.writes it.work.txn > before then Store.spoil it.work.txn e; raise e
+
 let accompanied w ?pace ?effort ?hint f = if pace = None && effort = None && hint = None then f w else Catalog.accompanied w ?pace ?effort ?hint f
 
 let index_of ?min ?max ?collation (c : collection) hint =
@@ -359,10 +368,10 @@ let index_of ?min ?max ?collation (c : collection) hint =
 (* The function gets the collection as it is in that transaction. *)
 let writing t ?tx ?pace ?effort ?hint (c : collection) body =
   let body (w : Write.work) = let c = Catalog.seen w.catalog c in Views.refuse w c; accompanied w ?pace ?effort ?hint (fun w -> body w c) in
-  match tx with Some tx -> written_in tx body | None -> submit t ~alone:((Catalog.at_rest c).records = None) body
+  match tx with Some tx -> whole_in tx body | None -> submit t ~alone:((Catalog.at_rest c).records = None) body
 
 (* what changes the catalog has a transaction to itself, or is part of an open one *)
-let change t ?tx body = match tx with Some tx -> written_in tx body | None -> submit t ~alone:true body
+let change t ?tx body = match tx with Some tx -> whole_in tx body | None -> submit t ~alone:true body
 
 (* What an open draft has changed stops those who write for themselves, if they heed it. *)
 let heeding t (w : Write.work) f =
@@ -618,6 +627,7 @@ let in_state t ?tx ?pace ?effort ?hint (f : [ `R | `W ] Catalog.work -> 'a) : 'a
   match tx with
   | Some (Writing it) ->
     going_on it;
+    Store.check_whole it.work.txn;
     using it (fun w -> Catalog.settle w; accompanied (w :> [ `R | `W ] Catalog.work) ?pace ?effort ?hint f)
   | _ when Atomic.get t.closed -> raise Closed
   | None ->
@@ -1259,6 +1269,7 @@ let commit_drafts ts ?by ?pace ?(note = fun _ _ -> ()) () =
   in
   let commit () =
     all_open part.into;
+    List.iter (fun (draft, _) -> Draft.check_whole draft) (written @ others);
     match part.into with
     | [] -> ()
     | [ _ ] -> ( match commit_parts [ part ] ~leave:ignore with [ Ok time ] -> at time | [ Error e ] -> raise e | _ -> assert false)

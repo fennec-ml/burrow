@@ -89,17 +89,25 @@ let has_texts txn table spec (text : Query.Text_index.t) docs =
   let has (id, doc) = Option.fold ~none:true ~some:(fun it -> there.terms it <> None) (Query.Key.text_document spec text ~id doc) in
   List.for_all has docs && there.others () = 0
 
-let check_index txn ids (index : Catalog.index) docs =
+let has_columns w c (spec : Query.Key.spec) = List.exists (fun (i : Check.index) -> i.spec.name = spec.name && i.wrong = []) (Check.collection w c).indexes
+
+let check_index (w : _ Catalog.work) c (index : Catalog.index) docs =
   let table = Catalog.to_write index and spec = index.spec in
-  if not (match spec.text with Some text -> has_texts txn table spec text docs | None -> has_entries txn table index ids docs) then
-    failwith (Printf.sprintf "the index %s does not agree with the documents" spec.name)
+  let agrees =
+    match spec with
+    | { text = Some text; _ } -> has_texts w.txn table spec text docs
+    | { kind = Columns; _ } -> has_columns w c spec
+    | _ -> has_entries w.txn table index (Place.ids w c) docs
+  in
+  if not agrees then failwith (Printf.sprintf "the index %s does not agree with the documents" spec.name)
 
 let check_collection txn catalog (c : Catalog.collection) =
-  match Catalog.table (Catalog.work catalog txn) c with
+  let w = Catalog.work catalog txn in
+  match Catalog.table w c with
   | None -> []
   | Some records ->
     let docs = List.map (fun (key, data) -> (key, Codec.decode data)) (List.of_seq (Store.entries_of txn records Store.everything)) in
-    List.iter (fun index -> check_index txn (Place.ids (Catalog.work catalog txn) c) index docs) c.indexes;
+    List.iter (fun index -> check_index w c index docs) c.indexes;
     List.map snd docs
 
 let check_log txn log =

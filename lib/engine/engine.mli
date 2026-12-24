@@ -101,7 +101,10 @@ val together : t -> ?alone:bool -> ?heeds:bool -> (session -> 'a) -> 'a
     @param heeds stops ({!Held}) where a {!draft} has changed the same, which is refused at its end otherwise *)
 
 val part : session -> (session -> 'a) -> 'a
-(** What the function writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
+(** What the function writes is there with the rest of the transaction or, if it raises, nothing of it is.
+
+    Without that, nothing of a transaction can be kept once something has failed in its middle, as a change of many documents that is refused after some of
+    them: whatever is done with it afterwards raises the same again, and so does its end. *)
 
 val is_heeding : session -> bool
 (** Whether {!Held} can be raised in it: a draft has changed something. Those who want to keep what they have written before that do the rest as
@@ -172,7 +175,7 @@ val draft : ?at:state -> t -> t
 
     Of two that change the same document the second is refused (112) when it does so, and so is one that comes after somebody has changed the
     document in the database itself. The same holds for a key of a unique index. What a draft only reads may change meanwhile. After a write was
-    refused, for whatever reason, there is only {!end_draft}.
+    refused, for whatever reason, there is only {!end_draft}: {!commit_draft} raises the same again.
     @param at what it begins with, instead of what is there now; it lets go of that at its end *)
 
 val commit_draft : t -> ?by:Bson.t -> ?pace:(unit -> unit) -> ?note:(t -> session -> unit) -> unit -> unit

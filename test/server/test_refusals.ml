@@ -180,6 +180,21 @@ let%test_unit "what was being done when a document got in the way is told" =
     (fun command -> check_raises "nothing was being done yet" is_plain (fun () -> run command))
     [ [ ("count", s "c"); ("query", unknown) ]; [ ("find", s "c"); ("filter", unknown) ]; [ ("count", s "v"); ("query", unknown) ]; [ ("find", s "c"); ("filter", without_an_index) ] ]
 
+(* The one that is in the way comes long after the first. A mongod would have changed all that are before it. *)
+let%test_unit "one change of many is refused as a whole, and those beside it are done" =
+  with_client @@ fun _ run ->
+  ignore (run [ ("insert", s "c"); ("documents", l (List.init 6000 (fun n -> d [ ("_id", i n); ("n", i (5000 - n)) ]))) ]);
+  let many = ("q", d [ ("$expr", d [ ("$gt", l [ d [ ("$divide", l [ i 1; s "$n" ]) ]; i (-2) ]) ]) ]) and one = ("q", d [ ("_id", i 7) ]) in
+  let does what statements left query =
+    let answer = run (statements @ [ ("ordered", no) ]) in
+    List.iter (fun (path, expected) -> is what path (i expected) answer) [ ("n", 1); ("writeErrors.0.index", 0); ("writeErrors.0.code", 2) ];
+    is what "writeErrors.1" Null answer;
+    is (what ^ ", afterwards") "n" (i left) (run [ ("count", s "c"); ("query", d query) ])
+  in
+  let change = ("u", d [ ("$set", d [ ("a", i 1) ]) ]) in
+  does "changes" [ ("update", s "c"); ("updates", l [ d [ many; change; ("multi", yes) ]; d [ one; change ] ]) ] 1 [ ("a", i 1) ];
+  does "removals" [ ("delete", s "c"); ("deletes", l [ d [ many; ("limit", i 0) ]; d [ one; ("limit", i 1) ] ]) ] 5999 []
+
 let%test_unit "why a document could not be merged" =
   with_client @@ fun _ run ->
   let doc id a = d [ ("_id", i id); ("a", i a) ] in

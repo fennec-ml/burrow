@@ -498,7 +498,19 @@ let undone db =
   index ();
   failing (fun () -> drop_index c ~name:"name"; ignore (insert c (person "bob")); ignore (insert c (person "bob")));
   ignore (insert c (person "bob"));
-  refused "the index is back" 11000 (fun () -> ignore (insert c (person "bob")))
+  refused "the index is back" 11000 (fun () -> ignore (insert c (person "bob")));
+  (* and has done as much as it could *)
+  let many = collection db "undone_many" in
+  ignore (insert_many many (List.init 6000 (fun n -> doc [ ("_id", int n); ("n", int (5000 - n)) ])));
+  let mistake = doc [ ("$expr", doc [ ("$gt", Bson.array [ doc [ ("$divide", Bson.array [ int 1; str "$n" ]) ]; int (-2) ]) ]) ] in
+  let whole what mistaken =
+    let w = write many ~ordered:false [ Insert (person "ada"); mistaken; Insert (person "bob") ] in
+    equal (what ^ ", refused at the 5001st") [ 1 ] (List.map fst w.refused);
+    equal (what ^ ": as they were") 6000 (count many (doc [ ("n", doc [ ("$exists", Bson.bool true) ]); ("a", Bson.Null) ]));
+    equal (what ^ ": and the others") 2 (remove many (doc [ ("n", Bson.Null) ]))
+  in
+  whole "a change" (Update { selector = mistake; change = set [ ("a", int 1) ]; multi = true; upsert = false; filters = [] });
+  whole "a removal" (Remove { selector = mistake; multi = true })
 
 (* a server gives the transaction up, whatever the function makes of it *)
 let refused_inside c =

@@ -340,7 +340,7 @@ let delete (ask : Ask.t) into ~said index ~selector ~multi ~hint =
     in
     { n; modified = 0; upserted = None }
   in
-  { index; what = "delete"; into; several = false; run }
+  { index; what = "delete"; into; several = multi; run }
 
 (* ---- the commands ----------------------------------------------------------------------------------------------- *)
 

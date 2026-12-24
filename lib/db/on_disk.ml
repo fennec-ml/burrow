@@ -31,7 +31,7 @@ let one (e, c) ~vars tx : Backend.write -> Backend.written =
   | Insert d -> ignore (Engine.insert e ~tx c d); { Writes.nothing with inserted = 1 }
   | Update { selector; change; multi; upsert; filters } -> update ~multi ~filters ~upsert selector change
   | Replace { selector; document; upsert } -> update ~upsert selector document
-  | Remove { selector; multi } -> { Writes.nothing with removed = Engine.remove e ~tx ~multi ~vars c selector }
+  | Remove { selector; multi } -> { Writes.nothing with removed = whole ~multi (fun tx -> Engine.remove e ~tx ~multi ~vars c selector) }
 
 let write ((e, c) as place) ?tx ~ordered ?collation writes =
   let step = Option.value ~default:ignore (pace tx) in

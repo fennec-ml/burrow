@@ -46,6 +46,22 @@ let%test_unit "one that is given up leaves nothing" =
       check_raises "this one, too" (function Invalid_argument _ -> true | _ -> false) (fun () -> commit draft);
       shows "of the next one" (Some 11) (v_of db c 1))
 
+let%test_unit "one that goes on after a write was refused is not committed" =
+  let docs = List.init 5 (fun n -> doc n [ ("v", i n) ]) in
+  with_docs docs (fun db c ->
+      index ~unique:true db c [ ("v", up) ];
+      let after what f =
+        let draft, mine = begun db in
+        put draft mine 1 10;
+        is_refused what 11000 (fun () -> f draft mine);
+        is_refused "the next one" 11000 (fun () -> put draft mine 2 20);
+        is_refused "its end" 11000 (fun () -> commit draft);
+        check_docs (what ^ " leaves nothing") docs (Engine.find db c all)
+      in
+      after "one that is there" (fun draft mine -> ignore (Engine.insert draft mine (doc 3 [])));
+      (* the second one finds the first in its way *)
+      after "a change of many" (fun draft mine -> ignore (change draft mine ~multi:true all (set [ ("v", i 9) ]))))
+
 let%test_unit "who changes the same is told when he does" =
   with_docs [ doc 1 [ ("v", i 1) ]; doc 2 [ ("v", i 2) ]; doc 3 [ ("v", i 3) ] ] (fun db c ->
       let first, his = begun db and second, hers = begun db in

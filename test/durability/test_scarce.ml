@@ -41,7 +41,15 @@ let document n =
   let place = l [ Bson.float (float_of_int (n mod 90)); Bson.float (float_of_int (n mod 45)) ] in
   d [ ("_id", i n); ("n", i (n * 7919 mod 1000)); ("g", i (n mod 30)); ("t", s (Printf.sprintf "text number %d of many words" n)); ("m", l [ i (n mod 10); i (n mod 13) ]); ("at", place) ]
 
-let index db c name keys = Engine.ensure_index db c ~name ~keys:(d keys) ~unique:false ~sparse:false
+let index db ?options c name keys = Engine.ensure_index db c ~name ~keys:(d keys) ~unique:false ~sparse:false ?options
+
+(* one of columns, in which hardly anything is only noted *)
+let with_columns db c f =
+  let some = !Catalog.some_notes in
+  Catalog.some_notes := 0;
+  Fun.protect ~finally:(fun () -> Catalog.some_notes := some) (fun () ->
+      index db c "columns" [ ("$**", s "columnstore") ] ~options:[ ("wildcardProjection", d [ ("n", i 1); ("g", i 1); ("t", i 1) ]) ];
+      f ())
 
 (* f db c, where the collection c has three hundred documents and an index of each kind *)
 let with_documents f =
@@ -93,11 +101,13 @@ let%test_unit "a read is refused, and the next one has its answer" =
       stages "groups" [ ("$group", d [ ("_id", s "$t"); ("n", d [ ("$sum", s "$n") ]); ("all", d [ ("$push", s "$g") ]) ]); ("$sort", d [ ("_id", i 1) ]) ];
       stages "groups by an index" [ ("$group", d [ ("_id", s "$n") ]); ("$sort", d [ ("_id", i 1) ]) ];
       stages "a join" [ ("$match", d [ ("g", i 3) ]); ("$lookup", d [ ("from", s "c"); ("localField", s "n"); ("foreignField", s "n"); ("as", s "o") ]) ];
+      with_columns db c (fun () -> stages "groups by columns" [ ("$group", d [ ("_id", s "$g"); ("n", d [ ("$sum", s "$n") ]) ]); ("$sort", d [ ("_id", i 1) ]) ]);
       reads "a check" (fun () -> List.map (fun _ -> Bson.Null) (Engine.check db c).wrong);
       reads "a copy" (fun () -> with_directory (fun dir -> Engine.backup db ~compact:true (Filename.concat dir "copy"); [])))
 
 let%test_unit "a write is done, or nothing of it" =
   with_documents (fun db c ->
+      with_columns db c @@ fun () ->
       let next = ref 1000 in
       let writes what added f =
         let before = ref (Engine.count db c (d [])) in
@@ -133,6 +143,39 @@ let%test_unit "a write is done, or nothing of it" =
           let other = Engine.collection db (Printf.sprintf "c%d" id) in
           ignore (Engine.insert db other (document 1));
           Engine.drop_collection db (Engine.name other)))
+
+(* Whoever catches it in the middle of a transaction can go on, but nothing is committed if the write had begun. *)
+let%test_unit "no half of a write is committed" =
+  with_documents (fun db c ->
+      with_columns db c @@ fun () ->
+      let next = ref 1000 in
+      let through what transaction =
+        let halves = ref 0 in
+        let rec go n =
+          next := !next + 10;
+          let missing = ref 0 and all = List.init 10 (( + ) !next) in
+          let some insert =
+            let attempt ids = try insert ids with Out_of_memory -> () in
+            attempt [ !next ];
+            Scarce.after n false;
+            attempt (List.init 8 (( + ) (!next + 1)));
+            missing := Scarce.enough ();
+            attempt [ !next + 9 ]
+          in
+          let is_done = match transaction some with () -> true | exception Out_of_memory -> incr halves; false in
+          let there = List.length (List.filter (fun id -> Engine.count db c (one id) = 1) all) in
+          let told = Printf.sprintf "%s, without memory once after %d times: %d of 10" what n there in
+          if not (if is_done then there = 10 || there = 2 else there = 0) then fail told;
+          if not (Check.is_sound (Engine.check db c)) then fail (told ^ ", and it is not sound");
+          if !missing > 0 then go (n + 1)
+        in
+        go 0;
+        if !halves = 0 then fail (what ^ ": it was always refused before anything was written")
+      in
+      let insert db ?tx c ids = List.iter (Result.iter_error raise) (Engine.insert_many db ?tx c (List.map document ids)) in
+      through "a function" (fun some -> Engine.together db (fun tx -> some (insert db ~tx c)));
+      through "one that is ended by hand" (fun some -> let tx = Engine.begin_txn db in some (insert db ~tx c); Engine.commit_txn db tx);
+      through "a draft" (fun some -> let draft = Engine.draft db in some (insert draft (Engine.collection draft "c")); Engine.commit_draft draft ()))
 
 let%test_unit "who observes hears of it all the same" =
   with_documents (fun db c ->
