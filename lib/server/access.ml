@@ -18,10 +18,13 @@ let place db (v : Bson.t) =
 
 let into db v actions = match place db v with Some (db, name) -> List.map (at db name) actions | None -> []
 
+(* What there is and is kept is an update as well. What cannot be is refused by others, whoever asks for it. *)
 let merges spec =
   let inserts = match Bson.get spec "whenNotMatched" with None | Some (String "insert") -> [ "insert" ] | Some _ -> [] in
-  let updates = match Bson.get spec "whenMatched" with Some (String ("keepExisting" | "fail")) -> [] | _ -> [ "update" ] in
-  if inserts @ updates = [] then [ "insert" ] else inserts @ updates
+  match Bson.get spec "whenMatched" with
+  | Some (String "fail") -> inserts
+  | Some (String "keepExisting") when inserts = [] -> []
+  | _ -> "update" :: inserts
 
 (* what a stage reads besides the collection that the pipeline goes over, and what it writes *)
 let rec of_stage db (stage : Bson.t) =
@@ -88,20 +91,34 @@ let bulk (ask : Ask.t) =
 
 (* ---- collections ----------------------------------------------------------------------------------------- *)
 
-(* Who can read the view that they make must be able to read what it shows: or else it would show them more than they may see. *)
-let creates (ask : Ask.t) =
-  let shows = match Bson.get ask.cmd "viewOn" with Some (String source) when is_met ask (own ask "find") -> [ at ask.db source "find" ] | _ -> [] in
-  let through = if shows = [] then [] else of_stages ask.db (Fields.list ask.cmd "pipeline") in
-  (One_of [ own ask "createCollection"; own ask "insert" ] :: shows) @ through
+(* Who can read the view that they make or change must be able to read what it shows: or else it would show them more than they may see. *)
+let shows (ask : Ask.t) =
+  match Bson.get ask.cmd "viewOn" with
+  | Some (String source) when is_met ask (own ask "find") -> at ask.db source "find" :: of_stages ask.db (Fields.list ask.cmd "pipeline")
+  | _ -> []
+
+let creates (ask : Ask.t) = One_of [ own ask "createCollection"; own ask "insert" ] :: shows ask
+
+let changes (ask : Ask.t) =
+  let change = own ask "collMod" and is_there = Fields.there ask.cmd in
+  if is_met ask change && is_there "viewOn" <> is_there "pipeline" then
+    Refused.refuse 72 "Must specify both 'viewOn' and 'pipeline' when modifying a view and auth is enabled";
+  change :: shows ask
 
 let copies (ask : Ask.t) =
   let into = Option.value ~default:"" (Fields.text ask.cmd "toCollection") in
   [ own ask "find"; at ask.db into "insert"; at ask.db into "createIndex"; at ask.db into "convertToCapped" ]
 
+(* Within a database there is a right to do just this, but not to give what one may not see the name of something that one may. Who could do it by hand
+   needs no such right. *)
 let renames (ask : Ask.t) =
   let db, name = Collections.renamed ask and into_db, into = Collections.renamed_to ask in
-  if db = into_db then [ On_database { db; action = "renameCollectionSameDB" } ]
-  else [ at db name "find"; at db name "dropCollection"; at into_db into "insert"; at into_db into "createIndex" ]
+  let sees name = is_met ask (at db name "find") and is_usual name = not (String.starts_with ~prefix:"system." name) in
+  let may_rename () = is_met ask (On_database { db; action = "renameCollectionSameDB" }) in
+  if db = into_db && is_usual name && is_usual into && may_rename () && (sees name || not (sees into)) then []
+  else
+    let over = if Fields.flag ask.cmd "dropTarget" then [ at into_db into "dropCollection" ] else [] in
+    [ at db name "find"; at db name "dropCollection"; at into_db into "insert"; at into_db into "createIndex" ] @ over
 
 let lists (ask : Ask.t) =
   let all = On_database { db = ask.db; action = "listCollections" } in
@@ -187,7 +204,7 @@ let rules : (string * rule) list =
         "replSetResizeOplog"; "shardingState"; "getShardMap"; "flushRouterConfig" ]
   @ several
       (fun name -> (name, on_collection name))
-      [ "collMod"; "collStats"; "validate"; "compact"; "listIndexes"; "convertToCapped"; "reIndex"; "createSearchIndexes"; "updateSearchIndex"; "dropSearchIndex";
+      [ "collStats"; "validate"; "compact"; "listIndexes"; "convertToCapped"; "reIndex"; "createSearchIndexes"; "updateSearchIndex"; "dropSearchIndex";
         "listSearchIndexes" ]
   @ several (fun name -> (name, on_database name)) [ "dropDatabase"; "dbStats"; "dbHash" ]
   @ [ ("find", on_collection "find"); ("count", on_collection "find"); ("distinct", on_collection "find"); ("aggregate", Needs pipeline);
@@ -195,7 +212,8 @@ let rules : (string * rule) list =
       ("dataSize", Needs (of_named "find")); ("filemd5", Needs (fun ask -> [ at ask.db (File_hash.chunks ask) "find" ]));
       ("insert", Needs (fun ask -> own ask "insert" :: without_checking ask)); ("update", Needs updates); ("delete", on_collection "remove");
       ("findAndModify", Needs changes_one); ("bulkWrite", Needs bulk);
-      ("create", Needs creates); ("cloneCollectionAsCapped", Needs copies); ("drop", on_collection "dropCollection"); ("renameCollection", Needs renames);
+      ("create", Needs creates); ("collMod", Needs changes); ("cloneCollectionAsCapped", Needs copies); ("drop", on_collection "dropCollection");
+      ("renameCollection", Needs renames);
       ("listCollections", Needs lists);
       ("createIndexes", on_collection "createIndex"); ("dropIndexes", on_collection "dropIndex"); ("planCacheClear", on_collection "planCacheWrite");
       ("profile", Needs profiles); ("burrowOplog", Needs written);
