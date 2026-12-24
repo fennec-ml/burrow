@@ -195,23 +195,27 @@ let%test_unit "documents that only OCaml can tell of" =
 
 let one_group = Option.get (compiled (d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", d [ ("$sum", Bson.str "$b") ]) ]) ]))
 
-(* Each is found at another time: when it is decided whether the document counts, when a field is read, when something is computed, and when it gets a key. They are
-   close together, often in the same batch, and with others the later ones are found first: before the others there are more documents with so many fields that it
-   takes long to go through them. *)
+(* Each is found at another time: when it is decided whether the document counts, when a field is read, when something is computed, and when it gets a key. They
+   are close together, often in the same batch, and any of them can be found first: here and there are documents that take long, because they have very many
+   fields, or because much of them gets into the key, or because OCaml has to think about them while the others read on. *)
 let%test_unit "of several mistakes the first one is told" =
   Random.init 15;
   let year = d [ ("$cond", Bson.array [ d [ ("$isNumber", Bson.str "$b") ]; Bson.str "$b"; d [ ("$year", Bson.str "$b") ] ]) ] in
   let id = d (("a", Bson.str "$a") :: List.init 100 (fun k -> (Printf.sprintf "t%d" k, Bson.str "$t"))) in
-  let by = Option.get (compiled (d [ ("$group", d [ ("_id", id); ("sum", d [ ("$sum", year) ]) ]) ])) in
+  let by = Option.get (compiled (d [ ("$group", d [ ("_id", id); ("sum", d [ ("$sum", year) ]); ("x", d [ ("$first", Bson.str "$x") ]) ]) ])) in
   let a_is op v = d [ ("a", d [ (op, v) ]) ] in
   let test = Raw.test (Query.Matcher.compile (d [ ("$or", Bson.array [ a_is "$lt" (Bson.int 7); a_is "$regex" (Bson.str "a.*l") ]) ])) in
-  let huge = of_value (Bson.str (String.make 1_350_000 '.')) "t" and fields = String.concat "" (List.init 20_000 (fun n -> of_value (Bson.int n) "c")) in
+  let later = Bson.str "later" and text size = of_value (Bson.str (String.make size '.')) and b v = of_value v "b" in
+  let patience = ref 0. in
+  let matches raw = if Bson.get (Raw.decode raw) "a" = Some later then (Unix.sleepf !patience; patience := 0.001; true) else raise Exit in
+  let fields = String.concat "" (List.init 20_000 (fun n -> of_value (Bson.int n) "c")) and much = text 200_000 "t" and too_much = text 1_350_000 "t" in
+  let slow a = function 0 -> [ a; fields ] | 1 -> [ a; much ] | _ -> [ of_value later "a"; b (Bson.int 1) ] in
   let with_mistake a = function
     | 0 -> [ of_value (Bson.str "in doubt") "a" ]
     | 1 -> [ a; element 0x02 "b" (int32 50_000 ^ "text\000") ]
-    | 2 -> [ a; of_value (Bson.str "text") "b" ]
-    | 3 -> [ a; of_value (Bson.bool true) "b" ]
-    | _ -> [ a; huge ]
+    | 2 -> [ a; b (Bson.str "text") ]
+    | 3 -> [ a; b (Bson.bool true) ]
+    | _ -> [ a; too_much ]
   in
   let kind_of : exn -> int = function
     | Exit -> 0
@@ -220,27 +224,37 @@ let%test_unit "of several mistakes the first one is told" =
     | Query.Refused.Refused (13548, _) -> 4
     | _ -> -1
   in
-  for _ = 1 to 60 do
-    let backwards = Random.bool () and at = Random.int 500 in
-    let place n = if backwards then 999 - n else n in
-    let bad = List.sort_uniq (fun (n, _) (m, _) -> Int.compare m n) (List.init (2 + Random.int 4) (fun _ -> (at + Random.int 400, Random.int 5))) in
-    let first = snd (List.nth bad (List.length bad - 1)) in
-    let is_slow n = List.exists Fun.id (List.mapi (fun later (at, _) -> n < at && at - n <= 8 * later) bad) in
-    let one n =
-      let n = place n in
-      let a = of_value (Bson.int (n mod 7)) "a" in
-      match List.assoc_opt n bad with
-      | Some kind -> large (with_mistake a kind)
-      | None -> if is_slow n then document [ a; fields ] else large [ a; of_value (Bson.int n) "b" ]
+  (* the first one is so large that the others are called at once, and then there are few in each piece *)
+  let n = 2000 and first_one = text 1_100_000 "x" and with_more elements = document (elements @ [ text 2000 "filler" ]) in
+  let the_first_is_told ~backwards ?(thinks = 0.001) bad long =
+    let first = snd (List.hd bad) in
+    let one k =
+      let k = if backwards then n - 1 - k else k in
+      let a = of_value (Bson.int (k mod 7)) "a" in
+      match (List.assoc_opt k bad, List.assoc_opt k long) with
+      | Some kind, _ -> with_more (with_mistake a kind)
+      | None, Some kind -> document (slow a kind)
+      | None, None -> if k = 0 then document [ a; first_one ] else with_more [ a; b (Bson.int k) ]
     in
-    with_tables (fill (List.init 1000 one)) (fun txn records _ ->
-        let calculated = calculated ~test ~matches:(fun _ -> raise Exit) txn records [ Support.records ~backwards records [ everything ] ] by in
+    with_tables (fill (List.init n one)) (fun txn records _ ->
+        let calculated = calculated ~test ~matches txn records [ Support.records ~backwards records [ everything ] ] by in
         List.iter (fun helpers ->
+            patience := if helpers > 0 then thinks else 0.;
             match calculated ~helpers with
-            | Raised e, _ -> check (Printf.sprintf "%d with %d helpers, and not %s" first helpers (Printexc.to_string e)) (kind_of e = first)
+            | Raised e, others_helped ->
+              check (Printf.sprintf "%d with %d helpers, and not %s" first helpers (Printexc.to_string e)) (kind_of e = first && others_helped = (helpers > 0))
             | Groups _, _ -> fail "there is one")
-          [ 0; helpers ])
-  done
+          [ 0; helpers; helpers ])
+  in
+  for _ = 1 to 60 do
+    let at = 20 + Random.int 1600 in
+    let somewhere () = at + Random.int 300 in
+    let bad = List.sort_uniq (fun (n, _) (m, _) -> Int.compare n m) (List.init (2 + Random.int 4) (fun _ -> (somewhere (), Random.int 5))) in
+    let some_slow _ = let from = somewhere () and kind = Random.int 3 in List.init (1 + Random.int 8) (fun k -> (from + k, kind)) in
+    the_first_is_told ~backwards:(Random.bool ()) bad (List.concat (List.init (Random.int 5) some_slow))
+  done;
+  (* so long that much of what comes after it has been read, and one that is too much takes the longest *)
+  for later = 0 to 4 do the_first_is_told ~backwards:false ~thinks:(if later = 4 then 0.4 else 0.05) [ (100, 1 + (later mod 3)); (130, later) ] [ (99, 2) ] done
 
 let%test_unit "whoever gives up leaves nobody behind" =
   let docs = List.init 40_000 (fun n -> Codec.encode (d [ ("a", Bson.int (n mod 9000)); ("b", Bson.Float (float_of_int n /. 7.)) ])) in
