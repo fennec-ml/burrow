@@ -54,13 +54,13 @@ let[@tail_mod_cons] rec present env = function
     match value env t with v when v == missing -> present env rest | v -> (name, v) :: present env rest)
 
 let document fields =
-  if List.for_all (fun (_, t) -> is_constant t) fields then Constant (Document (present nowhere fields))
+  if List.for_all (fun (_, t) -> is_constant t) fields then Constant (Document (present (nowhere ()) fields))
   else Computed { form = Object fields; run = (fun env -> Document (present env fields)) }
 
 let array terms =
   let all = many terms in
   let values env = Bson.Array (List.map (fun t -> or_null (value env t)) all) in
-  if List.for_all is_constant terms then Constant (values nowhere) else Computed { form = Elements terms; run = values }
+  if List.for_all is_constant terms then Constant (values (nowhere ())) else Computed { form = Elements terms; run = values }
 
 (* ---- operators -------------------------------------------------------------------------- *)
 

@@ -480,7 +480,7 @@ let rec node b env (t : Term.t) =
   match t with
   | Constant v | Computed { form = Always v; _ } -> constant b v
   | Computed { form = Along (names, Computed { form = Root; _ }); _ } -> at b env.root names
-  | t when is_fixed b t -> ( match value nowhere t with v -> constant b v | exception Refused.Refused _ -> unknown b)
+  | t when is_fixed b t -> ( match value (nowhere ()) t with v -> constant b v | exception Refused.Refused _ -> unknown b)
   | Computed { form; _ } -> (
     match form with
     | Root -> whole b env.root

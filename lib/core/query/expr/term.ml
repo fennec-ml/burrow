@@ -102,7 +102,8 @@ let is_constant = function Constant _ -> true | Computed _ -> false
 let joined code op env =
   List.concat_map (fun t -> match value env t with v when nothing v -> raise_notrace Exit | v -> elements code op v)
 
-let nowhere = { root = missing; slots = [||]; turns = 0 }
+(* for each computation one of its own: several domains may read a query at the same time, and each counts its turns *)
+let nowhere () = { root = missing; slots = [||]; turns = 0 }
 
 let turn env =
   env.turns <- env.turns + 1;
@@ -115,7 +116,7 @@ let many terms = if Wide.few terms then terms else List.map in_turn terms
 (* [f], worked out once if it only needs constants. If it fails it does so whenever somebody asks. *)
 let prepared terms f =
   if List.for_all is_constant terms then
-    match f nowhere with
+    match f (nowhere ()) with
     | result -> fun _ -> result
     | exception ((Refused _ | Exit) as e) ->
       (* it may be that the work is to end, which says nothing about the expression *)
@@ -130,12 +131,12 @@ let fixed c terms = (not c.scope.late) && List.for_all is_constant terms
 let once c terms f =
   let run = prepared terms f in
   if fixed c terms && c.scope.frame.failed = None then
-    (match run nowhere with _ -> () | exception Exit -> () | exception (Refused _ as e) -> c.scope.frame.failed <- Some e);
+    (match run (nowhere ()) with _ -> () | exception Exit -> () | exception (Refused _ as e) -> c.scope.frame.failed <- Some e);
   run
 
 let combine ?form c terms f =
   let run = once c terms f in
-  if fixed c terms then Constant (try run nowhere with Refused _ -> missing)
+  if fixed c terms then Constant (try run (nowhere ()) with Refused _ -> missing)
   else Computed { form = (match form with Some form -> form | None -> Operator (c.op, terms)); run }
 
 let combine_parts c parts f = combine ~form:(Named (c.op, parts)) c (List.map snd parts) f
@@ -167,7 +168,7 @@ and[@tail_mod_cons] within env names = function
   | _ :: rest -> within env names rest
 
 let along names = function
-  | Constant v -> Constant (at nowhere names v)
+  | Constant v -> Constant (at (nowhere ()) names v)
   | Computed { run; _ } as t ->
     let along run = Computed { form = Along (names, t); run } in
     (match names with

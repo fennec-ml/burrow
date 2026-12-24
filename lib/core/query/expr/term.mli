@@ -107,7 +107,7 @@ val is_constant : t -> bool
 val joined : int -> string -> env -> t list -> Bson.t list
 (** The {!elements} of several arrays, one after the other. Raises [Exit] if one of them is {!nothing}. *)
 
-val nowhere : env
+val nowhere : unit -> env
 (** No document at all, for what is constant. *)
 
 val turn : env -> unit

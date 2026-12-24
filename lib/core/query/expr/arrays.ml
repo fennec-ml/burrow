@@ -57,8 +57,9 @@ let is_in c =
   let v = seen c v and l = seen c l in
   let all env = elements 40081 c.op (value env l) in
   if is_constant l then
-    let is_one = prepared [ l ] (fun env -> Fold.among (all env)) in
-    map ~form c (fun v -> let is_one = is_one nowhere in bool (v != missing && is_one v)) v
+    (* the list is known by now, and nothing is counted there any more *)
+    let is_one = prepared [ l ] (fun env -> Fold.among (all env)) and env = nowhere () in
+    map ~form c (fun v -> let is_one = is_one env in bool (v != missing && is_one v)) v
   else combine ~form c [ v; l ] (fun env -> let v = value env v in bool (List.exists (fun x -> compare v x = 0) (all env)))
 
 (* the bytes that so many numbers take in MongoDB *)
