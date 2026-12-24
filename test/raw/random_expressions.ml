@@ -184,11 +184,12 @@ and list vars depth =
   | 5 | 6 | 7 -> alone "$filter" (d ([ ("input", list_of vars its (depth - 1)) ] @ called @ [ ("cond", expression inner Truth (depth - 1)) ]))
   | _ -> call (pick [ "$concatArrays"; "$slice" ]) [ one List; (if Random.bool () then one List else Int 2) ]
 
-let expression () = expression [] (pick (Number :: Number :: Truth :: kinds)) (1 + Random.int 4)
+let one_of kind vars = expression vars kind (1 + Random.int 3)
+let expression ?(vars = []) () = expression vars (pick (Number :: Number :: Truth :: kinds)) (1 + Random.int 4)
 
 (* by expressions, and with folds of some, which can come to anything *)
-let group () =
-  let any = expression in
+let group ?vars () =
+  let any = expression ?vars in
   let id =
     match Random.int 9 with
     | 0 -> Bson.Null
@@ -200,3 +201,47 @@ let group () =
   in
   let fold n = (Printf.sprintf "f%d" n, d [ (pick [ "$sum"; "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], any ()) ]) in
   d [ ("$group", d (("_id", id) :: List.init (1 + Random.int 4) fold)) ]
+
+(* ---- stages in front of a group -------------------------------------------------------------------------- *)
+
+(* What a stage makes has a name of its own, or takes the place of something, which can be in another document or in an array of them. *)
+let made =
+  [ ("x", Number); ("y", Number); ("z", Text); ("q", Object); ("n", Number); ("s", Text); ("w", Date); ("o", Object); ("l", List);
+    ("o.p", Number); ("o.x", Number); ("r.t", Text); ("x.y", Number); ("o.q.a", Number); ("r.q", Number); ("items.p", Number); ("items.x", Truth);
+    ("f.x", Number) ]
+
+let kept = [ "n"; "m"; "k"; "f"; "s"; "w"; "l"; "o"; "r"; "o.p"; "o.t"; "r.q"; "items"; "items.p"; "deep"; "x"; "y"; "q" ]
+let some_of all n = List.sort_uniq compare (List.init (1 + Random.int n) (fun _ -> pick all))
+
+(* A stage, with what the later ones can name behind it. *)
+let stage vars =
+  let computed n =
+    let made = some_of made n in
+    let value (name, kind) = (name, one_of (if Random.int 9 = 0 then pick kinds else kind) vars) in
+    (List.map value made, List.map (fun (name, kind) -> ("CURRENT." ^ name, kind)) made @ vars)
+  in
+  match Random.int 12 with
+  | 0 | 1 | 2 | 3 -> let fields, vars = computed 3 in (d [ (pick [ "$set"; "$addFields" ], d fields) ], vars)
+  | 4 | 5 ->
+    let fields, vars = computed 3 in
+    let id = match Random.int 4 with 0 -> [ ("_id", Bson.Int 0) ] | 1 -> [ ("_id", s "$n") ] | _ -> [] in
+    (d [ ("$project", d (id @ (if Random.int 3 = 0 then [] else List.map (fun name -> (name, Bson.Int 1)) (some_of kept 5)) @ fields)) ], vars)
+  | 6 -> (d [ ("$project", d (List.map (fun name -> (name, Bson.Int 0)) (some_of kept 3))) ], vars)
+  | 7 -> (d [ ("$unset", Bson.array (List.map s (some_of kept 3))) ], vars)
+  | 8 ->
+    let root =
+      match Random.int 6 with
+      | 0 -> s "$o"
+      | 1 -> s "$$ROOT"
+      | 2 -> d (fst (computed 4))
+      | 3 -> call "$ifNull" [ s "$o"; d [ ("p", Int 1) ] ]
+      | _ -> one_of Object vars
+    in
+    let stage = if Random.bool () then alone "$replaceWith" root else alone "$replaceRoot" (d [ ("newRoot", root) ]) in
+    (stage, [ ("CURRENT.p", Number); ("CURRENT.q", Number); ("CURRENT.t", Text) ])
+  | _ -> (alone "$match" (alone "$expr" (one_of Truth vars)), vars)
+
+(* a group, and what is done with a document before *)
+let stages () =
+  let rec go vars n = if n = 0 then [ group ~vars () ] else let stage, vars = stage vars in stage :: go vars (n - 1) in
+  go [] (1 + Random.int 3)

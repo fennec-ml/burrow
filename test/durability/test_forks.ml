@@ -9,7 +9,8 @@ let key k = Printf.sprintf "%06d" k
 let document k = Codec.encode (d [ ("a", Bson.int (k mod 100)); ("b", Bson.int k) ])
 let by =
   let sum = d [ ("$sum", Bson.str "$b") ] in
-  fst (Option.get (Query.Aggregate.grouping (Query.Aggregate.compile [ d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", sum) ]) ] ])))
+  let _, by, _ = Option.get (Query.Aggregate.grouping (Query.Aggregate.compile [ d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", sum) ]) ] ])) in
+  by
 
 (* of a, a + 100, a + 200 and so on *)
 let expected n =
@@ -33,7 +34,7 @@ let with_table ?(n = few) f =
 (* [then_] is called now and then, once others help *)
 let sums ?(then_ = ignore) (txn, table) =
   let pace = ref ignore in
-  let t = Calculate.begin_ ~pace:(fun () -> !pace ()) ~matches:(Fun.const true) (Query.Calculation.of_grouping by) in
+  let t = Calculate.begin_ ~pace:(fun () -> !pace ()) ~matches:(Fun.const true) (Option.get (Query.Calculation.of_grouping by)) in
   pace := (fun () -> if Calculate.was_shared t then then_ ());
   Fun.protect ~finally:(fun () -> Calculate.close t) @@ fun () ->
   let everything : Scan.run = { table; index = false; prefix = 0; ranges = [ ({ lo = ""; hi = None }, false) ]; values = []; inside = [] } in

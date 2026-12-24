@@ -7,15 +7,15 @@ open Query.Formula
 let expression json = Query.Expr.compile (Option.get (Bson.get (Ejson.of_string ("{\"e\":" ^ json ^ "}")) "e"))
 let path name = Query.Path.of_names (String.split_on_char '.' name)
 
-let compiled exprs =
+let compiled ?front ?is_told exprs =
   let paths = Dynarray.create () in
   let field p = match List.find_index (( = ) p) (Dynarray.to_list paths) with Some n -> n | None -> Dynarray.add_last paths p; Dynarray.length paths - 1 in
-  let formula = compile ~field exprs in
-  (formula, List.map Query.Path.to_string (Dynarray.to_list paths))
+  Option.map (fun formula -> (formula, List.map Query.Path.to_string (Dynarray.to_list paths))) (compile ~field ?front ?is_told exprs)
 
-(* the nodes that some expressions are made of, the fields that they need, and which node each expression is *)
-let is exprs ~fields ?levels ~results nodes =
-  let formula, paths = compiled (List.map expression exprs) in
+(* the nodes that some expressions are made of, the fields that they need, and which node each expression is, behind the gates *)
+let is ?front ?is_told ?(gates = 0) exprs ~fields ?levels ~results nodes =
+  let formula, paths = Option.get (compiled ?front ?is_told (List.map expression exprs)) in
+  check_eq "gates" ~show:string_of_int ~expected:gates ~got:formula.gates;
   check_eq "fields" ~show:(String.concat " ") ~expected:fields ~got:paths;
   check "nodes" (formula.nodes = Array.of_list nodes);
   Option.iter (fun levels -> check "levels" (formula.levels = Array.of_list ({ above = -1; rows = Documents; paths = [||] } :: levels))) levels;
@@ -91,7 +91,7 @@ let%test_unit "what is too large is left to OCaml, and nothing of it stays" =
 (* each of them is used twice by the next one *)
 let%test_unit "what is written small and means much" =
   let rec twice n = if n = 0 then {|"$l"|} else Printf.sprintf {|{"$map": {"input": %s, "as": "v%d", "in": {"$add": ["$$v%d", {"$size": %s}]}}}|} (twice (n - 1)) n n (twice (n - 1)) in
-  let formula, _ = compiled [ expression (twice 9) ] in
+  let formula, _ = Option.get (compiled [ expression (twice 9) ]) in
   check "few nodes, or none" (Array.length formula.nodes <= 2000)
 
 let%test_unit "what only lies in the document is no work" =
@@ -107,3 +107,47 @@ let%test_unit "what only lies in the document is no work" =
   is {|{"$let": {"vars": {"CURRENT": "$b"}, "in": "$a"}}|} None;
   let vars = Query.Vars.make [ ("CURRENT", ref (Bson.doc [ ("a", Int 5) ])) ] in
   check "of another document" (Query.Expr.names (Query.Expr.compile ~vars (Bson.str "$a")) = None)
+
+(* ---- stages before it ---------------------------------------------------------------------------------------------------- *)
+
+let front stages =
+  let group = Bson.doc [ ("$group", Bson.doc [ ("_id", Bson.Null) ]) ] in
+  let of_json json = Ejson.of_string json in
+  let front, _, _ = Option.get (Query.Aggregate.grouping (Query.Aggregate.compile (List.map of_json stages @ [ group ]))) in
+  front
+
+let nothing = Constant ""
+let yes = Constant (Codec.encode (Bson.doc [ ("", Bool true) ]))
+
+let%test_unit "what a stage makes is computed where it is needed" =
+  let front = front [ {|{"$set": {"x": {"$multiply": ["$a", "$b"]}, "y": "$c"}}|} ] in
+  is ~front [ {|"$x"|}; {|{"$add": ["$x", "$y"]}|} ] ~fields:[ "a"; "b"; "c" ] ~results:[ 2; 4 ]
+    [ Field (0, 0); Field (0, 1); Call (Multiply, [| 0; 1 |]); Field (0, 2); Call (Add, [| 2; 3 |]) ];
+  (* it can fail, and then nobody may be left out who would not hear of it *)
+  is ~front ~gates:1 [ {|"$y"|} ] ~fields:[ "a"; "b"; "c" ] ~results:[ 5; 3 ]
+    [ Field (0, 0); Field (0, 1); Call (Multiply, [| 0; 1 |]); Field (0, 2); yes; Call (After, [| 2; 4 |]) ];
+  is ~front ~is_told:(fun k -> k = 1) ~gates:1 [ {|"$x"|}; {|"$y"|} ] ~fields:[ "a"; "b"; "c" ] ~results:[ 5; 2; 3 ]
+    [ Field (0, 0); Field (0, 1); Call (Multiply, [| 0; 1 |]); Field (0, 2); yes; Call (After, [| 2; 4 |]) ]
+
+let%test_unit "what a stage only moves is no work" =
+  is ~front:(front [ {|{"$project": {"a": 1, "o.p": 1, "x": "$b.c"}}|} ]) [ {|"$a.b"|}; {|"$x.d"|}; {|"$b"|}; {|"$_id"|} ]
+    ~fields:[ "b.c"; "a.b"; "_id" ] ~results:[ 1; 2; 3; 4 ]
+    [ Field (0, 0); Field (0, 1); Along (path "d", 0); nothing; Field (0, 2) ];
+  is ~front:(front [ {|{"$replaceRoot": {"newRoot": {"p": "$a", "q": {"r": "$b"}}}}|} ]) [ {|"$q.r"|}; {|"$p"|}; {|"$a"|} ]
+    ~fields:[ "a"; "b" ] ~results:[ 1; 0; 2 ]
+    [ Field (0, 0); Field (0, 1); nothing ];
+  is ~front:(front [ {|{"$unset": "a"}|} ]) [ {|"$a"|}; {|"$b"|} ] ~fields:[ "b" ] ~results:[ 0; 1 ] [ nothing; Field (0, 0) ]
+
+let%test_unit "a condition is a gate, behind all that can fail before it" =
+  let ask = {|{"$match": {"$expr": {"$gt": ["$x", "$a"]}}}|} in
+  is ~front:(front [ {|{"$set": {"x": "$b"}}|}; ask ]) ~gates:1 [ {|"$c"|} ] ~fields:[ "b"; "a"; "c" ] ~results:[ 2; 3 ]
+    [ Field (0, 0); Field (0, 1); Call (More, [| 0; 1 |]); Field (0, 2) ];
+  is ~front:(front [ {|{"$set": {"x": "$b", "y": {"$abs": "$c"}}}|}; ask; {|{"$match": {"$expr": "$y"}}|} ])
+    ~gates:1 [] ~fields:[ "b"; "c"; "a" ] ~results:[ 6 ]
+    [ Field (0, 0); Field (0, 1); Call (Abs, [| 1 |]); Field (0, 2); Call (More, [| 0; 3 |]); Call (Both, [| 4; 2 |]); Call (After, [| 2; 5 |]) ]
+
+let%test_unit "with one stage that only OCaml knows there is no formula" =
+  let is_known stage = Option.is_some (compiled ~front:(front [ stage ]) [ expression {|"$x"|} ]) in
+  check "this one is known" (is_known {|{"$set": {"x": {"$abs": "$a"}}}|});
+  check "a text of a date" (not (is_known {|{"$set": {"x": {"$dateToString": {"date": "$a"}}}}|}));
+  check "whoever asks for it" (not (is_known {|{"$set": {"y": {"$mergeObjects": ["$a", "$b"]}}}|}))

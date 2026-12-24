@@ -218,18 +218,45 @@ let%test_unit "for an expression" =
       let value doc = match Expr.run compiled doc with v when v == Expr.missing -> s "missing" | v -> v in
       (e, Expr.paths e, List.map value))
 
+(* one of the columns of a calculation *)
+let column stages asked =
+  let n = Random.int (Array.length asked.Calculation.fields + Option.fold ~none:0 ~some:(fun ((f : Formula.t), _) -> Array.length f.results) asked.computed) in
+  let column = Calculation.column asked n in
+  let value doc = match column.value doc with v when v == Expr.missing -> s "missing" | v -> v in
+  (Bson.Array (stages @ [ Bson.Int n ]), column.reads, List.map value)
+
+let group () =
+  let e () = if Random.bool () then field () else e () in
+  let id = pick [ e (); d [ ("x", e ()); ("y", e ()) ] ] and fold () = d [ (pick [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], e ()) ] in
+  d [ ("$group", d [ ("_id", id); ("a", fold ()); ("b", fold ()) ]) ]
+
+let calculation stages = let front, by, _ = Option.get (Aggregate.grouping (Aggregate.compile stages)) in Calculation.of_grouping ~front by
+
 let%test_unit "for what C does not know of a group" =
   Random.init 29;
-  enough ~times:6000 ~at_once:20 ~docs:(any 200) (fun () ->
-      let e () = if Random.bool () then field () else e () in
-      let id = pick [ e (); d [ ("x", e ()); ("y", e ()) ] ] and fold () = d [ (pick [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], e ()) ] in
-      let stage = d [ ("$group", d [ ("_id", id); ("a", fold ()); ("b", fold ()) ]) ] in
-      let asked = Calculation.of_grouping (fst (Option.get (Aggregate.grouping (Aggregate.compile [ stage ])))) in
-      let count = Array.length asked.fields + Option.fold ~none:0 ~some:(fun ((f : Formula.t), _) -> Array.length f.results) asked.computed in
-      let n = Random.int count in
-      let column = Calculation.column asked n in
-      let value doc = match column.value doc with v when v == Expr.missing -> s "missing" | v -> v in
-      (Bson.Array [ stage; Int n ], column.reads, List.map value))
+  enough ~times:6000 ~at_once:20 ~docs:(any 200) (fun () -> let stages = [ group () ] in column stages (Option.get (calculation stages)))
+
+let%test_unit "for what C does not know of a group with stages before it" =
+  Random.init 30;
+  (* C knows these, and only then it asks about the others *)
+  let e () =
+    match Random.int 4 with
+    | 0 -> d [ ("x", field ()); (pick names, field ()) ]
+    | 1 -> d [ ("$ifNull", Bson.Array [ field (); field () ]) ]
+    | 2 -> d [ ("$type", field ()) ]
+    | _ -> field ()
+  in
+  let front () =
+    match Random.int 5 with
+    | 0 -> d [ ("$set", d [ (path (), e ()) ]) ]
+    | 1 -> d [ ("$project", d [ (path (), e ()); (path (), Int 1) ]) ]
+    | 2 -> d [ ("$unset", s (path ())) ]
+    | 3 -> d [ ("$replaceWith", d [ ("$ifNull", Bson.Array [ field (); d [ (pick names, e ()) ] ]) ]) ]
+    | _ -> d [ ("$match", d [ ("$expr", e ()) ]) ]
+  in
+  enough ~times:6000 ~at_once:20 ~docs:(List.map each_once (any 200)) (fun () ->
+      let stages = List.init (1 + Random.int 2) (fun _ -> front ()) @ [ group () ] in
+      match calculation stages with Some asked -> column stages asked | None -> (Null, None, Fun.id))
 
 let%test_unit "for a projection" =
   Random.init 26;

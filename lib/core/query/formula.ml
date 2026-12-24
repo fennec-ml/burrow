@@ -84,7 +84,7 @@ type node =
 
 type rows = Documents | Elements_of of { input : int; loose : bool } | Turns_over of int
 type level = { above : int; rows : rows; paths : Path.t array }
-type t = { nodes : node array; levels : level array; results : int array }
+type t = { nodes : node array; levels : level array; results : int array; gates : int }
 
 (* ---- limits -------------------------------------------------------------------------------------------- *)
 
@@ -99,13 +99,17 @@ let most_looks = 10_000
 
 exception Too_large
 
+(* Only Expr.run knows what a stage does, and all documents have to go through that. *)
+exception Not_known
+
 (* ---- what grows ------------------------------------------------------------------------------------------ *)
 
 (* What a row has at a path. It gets a number when all is known, for only then it is certain who needs it. *)
 type it = At of Path.t | Is of node
 
-(* A node with its number, the level that it belongs to, and which walk over each of the levels that have to be gone through before. *)
-type made = { number : int; it : it; level : int; walks : (int * int) list; fails : bool  (* or can, for some rows *); hash : int }
+(* A node with its number, the level that it belongs to, and which walk over each of the levels that have to be gone through before. The [height] is
+   that of what it stands on, itself included. *)
+type made = { number : int; it : it; level : int; height : int; walks : (int * int) list; fails : bool  (* or can, for some rows *); hash : int }
 
 (* The elements of one array can be gone through for several reasons, all at once if they are wanted for the same rows. Of two parts of which one is not always
    needed that is not said: those have different numbers here. *)
@@ -164,15 +168,18 @@ let hash_of level = function
 
 let is_same a b = match (a, b) with At a, At b -> Path.compare a b = 0 | Is a, Is b -> a = b | At _, Is _ | Is _, At _ -> false
 
-let add b ?(walks = []) ?(fails = false) level it =
+let height_on parts = 1 + List.fold_left (fun height made -> Int.max height made.height) 0 parts
+
+let add b ?(walks = []) ?(fails = false) ?(height = 1) level it =
   look b;
+  if height > deepest then raise_notrace Too_large;
   let hash = hash_of level it in
   let place = hash land (Array.length b.known - 1) in
   let rec find = function
     | made :: others -> if made.hash = hash && made.level = level && is_same made.it it then made else find others
     | [] ->
       if b.count = most_nodes then raise_notrace Too_large;
-      let made = { number = b.count; it; level; walks; fails; hash } in
+      let made = { number = b.count; it; level; height; walks; fails; hash } in
       b.count <- b.count + 1;
       b.nodes <- made :: b.nodes;
       b.known.(place) <- made :: b.known.(place);
@@ -193,7 +200,7 @@ let rec raised b level made =
   else
     let { above; rows; _ } = b.levels.(level) in
     let made = match rows with Turns_over l when l = made.level -> made | _ -> raised b above made in
-    add b level ~walks:made.walks ~fails:made.fails (Is (Outer (level, made.number)))
+    add b level ~walks:made.walks ~fails:made.fails ~height:(height_on [ made ]) (Is (Outer (level, made.number)))
 
 let later all others =
   let add all (level, walk) = if walk > Option.value ~default:0 (List.assoc_opt level all) then (level, walk) :: List.remove_assoc level all else all in
@@ -220,8 +227,9 @@ let takes_all = function
 
 let of_parts b ?(fails = false) parts make =
   let level = innermost parts in
-  let numbers = numbers_of (fun part -> (raised b level part).number) parts in
-  add b level ~walks:(walks_of parts) ~fails:(fails || List.exists (fun part -> part.fails) parts) (Is (make numbers))
+  let parts = if level = 0 then parts else List.map (raised b level) parts in
+  let numbers = numbers_of (fun part -> part.number) parts in
+  add b level ~walks:(walks_of parts) ~fails:(fails || List.exists (fun part -> part.fails) parts) ~height:(height_on parts) (Is (make numbers))
 
 let call b operator parts =
   if is_hopeless operator parts then unknown b else of_parts b ~fails:(not (takes_all operator)) parts (fun parts -> Call (operator, parts))
@@ -261,16 +269,110 @@ let over b l others make =
     let walks = walks_of parts in
     let walk = 1 + Option.value ~default:0 (List.assoc_opt l.level walks) in
     let over = { level = l.level; walk; steps = Array.of_list (List.map step steps); value = value.number } in
-    add b above ~walks:(later walks [ (l.level, walk) ]) ~fails:true (Is (make over))
+    add b above ~walks:(later walks [ (l.level, walk) ]) ~fails:true ~height:(height_on parts) (Is (make over))
 
 (* Who gives one of them as it is has to say null, and to all others both are the same. *)
 let gathered b operator l =
   let l = match operator with First | Last -> l | _ -> { l with value = l.bare } in
   over b l [] (fun over -> Over (operator, over))
 
+(* ---- parts of what is made ------------------------------------------------------------------------------------ *)
+
+let path_of names = if List.compare_length_with names longest > 0 then raise_notrace Too_large else Path.of_names names
+let rec names_in (path : Path.t) = path.name :: Option.fold ~none:[] ~some:names_in path.rest
+
+let object_of b fields =
+  let names, parts = List.split fields in
+  if List.exists is_unknown parts then unknown b else of_parts b parts (fun parts -> Object (Array.of_list names, parts))
+
+let part b n = List.nth b.nodes (b.count - 1 - n)
+
+(* What there is to compute to know whether it fails. *)
+let rec failing_in b made =
+  match made.it with
+  | _ when not made.fails -> []
+  | Is (Object (_, parts)) -> List.concat_map (fun n -> failing_in b (part b n)) (Array.to_list parts)
+  | _ -> [ made ]
+
+(* A path in a field is another field, and what is in an object was there before that; whoever puts it in there has to say that it can fail. But with two names
+   behind a path there can be an array between them, and what comes then depends on where one begins. *)
+let rec along b names made =
+  match (names, made.it) with
+  | [], _ | _, Is Unknown -> made
+  | _, Is (Field (level, _)) -> field b level (path_of names)
+  | _, At { name; rest = None; _ } -> field b made.level (path_of (name :: names))
+  | name :: behind, Is (Object (all, parts)) -> (
+    match Array.find_index (String.equal name) all with Some k -> along b behind (part b parts.(k)) | None -> constant b missing)
+  | _ -> of_parts b [ made ] (fun parts -> Along (path_of names, parts.(0)))
+
+(* ---- what stands in front -------------------------------------------------------------------------------------- *)
+
+(* What a path begins with: a document as it comes, or what stages have made of it. *)
+type root = Came | Replaced of made | Changed of { from : root; others : bool  (* these stay *); parts : (string * part) list }
+
+(* What has become of a field. [Inside]: so in the document that is there, and in each one of an array. *)
+and part = Kept | Gone | Made of made | Inside of (string * part) list
+
+let rec is_made = function Made _ -> true | Inside parts -> List.exists (fun (_, part) -> is_made part) parts | Kept | Gone -> false
+let rec all_made parts = List.concat_map (function _, Made made -> [ made ] | _, Inside parts -> all_made parts | _, (Kept | Gone) -> []) parts
+let find_part b name parts =
+  b.looks <- b.looks + (List.length parts / 32);
+  List.find_map (fun (other, part) -> if String.equal other name then Some part else None) parts
+
+(* What there is at a path once all stages are through. *)
+let rec at b root names =
+  look b;
+  match root with
+  | Came -> field b 0 (path_of names)
+  (* it is a document, and so there was no array on the way to it *)
+  | Replaced { it = At path; level; _ } -> field b level (path_of (names_in path @ names))
+  | Replaced made -> along b names made
+  | Changed { from; others; parts } -> at_part b from ~others parts ~before:[] names
+
+(* The names [before] lead to a document with these parts. If there is an array each document in it has them, and what the path finds in all of these
+   is left to OCaml: one question about the whole way is enough for that. *)
+and at_part b from ~others parts ~before names =
+  let name = List.hd names and behind = List.tl names in
+  let of_one made = if before = [] then made else call b Choose [ call b Is_array [ at b from before ]; unknown b; made ] in
+  match find_part b name parts with
+  | Some Kept -> at b from (before @ names)
+  | None when others -> at b from (before @ names)
+  | None | Some Gone -> of_one (constant b missing)
+  | Some (Made made) -> of_one (along b behind made)
+  | Some (Inside parts) ->
+    let before = before @ [ name ] in
+    if behind = [] then whole_part b from ~others parts ~before else at_part b from ~others parts ~before behind
+
+(* The document itself. What a stage makes comes behind all that it keeps, and that has the order that it had: so nobody has to look for it if it is
+   only one. Where all others stay only OCaml knows them, unless there was no document. *)
+and whole_part b from ~others parts ~before =
+  let value (name, part) =
+    let before = before @ [ name ] in
+    (name, match part with Kept | Gone -> at b from before | Made made -> made | Inside parts -> whole_part b from ~others parts ~before)
+  in
+  let made = List.filter (fun (_, part) -> is_made part) parts in
+  let of_document =
+    if others then unknown b
+    else match List.partition (function _, (Kept | Inside _) -> true | _, (Gone | Made _) -> false) parts with
+      | [], made -> object_of b (List.map value made)
+      | [ ((_, part) as one) ], made when one == List.hd parts || not (is_made part) -> object_of b (List.map value (one :: made))
+      | _ -> unknown b
+  in
+  if before = [] then of_document
+  else
+    let there = at b from before in
+    let is kind = call b Equal [ call b Type_of [ there ]; constant b (String kind) ] in
+    let of_nothing = if made <> [] then object_of b (List.map value made) else if others then there else constant b missing in
+    call b Choose ([ is "array"; unknown b ] @ (if of_document == of_nothing then [] else [ is "object"; of_document ]) @ [ of_nothing ])
+
+let whole b = function
+  | Came -> add b 0 (Is (Field (0, -1)))
+  | Replaced made -> made
+  | Changed { from; others; parts } -> whole_part b from ~others parts ~before:[]
+
 (* ---- terms ------------------------------------------------------------------------------------------------------ *)
 
-type env = { slots : (int * made) list; reason : int; depth : int }
+type env = { slots : (int * made) list; reason : int; root : root }
 
 let apart b env =
   b.reasons <- b.reasons + 1;
@@ -342,9 +444,6 @@ let operator_of : string -> operator option = function
   | "$stdDevSamp" -> Some Deviation_of_some
   | _ -> None
 
-let path_of names = if List.compare_length_with names longest > 0 then raise_notrace Too_large else Path.of_names names
-let rec names_in (path : Path.t) = path.name :: Option.fold ~none:[] ~some:names_in path.rest
-
 let parts_of : form -> Term.t list = function
   | Other | Always _ | Root | Cell _ | Slot _ -> []
   | Along (_, t) -> [ t ]
@@ -378,39 +477,27 @@ let text_in constant = String.sub constant 10 (String.length constant - 12)
 
 let rec node b env (t : Term.t) =
   look b;
-  if env.depth = deepest then raise_notrace Too_large;
-  let env = { env with depth = env.depth + 1 } in
   match t with
   | Constant v | Computed { form = Always v; _ } -> constant b v
-  | Computed { form = Along (names, Computed { form = Root; _ }); _ } -> field b 0 (path_of names)
+  | Computed { form = Along (names, Computed { form = Root; _ }); _ } -> at b env.root names
   | t when is_fixed b t -> ( match value nowhere t with v -> constant b v | exception Refused.Refused _ -> unknown b)
   | Computed { form; _ } -> (
     match form with
-    | Root -> add b 0 (Is (Field (0, -1)))
+    | Root -> whole b env.root
     | Slot n -> List.assoc n env.slots
     | Along (names, t) -> along b names (node b env t)
-    | Object fields ->
-      let parts = List.map (fun (_, t) -> node b env t) fields in
-      if List.exists is_unknown parts then unknown b else of_parts b parts (fun parts -> Object (Array.of_list (List.map fst fields), parts))
+    | Object fields -> object_of b (List.map (fun (name, t) -> (name, node b env t)) fields)
     | Elements l -> call b Array_of (List.map (node b env) l)
     | Let (vars, body) -> let_ b env vars body
     | Loop _ -> ( match list b env ~above:(level_in b env t) t with Some l -> gathered b Array_of l | None -> reduce b env t)
     | Operator (op, l) -> ( match operator_of op with Some op -> operator b env op l | None -> unknown b)
     | Other | Always _ | Cell _ | Named _ -> unknown b)
 
-(* A path in a field is another field. But with two names behind it there can be an array between them, and what comes then depends on where one begins. *)
-and along b names made =
-  match made.it with
-  | Is Unknown -> made
-  | Is (Field (level, _)) -> field b level (path_of names)
-  | At { name; rest = None; _ } -> field b made.level (path_of (name :: names))
-  | _ -> of_parts b [ made ] (fun parts -> Along (path_of names, parts.(0)))
-
 (* All variables are computed, whether the rest needs them or not. *)
 and let_ b env vars body =
   let vars = List.map (fun (slot, t) -> (slot, node b env t)) vars in
   let body = node b { env with slots = List.rev_append vars env.slots } body in
-  match List.filter (fun made -> made.fails) (List.map snd vars) with [] -> body | vars -> call b After (vars @ [ body ])
+  match List.concat_map (fun (_, made) -> failing_in b made) vars with [] -> body | failing -> call b After (failing @ [ body ])
 
 and operator b env (op : operator) (l : Term.t list) =
   let lazily = List.map (fun t -> node b (apart b env) t) in
@@ -477,8 +564,6 @@ and list b env ~above (t : Term.t) =
 (* A loop over what another one gives goes over the same elements. But where that one has left some out, the others have other places. *)
 and within b env ~above slot ~place input body =
   look b;
-  if env.depth = deepest then raise_notrace Too_large;
-  let env = { env with depth = env.depth + 1 } in
   let elements = elements b ~above ~reason:env.reason in
   let l =
     match list b env ~above input with
@@ -518,7 +603,7 @@ let look_at b ~node ~level =
   | Reduce { over = o; turns; first; next } -> over o; level turns; node first; node next
 
 (* Many nodes were only on the way to others, and their fields and levels are not needed either. Those that are get the numbers that they have then. *)
-let finish b ~field results : t =
+let finish b ~field ~gates results : t =
   let nodes = Array.make b.count (-1) and levels = Array.make b.n_levels (-1) in
   let need_node n = nodes.(n) <- 0 and need_level n = if n >= 0 then levels.(n) <- 0 in
   need_level 0;
@@ -578,17 +663,18 @@ let finish b ~field results : t =
   in
   { nodes = made;
     levels = Array.of_list (List.filter_map (fun i -> if levels.(i) < 0 then None else Some (level i)) (List.init b.n_levels Fun.id));
-    results = Array.of_list (List.map (Option.fold ~none:(-1) ~some:(fun made -> nodes.(made.number))) results) }
+    results = Array.of_list (List.map (Option.fold ~none:(-1) ~some:(fun made -> nodes.(made.number))) results);
+    gates }
 
 let begin_ () =
   let documents = { above = -1; rows = Documents; input = None; reason = 0 } in
   { nodes = []; count = 0; known = Array.make 32 []; levels = [| documents |]; n_levels = 1; reasons = 0; looks = 0 }
 
 (* Of an expression that is too large nothing stays, and the others are what they would be without it. *)
-let one b e =
+let one b root e =
   let { nodes; count; levels; n_levels; _ } = b in
   b.looks <- 0;
-  match node b { slots = []; reason = 0; depth = 0 } (Expr.term e) with
+  match node b { slots = []; reason = 0; root } (Expr.term e) with
   | made -> if is_unknown made then None else Some made
   | exception Too_large ->
     b.nodes <- nodes;
@@ -598,4 +684,55 @@ let one b e =
     b.n_levels <- n_levels;
     None
 
-let compile ~field exprs = let b = begin_ () in let results = List.map (one b) exprs in finish b ~field results
+(* Where the stages have come to: what is there, when a document goes on, and what can fail since the last one that asked for something. *)
+type front = { root : root; gates : made list; failing : made list }
+
+(* What goes over arrays is left to OCaml here: there is no use in it if that has to compute all the rest as well. *)
+let known b root e = match one b root e with Some made when b.n_levels = 1 -> made | _ -> raise_notrace Not_known
+
+let rec holds b root : Selector.test -> made = function
+  | Asks e | Value { expr = e; _ } -> known b root e
+  | All l -> call b Both (List.map (holds b root) l)
+  | Any l -> call b Either (List.map (holds b root) l)
+  | Not_all l -> call b Not [ holds b root (All l) ]
+  | None_of l -> call b Not [ holds b root (Any l) ]
+  | At _ | Whole _ -> raise_notrace Not_known
+
+(* It is open if nothing fails and this holds. *)
+let gate b failing made =
+  let made = if failing = [] then made else call b After (failing @ [ made ]) in
+  if is_unknown made then raise_notrace Not_known else made
+
+let rec parts_of_tree b root (tree : Projection.tree) =
+  let part : Projection.node -> part = function
+    | Keep -> Kept
+    | Drop -> Gone
+    | Compute { expr; _ } -> Made (known b root expr)
+    | Tree tree -> Inside (parts_of_tree b root tree)
+    | First _ -> raise_notrace Not_known
+  in
+  List.map (fun (name, node) -> (name, part node)) tree.nodes
+
+let through b { root; gates; failing } (stage : Pipeline.stage) =
+  match stage.kind with
+  | Match { asks; _ } -> { root; gates = gate b failing (holds b root (Matcher.test asks)) :: gates; failing = [] }
+  | Change (Some (Fields p)) ->
+    let parts = parts_of_tree b root (Projection.tree p) in
+    { root = Changed { from = root; others = Projection.fate p "" = Stays; parts }; gates; failing = failing @ List.concat_map (failing_in b) (all_made parts) }
+  | Change (Some (Root e)) ->
+    let made = known b root e in
+    let is_document () = call b Choose [ call b Equal [ call b Type_of [ made ]; constant b (String "object") ]; constant b (Bool true); unknown b ] in
+    { root = Replaced made; gates; failing = (failing @ match made.it with Is (Object _) -> failing_in b made | _ -> [ is_document () ]) }
+  | _ -> raise_notrace Not_known
+
+let compile ~field ?(front = []) ?(is_told = Fun.const true) exprs =
+  let b = begin_ () in
+  let made () =
+    let { root; gates; failing } = List.fold_left (through b) { root = Came; gates = []; failing = [] } front in
+    let results = List.map (one b root) exprs in
+    let told = List.filteri (fun k _ -> is_told k) results in
+    let failing = List.filter (fun made -> not (List.memq made (List.filter_map Fun.id told))) failing in
+    let gates = if failing = [] then gates else gate b failing (constant b (Bool true)) :: gates in
+    finish b ~field ~gates:(List.length gates) (List.rev_append (List.map Option.some gates) results)
+  in
+  match made () with made -> Some made | exception (Too_large | Not_known) -> None

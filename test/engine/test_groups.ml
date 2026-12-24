@@ -1,5 +1,5 @@
-(* What comes behind a $group is done with the groups where they are, and what comes out of it is written there. That is seen by nobody: over a
-   collection, a view and a time series it is what the stages give one after the other, as values and as bytes. *)
+(* What stands before a $group is computed where the documents lie, what comes behind it is done with the groups where they are, and what comes out of it is
+   written there. That is seen by nobody: over a collection, a view and a time series it is what the stages give one after the other, as values and as bytes. *)
 open Support
 
 let n = 4000
@@ -21,6 +21,15 @@ let behind =
     [ above 20; sort [ ("n", down); ("_id", down) ]; stage "$project" (d [ ("n", i 1) ]) ];
     [ sort [ ("b", up) ]; group Null [ ("first", d [ ("$first", s "$_id") ]) ] ] ]
 
+(* that C does, that it asks OCaml about for some of them, and that it leaves alone *)
+let twice = d [ ("$multiply", l [ s "$b"; i 2 ]) ]
+let before =
+  [ []; [ stage "$set" (d [ ("b", twice); ("x", s "$a") ]); stage "$match" (d [ ("$expr", d [ ("$lt", l [ s "$x"; s "$b" ]) ]) ]) ];
+    [ stage "$project"
+        (d [ ("a", d [ ("$mod", l [ s "$a"; i 50 ]) ]);
+             ("b", d [ ("$cond", l [ d [ ("$gt", l [ s "$b"; i 20 ]) ]; twice; d [ ("$strLenCP", d [ ("$toString", s "$a") ]) ] ]) ]) ]) ];
+    [ stage "$unset" (s "m"); stage "$set" (d [ ("b", d [ ("$toInt", s "$b") ]) ]) ] ]
+
 let%test_unit "whatever is read, as values and as bytes" =
   with_db (fun db ->
       let named ?kind name = let c = Engine.collection db name in Engine.create_collection db c ?kind (); c in
@@ -33,14 +42,13 @@ let%test_unit "whatever is read, as values and as bytes" =
           (* in the order in which they come, which is that of its buckets for a measurement *)
           let docs = Engine.find db c (d q) in
           check "some are there" (List.length docs >= n / 3);
-          List.iter
-            (fun behind ->
-              let stages = if q = [] then by_a :: behind else match_ q :: by_a :: behind in
-              let what = Printf.sprintf "%s: %s" (Engine.name c) (Bson.to_string (l stages)) in
-              let expected = Query.Aggregate.(run (compile (by_a :: behind)) (List.to_seq docs)) in
-              check_docs what expected (Engine.aggregate db c stages);
-              check (what ^ ", as bytes") (List.map Codec.encode expected = Engine.aggregate_encoded db c stages))
-            behind)
+          let same stages =
+            let what = Printf.sprintf "%s: %s" (Engine.name c) (Bson.to_string (l stages)) in
+            let expected = Query.Aggregate.(run (compile stages) (List.to_seq docs)) and stages = if q = [] then stages else match_ q :: stages in
+            check_docs what expected (Engine.aggregate db c stages);
+            check (what ^ ", as bytes") (List.map Codec.encode expected = Engine.aggregate_encoded db c stages)
+          in
+          List.iter (fun before -> List.iter (fun behind -> same (before @ (by_a :: behind))) behind) before)
         [ (c, []); (c, some); (view, []); (view, [ ("m", i 2) ]); (series, []); (series, some) ])
 
 (* It takes longer to begin a calculation in C than to go from one to the next, and which of both it is nobody sees. *)
@@ -70,6 +78,7 @@ let%test_unit "few documents, or some more" =
             (fun q ->
               let what = Engine.name c ^ " " ^ Bson.to_string (d q) in
               List.iter (fun behind -> same what (fun effort -> Engine.aggregate db ~effort c (match_ q :: by_a :: behind))) behind;
+              List.iter (fun before -> same what (fun effort -> Engine.aggregate db ~effort c ((match_ q :: before) @ [ by_a; count ]))) before;
               same what (fun effort -> Engine.aggregate db ~effort c [ match_ q; sort [ ("b", down) ]; limit 4; by_a ]);
               same what (fun effort -> Engine.distinct db ~effort c "b" (d q)))
             (List.init 12 below @ asked))
@@ -77,15 +86,20 @@ let%test_unit "few documents, or some more" =
 
 let%test_unit "each stage has its documents counted, if somebody asks for that" =
   with_docs docs (fun db c ->
-      let counted ~stages =
+      let counted before ~stages =
         let effort = Effort.make ~stages () in
-        ignore (Engine.aggregate db ~effort c [ by_a; above 40; sort [ ("b", down) ]; limit 5 ]);
+        ignore (Engine.aggregate db ~effort c (before @ [ by_a; above 40; sort [ ("b", down) ]; limit 5 ]));
         List.map snd (Effort.stages effort)
       in
-      let above = List.length (Engine.aggregate db c [ by_a; above 40 ]) in
+      let above before = List.length (Engine.aggregate db c (before @ [ by_a; above 40 ])) in
+      let groups before = List.length (Engine.aggregate db c (before @ [ by_a ])) in
+      let all what expected got = check_eq what ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected ~got in
       (* the order hands on no more than are wanted *)
-      check_eq "all of them" ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected:[ n; 1201; above; 5 ] ~got:(counted ~stages:true);
-      check "or none" (List.for_all (fun k -> k = 0 || k = n) (counted ~stages:false)))
+      all "all of them" [ n; 1201; above []; 5 ] (counted [] ~stages:true);
+      check "or none" (List.for_all (fun k -> k = 0 || k = n) (counted [] ~stages:false));
+      let some = [ stage "$set" (d [ ("x", twice) ]); stage "$match" (d [ ("$expr", d [ ("$gt", l [ s "$x"; i 20 ]) ]) ]) ] in
+      let passing = List.length (Engine.find db c (d [ ("b", d [ ("$gt", i 10) ]) ])) in
+      all "also before a group" [ n; n; passing; groups some; above some; 5 ] (counted some ~stages:true))
 
 let%test_unit "groups that are written into a collection" =
   with_docs docs (fun db c ->

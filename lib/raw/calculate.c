@@ -112,9 +112,11 @@ static int begin(calculation *c, value asked, value collation) {
   q->deciding = (uint32_t)Int_val(Field(asked, DECIDING));
   if (Is_some(made) && !(q->formula = formula_of(Field(Some_val(made), 0), q->fields, &c->all))) return 0;
   q->n_columns = q->n_fields + (q->formula ? count_results(q->formula) : 0);
+  q->n_gates = q->formula ? count_gates(q->formula) : 0;
   q->whole = q->formula && needs_documents(q->formula);
   if (!(q->needs = allot(&c->all, q->n_columns))) return 0;
   memset(q->needs, 0, q->n_columns);
+  memset(q->needs + q->n_fields, VALUES, q->n_gates);
   if (Is_some(test) && !(q->condition = condition_of(Some_val(test), &c->all))) return 0;
   if (Is_long(result)) q->is_number = 1;
   else if (Tag_val(result) == GROUPS ? !begin_groups(c, result) : !(c->ordered = ordered_of(result, &c->all))) return 0;

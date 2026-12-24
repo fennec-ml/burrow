@@ -292,12 +292,28 @@ static uint64_t first_ones(uint64_t rows, uint32_t n) {
   return some;
 }
 
-/* What each expression has for these rows of the word. What one has too much of [alone] only OCaml knows. */
+/* What each expression has for these rows of the word. What one has too much of [alone] only OCaml knows. Whoever is sure to stay behind a gate needs
+   nothing more, and where only OCaml knows whether it is open, all is computed. */
 static int compute_rows(desk *f, uint64_t rows, int alone) {
   const formula *p = f->formula;
   const uint32_t first = 64 * f->levels[0].word;
-  for (uint32_t i = 0; i < p->n_results; i++) {
+  uint64_t doubted = 0;
+  for (uint32_t i = 0; i < p->n_results && rows; i++) {
     slot *to = (slot *)f->vectors[i].slots + first;
+    if (i < p->n_gates) {
+      uint64_t yes, unsure;
+      if (!decide_by(f, (uint32_t)p->results[i], rows, &yes, &unsure)) {
+        if (!alone || f->why != TOO_LARGE) return 0;
+        f->why = DONE;
+        yes = 0;
+        unsure = rows;
+      }
+      for_each_bit(k, rows) to[k] = truth(yes >> k & 1);
+      put_for(to, unsure, odd_value);
+      doubted |= unsure;
+      rows &= yes | doubted;
+      continue;
+    }
     const slot *v = p->results[i] < 0 ? NULL : values_of(f, (uint32_t)p->results[i], rows);
     if (!v && p->results[i] >= 0 && !(alone && f->why == TOO_LARGE)) return 0;
     f->why = DONE;

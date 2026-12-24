@@ -203,7 +203,7 @@ let%test_unit "a broken one is told, or it is another one" =
       List.iter write (List.init 60 (fun n -> 50 * n));
       let all = List.map (fun raw -> (Raw.key raw, Raw.document raw)) (records_of txn index "a" "o") in
       let by_a = Option.get (snd (Test_calculate.compiled [ d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", d [ ("$sum", Bson.str "$x.y") ]) ]) ] ])) in
-      let asked = Query.Calculation.of_grouping by_a in
+      let asked = of_group by_a in
       let numbers = Blocks.numbers (Array.map Query.Path.parse paths) asked.fields in
       let look_at_all () = let rec go from = let f = Blocks.check t txn index ~documents:table from in if not f.over then go (Blocks.last t) in go "" in
       let calculate () = ignore (Test_calculate.calculated (fun t -> Calculate.columns t txn ~index ~documents:table numbers) asked) in
@@ -224,7 +224,7 @@ let%test_unit "a broken one is told, or it is another one" =
 
 (* Of each only one place is wrong, and only one look sees it. *)
 let%test_unit "whatever cannot be in a record is told" =
-  let compiled group = Query.Calculation.of_grouping (Option.get (snd (Test_calculate.compiled [ d [ ("$group", d (("_id", Bson.Null) :: group)) ] ]))) in
+  let compiled group = of_group (Option.get (snd (Test_calculate.compiled [ d [ ("$group", d (("_id", Bson.Null) :: group)) ] ]))) in
   let count = compiled [ ("n", d [ ("$sum", Bson.int 1) ]) ] and sum = compiled [ ("n", d [ ("$sum", Bson.str "$a") ]) ] in
   with_table (fun txn table ->
       let index = Option.get (L.dbi_open txn "columns" ~create:true) and t = blocks () in
@@ -329,7 +329,7 @@ let%test_unit "a calculation finds in it what it finds in the documents" =
           let in_order expected got = same what ~expected:(Array expected) ~got:(Array got) in
           (match Test_calculate.compiled ~vars [ stage ] with
            | exception Query.Refused.Refused _ -> ()
-           | _, by -> Option.iter (fun by -> both (Query.Calculation.of_grouping ?collation ?test by) in_order) by);
+           | _, by -> Option.iter (fun by -> both (of_group ?collation ?test by) in_order) by);
           Option.iter (fun asked -> both asked in_order) (Query.Calculation.of_values ?collation ?test Query.Path.(unnumbered (parse path)));
           let count asked source =
             let t = Calculate.begin_ ?collation ~matches asked in
@@ -353,7 +353,7 @@ let%test_unit "nobody goes to a document whose values are all there" =
       let_pack t txn index ~most:300;
       let sum of_what =
         let _, by = Test_calculate.compiled [ d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", d [ ("$sum", Bson.str of_what) ]) ]) ] ] in
-        let asked = Query.Calculation.of_grouping (Option.get by) in
+        let asked = of_group (Option.get by) in
         List.length (Test_calculate.calculated (fun t -> Calculate.columns t txn ~index ~documents:table (Blocks.numbers paths asked.fields)) asked)
       in
       check "there is no document at all" (sum "$b" = 7);

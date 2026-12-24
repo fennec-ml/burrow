@@ -9,7 +9,7 @@ let calculated ?collation ?(matches = fun _ -> true) source asked =
   let t = Calculate.begin_ ?collation ~matches asked in
   Fun.protect ~finally:(fun () -> odd := !odd + Calculate.odd t; Calculate.close t) (fun () -> source t; documents_of t)
 
-let grouped ?collation ?test ?matches source grouping = calculated ?collation ?matches source (Query.Calculation.of_grouping ?collation ?test grouping)
+let grouped ?collation ?test ?matches source grouping = calculated ?collation ?matches source (of_group ?collation ?test grouping)
 let values ?collation ?test ?matches source path = ids (calculated ?collation ?matches source (Option.get (Query.Calculation.of_values ?collation ?test path)))
 
 (* nobody has asked yet whether they pass *)
@@ -37,7 +37,7 @@ let fill_encoded txn table = List.iteri (fun n doc -> L.put txn table (key n) do
 let fill txn table docs = fill_encoded txn table (List.map Codec.encode docs)
 
 (* with what of it is a grouping, if C can do all that it asks for *)
-let compiled ?vars stages = let pipeline = Query.Aggregate.compile ?vars stages in (pipeline, Option.map fst (Query.Aggregate.grouping pipeline))
+let compiled ?vars stages = let pipeline = Query.Aggregate.compile ?vars stages in (pipeline, group_of pipeline)
 let surely (pipeline, by) = (pipeline, Option.get by)
 
 let%test_unit "groups of many fields, with many sums" =
@@ -343,7 +343,7 @@ let%test_unit "groups that take a megabyte each" =
   let keys f = List.init 40 (fun k -> (name k, f k)) in
   let folds = List.map (fun kind -> (kind, d [ ("$" ^ kind, Bson.str "$v") ])) [ "sum"; "min"; "max"; "first"; "last" ] in
   let pipeline, by = surely (compiled [ d [ ("$group", d (("_id", d (keys (fun k -> Bson.str ("$" ^ name k)))) :: folds)) ] ]) in
-  let asked = Query.Calculation.of_grouping by and times = 6496 in
+  let asked = of_group by and times = 6496 in
   (* the folds so many times, and their values from the first time or from the last one *)
   let many ~from_last (result : Query.Calculation.result) : Query.Calculation.result =
     match result with

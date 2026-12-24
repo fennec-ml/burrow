@@ -5,8 +5,8 @@
 
     {[
       let of_shops = Bson.doc [ ("$group", Bson.doc [ ("_id", Bson.str "$shop"); ("sum", Bson.doc [ ("$sum", Bson.str "$amount") ]) ]) ] in
-      let grouping, _ = Option.get (Query.Aggregate.grouping (Query.Aggregate.compile [ of_shops ])) in
-      Query.Calculation.of_grouping ~test:(Query.Matcher.test selector) grouping
+      let front, grouping, _ = Option.get (Query.Aggregate.grouping (Query.Aggregate.compile [ of_shops ])) in
+      Query.Calculation.of_grouping ~test:(Query.Matcher.test selector) ~front grouping
     ]}
 
     lib/raw does it, in C, which knows the order of the constructors and fields here. *)
@@ -52,29 +52,34 @@ type result =
       (** they stay as they are, in this order and no more than so many of them *)
   | Number  (** nobody asks for more than how many they are *)
 
+(** What a document has somewhere, as OCaml finds it. *)
+type column = { reads : string list option;  (** of a document, as {!Expr.paths} has it *) value : Bson.t -> Bson.t }
+
 type t = {
   fields : Path.t array;  (** through documents only: a number in a path is the name of a field *)
   deciding : int;  (** so many of the fields, the first ones, are those of the test *)
   test : test option;  (** which documents count *)
-  computed : (Formula.t * (int -> Expr.t)) option;
+  computed : (Formula.t * (int -> column)) option;
       (** What is computed of the fields. The results of the formula are more fields, with the numbers behind those of the others, and each is also there as it is
-          for one document. *)
+          for one document. A document counts only if the gates among them are true. *)
   result : result;
 }
 (** @canonical Burrow_core.Query.Calculation.t *)
 
 (** {2 A group} *)
 
-val of_grouping : ?collation:Collation.t -> ?test:Selector.test -> Grouping.t -> t
-(** @param collation the one by which the test was compiled *)
+val of_grouping : ?collation:Collation.t -> ?test:Selector.test -> ?front:Pipeline.t -> Grouping.t -> t option
+(** @param collation the one by which the test was compiled
+    @param front
+      Stages between the test and the group that let a document through or make another one of it. Of a name that a document has twice only the
+      first value is there for them: none is left once a stage has taken it away.
+    @return [None] if one of these does something that has to be done in OCaml for each document, for then all the rest is better done there as well *)
 
 val of_order : ?collation:Collation.t -> ?test:Selector.test -> Sorter.t -> skip:int -> most:int -> t option
 (** [None] if one of its paths is so long that it is better followed elsewhere. *)
 
 val of_test : ?collation:Collation.t -> Selector.test -> t
 (** How many documents pass. *)
-
-type column = { reads : string list option;  (** of a document, as {!Expr.paths} has it *) value : Bson.t -> Bson.t }
 
 val column : t -> int -> column
 (** What a document has in the field with this number, as an expression finds it: an array on the way makes one of all that is in it, and {!Fold.missing}

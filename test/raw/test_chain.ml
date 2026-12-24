@@ -24,7 +24,7 @@ let stage docs =
   let fields = "none" :: "n" :: "_id" :: List.init 6 (fun _ -> path_in docs) in
   let field () = pick fields in
   let computed () = computed field in
-  match Random.int 12 with
+  match Random.int 14 with
   | 0 | 1 | 2 -> Random_rows.group ~fields ()
   | 3 ->
     let id = if Random.bool () then computed () else d [ ("p", computed ()); ("q", Bson.str ("$" ^ field ())) ] in
@@ -35,6 +35,8 @@ let stage docs =
     d [ ("$sort", d (List.sort_uniq (fun (a, _) (b, _) -> compare a b) by)) ]
   | 9 -> d [ ("$limit", Bson.Int (1 + Random.int 20)) ]
   | 10 -> d [ ("$skip", Bson.Int (Random.int 9)) ]
+  | 11 -> d [ ("$set", d [ (field (), computed ()); ("new", computed ()) ]) ]
+  | 12 -> d [ ("$project", d [ ("_id", if Random.bool () then Int 1 else computed ()); ("new", computed ()); ("n", Int 1) ]) ]
   | _ -> d [ ("$count", Bson.str "n") ]
 
 let compiled ~vars stages = Query.Aggregate.compile ~vars stages
@@ -66,8 +68,8 @@ let hold release =
   fun () -> if !is_open then (is_open := false; release ())
 
 let chained ~(vars : Query.Vars.t) ?(few = 0) come stages =
-  let by, after = Option.get (Query.Aggregate.grouping (compiled ~vars stages)) in
-  let t = Calculate.begin_ ?collation:vars.collation ~matches:(fun _ -> true) (Query.Calculation.of_grouping ?collation:vars.collation by) in
+  let front, by, after = Option.get (Query.Aggregate.grouping (compiled ~vars stages)) in
+  let t = Calculate.begin_ ?collation:vars.collation ~matches:(fun _ -> true) (of_group ?collation:vars.collation ~front by) in
   let close = hold (fun () -> Calculate.close t) in
   come t;
   let so_many t = List.length (fst (Query.Aggregate.counted t)) in

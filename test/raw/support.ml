@@ -81,5 +81,9 @@ let follow ?helpers ?test t scan =
 let documents_of t = List.of_seq (Seq.concat_map (fun raws -> List.to_seq (List.map Raw.decode raws)) (Calculate.documents t))
 let ids = List.map (function Bson.Document [ ("_id", v) ] -> v | doc -> fail ("not an _id alone: " ^ Bson.to_string doc))
 
+(* the group that a pipeline begins with, and a calculation of one with nothing before it that only OCaml can do *)
+let group_of pipeline = Option.map (fun (_, by, _) -> by) (Query.Aggregate.grouping pipeline)
+let of_group ?collation ?test ?front by = Option.get (Query.Calculation.of_grouping ?collation ?test ?front by)
+
 let show = Bson.to_string
 let same = check_eq ~show ~equal:Bson.same

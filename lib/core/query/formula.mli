@@ -7,7 +7,7 @@
       let with_tax = Bson.doc [ ("$multiply", Bson.array [ price; Bson.str "$rate" ]) ] in
       let paths = Dynarray.create () in
       let field path = Dynarray.add_last paths path; Dynarray.length paths - 1 in
-      let formula = Query.Formula.compile ~field [ Query.Expr.compile price; Query.Expr.compile with_tax ] in
+      let formula = Option.get (Query.Formula.compile ~field [ Query.Expr.compile price; Query.Expr.compile with_tax ]) in
       (* three fields and two products *)
       Array.length formula.nodes = 5 && formula.results = [| 2; 4 |] && Dynarray.length paths = 3
     ]}
@@ -118,11 +118,19 @@ type level = { above : int; rows : rows; paths : Path.t array  (** but for docum
 type t = {
   nodes : node array;  (** each after all that it needs *)
   levels : level array;  (** the first one is that of the documents, and each comes after the one above *)
-  results : int array;  (** a node for each expression, or -1 for one of which only {!Expr.run} knows something *)
+  results : int array;  (** first the gates, and then a node for each expression, or -1 for one of which only {!Expr.run} knows something *)
+  gates : int;  (** So many of the results, the first ones, have to be true for a row that counts. The later ones are not asked where one is not. *)
 }
 
-val compile : field:(Path.t -> int) -> Expr.t list -> t
-(** @param field gives a number to each field of the documents that is needed, always the same for the same path *)
+val compile : field:(Path.t -> int) -> ?front:Pipeline.t -> ?is_told:(int -> bool) -> Expr.t list -> t option
+(** @param field gives a number to each field of the documents that is needed, always the same for the same path
+    @param front
+      Stages through which each document goes before anything is computed of it: they let it through, or make another one of it. What they compute
+      are nodes like all others, each [$match] is a gate, and so is one more if something can fail behind the last of them.
+    @param is_told
+      whether somebody asks {!Expr.run} for the value of this expression wherever the formula has none, for each document that counts. Then no gate
+      is needed for what only it can fail in.
+    @return [None] if a stage does something of which only {!Expr.run} knows *)
 
 val longest : int
 (** So many names a path may have here. *)

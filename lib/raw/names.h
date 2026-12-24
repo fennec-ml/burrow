@@ -178,6 +178,7 @@
 #define compute_piece burrow_compute_piece
 #define computed burrow_computed
 #define count_results burrow_count_results
+#define count_gates burrow_count_gates
 #define decide_by burrow_decide_by
 #define decide_truth burrow_decide_truth
 #define decimal_number burrow_decimal_number

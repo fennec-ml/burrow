@@ -52,7 +52,7 @@ struct formula {
   const node *nodes;
   const level *levels;
   const int *results;
-  uint32_t n_nodes, n_levels, n_results;
+  uint32_t n_nodes, n_levels, n_results, n_gates;
 };
 
 #endif

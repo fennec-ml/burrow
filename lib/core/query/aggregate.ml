@@ -247,9 +247,13 @@ let check_measurements ~is_measured t = match t.stages with { kind = Near _; spe
 
 (* The scores are not where the documents lie. *)
 let grouping t =
-  match t.stages with
-  | { kind = Group group; spec; _ } :: rest when not (Scored.is_asked spec) -> Option.map (fun grouping -> (grouping, with_stages t rest)) (Grouping.of_group group)
-  | _ -> None
+  let rec go front = function
+    | { kind = Group group; spec; _ } :: rest when not (Scored.is_asked spec) ->
+      Option.map (fun grouping -> (List.rev front, grouping, with_stages t rest)) (Grouping.of_group group)
+    | ({ kind = Match _ | Change (Some _); _ } as stage) :: rest when not t.scored -> go (stage :: front) rest
+    | _ -> None
+  in
+  go [] t.stages
 
 let single t order =
   let sort = match Sorter.fields order with [] -> [ ("$natural", if Sorter.backwards order then -1 else 1) ] | fields -> fields in

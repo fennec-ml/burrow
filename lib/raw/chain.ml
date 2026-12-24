@@ -14,11 +14,14 @@ let step ~(vars : Vars.t) test (find : Aggregate.find) rest =
   in
   match find with
   | { sort = Document []; skip = 0; limit = None; _ } -> (
-    match (Aggregate.counting rest, Aggregate.grouping rest, test) with
-    | Some (counted, after), _, _ -> Number (counted, after)
-    | None, Some (by, after), _ -> Next (Calculation.of_grouping ?collation ?test by, after)
-    | None, None, Some _ -> in_order Sorter.none ~skip:0 ~most:max_int
-    | None, None, None -> Documents)
+    let grouped (front, by, after) = Option.map (fun asked -> Next (asked, after)) (Calculation.of_grouping ?collation ?test ~front by) in
+    match Aggregate.counting rest with
+    | Some (counted, after) -> Number (counted, after)
+    | None -> (
+      match (Option.bind (Aggregate.grouping rest) grouped, test) with
+      | Some next, _ -> next
+      | None, Some _ -> in_order Sorter.none ~skip:0 ~most:max_int
+      | None, None -> Documents))
   | { sort; skip; limit; _ } -> in_order (Sorter.compile ~vars sort) ~skip ~most:(Option.value ~default:max_int limit)
 
 let go_on ?(few = 16) ~hold ~pace ~(vars : Vars.t) t ~close stages ~give =

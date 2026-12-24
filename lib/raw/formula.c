@@ -120,7 +120,8 @@ const formula *formula_of(value made, value fields, arena **all) {
   const value nodes = Field(made, 0), levels = Field(made, 1), results = Field(made, 2);
   formula *p = allot(all, sizeof(formula));
   if (!p) return NULL;
-  *p = (formula){ .n_nodes = (uint32_t)Wosize_val(nodes), .n_levels = (uint32_t)Wosize_val(levels), .n_results = (uint32_t)Wosize_val(results) };
+  *p = (formula){ .n_nodes = (uint32_t)Wosize_val(nodes), .n_levels = (uint32_t)Wosize_val(levels), .n_results = (uint32_t)Wosize_val(results),
+    .n_gates = (uint32_t)Long_val(Field(made, 3)) };
   node *n = allot(all, p->n_nodes * sizeof(node) + 1);
   level *l = allot(all, p->n_levels * sizeof(level));
   int *r = allot(all, p->n_results * sizeof(int) + 1);
@@ -136,6 +137,7 @@ const formula *formula_of(value made, value fields, arena **all) {
 }
 
 uint32_t count_results(const formula *p) { return p->n_results; }
+uint32_t count_gates(const formula *p) { return p->n_gates; }
 
 int needs_documents(const formula *p) {
   for (uint32_t i = 0; i < p->n_nodes; i++) if (p->nodes[i].kind == A_FIELD && p->nodes[i].level == 0 && p->nodes[i].field < 0) return 1;

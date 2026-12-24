@@ -20,7 +20,8 @@ typedef struct {
   value fields; /* an array of Path.t, and the first ones decide which rows count */
   uint32_t n_fields, deciding;
   const formula *formula; /* what is computed of them, or NULL */
-  uint32_t n_columns; /* its results have the numbers behind those of the fields: so many are both together */
+  uint32_t n_columns; /* its results have the numbers behind those of the fields: so many are both together, */
+  uint32_t n_gates;   /* and so many of the results, the first ones, have to be true for a row that counts */
   uint8_t *needs; /* of each of these */
   const condition *condition; /* or NULL: every row counts */
   int whole;      /* somebody asks for the documents themselves */

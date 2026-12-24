@@ -26,9 +26,9 @@ let fill encoded txn records _ = List.iteri (fun n doc -> L.put txn records (key
 type outcome = Groups of string | Raised of exn
 
 (* what comes of it, whether others helped, and how many documents were let through *)
-let calculated ?test ?matches ?pace ?(once = how Never) txn records parts by ~helpers =
+let calculated ?test ?matches ?pace ?(once = how Never) txn records parts asked ~helpers =
   let helpers = if helpers = if_worth_it then None else Some helpers in
-  let t = Calculate.begin_ ?pace ~matches:(Option.value matches ~default:(fun _ -> true)) (Query.Calculation.of_grouping ?test by) in
+  let t = Calculate.begin_ ?pace ~matches:(Option.value matches ~default:(fun _ -> true)) asked in
   Fun.protect ~finally:(fun () -> Calculate.close t) (fun () ->
       let scan = Scan.open_ txn ~records once ~at_once:256 parts in
       let found =
@@ -38,7 +38,7 @@ let calculated ?test ?matches ?pace ?(once = how Never) txn records parts by ~he
       in
       (found, Calculate.was_shared t))
 
-let compiled stage = Option.map fst (Query.Aggregate.grouping (Query.Aggregate.compile [ stage ]))
+let compiled stage = group_of (Query.Aggregate.compile [ stage ])
 
 (* both ways, and says whether others helped *)
 let same_both what calculated =
@@ -63,7 +63,7 @@ let helped = ref 0 and asked = ref 0
 let same_group ?test ?matches ?once txn records parts stage =
   Option.iter (fun by ->
       incr asked;
-      if same_both (show stage) (calculated ?test ?matches ?once txn records parts by) then incr helped)
+      if same_both (show stage) (calculated ?test ?matches ?once txn records parts (of_group ?test by)) then incr helped)
     (compiled stage)
 
 let counted f =
@@ -153,6 +153,34 @@ let%test_unit "what is computed, or fails" =
   done;
   check (Printf.sprintf "%d fail" !failed) (!failed > 10 && !failed < 40)
 
+let%test_unit "stages in front of a group" =
+  Random.init 19;
+  counted @@ fun () ->
+  let failed = ref 0 in
+  for _ = 1 to 3 do
+    let docs = List.filter (fun doc -> String.length (Codec.encode doc) < 4000) (Random_expressions.documents 10_000) in
+    let left = ref 16 in
+    while !left > 0 do
+      let stages = Random_expressions.stages () in
+      match Query.Aggregate.compile stages with
+      | exception Query.Refused.Refused _ -> ()
+      | pipeline -> (
+        let front, by, _ = Option.get (Query.Aggregate.grouping pipeline) in
+        match Query.Calculation.of_grouping ~front by with
+        | None -> ()
+        | Some asked_ ->
+          let fails docs = match Query.Aggregate.run pipeline (List.to_seq docs) with _ -> false | exception Query.Refused.Refused _ -> true in
+          let docs = List.filteri (fun n doc -> n > 6000 || not (fails [ doc ])) docs in
+          if fails docs then incr failed;
+          decr left;
+          incr asked;
+          with_tables (fill (List.map Codec.encode docs)) (fun txn records _ ->
+              let of_all = calculated txn records [ Support.records records [ everything ] ] asked_ in
+              if same_both (String.concat ", " (List.map show stages)) of_all then incr helped))
+    done
+  done;
+  check (Printf.sprintf "%d fail" !failed) (!failed > 10 && !failed < 48)
+
 let%test_unit "a few of very many groups wait for OCaml" =
   counted @@ fun () ->
   with_tables (fill (List.map Codec.encode (Test_calculate.with_few_that_wait 60_000))) (fun txn records _ ->
@@ -172,7 +200,7 @@ let%test_unit "much for OCaml first, or last" =
   List.iter (fun (is_shared, is_odd) ->
       let one n = Codec.encode (d [ ("a", Bson.int (n mod 9000)); ("b", if is_odd n then a_date n else Bson.Float (float_of_int n /. 7.)); ("at", a_date n) ]) in
       with_tables (fill (List.init 60_000 one)) (fun txn records _ ->
-          let calculated = calculated txn records [ Support.records records [ everything ] ] by in
+          let calculated = calculated txn records [ Support.records records [ everything ] ] (of_group by) in
           let alone, _ = calculated ~helpers:0 in
           for _ = 1 to 3 do
             let found, others_helped = calculated ~helpers:if_worth_it in
@@ -188,7 +216,7 @@ let%test_unit "others help with a scan that has begun" =
   let by = Option.get (compiled (d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", d [ ("$sum", Bson.str "$b") ]) ]) ])) in
   with_tables (fill docs) (fun txn records _ ->
       let found begin_ ~helpers =
-        let t = Calculate.begin_ ~matches:(fun _ -> true) (Query.Calculation.of_grouping ~test by) in
+        let t = Calculate.begin_ ~matches:(fun _ -> true) (of_group ~test by) in
         let scan = Scan.open_ txn ~records (how Never) ~at_once:256 [ Support.records records [ everything ] ] in
         Fun.protect ~finally:(fun () -> Scan.close scan; Calculate.close t) (fun () ->
             begin_ scan;
@@ -213,7 +241,7 @@ let%test_unit "documents that only OCaml can tell of" =
 
 (* ---- what does not come to an end ------------------------------------------------------------------------------------ *)
 
-let one_group = Option.get (compiled (d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", d [ ("$sum", Bson.str "$b") ]) ]) ]))
+let one_group = of_group (Option.get (compiled (d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", d [ ("$sum", Bson.str "$b") ]) ]) ])))
 
 (* Each is found at another time: when it is decided whether the document counts, when a field is read, when something is computed, and when it gets a key. They
    are close together, often in the same batch, and any of them can be found first: here and there are documents that take long, because they have very many
@@ -257,7 +285,7 @@ let%test_unit "of several mistakes the first one is told" =
       | None, None -> if k = 0 then document [ a; first_one ] else with_more [ a; b (Bson.int k) ]
     in
     with_tables (fill (List.init n one)) (fun txn records _ ->
-        let calculated = calculated ~test ~matches txn records [ Support.records ~backwards records [ everything ] ] by in
+        let calculated = calculated ~test ~matches txn records [ Support.records ~backwards records [ everything ] ] (of_group ~test by) in
         List.iter (fun helpers ->
             patience := if helpers > 0 then thinks else 0.;
             match calculated ~helpers with
@@ -293,7 +321,8 @@ let%test_unit "whoever gives up leaves nobody behind" =
 (* each who reads one needs as much memory for its keys as is allowed, so there is one only to help *)
 let%test_unit "a group that nobody has room for" =
   let text = String.make 900_000 'a' in
-  let by n = Option.get (compiled (d [ ("$group", d [ ("_id", d (List.init n (fun k -> (Printf.sprintf "k%d" k, Bson.str "$t")))); ("sum", d [ ("$sum", Bson.str "$c") ]) ]) ])) in
+  let of_keys n = d (List.init n (fun k -> (Printf.sprintf "k%d" k, Bson.str "$t"))) in
+  let by n = of_group (Option.get (compiled (d [ ("$group", d [ ("_id", of_keys n); ("sum", d [ ("$sum", Bson.str "$c") ]) ]) ]))) in
   let docs = List.init 40 (fun k -> Codec.encode (d [ ("t", Bson.str (text ^ string_of_int (k mod 2))); ("c", Bson.int k) ])) in
   with_tables (fill docs) (fun txn records _ ->
       let calculated by = calculated txn records [ Support.records records [ everything ] ] by ~helpers:1 in

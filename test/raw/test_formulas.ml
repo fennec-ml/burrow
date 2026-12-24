@@ -11,7 +11,7 @@ let formula exprs =
   let field path =
     match List.find_index (( = ) path) (Dynarray.to_list paths) with Some n -> n | None -> Dynarray.add_last paths path; Dynarray.length paths - 1
   in
-  let formula = Formula.compile ~field exprs in
+  let formula = Option.get (Formula.compile ~field exprs) in
   (formula, Dynarray.to_array paths)
 
 (* a type, and the bytes of a value *)

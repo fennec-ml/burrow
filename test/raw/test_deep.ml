@@ -75,7 +75,7 @@ let%test_unit "orders, groups and entries of too many levels are left to OCaml" 
             let left = Filling.take filling scan (Query.Key.spec ~name:"i" spec) Own in
             check "entries, or given back" (Filling.count filling + List.length left >= List.length raws));
         let pipeline = Query.Aggregate.compile [ d [ ("$group", d [ ("_id", name); ("most", d [ ("$max", name) ]) ]) ] ] in
-        let grouping, _ = Option.get (Query.Aggregate.grouping pipeline) in
+        let grouping = Option.get (group_of pipeline) in
         let compare_all asked expected got =
           let calculated raw =
             let t = Calculate.begin_ ~matches:(fun _ -> true) asked in
@@ -90,7 +90,7 @@ let%test_unit "orders, groups and entries of too many levels are left to OCaml" 
           in
           List.iter one docs
         in
-        compare_all (Query.Calculation.of_grouping grouping) (fun doc -> Query.Aggregate.run pipeline (Seq.return doc)) Fun.id;
+        compare_all (of_group grouping) (fun doc -> Query.Aggregate.run pipeline (Seq.return doc)) Fun.id;
         let path = Query.Path.parse field in
         Option.iter (fun asked -> compare_all asked (fun doc -> Query.Distinct.values path (Seq.return doc)) ids) (Query.Calculation.of_values path)
       in

@@ -195,6 +195,24 @@ static enum outcome look(portion *p, uint32_t first, uint32_t last, const uint64
   return p->n_odd > 0 ? ASKS : DONE;
 }
 
+/* Rows for which a gate is not open count no more. But one that only OCaml knows comes first, whatever those behind it say. */
+static void close_gates(portion *p) {
+  const inquiry *q = p->asked;
+  for (uint32_t w = 0; w < words(p->now.rows); w++) {
+    const uint32_t n = rows_in(w, p->now.rows);
+    uint64_t open = p->rows[w], doubted = 0;
+    for (uint32_t i = 0; i < q->n_gates && open; i++) {
+      const slot *v = p->vectors[q->n_fields + i].slots + 64 * w;
+      uint64_t yes = 0;
+      for_each_bit(k, open) yes |= (uint64_t)(v[k].type == BOOL && v[k].whole) << k;
+      doubted |= open & of_types(ONE_TYPE(ODD), v, n);
+      open &= yes;
+    }
+    p->chosen[w] &= ~p->rows[w] | open | doubted;
+    p->rows[w] = open | doubted;
+  }
+}
+
 /* See OF_FIRSTS. */
 static int leave_documents(portion *p, const uint64_t *rows) {
   const inquiry *q = p->asked;
@@ -366,6 +384,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
     }
     case CHECK:
       window(p->grouped, p->until - p->grouped, p->now.rows, p->chosen, p->rows);
+      if (p->asked->n_gates > 0) close_gates(p);
       if (!p->is_known) switch (look(p, p->asked->n_fields, p->asked->n_columns, p->rows)) {
         case ASKS: return ODD_VALUES;
         case NO_MEMORY: *rc = ENOMEM; return MORE;

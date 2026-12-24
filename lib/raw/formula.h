@@ -14,6 +14,9 @@ const formula *formula_of(value made, value fields, arena **all);
 
 uint32_t count_results(const formula *p);
 
+/* So many of them, the first ones, are gates: a row for which one is not true is left out, and has no values behind that one. */
+uint32_t count_gates(const formula *p);
+
 /* whether it needs the documents themselves, and not only fields of them */
 int needs_documents(const formula *p);
 

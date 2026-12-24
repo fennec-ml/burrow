@@ -3,7 +3,7 @@
 
     {[
       match Query.Aggregate.grouping pipeline with
-      | Some (grouping, rest) -> group_where_they_lie grouping |> Query.Aggregate.run rest
+      | Some (front, grouping, rest) -> group_where_they_lie ~front grouping |> Query.Aggregate.run rest
       | None -> Query.Aggregate.run pipeline documents
     ]} *)
 

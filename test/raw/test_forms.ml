@@ -26,8 +26,8 @@ let%test_unit "documents that are large" =
   let y v = By_hand.of_value (d [ ("y", v) ]) in
   let encoded = List.init 24 (fun k -> By_hand.(document [ array ([ y (text k); y (Bson.int k) ] @ if k mod 2 = 0 then [ pointer "a" ] else []) "x" ])) in
   let pipeline = Query.Aggregate.compile [ d [ ("$group", d [ ("_id", Bson.str "$x.y"); ("last", d [ ("$last", Bson.str "$x.y") ]) ]) ] ] in
-  let by = fst (Option.get (Query.Aggregate.grouping pipeline)) in
-  let compiled = Query.Calculation.of_grouping by in
+  let by = Option.get (group_of pipeline) in
+  let compiled = of_group by in
   let expected = Query.Aggregate.run pipeline (List.to_seq (List.map Codec.decode encoded)) in
   with_table (fun txn table ->
       List.iteri (fun n doc -> L.put txn table (key n) doc) encoded;
@@ -55,7 +55,7 @@ let%test_unit "every form of every field, for conditions and groups" =
           let selector = if Random.int 4 = 0 then d [] else Random_rows.selector docs and stage = Random_rows.group () in
           let m = Query.Matcher.compile ~vars selector in
           let pipeline = Query.Aggregate.compile ~vars [ stage ] in
-          let by = fst (Option.get (Query.Aggregate.grouping pipeline)) in
+          let by = Option.get (group_of pipeline) in
           (* some do not count, whatever the test says, and some that pass it are known to *)
           let flags = List.map (fun doc -> if Random.int 9 = 0 then 0 else if Random.int 3 = 0 && Query.Matcher.matches m doc then 3 else 1) docs in
           let matching = List.concat (List.map2 (fun doc flags -> if flags land 1 = 1 && Query.Matcher.matches m doc then [ doc ] else []) docs flags) in
@@ -67,7 +67,7 @@ let%test_unit "every form of every field, for conditions and groups" =
             check_eq "they counted" ~show:string_of_int ~equal:( = ) ~expected:(List.length matching) ~got:arrived;
             same (show selector ^ " " ^ what) ~expected:(Array expected) ~got:(Array (result got))
           in
-          let compiled = Query.Calculation.of_grouping ?collation ~test:(Raw.test m) by in
+          let compiled = of_group ?collation ~test:(Raw.test m) by in
           ask (show stage) compiled ~expected:(Query.Aggregate.run pipeline (List.to_seq matching)) Fun.id;
           let name = Random_bson.pick Random_rows.fields in
           let path = Query.Path.parse name and in_order = List.sort (Query.Collation.compare collation) in
@@ -84,20 +84,24 @@ let%test_unit "every form of every field, for what is computed" =
   let groups = ref 0 and odd = ref 0 in
   with_table (fun txn table ->
       for round = 1 to 1500 do
-        let stage = Random_expressions.group () in
-        match Query.Aggregate.compile [ stage ] with
-        | exception Query.Refused.Refused _ -> ()
-        | pipeline ->
+        let stages = if Random.bool () then [ Random_expressions.group () ] else Random_expressions.stages () in
+        let known pipeline =
+          let front, by, _ = Option.get (Query.Aggregate.grouping pipeline) in
+          Option.map (fun asked -> (pipeline, asked)) (Query.Calculation.of_grouping ~front by)
+        in
+        match known (Query.Aggregate.compile stages) with
+        | None | (exception Query.Refused.Refused _) -> ()
+        | Some (pipeline, asked) ->
           let run docs = Query.Aggregate.run pipeline (List.to_seq docs) in
           let is_computed doc = match run [ doc ] with _ -> true | exception Query.Refused.Refused _ -> false in
           let docs = List.filter is_computed (Random_expressions.documents (if round mod 100 = 0 then 1200 else 1 + Random.int 40)) in
           L.clear txn table;
           List.iteri (fun n doc -> L.put txn table (key n) (Codec.encode doc)) docs;
           let flags = List.map (fun _ -> if Random.int 9 = 0 then 0 else 1) docs in
-          let by = fst (Option.get (Query.Aggregate.grouping pipeline)) in
-          let got, _, unknown = recoded ~matches:(fun _ -> true) (Query.Calculation.of_grouping by) (all txn table ()) flags round in
+          let got, _, unknown = recoded ~matches:(fun _ -> true) asked (all txn table ()) flags round in
           groups := !groups + List.length got;
           odd := !odd + unknown;
-          same (show stage) ~expected:(Array (run (List.concat (List.map2 (fun doc counts -> if counts = 1 then [ doc ] else []) docs flags)))) ~got:(Array got)
+          let counted = List.concat (List.map2 (fun doc counts -> if counts = 1 then [ doc ] else []) docs flags) in
+          same (String.concat ", " (List.map show stages)) ~expected:(Array (run counted)) ~got:(Array got)
       done);
   check (Printf.sprintf "%d groups, %d values that C does not know" !groups !odd) (!groups > 5000 && !odd > 10_000)

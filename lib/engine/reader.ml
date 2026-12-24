@@ -33,9 +33,9 @@ type source = {
 
 let foretells (plan : _ Plan.t) = plan.merged || List.compare_length_with plan.scans 1 <= 0
 
-let scanning (w : _ Catalog.work) records selector ~wanted (way : Way.t) =
+let scanning (w : _ Catalog.work) records selector ~wanted ?begun (way : Way.t) =
   let matches = matches w selector and test = Way.test way selector in
-  let scan, close = Way.scan w records way ~at_once:(min at_once wanted) in
+  let scan, close = match begun with Some scan -> scan | None -> Way.scan w records way ~at_once:(min at_once wanted) in
   { next = (fun ?steps most -> let batch = Scan.next ?steps scan test ~most in if way.plan.exact then batch else those_that matches batch);
     pass = (if way.plan.exact then Some (fun most -> Scan.skip scan ~most) else None);
     far = None;
@@ -60,11 +60,12 @@ let nearing (w : _ Catalog.work) records (near : Matcher.near) ~wanted ?behind w
   let documents () = Near.documents search in
   { next; pass = None; far = Some (Near.far search ~path ~distance); at_end = (fun () -> Near.at_end search); documents; spent = documents; foretells = true; close }
 
-let source w records selector ~wanted ?behind (way : Way.t) =
+(* [begun] is a scan of this way that goes on. *)
+let source w records selector ~wanted ?behind ?begun (way : Way.t) =
   let source =
     match (way.plan.nearest, Matcher.near selector) with
     | Some nearest, Some near -> nearing w records near ~wanted ?behind way nearest
-    | _ -> scanning w records selector ~wanted way
+    | _ -> scanning w records selector ~wanted ?begun way
   in
   let counted n = Way.matched way n; n in
   if way.look = None then source
@@ -558,44 +559,53 @@ let all_if_few batches =
   in
   go [] batches
 
-(* Where the documents lie. [asked] makes a calculation of what is to be asked of them, or [None] if there is none, and [give] gets it when all
-   have come to it, with what closes it. If they are few it is [alone] that gets them. *)
-let calculated (w : _ Catalog.work) ?collation ?(passing = false) selector beginning ~asked ~alone ~give =
-  let calculate ?test come =
-    let of_ asked =
-      let t = Calculate.begin_ ?collation ~pace:(fun () -> Catalog.keep_pace w) ~matches:(matches w selector) asked in
+(* Where the documents lie. [asked] makes a calculation of what is to be asked of them, and [give] gets it when all have come to it, with what
+   closes it. If they are few, or if there is no such calculation, it is [alone] that gets them. *)
+let calculated (w : _ Catalog.work) ?(passing = false) (q : Observer.query) beginning ~asked ~alone ~give =
+  let matches = matches w q.selector in
+  let calculate ?test come ~otherwise =
+    match asked ?test () with
+    | None -> alone (otherwise ())
+    | Some asked ->
+      let t = Calculate.begin_ ?collation:q.collation ~pace:(fun () -> Catalog.keep_pace w) ~matches asked in
       let close = Store.hold w.txn (fun () -> Calculate.close t) in
       come t;
       let found = give t ~close in
       close ();
       found
-    in
-    Option.map of_ (asked ?test ())
   in
   match beginning with
   | Along (records, way) ->
-    let test = Way.test way selector and scan, close = Way.scan w records way in
+    let test = Way.test way q.selector and scan, close = Way.scan w records way in
     let ends arrived = close (); Way.matched way arrived in
     Scan.fill scan test ~steps:(4 * !few) ~most:!few;
     let found = if Scan.at_end scan then Scan.items scan else [] in
     if Scan.at_end scan && are_few found then begin
-      let found = those_that (matches w selector) found in
+      let found = those_that matches found in
       ends (List.length found);
-      Some (alone found)
+      alone (Seq.return found)
     end
-    else calculate ?test (fun t -> Calculate.follow t scan ~begun:true; ends (Calculate.arrived t))
+    else
+      let otherwise () =
+        let found = those_that matches (Scan.items scan) in
+        Way.matched way (List.length found);
+        Seq.cons found (some_of w (source w records q.selector ~wanted:max_int ~begun:(scan, close) way) ~skip:0 ~limit:max_int ~at_once)
+      in
+      calculate ?test (fun t -> Calculate.follow t scan ~begun:true; ends (Calculate.arrived t)) ~otherwise
   | Batches batches -> (
     match if passing then Either.Right batches else all_if_few batches with
-    | Left found -> Some (alone found)
-    | Right batches -> calculate (fun t -> Seq.iter (fun (times, batch) -> Calculate.give t ~times ~passing batch) batches))
+    | Left found -> alone (Seq.return found)
+    | Right batches ->
+      let otherwise () = Seq.concat_map (fun (times, batch) -> Seq.init times (fun _ -> batch)) batches in
+      calculate (fun t -> Seq.iter (fun (times, batch) -> Calculate.give t ~times ~passing batch) batches) ~otherwise)
 
-let grouped w ?(collation : Collation.t option) ?passing selector by beginning ~alone ~give =
-  calculated w ?collation ?passing selector beginning ~alone ~give ~asked:(fun ?test () -> Some (Calculation.of_grouping ?collation ?test by))
+let grouped w ?passing (q : Observer.query) ~front by =
+  calculated w ?passing q ~asked:(fun ?test () -> Calculation.of_grouping ?collation:q.collation ?test ~front by)
 
-let values w ?(collation : Collation.t option) ?passing selector path beginning ~alone ~give =
+let values w ?passing (q : Observer.query) path ~give =
   let value : Bson.t -> Bson.t = function Document [ (_, v) ] -> v | _ -> Null in
   let give t ~close:_ = give (Seq.map value (Chain.decoded (Calculate.documents t))) in
-  calculated w ?collation ?passing selector beginning ~asked:(fun ?test () -> Calculation.of_values ?collation ?test path) ~alone ~give
+  calculated w ?passing q ~asked:(fun ?test () -> Calculation.of_values ?collation:q.collation ?test path) ~give
 
 (* the next ones are read when these are gone *)
 let measured_in_parts ?only w c series q =
@@ -717,13 +727,10 @@ let in_order w ?collation values =
 
 let distinct w c ?collation selector key =
   let path = Distinct.path key in
-  let only = [ key ] and series = Catalog.series w c and q = Observer.matching selector in
-  let beginning () = match series with Some series -> each (measured ~only w c series q) | None -> for_values w c ?collation selector key in
-  let here batches = Distinct.values ?collation path (Chain.decoded ~only batches) in
-  let alone found = here (Seq.return found) in
-  match values w ?collation ~passing:(series <> None) selector path (beginning ()) ~alone ~give:(in_order w ?collation) with
-  | Some values -> values
-  | None -> here (batches w c q (beginning ()))
+  let only = [ key ] and series = Catalog.series w c and q = { (Observer.matching selector) with collation } in
+  let beginning = match series with Some series -> each (measured ~only w c series q) | None -> for_values w c ?collation selector key in
+  let alone batches = Distinct.values ?collation path (Chain.decoded ~only batches) in
+  values w ~passing:(series <> None) q path beginning ~alone ~give:(in_order w ?collation)
 
 let weighed = 100_000
 
@@ -807,25 +814,24 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into ?written (w
       | Some series -> each (measured ?only w c series q)
       | None -> for_groups ?collation:vars.collation ~counting:true w c q rest
     in
+    let alone batches = run rest (Chain.decoded ?only:(if series = None then only else None) batches) in
     let left stages (found : Chain.found) =
       match (found, written) with
       | Written batches, Some written when Aggregate.is_empty stages && into = None -> Seq.iter written (limited_to most batches); []
       | Written batches, _ -> run stages (Chain.decoded ?only:(Aggregate.paths stages) batches)
       | Made docs, _ -> run stages docs
     in
-    let alone found = run rest (Chain.decoded ?only (Seq.return found)) in
-    let grouped (by, after) =
+    (* who counts the documents of each stage has all of them go through these *)
+    let counts_stages = Option.fold ~none:false ~some:Effort.counts_stages effort in
+    match if in_parts q then None else Aggregate.grouping rest with
+    | Some (front, by, after) when List.is_empty front || not counts_stages ->
       let give t ~close =
         came_together (Calculate.arrived t);
-        (* who counts the documents of each stage has all of them go through these *)
-        let few = match effort with Some effort when Effort.counts_stages effort -> Some max_int | _ -> None in
+        let few = if counts_stages then Some max_int else None in
         Chain.go_on ?few ~hold:(Store.hold w.txn) ~pace:(fun () -> Catalog.keep_pace w) ~vars t ~close after ~give:left
       in
-      grouped w ?collation:vars.collation ~passing:(series <> None) q.selector by (beginning ()) ~alone ~give
-    in
-    match if in_parts q then None else Option.bind (Aggregate.grouping rest) grouped with
-    | Some docs -> docs
-    | None -> run rest (documents ?only ?collation:vars.collation ?near w c q rest))
+      grouped w ~passing:(series <> None) q ~front by (beginning ()) ~alone ~give
+    | _ -> run rest (documents ?only ?collation:vars.collation ?near w c q rest))
 
 (* what of the collection is asked *)
 let asked w c (q : Observer.query) =
