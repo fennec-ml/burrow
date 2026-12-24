@@ -224,19 +224,41 @@ let with_ours_and_its ?(many = 100) n f =
       let foreign, keys = pick ways in
       if keys <> [] then index ~sparse:(n mod 7 = 3) db its keys;
       Engine.create_collection db (Engine.collection db "view") ~kind:(Kind.view ~on:"its" [ d [ ("$match", d [ ("b", d [ ("$exists", Bson.bool true) ]) ]) ] ]) ();
-      let fill ?tx n = for _ = 1 to n do ignore (try_ (fun () -> Engine.insert db ?tx its (document ()))) done in
-      fill (many / 5 * Random.int 6);
+      for _ = 1 to many / 5 * Random.int 6 do ignore (try_ (fun () -> Engine.insert db its (document ()))) done;
+      (* and whether nothing of it was refused *)
+      let change db tx =
+        let its = Engine.collection db "its" and there name = d [ (name, d [ ("$exists", Bson.bool (Random.bool ())) ]) ] and is_done = ref true in
+        let attempt f = if Result.is_error (try_ f) then is_done := false in
+        for _ = 1 to 10 do attempt (fun () -> ignore (Engine.insert db ?tx its (document ()))) done;
+        let anew = d [ ("$set", d [ (pick [ "a"; "b"; "c" ], value ()) ]) ] in
+        attempt (fun () -> ignore (Engine.update db ?tx its ~multi:(Random.bool ()) ~upsert:false (there "b") anew));
+        if Random.int 3 > 0 then attempt (fun () -> ignore (Engine.remove db ?tx its ~multi:(Random.int 4 = 0) (there "c")));
+        !is_done
+      in
       let ids = Array.of_list (Bson.Null :: List.filter_map (fun doc -> Bson.get doc "_id") (Engine.find db its (d []))) in
       let one () = if Random.bool () then ids.(Random.int (Array.length ids)) else value () in
       let some name = match Random.int 6 with 0 -> [] | 1 -> [ (name, l (List.init (Random.int 4) (fun _ -> one ()))) ] | _ -> [ (name, one ()) ] in
       for n = 1 to many do ignore (Engine.insert db ours (d ((("_id", i n) :: some "x") @ some "y" @ [ ("n", i (n mod 7)) ]))) done;
-      f db ours ~foreign ~fill)
+      f db ~foreign ~change)
+
+(* Each asks what has been committed, then a transaction that has changed something, and then a draft, of which there is nothing left to ask once something was
+   refused in it. *)
+let in_each db ~change ~asks ask =
+  for _ = 1 to asks do ask db None done;
+  let tx = Engine.begin_txn db in
+  ignore (change db (Some tx));
+  for _ = 1 to 3 do ask db (Some tx) done;
+  Engine.abort_txn db tx;
+  let draft = Engine.draft db in
+  if change draft None then for _ = 1 to 3 do ask draft None done;
+  Engine.end_draft draft
 
 let%test_unit "what many find together is what each of them finds" =
   let open Test_random in
   let round n =
-    with_ours_and_its n (fun db ours ~foreign ~fill ->
-        let ask tx =
+    with_ours_and_its n (fun db ~foreign ~change ->
+        let ask db tx =
+          let ours = Engine.collection db "ours" in
           let own = if Random.int 3 = 0 then [ (pick [ "b"; "c" ], condition ()) ] else [] in
           let show = if Random.int 3 = 0 then [ d [ ("$project", d [ (pick [ "b"; "c.k"; "a" ], i 1) ]) ] ] else [] in
           let by_field = [ ("localField", s "x"); ("foreignField", s foreign) ] in
@@ -252,11 +274,7 @@ let%test_unit "what many find together is what each of them finds" =
           if not (is_same expected got) then
             fail (Printf.sprintf "round %d: %s\nexpected: %s\ngot:      %s" n (Bson.to_string (join pipeline)) (shown expected) (shown got))
         in
-        for _ = 1 to 6 do ask None done;
-        let tx = Engine.begin_txn db in
-        fill ~tx 10;
-        for _ = 1 to 3 do ask (Some tx) done;
-        Engine.abort_txn db tx)
+        in_each db ~change ~asks:6 ask)
   in
   for n = 1 to 70 do round n done
 
@@ -264,10 +282,10 @@ let%test_unit "what many find together is what each of them finds" =
 let%test_unit "what is filled in without a look at it" =
   let open Test_random in
   let round n =
-    with_ours_and_its ~many:40 n (fun db ours ~foreign ~fill ->
-        let some_of_ours = Engine.collection db "some" in
-        Engine.create_collection db some_of_ours ~kind:(Kind.view ~on:"ours" [ d [ ("$match", d [ ("n", d [ ("$gt", i 2) ]) ]) ] ]) ();
-        let ask tx =
+    with_ours_and_its ~many:40 n (fun db ~foreign ~change ->
+        Engine.create_collection db (Engine.collection db "some") ~kind:(Kind.view ~on:"ours" [ d [ ("$match", d [ ("n", d [ ("$gt", i 2) ]) ]) ] ]) ();
+        let ask db tx =
+          let ours = Engine.collection db "ours" and some_of_ours = Engine.collection db "some" in
           let first =
             pick
               [ []; []; [ d [ ("$sort", d [ ("n", up); ("_id", down) ]) ]; d [ ("$limit", i (1 + Random.int 30)) ] ];
@@ -300,14 +318,57 @@ let%test_unit "what is filled in without a look at it" =
           let shown answer = shown (Result.map (List.map Codec.decode) answer) and asked = String.concat ", " (List.map Bson.to_string stages) in
           if not is_same then fail (Printf.sprintf "round %d: %s\nexpected: %s\ngot:      %s" n asked (shown expected) (shown got))
         in
-        for _ = 1 to 12 do ask None done;
-        let tx = Engine.begin_txn db in
-        fill ~tx 10;
-        for _ = 1 to 3 do ask (Some tx) done;
-        Engine.abort_txn db tx)
+        in_each db ~change ~asks:12 ask)
   in
   let as_ever = !Populate.at_once in
   Fun.protect ~finally:(fun () -> Populate.at_once := as_ever) (fun () -> for n = 1 to 60 do round n done)
+
+(* There are many that are the same as one of another type, and some that are the same as nothing else although they look like it. *)
+let%test_unit "values of every type" =
+  let numbers = Bson.[ Int 0; Int 1; Int64 1L; Float 0.; Float (-0.); Float 1.; Float 0.1; Float nan; Float infinity; Float neg_infinity; Float 0x1p53 ]
+  and large = Bson.[ Int64 9007199254740993L; Decimal128 "9007199254740993"; Decimal128 "9007199254740992" ]
+  and decimals = List.map (fun s -> Bson.Decimal128 s) [ "1"; "1.0"; "0"; "-0"; "0E+3"; "0.1"; "NaN"; "Infinity"; "-Infinity"; "1E+400" ]
+  and texts = Bson.[ String ""; String "a"; Symbol "a"; String "A"; String "a\000b" ]
+  and code = Bson.[ Code "a"; Code_with_scope ("a", []); Code_with_scope ("a", [ ("b", Int 1) ]) ]
+  and times = Bson.[ Date 0L; Date (-1L); Timestamp { t = 0; i = 1 }; Timestamp { t = 1; i = 0 }; Object_id (String.make 24 'a') ]
+  and bytes = List.map (fun (subtype, data) -> Bson.Binary { subtype; data }) [ (0, "a"); (5, "a"); (2, "a"); (0, ""); (0, "aa") ]
+  and documents = List.map d [ []; [ ("a", i 1) ]; [ ("a", Float 1.) ]; [ ("a", Null) ]; [ ("b", i 1) ]; [ ("$gt", i 0) ] ]
+  and with_two = List.map d [ [ ("a", i 1); ("b", i 1) ]; [ ("b", i 1); ("a", i 1) ] ]
+  and lists = List.map l [ []; [ i 1 ]; [ Null ]; [ l [ i 1 ] ]; [ l [] ]; [ d [ ("a", i 1) ] ]; [ s "a"; Float 0. ] ]
+  and others = Bson.[ Null; Bool true; Bool false; Min_key; Max_key; Regex { pattern = "a"; options = "" }; Regex { pattern = "a"; options = "i" } ] in
+  let all = List.concat [ numbers; large; decimals; texts; code; times; bytes; documents; with_two; lists; others ] in
+  let having name v = List.mapi (fun n v -> d [ ("_id", i n); (name, v) ]) v @ [ d [ ("_id", i (-1)) ] ] in
+  List.iter
+    (fun kind ->
+      with_db (fun db ->
+          let ours = Engine.collection db "ours" and its = Engine.collection db "its" and by_id = Engine.collection db "by_id" in
+          ignore (Engine.insert_many db ours (having "x" all));
+          (* an index of hashes takes no arrays *)
+          let is_taken : Bson.t -> bool = function Array _ -> kind <> s "hashed" | _ -> true in
+          ignore (Engine.insert_many db its (having "a" (List.filter is_taken all)));
+          ignore (Engine.insert_many db ~ordered:false by_id (List.map (fun v -> d [ ("_id", v); ("a", v) ]) all));
+          index db its [ ("a", kind) ];
+          let same from foreign =
+            let join behind =
+              let pipeline = if behind = [] then [] else [ ("pipeline", l behind) ] in
+              d [ ("$lookup", d ([ ("from", s from); ("localField", s "x"); ("foreignField", s foreign); ("as", s "found") ] @ pipeline)) ]
+            in
+            let sorted doc =
+              let found = List.sort Bson.compare (Option.get (Bson.get_list doc "found")) in
+              d [ ("_id", Option.get (Bson.get doc "_id")); ("found", l found) ]
+            in
+            let docs = Aggregate.among (fun name -> List.to_seq (Engine.find db (Engine.collection db name) (d []))) in
+            let in_memory = Aggregate.run ~host:docs (Aggregate.compile [ join [] ]) (List.to_seq (Engine.find db ours (d []))) in
+            let got = Engine.aggregate db ours [ join [] ] and what = Printf.sprintf "%s of %s, by %s" foreign from (Bson.to_string kind) in
+            check_docs what (List.map sorted in_memory) (List.map sorted got);
+            check_docs (what ^ ", each by itself") (Engine.aggregate db ours [ join [ by_itself ] ]) got;
+            check (what ^ ", as bytes") (List.map Codec.encode got = Engine.aggregate_encoded db ours [ join [] ])
+          in
+          same "its" "a";
+          same "its" "_id";
+          same "by_id" "_id";
+          same "by_id" "a"))
+    [ up; down; s "hashed" ]
 
 (* The key of a longer value has only its beginning, and what a collation takes for the same has other keys where there is none. *)
 let%test_unit "whose value is no key asks by itself" =

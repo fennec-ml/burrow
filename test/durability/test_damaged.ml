@@ -106,6 +106,10 @@ let use ~may_raise dir =
   (* what is longer than a thousand bytes is not in a block, and the documents are asked *)
   attempt "a group by columns and documents" (group ~hint:"columns" (s "$text"));
   attempt "different values" (fun () -> Engine.distinct db c "a" all);
+  let others local foreign = d [ ("$lookup", d [ ("from", s "t"); ("localField", s local); ("foreignField", s foreign); ("as", s "others") ]) ] in
+  let twice = [ others "a" "a"; d [ ("$unwind", s "$others") ]; others "others._id" "_id" ] in
+  attempt "what others there are" (fun () -> Engine.aggregate db c twice);
+  attempt "what others there are, as bytes" (fun () -> Engine.aggregate_encoded db c twice);
   attempt "the log" (fun () -> Engine.oplog_read db ~after:(Engine.oplog_first db - 1) max_int);
   attempt "a check" (fun () -> Engine.check db c);
   attempt "the sizes" (fun () -> (Engine.sizes db c, Engine.usage db));
