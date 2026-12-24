@@ -14,8 +14,11 @@ let complement s = String.map (fun c -> Char.unsafe_chr (255 - Char.code c)) s
 (* ---- texts ------------------------------------------------------------------------------------------------ *)
 
 (* zero is the end, so a zero in the text becomes 1 1, and a one 1 2 *)
+let rec has_low s last = last >= 0 && (String.unsafe_get s last <= '\001' || has_low s (last - 1))
+let has_low s = has_low s (String.length s - 1)
+
 let add_letters b s =
-  if String.exists (fun c -> c <= '\001') s then
+  if has_low s then
     String.iter (fun c -> if c <= '\001' then begin Buffer.add_char b '\001'; Buffer.add_uint8 b (Char.code c + 1) end else Buffer.add_char b c) s
   else Buffer.add_string b s
 
@@ -157,13 +160,23 @@ and add_fields b d =
   List.iter (fun (name, v) -> Buffer.add_uint8 b (first_byte v); Buffer.add_string b name; Buffer.add_char b '\000'; add_value b v) d;
   Buffer.add_char b '\000'
 
-let encode v =
-  if v == Path.empty then "\002"
-  else begin
+let of_id = String.make 1 (Char.chr (first_byte (Object_id ""))) and of_text = Char.chr (first_byte (String ""))
+
+let encode (v : Bson.t) =
+  match v with
+  (* what nearly all ids are *)
+  | Object_id id -> Codec.object_id_bytes ~before:of_id id
+  | String s when not (has_low s) ->
+    let n = String.length s in
+    let out = Bytes.make (n + 2) '\000' in
+    Bytes.unsafe_set out 0 of_text;
+    Bytes.blit_string s 0 out 1 n;
+    Bytes.unsafe_to_string out
+  | _ when v == Path.empty -> "\002"
+  | _ ->
     let b = Buffer.create 32 in
     add b v;
     Buffer.contents b
-  end
 
 let nan = encode (Float Float.nan)
 

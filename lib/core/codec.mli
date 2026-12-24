@@ -67,5 +67,5 @@ val in_order : string -> string
 val decimal_bytes : Decimal.t -> string
 (** The 16 bytes of a Decimal128. *)
 
-val object_id_bytes : string -> string
-(** The 12 bytes of an ObjectId in hexadecimal. *)
+val object_id_bytes : ?before:string -> string -> string
+(** The 12 bytes of an ObjectId in hexadecimal, and something before them. Raises [Invalid_argument] if it is none. *)

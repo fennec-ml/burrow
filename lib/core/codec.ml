@@ -5,16 +5,32 @@ let malformed what = raise (Malformed what)
 
 (* ---- ObjectId and Decimal128 --------------------------------------------------------- *)
 
-let digit c =
-  match c with
-  | '0' .. '9' -> Char.code c - 48
-  | 'a' .. 'f' -> Char.code c - 87
-  | 'A' .. 'F' -> Char.code c - 55
-  | _ -> invalid_arg "Codec: an ObjectId is 24 hexadecimal digits"
+(* what each letter is worth, and 255 if it is no digit *)
+let worth =
+  String.init 256 (fun c ->
+      match Char.unsafe_chr c with
+      | '0' .. '9' -> Char.unsafe_chr (c - 48)
+      | 'a' .. 'f' -> Char.unsafe_chr (c - 87)
+      | 'A' .. 'F' -> Char.unsafe_chr (c - 55)
+      | _ -> '\255')
 
-let object_id_bytes h =
-  if String.length h <> 24 then invalid_arg "Codec: an ObjectId is 24 hexadecimal digits";
-  String.init 12 (fun i -> Char.unsafe_chr ((digit h.[2 * i] lsl 4) lor digit h.[(2 * i) + 1]))
+let[@inline] digit h i = Char.code (String.unsafe_get worth (Char.code (String.unsafe_get h i)))
+
+(* two digits are a byte; [all] has the bits of each digit *)
+let rec put_digits out at h i all =
+  if i >= 24 then all
+  else begin
+    let high = digit h i and low = digit h (i + 1) in
+    Bytes.unsafe_set out at (Char.unsafe_chr (((high lsl 4) lor low) land 255));
+    put_digits out (at + 1) h (i + 2) (all lor high lor low)
+  end
+
+let object_id_bytes ?(before = "") h =
+  let first = String.length before in
+  let out = Bytes.create (first + 12) in
+  Bytes.blit_string before 0 out 0 first;
+  if String.length h <> 24 || put_digits out first h 0 0 > 15 then invalid_arg "Codec: an ObjectId is 24 hexadecimal digits";
+  Bytes.unsafe_to_string out
 
 let hex s at =
   let digits = "0123456789abcdef" in

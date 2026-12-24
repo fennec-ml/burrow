@@ -56,6 +56,21 @@ let%test_unit "decimals" =
       ("ffffffff638e8d37c087adbe09edff5f", "9.999999999999999999999999999999999E+6144");
       ("01000000000000000000000000000000", "1E-6176"); ("0000000000000000000000000000fe5f", "0E+6111") ]
 
+let%test_unit "an ObjectId has 24 hexadecimal digits, small or large" =
+  let id = "0123456789abcdefABCDEF01" in
+  let is what expected got = check_eq what ~show:to_hex ~expected:(hex (String.lowercase_ascii expected)) ~got in
+  is "its bytes" id (Codec.object_id_bytes id);
+  is "and some before them" ("07ff" ^ id) (Codec.object_id_bytes ~before:"\007\255" id);
+  let is_refused id = match Codec.object_id_bytes id with _ -> false | exception Invalid_argument _ -> true in
+  check "not 24" (List.for_all is_refused [ ""; String.sub id 0 23; id ^ "0" ]);
+  for at = 0 to 23 do
+    for c = 0 to 255 do
+      let c = Char.chr c in
+      let is_digit = match c with '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true | _ -> false in
+      if is_refused (String.mapi (fun i own -> if i = at then c else own) id) = is_digit then fail (Printf.sprintf "%C at %d" c at)
+    done
+  done
+
 let%test_unit "an integer beyond 32 bits comes back as an int64" =
   check "large" (Bson.same (Bson.doc [ ("a", Int64 5_000_000_000L) ]) (round (Bson.doc [ ("a", Int 5_000_000_000) ])))
 

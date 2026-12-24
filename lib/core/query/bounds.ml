@@ -13,13 +13,18 @@ let least a b = match (a, b) with Some x, Some y -> if String.compare x y <= 0 t
 let greatest a b = match (a, b) with Some x, Some y -> if String.compare x y >= 0 then a else b | _ -> None
 let everything = [ Between ("", None) ]
 
+let by_lo a b = String.compare (lo a) (lo b)
+let rec is_sorted = function a :: (b :: _ as rest) -> by_lo a b <= 0 && is_sorted rest | _ -> true
+
 let union ranges =
   let[@tail_mod_cons] rec join = function
+    | (Point e as a) :: (Point f :: _ as rest) when not (String.equal e f) -> a :: join rest
     | a :: b :: rest when below (lo b) (hi a) -> join ((if a = b then a else Between (lo a, greatest (hi a) (hi b))) :: rest)
     | a :: rest -> a :: join rest
     | [] -> []
   in
-  join (List.sort (fun a b -> String.compare (lo a) (lo b)) ranges)
+  (* the values of a list are in their order already *)
+  join (if is_sorted ranges then ranges else List.sort by_lo ranges)
 
 let intersect a b =
   let meet x y =
