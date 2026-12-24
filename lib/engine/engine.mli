@@ -199,7 +199,8 @@ val has_written : t -> bool
 
 val now : t list -> Clock.time * (t * state) list
 (** What is there in each of these databases, all at the same moment: nothing that was written into one of them later than something that the state of
-    another one does not have, and no half of a commit. Drafts can begin there at any time. One that is just being closed is left out.
+    another one does not have, and no half of a commit. One that was seen in some other database before is there, too. Drafts can begin there at any time. A
+    database that is just being closed is left out.
 
     All that was written until the time is there. *)
 

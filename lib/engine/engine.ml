@@ -553,20 +553,20 @@ let whole_until time (t, state) =
 
 (* If each is still the newest after all were taken, nobody has written in between. Another process puts its commit in place in one after the other, but before
    that it says in all of them that it is coming. This is asked first: the other way round, one that came into place between the two questions would be missed.
-   One that is just being closed has none. *)
+   It is asked of one alone, too, for what is coming there may have been seen in another one before. One that is just being closed has none. *)
 let rec now ts =
   let _, passing = passing () in
   let before = Atomic.get passing and time = Clock.now () in
   let states = List.filter_map (fun t -> match newest_state t with state -> Some (t, state) | exception _ -> None) ts in
   let is_newest (t, state) = match (not (Store.is_coming t.store)) && Store.newest t.store = Snapshot.id state with it -> it | exception _ -> true in
-  if List.compare_length_with states 1 <= 0 || (before land 1 = 0 && List.for_all is_newest states && Atomic.get passing = before) then
+  if before land 1 = 0 && List.for_all is_newest states && Atomic.get passing = before then
     (List.fold_left (fun least it -> min least (whole_until time it)) time states, states)
   else begin List.iter (fun (_, state) -> forget state) states; Waiting.a_moment (); now ts end
 
 let rec change_list list f = let l = Atomic.get list in if not (Atomic.compare_and_set list l (f l)) then change_list list f
 
 let draft ?at t =
-  let state = match at with Some state -> state | None -> newest_state t in
+  let state = match at with Some state -> state | None -> ( match now [ t ] with _, [ (_, state) ] -> state | _ -> raise Closed) in
   match Draft.begin_ ~name:t.name t.write t.claims state with
   | exception e -> Snapshot.release state; raise e
   | draft ->

@@ -214,9 +214,16 @@ let%test_unit "of what another process writes there is no half" =
         check_eq "in both" ~show:string_of_int ~expected:one ~got:other;
         check (Printf.sprintf "%d and %d: nothing is there before what was written earlier" first second) (first = second || first = second + 1)
       in
+      let one_after_the_other () =
+        let seen = snd (Engine.now [ a ]) in
+        let v_in (db, at) = let draft, c = its_t (Engine.draft ~at db) in let v = v_of draft c 1 in Engine.end_draft draft; Option.value ~default:0 v in
+        let one, later = match List.map v_in (seen @ snd (Engine.now [ b ])) with [ x; y ] -> (x, y) | _ -> fail "both are open" in
+        check (Printf.sprintf "%d and then %d: what is there in one is there in the next one that is asked" one later) (one <= later)
+      in
       let limit = Unix.gettimeofday () +. patience in
       while v_of b in_b 2 <> Some 400 && Unix.gettimeofday () < limit do
         look ();
+        for _ = 1 to 5 do one_after_the_other () done;
         (* and this one does the same beside it *)
         if !looks mod 10 = 0 then begin
           incr mine;
