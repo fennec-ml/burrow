@@ -112,7 +112,8 @@ let update t ~multi ~upsert ?filters ?collation selector change =
     let r =
       within (fun tx ->
           let tx = session tx e in
-          Engine.update e ?tx ?pace:(On_disk.pace tx) c ~multi ~upsert ?filters ~vars:(On_disk.collated collation) ~make_id:Ids.make selector change)
+          On_disk.with_vars collation @@ fun vars ->
+          Engine.update e ?tx ?pace:(On_disk.pace tx) c ~multi ~upsert ?filters ~vars ~make_id:Ids.make selector change)
     in
     if r.upserted = None then r.matched else 1
   | Rem _ ->
@@ -122,7 +123,10 @@ let update t ~multi ~upsert ?filters ?collation selector change =
 let remove ?collation t selector =
   match t with
   | Mem m -> within (fun tx -> Minimongo.remove ?collation (mem tx m.it) selector)
-  | Emb (e, c) -> within (fun tx -> let tx = session tx e in Engine.remove e ?tx ?pace:(On_disk.pace tx) ~vars:(On_disk.collated collation) c selector)
+  | Emb (e, c) ->
+    within (fun tx ->
+        let tx = session tx e in
+        On_disk.with_vars collation (fun vars -> Engine.remove e ?tx ?pace:(On_disk.pace tx) ~vars c selector))
   | Rem _ -> (written t ~ordered:true ?collation [ Remove { selector; multi = true } ]).removed
 
 let none = Bson.Document []
@@ -151,7 +155,8 @@ let found tx t (q : Backend.query) =
   | Rem (db, c, _) -> (rem tx db c).all (Find q)
   | Emb (e, c) ->
     let tx = session tx e in
-    Engine.find e ?tx ?pace:(On_disk.pace tx) c ~vars:(On_disk.collated q.collation) ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields q.selector
+    On_disk.with_vars q.collation @@ fun vars ->
+    Engine.find e ?tx ?pace:(On_disk.pace tx) c ~vars ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields q.selector
 
 let find t q = within (fun tx -> found tx t q)
 let find_one t (q : Backend.query) = match find t { q with limit = 1 } with [] -> None | d :: _ -> Some d
@@ -168,7 +173,9 @@ let count ?collation t selector =
   match t with
   | Mem m -> Memory.count ?collation (mem tx m.it) selector
   | Rem (db, c, _) -> (rem tx db c).count ?collation selector
-  | Emb (e, c) -> let tx = session tx e in Engine.count e ?tx ?pace:(On_disk.pace tx) ~vars:(On_disk.collated collation) c selector
+  | Emb (e, c) ->
+    let tx = session tx e in
+    On_disk.with_vars collation (fun vars -> Engine.count e ?tx ?pace:(On_disk.pace tx) ~vars c selector)
 
 let estimated_count t =
   match t with Rem (db, c, _) -> within (fun tx -> (rem tx db c).estimated_count ()) | Mem _ | Emb _ -> count t none
@@ -185,7 +192,9 @@ let aggregate ?collation t stages =
   match t with
   | Mem m -> Minimongo.aggregate ~others:(fun name -> mem tx (m.others name)) ?collation (mem tx m.it) stages
   | Rem (db, c, _) -> (rem tx db c).all (Pipeline { stages; collation })
-  | Emb (e, c) -> let tx = session tx e in Engine.aggregate e ?tx ?pace:(On_disk.pace tx) ~vars:(On_disk.collated collation) c stages
+  | Emb (e, c) ->
+    let tx = session tx e in
+    On_disk.with_vars collation (fun vars -> Engine.aggregate e ?tx ?pace:(On_disk.pace tx) ~vars c stages)
 
 let iter_aggregate ?(size = 1000) ?collation t stages f =
   match t with
@@ -198,7 +207,9 @@ let distinct ?collation t key selector =
   match t with
   | Mem m -> Memory.distinct ?collation (mem tx m.it) key selector
   | Rem (db, c, _) -> (rem tx db c).distinct ?collation key selector
-  | Emb (e, c) -> let tx = session tx e in Engine.distinct e ?tx ?pace:(On_disk.pace tx) ~vars:(On_disk.collated collation) c key selector
+  | Emb (e, c) ->
+    let tx = session tx e in
+    On_disk.with_vars collation (fun vars -> Engine.distinct e ?tx ?pace:(On_disk.pace tx) ~vars c key selector)
 
 (* ---- live queries ---------------------------------------------------------------------------------------- *)
 

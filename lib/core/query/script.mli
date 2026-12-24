@@ -14,19 +14,32 @@ type condition = {
 }
 (** @canonical Burrow_core.Query.Script.condition *)
 
-(** Its functions share their variables, and what they do to the objects that JavaScript brings along. *)
+(** What the library gives: its functions share their variables, and what they do to the objects that JavaScript brings along. *)
 type machine = {
   condition : string -> condition;  (** @raise Refused.Refused (139) for what is no JavaScript *)
   func : string -> kept:bool -> Bson.t list -> Bson.t;  (** see {!val-func} *)
   fold : string -> kept:bool -> Bson.t -> Bson.t list -> Bson.t;  (** see {!val-fold} *)
   emitting : string -> Bson.t -> Bson.t list;  (** see {!val-emitting} *)
+  rest : unit -> unit;  (** see {!val-rest} *)
 }
+
+type shared
+(** What several operations share, as all statements of an update do: the variables of their conditions, and by themselves those of their other functions.
+    @canonical Burrow_core.Query.Script.shared *)
+
+val share : ?beside:shared -> unit -> shared
+(** @param beside
+      what other statements of the command share, which are about another database: the conditions here know another [system.js], and have variables of their
+      own, but all other functions have the same ones *)
+
+val rest : shared -> unit
+(** Gives back all memory. A function that is called again begins anew, and finds no variable that another one has left. *)
 
 type t
 (** The functions of one operation.
     @canonical Burrow_core.Query.Script.t *)
 
-val make : ?stored:(unit -> Bson.t list) -> ?scope:(unit -> (string * Bson.t) list option) -> unit -> t
+val make : ?shared:shared -> ?stored:(unit -> Bson.t list) -> ?scope:(unit -> (string * Bson.t) list option) -> unit -> t
 (** There is no machine before the first function needs one.
     @param stored the documents of [system.js], which conditions know, and all functions where there is a [scope]
     @param scope the variables that a [mapReduce] gives its functions *)

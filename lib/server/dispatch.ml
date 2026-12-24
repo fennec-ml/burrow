@@ -108,7 +108,7 @@ let ask_of server (peer : Peer.t) running ~size ~documents cmd (c : Commands.t) 
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
   Option.iter (Session.use server.sessions) session;
   { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; documents; size; session; transaction = None;
-    snapshot = None; retry = None; seen = begin_to_see server c.name }
+    snapshot = None; retry = None; seen = begin_to_see server c.name; functions = { shared = [] } }
 
 let perform (ask : Ask.t) (c : Commands.t) =
   let { Ask.server; cmd; running; _ } = ask in
@@ -156,7 +156,12 @@ let run server peer running ~size ~documents cmd =
       | Some e -> Answer.labelled (Labels.of_error cmd e.code) e
       | None -> raise e)
   in
-  let done_ ask c result = note_what_it_read ask; tell_what_does_not_fit ask; Profiler.note ask ~about:c.Commands.about result in
+  let done_ (ask : Ask.t) c result =
+    Ask.end_functions ask.functions;
+    note_what_it_read ask;
+    tell_what_does_not_fit ask;
+    Profiler.note ask ~about:c.Commands.about result
+  in
   match let c = find cmd in Access.check_login server peer ~name:c.name; (ask_of server peer running ~size ~documents cmd c, c) with
   | exception e -> Answer.refused (refused e)
   | ask, c -> (

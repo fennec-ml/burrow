@@ -3,6 +3,8 @@ open Query
 
 type retry = { number : int64; perhaps : bool }
 
+type functions = { mutable shared : (Engine.t option * Script.shared) list }
+
 type t = {
   server : Server.t;
   peer : Peer.t;
@@ -17,6 +19,7 @@ type t = {
   snapshot : Snapshots.state option;
   retry : retry option;
   seen : Seen.t;
+  functions : functions;
 }
 
 let pace ask () = Running.step ask.running
@@ -121,14 +124,30 @@ let no_view ask c =
 let is_raw ask c = Fields.flag ask.cmd "rawData" && match Engine.kind c with Series _ -> true | _ -> false
 let refuse_option name = Refused.refuse 72 "Burrow does not have the option '%s'" name
 
-(* the functions that somebody has put there for others *)
-let stored ask () = match existing ask "system.js" with Some (e, c) -> Engine.find e ?tx:(tx ask) c (Document []) | None -> []
+(* the functions that somebody has put into the database for others *)
+let stored ask ?tx engine () =
+  let found () = match engine with Some e -> Option.map (fun c -> (e, c)) (Engine.collection_opt e ?tx "system.js") | None -> existing ask "system.js" in
+  let read () = match found () with Some (e, c) -> Engine.find e ?tx c (Document []) | None -> [] in
+  match tx with Some tx -> Engine.aside tx read | None -> read ()
+
+let shared_in ask engine =
+  match List.find_opt (fun (of_, _) -> Option.equal ( == ) of_ engine) ask.functions.shared with
+  | Some (_, shared) -> shared
+  | None ->
+    let beside = match ask.functions.shared with (_, beside) :: _ -> Some beside | [] -> None in
+    let shared = Script.share ?beside () in
+    ask.functions.shared <- (engine, shared) :: ask.functions.shared;
+    shared
+
+let end_functions { shared } = List.iter (fun (_, shared) -> Script.rest shared) shared
 
 (* no field of a client has this name *)
 let scope = "$scope"
 
 let vars ask ?tx:within ?of_ t =
   let scope () = Option.map Bson.fields (Fields.object_opt t scope) in
-  let said = Vars.(scripted ~stored:(stored ask) ~scope (make ?collation:(Fields.object_opt t "collation") [])) in
   let tx = match within with None -> tx ask | tx -> tx in
+  let engine = Option.map fst of_ in
+  let scripts = Script.make ~shared:(shared_in ask engine) ~stored:(stored ask ?tx engine) ~scope () in
+  let said = Vars.(scripted ~scripts (make ?collation:(Fields.object_opt t "collation") [])) in
   Variables.of_let (match of_ with Some (e, c) -> Engine.vars e ?tx c said | None -> { said with meta = Scored.of_records }) (Fields.object_ ask.cmd "let")

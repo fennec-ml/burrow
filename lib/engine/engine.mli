@@ -109,6 +109,9 @@ val part : session -> (session -> 'a) -> 'a
     Without that, nothing of a transaction can be kept once something has failed in its middle, as a change of many documents that is refused after some of
     them: whatever is done with it afterwards raises the same again, and so does its end. *)
 
+val aside : session -> (unit -> 'a) -> 'a
+(** For what a write asks when it reads its condition, as the functions in [system.js]: in the middle of a write nobody else may ask anything. *)
+
 val is_heeding : session -> bool
 (** Whether {!Held} can be raised in it: a draft has changed something. Those who want to keep what they have written before that do the rest as
     a {!part}. *)

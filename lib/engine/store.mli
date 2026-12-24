@@ -166,6 +166,9 @@ val change : _ txn -> (unit -> 'a) -> 'a
 (** The same for one that writes, beside whom there is nobody else. Raises [Invalid_argument], as {!ask} does, if somebody is in the middle of something that
     does not go with it. *)
 
+val aside : _ txn -> (unit -> 'a) -> 'a
+(** For what a {!change} calls itself while it holds nothing that lies in the pages: this may {!ask}, and nobody else writes meanwhile. *)
+
 val in_turn : _ txn -> (unit -> 'a) -> 'a
 (** For what is a {!change} as a whole, and is made of several, one after the other. *)
 

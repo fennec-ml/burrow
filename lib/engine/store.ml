@@ -222,6 +222,7 @@ let is_busy () = invalid_arg "Engine: a transaction is for one at a time, and so
 let check_alone txn = if txn.busy <> 0 then is_busy ()
 let ask txn f = if txn.busy < 0 then is_busy () else used txn 1 f
 let change txn f = check_alone txn; used txn (-1) f
+let aside txn f = if txn.busy >= 0 then f () else begin txn.busy <- 1; Fun.protect f ~finally:(fun () -> txn.busy <- -1) end
 let in_turn txn f = let busy = txn.busy in txn.busy <- 0; Fun.protect f ~finally:(fun () -> txn.busy <- busy)
 let is_used txn = txn.users > 0
 let is_over txn = txn.over

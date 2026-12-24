@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "machine.h"
 
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <time.h>
 
@@ -118,12 +119,16 @@ static size_t usable(const void *at) { return at ? ((const block *)at - 1)->size
 
 const JSMallocFunctions burrow_memory = { get_zeros, get, give, get_more, usable };
 
+static atomic_long living;
+long burrow_machines(void) { return atomic_load(&living); }
+
 machine *burrow_machine(size_t most) {
   void *end = burrow_stack(sizeof(machine));
   if (!end) return NULL;
   machine *m = end;
   *m = (machine){ .most = most, .turns = 1, .memory = { .next = &m->memory, .before = &m->memory } };
   m->within = burrow_begin_on(end, run);
+  atomic_fetch_add(&living, 1);
   return m;
 }
 
@@ -131,4 +136,5 @@ void burrow_end(machine *m) {
   if (!m) return;
   for (block *b = m->memory.next, *next; b != &m->memory; b = next) next = b->next, free(b);
   burrow_give_stack_back(m);
+  atomic_fetch_sub(&living, 1);
 }

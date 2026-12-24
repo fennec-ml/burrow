@@ -26,6 +26,7 @@ type cursor = {
   source : source;
   bytes : int;
   no_timeout : bool;
+  rest : unit -> unit;
   mutable left : float;
   mutable used : float;
   mutable busy : Running.t option;
@@ -64,7 +65,7 @@ let kill t c =
   Option.iter (fun running -> Running.end_ running 237 "operation was interrupted") c.busy;
   remove t c
 
-let add t ~ns ~owner ?session ?transaction ?snapshot ~asked ?(no_timeout = false) ?(left = infinity) source =
+let add t ~ns ~owner ?session ?transaction ?snapshot ~asked ?(no_timeout = false) ?(rest = ignore) ?(left = infinity) source =
   let bytes =
     match source with
     | Ready { rest } | Listed { rest } -> List.fold_left (fun n doc -> n + String.length doc) 0 rest
@@ -76,7 +77,7 @@ let add t ~ns ~owner ?session ?transaction ?snapshot ~asked ?(no_timeout = false
   t.opened <- t.opened + 1;
   let id = new_id t in
   Hashtbl.replace t.table id
-    { id; ns; owner; session; transaction; snapshot; asked; source; bytes; no_timeout; left; used = Unix.gettimeofday (); busy = None };
+    { id; ns; owner; session; transaction; snapshot; asked; source; bytes; no_timeout; rest; left; used = Unix.gettimeofday (); busy = None };
   id
 
 (* ---- using one ----------------------------------------------------------------------------------------- *)
@@ -89,7 +90,7 @@ let using t ~owner ~running id f =
   | Some { busy = Some _; _ } -> Refused.refuse 143 "cursor id %Ld is already in use" id
   | Some c ->
     c.busy <- Some running;
-    Fun.protect (fun () -> f c) ~finally:(fun () -> c.busy <- None; c.used <- Unix.gettimeofday ())
+    Fun.protect (fun () -> f c) ~finally:(fun () -> c.busy <- None; c.used <- Unix.gettimeofday (); c.rest ())
 
 let spend c seconds = c.left <- c.left -. seconds
 

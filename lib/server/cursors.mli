@@ -39,6 +39,7 @@ type cursor = private {
   source : source;
   bytes : int;
   no_timeout : bool;
+  rest : unit -> unit;  (** what is done when a batch is there and nobody has asked for the next one *)
   mutable left : float;  (** the seconds that it may still take *)
   mutable used : float;
   mutable busy : Running.t option;
@@ -52,8 +53,8 @@ val found : Engine.cursor -> limit:int option -> Bson.t -> source
 val create : unit -> t
 
 val add :
-  t -> ns:string -> owner:string -> ?session:string -> ?transaction:int64 -> ?snapshot:Snapshots.state -> asked:Bson.t -> ?no_timeout:bool -> ?left:float ->
-  source -> int64
+  t -> ns:string -> owner:string -> ?session:string -> ?transaction:int64 -> ?snapshot:Snapshots.state -> asked:Bson.t -> ?no_timeout:bool ->
+  ?rest:(unit -> unit) -> ?left:float -> source -> int64
 (** Its number.
     @raise Query.Refused.Refused (146) if there are too many, or they hold too much *)
 

@@ -105,6 +105,91 @@ let%test_unit "there is no way out" =
       check "nor behind a promise" (where "globalThis.got = 0; import('std').then(() => { got = 1 }, () => { got = 2 }); this._id === 0 || got === 2" <> l []);
       refused 2 (fun () -> where "if (!globalThis.kept) kept = this; kept.n >= 0"))
 
+let living = Burrow_javascript.living
+let as_many what n = check_eq what ~show:string_of_int ~equal:Int.equal ~expected:n ~got:(living ())
+let has_ended what f = let before = living () in f (); as_many what before
+
+let%test_unit "what they have is given back when the command is over" =
+  with_ten (fun _ run where ->
+      Gc.full_major ();
+      let count = func "function() { return count = typeof count == 'undefined' ? 0 : count + 1 }" [] in
+      let heavy = "var l = []; while (l.length < 4e5) l.push([l.length])" in
+      let until_the_end = heavy ^ "; while (true) {}" and short = [ ("maxTimeMS", i 400) ] in
+      has_ended "a find" (fun () -> is_right where);
+      has_ended "a stage" (fun () -> ignore (run (pipeline [ project count ])));
+      has_ended "one that throws" (fun () -> refused 8 (fun () -> where "throw 5"));
+      has_ended "one that cannot be read" (fun () -> refused 139 (fun () -> where "}"));
+      has_ended "one that is ended with much memory" (fun () -> refused 50 (fun () -> where ~more:short until_the_end));
+      has_ended "one that wants too much" (fun () -> refused 139 (fun () -> where "var l = []; while (true) l.push([1])"));
+      let by text more = d ([ ("q", d [ ("$where", s text) ]); ("u", d [ ("$set", d [ ("x", i 1) ]) ]) ] @ more) in
+      let update updates = run [ ("update", s "c"); ("updates", l updates); ("ordered", no) ] in
+      has_ended "an update" (fun () -> is "of two" "n" (i 2) (update [ by "this.n == 4" []; by "}" []; by "this.n == 9" [] ]));
+      (* a cursor holds nothing while it waits, and its functions begin anew with each batch, as those of a mongod do *)
+      let batches = ref [] in
+      has_ended "a cursor" (fun () ->
+          let before = living () in
+          let first = run [ ("aggregate", s "c"); ("pipeline", l [ project count ]); ("cursor", d [ ("batchSize", i 4) ]) ] in
+          let rec go answer name =
+            as_many "while it waits" before;
+            batches := l (List.map (get "r") (match get ("cursor." ^ name) answer with Array all -> all | _ -> [])) :: !batches;
+            match get "cursor.id" answer with
+            | Int64 0L -> ()
+            | id -> go (run [ ("getMore", id); ("collection", s "c"); ("batchSize", i 4) ]) "nextBatch"
+          in
+          go first "firstBatch");
+      let turns n = l (List.init n (fun k -> Bson.Float (float k))) in
+      check_eq "what they gave" ~show:Bson.to_string ~equal:Bson.equal ~expected:(l [ turns 4; turns 4; turns 2 ]) ~got:(l (List.rev !batches));
+      is_right where)
+
+let%test_unit "statements with a function each do not add up" =
+  with_ten (fun _ run where ->
+      let text k = Printf.sprintf "/* %s */ this.n == 81 && %d >= 0" (String.make 40_000 'x') k in
+      let by k = d [ ("q", d [ ("$where", s (text k)) ]); ("u", d [ ("$inc", d [ ("x", i 1) ]) ]) ] in
+      let updates = List.init 400 by in
+      is "each of them" "n" (i 400) (run [ ("update", s "c"); ("updates", l updates) ]);
+      is "and once more" "cursor.firstBatch" (l [ d [ ("x", i 400) ] ])
+        (run [ ("find", s "c"); ("filter", d [ ("_id", i 9) ]); ("projection", d [ ("_id", i 0); ("x", i 1) ]) ]);
+      is_right where)
+
+let%test_unit "two databases with functions of one name" =
+  with_ten (fun server run where ->
+      let two = server.connect () in
+      let run_two = Client.run two ~db:"two" in
+      let stored n = d [ ("_id", s "who"); ("value", Bson.Code (Printf.sprintf "function() { return %d }" n)) ] in
+      List.iter
+        (fun (run, n) ->
+          ignore (run [ ("insert", s "system.js"); ("documents", l [ stored n ]) ]);
+          ignore (run [ ("insert", s "d"); ("documents", l [ d [ ("_id", i 1) ]; d [ ("_id", i 2) ] ]) ]))
+        [ (run, 1); (run_two, 2) ];
+      let who n = d [ ("$where", s (Printf.sprintf "sleep(1); return who() == %d" n)) ] in
+      let ask run n = List.length (batch (run [ ("find", s "d"); ("filter", who n) ])) in
+      let twenty run n = for _ = 1 to 20 do check "its own" (ask run n = 2 && ask run (3 - n) = 0) done in
+      Eio.Fiber.both (fun () -> twenty run 1) (fun () -> twenty run_two 2);
+      let op place filter = d [ ("update", i place); ("filter", filter); ("updateMods", d [ ("$inc", d [ ("x", i 1) ]) ]); ("multi", yes) ] in
+      let places = l [ d [ ("ns", s "t.d") ]; d [ ("ns", s "two.d") ] ] in
+      let bulk ops = Client.run two ~db:"admin" [ ("bulkWrite", i 1); ("ops", l ops); ("nsInfo", places) ] in
+      is "each knows its own" "nMatched" (i 8) (bulk [ op 0 (who 1); op 1 (who 2); op 0 (who 1); op 1 (who 2); op 0 (who 2); op 1 (who 1) ]);
+      let var text = d [ ("$where", s text) ] in
+      let others = [ op 1 (var "typeof all == 'number'"); op 0 (var "all == 5"); op 1 (var "typeof all == 'undefined'") ] in
+      is "and what it has set itself" "nMatched" (i 6) (bulk (op 0 (var "(all = 5, true)") :: others));
+      is_right where)
+
+let%test_unit "whoever writes in a transaction has the functions of the database, too" =
+  with_ten (fun server run where ->
+      let client = server.connect () and session = session () in
+      ignore (run [ ("insert", s "system.js"); ("documents", l [ d [ ("_id", s "is"); ("value", Bson.Code "function(a, b) { return a == b }") ] ]) ]);
+      let by n = d [ ("$where", s (Printf.sprintf "is(this._id, %d)" n)) ] and set = d [ ("$set", d [ ("x", i 1) ]) ] in
+      let update n = [ ("update", s "c"); ("updates", l [ d [ ("q", by n); ("u", set) ] ]) ] in
+      let delete n = [ ("delete", s "c"); ("deletes", l [ d [ ("q", by n); ("limit", i 1) ] ]) ] in
+      List.iteri
+        (fun n change ->
+          is "outside" "n" (i 1) (run (change (2 * n)));
+          is "inside" "n" (i 1) (run (change ((2 * n) + 1) @ first session n));
+          ignore (Client.run client ~db:"admin" (commit @ next session n)))
+        [ update; delete ];
+      check_eq "what they did" ~show:Bson.to_string ~equal:Bson.equal ~expected:(l [ i 0; i 1 ]) ~got:(where "this.x == 1");
+      check_eq "and what is gone" ~show:Bson.to_string ~equal:Bson.equal ~expected:(l []) ~got:(where "is(this._id, 2) || is(this._id, 3)"))
+
 let%test_unit "each document is a new one" =
   with_ten (fun _ _ where ->
       let all what text = check_eq what ~expected:10 ~got:(match where text with Array found -> List.length found | _ -> 0) in

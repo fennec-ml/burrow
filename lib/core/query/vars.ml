@@ -12,7 +12,7 @@ type t = {
 }
 
 let none = { named = Names.empty; fixed = false; collation = None; said = false; meta = []; scripts = None; conditions = false }
-let scripted ?stored ?scope t = { t with scripts = Some (Script.make ?stored ?scope ()); conditions = true }
+let scripted ?(scripts = Script.make ()) t = { t with scripts = Some scripts; conditions = true }
 
 let collated spec t =
   match spec with None | Some (Bson.Document []) -> t | Some spec -> { t with collation = Collation.of_bson spec; said = true }

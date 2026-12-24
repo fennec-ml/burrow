@@ -95,7 +95,9 @@ let left (ask : Ask.t) (source : Cursors.source) =
 let keep (ask : Ask.t) ~ns ~no_timeout source =
   Option.iter (fun key -> ignore (Session.get ask.server.sessions key)) ask.session;
   let transaction = Option.bind ask.transaction (fun _ -> Fields.long ask.cmd "txnNumber") in
-  Cursors.add ask.server.cursors ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~asked:ask.cmd ~no_timeout
+  let functions = ask.functions in
+  let rest () = Ask.end_functions functions in
+  Cursors.add ask.server.cursors ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~asked:ask.cmd ~no_timeout ~rest
     ~left:(left ask source) source
 
 (* the collection of a cursor is gone, or there is no index for what was asked, or a stage reads from what it cannot *)

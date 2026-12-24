@@ -11,9 +11,12 @@
 
     They run in QuickJS, and find there what a [mongod] has as well: [NumberLong], [ObjectId], [tojson] and the others, but nothing of the world outside. All
     functions of one operation share their variables, and the next operation sees none of them. One that goes on for ever lets others do their work, and ends
-    when its operation is ended. One that wants more than 100 MB is refused.
+    when its operation is ended. One that wants more than 100 MB is refused. What they have is given back when the operation is over.
 
     A function is asked of each document, which takes much longer than any other condition. It is asked last, of those that the others have left. *)
 
 val install : unit -> unit
 (** Several times are as good as once. *)
+
+val living : unit -> int
+(** How many operations there are just now whose functions have some memory. *)

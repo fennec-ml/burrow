@@ -5,6 +5,10 @@ open Burrow
 type retry = { number : int64; perhaps : bool  (** it may have been done before *) }
 (** What a driver sends with a write, so that it can send it again if it hears nothing of it. *)
 
+type functions = { mutable shared : (Engine.t option * Query.Script.shared) list }
+(** What the functions in JavaScript of all statements share. The conditions of each database do so by themselves, since they know what lies in its
+    [system.js]. *)
+
 type t = {
   server : Server.t;
   peer : Peer.t;
@@ -19,6 +23,7 @@ type t = {
   snapshot : Snapshots.state option;  (** what to read from outside of one *)
   retry : retry option;
   seen : Seen.t;
+  functions : functions;
 }
 
 val pace : t -> unit -> unit
@@ -90,3 +95,6 @@ val vars : t -> ?tx:Engine.session -> ?of_:Engine.t * Engine.collection -> Bson.
 (** What the command or one of its statements is read with: its [collation], and what [let] says in the command.
     @param tx where to read, if it is not where all of the command does
     @param of_ the collection, which can have a collation for all that says none *)
+
+val end_functions : functions -> unit
+(** Gives their memory back. Those of a cursor begin anew with the next batch, as with MongoDB. *)

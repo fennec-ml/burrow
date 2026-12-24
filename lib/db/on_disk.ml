@@ -3,7 +3,11 @@ open Query
 
 type place = Engine.t * Engine.collection
 
-let collated collation = Vars.(scripted (collated collation none))
+let with_vars collation f =
+  let shared = Script.share () in
+  match f Vars.(scripted ~scripts:(Script.make ~shared ()) (collated collation none)) with
+  | v -> Script.rest shared; v
+  | exception e -> Script.rest shared; raise e
 
 let turn = 0.002
 
@@ -35,13 +39,14 @@ let one (e, c) ~vars tx : Backend.write -> Backend.written =
 
 let write ((e, c) as place) ?tx ~ordered ?collation writes =
   let step = Option.value ~default:ignore (pace tx) in
-  let one = one place ~vars:(collated collation) in
+  with_vars collation @@ fun vars ->
+  let one = one place ~vars in
   let all tx = Writes.one_by_one ~ordered (fun write -> step (); one tx write) writes in
   match tx with Some tx -> all tx | None -> Engine.together e ~alone:(Engine.collection_opt e (Engine.name c) = None) all
 
 let find_and_modify (e, c) ?tx ~sort ~fields ?filters ?upsert ~after ?collation selector what =
+  with_vars collation @@ fun vars ->
   (* a projection that is none is refused before anything is changed *)
-  let vars = collated collation in
   let show =
     if fields = Bson.Document [] && not (Scored.is_asked sort) then Fun.id
     else Observer.(project_changed ~after (query ~vars:{ (Engine.vars e ?tx c vars) with meta = Scored.lost } (Backend.query ~selector ~sort ~fields ())))
@@ -63,10 +68,12 @@ let parts ?tx cursor size f =
   go ()
 
 let iter (e, c) ?tx ~size (q : Backend.query) f =
-  parts ?tx (Engine.cursor e ?tx ~vars:(collated q.collation) ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector) size (List.iter f)
+  with_vars q.collation @@ fun vars ->
+  parts ?tx (Engine.cursor e ?tx ~vars ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector) size (List.iter f)
 
 let iter_aggregate (e, c) ?tx ~size ?collation stages f =
-  let vars = Engine.vars e ?tx c (collated collation) in
+  with_vars collation @@ fun vars ->
+  let vars = Engine.vars e ?tx c vars in
   let pipeline = Aggregate.compile ~vars ~indexes:(Engine.indexes ?tx c) ~from:(Engine.name c) stages in
   let first, rest = Aggregate.split pipeline in
   (* what is near is only looked for in a collection that is there *)

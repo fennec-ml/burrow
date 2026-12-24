@@ -23,6 +23,7 @@ external ask_at : machine -> (int[@untagged]) -> (int[@untagged]) -> (int[@untag
 external code : machine -> (int[@untagged]) = "burrow_javascript_code_byte" "burrow_javascript_code" [@@noalloc]
 external answer : machine -> string = "burrow_javascript_answer"
 external emitted : machine -> string = "burrow_javascript_emitted"
+external living : unit -> int = "burrow_javascript_living" [@@noalloc]
 
 (* what comes back from C, as in script.c *)
 let yes = 1
@@ -32,12 +33,23 @@ and no_memory = 4
 
 let most = 100 * 1024 * 1024
 
+(* An update can have a function in each of its many statements: when it has read so many bytes of them there is a new machine for those that come. *)
+let most_read = 8 * 1024 * 1024
+
 (* One that was ended in the middle of something is gone, and there is a new one for who asks again: so a function knows in which one it has its number. It is
    [busy] for as long as it does something, also when it has stopped for others. *)
-type t = { mutable machine : machine option; mutable begun : int; mutable known : string list; busy : bool Atomic.t; mutable keeps : bool }
+type t = {
+  mutable machine : machine option;
+  mutable begun : int;
+  mutable has_read : int;
+  mutable known : string list;
+  busy : bool Atomic.t;
+  mutable keeps : bool;
+}
+
 type func = { text : string; mutable number : int; mutable of_ : int }
 
-let empty known = { machine = None; begun = 0; known; busy = Atomic.make false; keeps = false }
+let empty known = { machine = None; begun = 0; has_read = 0; known; busy = Atomic.make false; keeps = false }
 
 let lose t machine = t.machine <- None; end_ machine
 
@@ -61,19 +73,26 @@ let machine t =
     let machine = begin_ most in
     t.machine <- Some machine;
     t.begun <- t.begun + 1;
-    ignore (settled t machine (state machine));
-    List.iter (fun bytes -> ignore (settled t machine (know machine bytes))) (List.rev t.known);
-    machine
+    t.has_read <- 0;
+    let tell bytes = ignore (settled t machine (know machine bytes)) in
+    match ignore (settled t machine (state machine)); List.iter tell (List.rev t.known) with
+    | () -> machine
+    | exception e -> Option.iter (lose t) t.machine; raise e
 
 let func text = { text; number = 0; of_ = 0 }
 
-let run t f work given =
+let machine_with t f =
+  let size = String.length f.text + 1000 in
+  if t.has_read > 0 && t.has_read + size > most_read then Option.iter (lose t) t.machine;
   let machine = machine t in
-  if f.of_ <> t.begun then begin
-    ignore (settled t machine (read machine f.text));
-    f.number <- last machine;
-    f.of_ <- t.begun
-  end;
+  ignore (settled t machine (read machine f.text));
+  t.has_read <- t.has_read + size;
+  f.number <- last machine;
+  f.of_ <- t.begun;
+  machine
+
+let run t f work given =
+  let machine = match t.machine with Some machine when f.of_ = t.begun -> machine | _ -> machine_with t f in
   let holds = settled t machine (work machine f.number) in
   given machine holds
 
@@ -88,6 +107,12 @@ let with_ t f work given =
   else begin
     let own = empty t.known in
     Fun.protect ~finally:(fun () -> Option.iter end_ own.machine) (fun () -> run own (func f.text) work given)
+  end
+
+let rest t () =
+  if Atomic.compare_and_set t.busy false true then begin
+    Option.iter (lose t) t.machine;
+    Atomic.set t.busy false
   end
 
 let condition t text =
@@ -144,9 +169,10 @@ let know_stored t doc =
 
 let begin_ ~scope ~stored =
   let t = empty [] in
-  List.iter (fun (name, v) -> know t name v) scope;
-  List.iter (know_stored t) stored;
+  (match List.iter (fun (name, v) -> know t name v) scope; List.iter (know_stored t) stored with
+   | () -> ()
+   | exception e -> rest t (); raise e);
   let fold text = let fold = called fold t text in fun ~kept state all -> fold ~kept (state :: all) in
-  { Script.condition = condition t; func = called call t; fold; emitting = emitting t }
+  { Script.condition = condition t; func = called call t; fold; emitting = emitting t; rest = rest t }
 
 let install () = Script.library := Some begin_

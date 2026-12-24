@@ -45,6 +45,7 @@ struct machine {
 
 /* One with nothing in it yet, or NULL without memory. Who is neither READY nor STOPPED can only be ended. */
 machine *burrow_machine(size_t most);
+long burrow_machines(void); /* how many there are */
 enum state burrow_work(machine *m, void (*work)(machine *));
 enum state burrow_go_on(machine *m);
 void burrow_end(machine *m);

@@ -484,6 +484,8 @@ intnat burrow_javascript_ask_at(value v, intnat function, intnat at, intnat size
 intnat burrow_javascript_last(value v) { return ((script *)Machine_val(v)->more)->size - 1; }
 intnat burrow_javascript_code(value v) { return ((script *)Machine_val(v)->more)->code_of_mistake; }
 
+value burrow_javascript_living(value unit) { return Val_long(burrow_machines()); }
+
 static value bytes_of(const buffer *b) { return caml_alloc_initialized_string(b->size, (const char *)b->at); }
 value burrow_javascript_answer(value v) { return bytes_of(&((script *)Machine_val(v)->more)->out); }
 value burrow_javascript_emitted(value v) { return bytes_of(&((script *)Machine_val(v)->more)->emitted); }

@@ -4,8 +4,8 @@ open Burrow
 
 type place = Engine.t * Engine.collection
 
-val collated : Bson.t option -> Query.Vars.t
-(* what a query is given that says this *)
+val with_vars : Bson.t option -> (Query.Vars.t -> 'a) -> 'a
+(* What a query is given that has this collation. Its functions in JavaScript give back what they have when it is over. *)
 
 val pace : Engine.session option -> (unit -> unit) option
 (* For a call that can take long: every two milliseconds others go on. But not in a transaction, where another fiber can belong to the

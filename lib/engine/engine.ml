@@ -346,6 +346,7 @@ let to_write = function
 let using it f = Store.using it.work.txn (fun () -> f it.work)
 
 let written_in tx f = using (to_write tx) f
+let aside tx f = match tx with Writing it -> Store.aside it.work.txn f | Reading _ -> f ()
 
 (* Of what ends in the middle a part is written, and a program may go on all the same. *)
 let whole_in tx f =
