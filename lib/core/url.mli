@@ -31,7 +31,7 @@ type durability =
   | Relaxed
       (** Writes return at once, and are brought to the disk ten times a second. A power failure undoes those of the last tenth of
           a second, or a little more if there is much to write; the database is then as it was before the first of them, and
-          whole. This is what MongoDB promises. *)
+          whole. This is what a [mongod] by itself promises. *)
   | No_sync
       (** Writes return at once, and the system brings them to the disk when it likes, in any order. After a power failure the
           file may be broken. For what can be made again. *)

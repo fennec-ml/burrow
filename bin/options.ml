@@ -14,7 +14,7 @@ let text = Text "TEXT"
 
 let general =
   [ used "storage.dbPath" [ "dbpath" ] directory "the directory of the databases, /data/db if not given";
-    used "storage.engine" [ "storageEngine" ] name "inMemory keeps everything in memory, as --memory does; wiredTiger is taken for Burrow's own";
+    used "storage.engine" [ "storageEngine" ] name "inMemory keeps nothing after its end, as --memory does; wiredTiger is taken for Burrow's own";
     used "replication.replSet" [ "replSet" ] name "clients see a replica set of one with this name, as many want before they use transactions";
     used "replication.replSetName" [ "replSetName" ] name "the same";
     used "replication.oplogSizeMB" [ "oplogSize" ] Whole "how large the log of all changes may become, which change streams read: 1024 if not given";
@@ -211,7 +211,7 @@ let help =
     [ section "Options:" others
         ~first:
           (List.filter_map shown data
-          @ [ ("--memory", "keeps everything in memory, and nothing after its end"); ("--auth, --noauth", "whether everybody has to log in");
+          @ [ ("--memory", "keeps nothing after its end; until then it is among the temporary files"); ("--auth, --noauth", "whether everybody has to log in");
               ("-f, --config FILE", "a configuration file as mongod has it, in YAML") ])
         ~last:
           [ ("--setParameter NAME=VALUE", "as mongod does, for the parameters that Burrow has"); ("--shutdown", "ends the server that has the directory of --dbpath");

@@ -61,6 +61,9 @@ Vendored LMDB is 1.0, as it was released but for a few lines, which `lib/lmdb/md
 other answers to some of what it asks the system for: `disk.c` writes its pages, and its locks among processes are those of `lock.c`, which are free again
 when their holder is killed, and can be given back by another thread than the one that took them.
 
+A process that is forked has the memory of its parent, but none of its threads and none of its places in these files. So what was open is closed there
+(`Store.is_of_parent`), and what there is once in a process is made anew (`Process.once`): a thread of the parent may just have locked it.
+
 ## What a power failure leaves
 
 A commit gives all that it writes to the system, so the end of the process loses nothing. But the disk gets it from there in any order, and could have
