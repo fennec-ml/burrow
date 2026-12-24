@@ -1166,8 +1166,9 @@ let is_at_work t = t.expiring || List.exists (fun (c : collection) -> unfinished
 (* What one of those who commit at the same time writes into these, and the states of others that it has read. *)
 type part = { into : t list; read : (t * int) list; by : Bson.t option; put : (t -> session) -> unit; seen : unit -> unit }
 
-(* What is refused before anything of it is written takes nothing else with it, as in {!run_together}. If not, each is done by itself. Nothing comes back
-   as an exception once it is decided, so nothing is done twice. *)
+(* What is refused before anything of it is written takes nothing else with it, as in {!run_together}. If not, each is done by itself. In memory nothing of
+   it is there either, for the catalog knows a collection or an index after it is written down, and texts are gathered after their document. Nothing comes
+   back as an exception once it is decided, so nothing is done twice. *)
 let rec put_together parts =
   let one works { into; by; put; _ } =
     let own = its into works in

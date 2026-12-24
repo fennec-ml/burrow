@@ -242,6 +242,62 @@ let%test_unit "nobody opens files to which he may not write" =
       files;
   check "all of them can be written" (opens ())
 
+(* What is refused has perhaps made a collection before, with an index, and written into some. Nothing of that may be there for those who are written together
+   with it, in memory or on the disk. *)
+let%test_unit "random ones that make collections, and some are refused" =
+  let rounds = match Sys.getenv_opt "BURROW_ROUNDS" with Some n -> int_of_string n | None -> 6 in
+  let refused = ref 0 and together = ref 0 in
+  for round = 1 to rounds do
+    Random.init (round * 7919);
+    let dirs = Hashtbl.create 3 and there = ref [] and next = ref 0 in
+    let place name = match Hashtbl.find_opt dirs name with Some dir -> dir | None -> let dir = directory () in Hashtbl.add dirs name dir; dir in
+    let names = [ "a"; "b"; "c" ] and collections = [ "t"; "u"; "v"; "w" ] in
+    let is_there what dbs =
+      let one of_db db name =
+        let expected = List.sort compare (List.filter_map (fun (its, c, n) -> if its = of_db && c = name then Some n else None) !there) in
+        let what = Printf.sprintf "round %d, %s: %s.%s" round what of_db name and show l = String.concat " " (List.map string_of_int l) in
+        match Engine.collection_opt db name with
+        | None -> check_eq what ~show ~expected ~got:[]
+        | Some c ->
+          let got = List.map (fun doc -> Option.get (Bson.get_int doc "_id")) (Engine.find db c ~sort:(d [ ("_id", up) ]) all) in
+          check_eq what ~show ~expected ~got;
+          check (what ^ " is not there for nothing") (expected <> [] || name = "t");
+          check_eq (what ^ " has its index") ~show:(String.concat " ") ~expected:[ "v" ] ~got:(Engine.index_names c);
+          check (what ^ " is sound") (Check.is_sound (Engine.check db c))
+      in
+      List.iter2 (fun name (db, _) -> List.iter (one name db) collections) names dbs
+    in
+    let index db c = Engine.ensure_index db c ~name:"v" ~keys:(d [ ("v", up) ]) ~unique:true ~sparse:false in
+    let write db name n v =
+      let c = Engine.collection db name in
+      let is_new = Engine.collection_opt db name = None in
+      ignore (Engine.insert db c (d [ ("_id", i n); ("v", i v) ]));
+      if is_new then index db c
+    in
+    let commit dbs =
+      incr next;
+      let n = !next and into = List.filter (fun _ -> Random.int 3 > 0) (List.map2 (fun name (db, _) -> (name, db)) names dbs) in
+      let into = if Random.bool () then into else List.rev into in
+      let some = List.map (fun (name, db) -> (name, Engine.draft db, List.filter (fun _ -> Random.int 3 = 0) collections)) into in
+      List.iter (fun (_, draft, its) -> List.iter (fun name -> write draft name n n) its) some;
+      (* somebody who does not heed what is claimed *)
+      let is_in_the_way (name, db) = if Random.int 12 = 0 then begin write db "t" n (-n); there := (name, "t", n) :: !there end in
+      List.iter is_in_the_way into;
+      let done_ () = there := List.concat_map (fun (db, _, its) -> List.map (fun c -> (db, c, n)) its) some @ !there in
+      (None, fun () -> Engine.commit_drafts (List.map (fun (_, draft, _) -> draft) some) (); done_ ())
+    in
+    with_databases ~place names (fun dbs ->
+        List.iter (fun (db, c) -> index db c) dbs;
+        for _ = 1 to 6 do
+          let results = at_the_same_time (List.hd dbs) (List.init (2 + Random.int 4) (fun _ -> commit dbs)) in
+          refused := !refused + List.length (List.filter (( = ) `Refused) results);
+          incr together;
+          is_there "in memory" dbs
+        done);
+    with_databases ~place names (is_there "on the disk")
+  done;
+  check "some were refused, and not too many" (!refused > !together / 2 && !refused < 3 * !together)
+
 (* ---- money --------------------------------------------------------------------------------------------------------------------- *)
 
 (* Transactions move it between accounts in three databases, some of them at the same time. Whoever looks at all of them finds all of it. *)

@@ -379,6 +379,33 @@ let%test_unit "in a transaction beside others" =
       Engine.commit_draft draft ();
       check "at the end" (found db c "biscuits" = [ 4; 5; 6 ] && found db c "tea" = [ 1; 3 ] && Burrow.Check.is_sound (Engine.check db c)))
 
+(* The first of them waits until nobody else writes into [a], and the others are written together then. *)
+let%test_unit "nobody finds the words of a transaction that was refused beside others" =
+  with_engines (fun _ open_ ->
+      let a = open_ "a" and b = open_ "b" in
+      let mail n word = of_json (Printf.sprintf {|{"_id": %d, "body": "%s"}|} n word) in
+      let add db n word = ignore (Engine.insert db (Engine.collection db "mails") (mail n word)) in
+      let index db = Engine.ensure_index db (Engine.collection db "mails") ~name:"words" ~keys:(of_json {|{"body": "text"}|}) ~unique:false ~sparse:false in
+      List.iter (fun db -> add db 0 "water"; index db) [ a; b ];
+      let begun ?late n into =
+        let drafts = List.map (fun db -> Engine.draft db) into in
+        List.iter (fun draft -> add draft n "tea") drafts;
+        Option.iter (fun db -> add db n "coffee") late;
+        fun () -> match Engine.commit_drafts drafts () with () -> true | exception Query.Refused.Refused (112, _) -> false
+      in
+      let commits = [ begun 1 [ a; b ]; begun 2 [ a; b ] ~late:b; begun 3 [ a; b ] ~late:a; begun 4 [ b; a ] ] in
+      let tx = Engine.begin_txn a in
+      let then_go_on () = for _ = 1 to 5 do Eio.Fiber.yield () done; Engine.abort_txn a tx in
+      let went, () = Eio.Fiber.pair (fun () -> Eio.Fiber.List.map (fun commit -> commit ()) commits) then_go_on in
+      check "two were refused, one after it had written into the other database" (went = [ true; false; false; true ]);
+      let found word db =
+        let asked = of_json (Printf.sprintf {|{"$text": {"$search": "%s"}}|} word) in
+        List.sort compare (ids (Engine.find db (Engine.collection db "mails") asked))
+      in
+      check "their words are not there" (List.map (found "tea") [ a; b ] = [ [ 1; 4 ]; [ 1; 4 ] ]);
+      check "but those of who was faster" (List.map (found "coffee") [ a; b ] = [ [ 3 ]; [ 2 ] ]);
+      check "and all is sound" (List.for_all (fun db -> Burrow.Check.is_sound (Engine.check db (Engine.collection db "mails"))) [ a; b ]))
+
 (* as a program is that does not call [Burrow_text.install] *)
 let without_library f =
   let library = Query.Text_index.library in
