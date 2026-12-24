@@ -147,11 +147,12 @@ static int can_be_read(int file, const decision *d) {
   return read_all(file, &there, sizeof there, 0) && memcmp(&there, d, sizeof there) == 0;
 }
 
-/* What was not finished says nothing, and never will. It is not to lie there for ever: its note is written over after this. */
-static int take_away(burrow_env *b, const char *path) {
+/* What was not finished says nothing, and never will. It is not to lie there for ever: its note is written over after this. Whoever is just opening [data]
+   has it before LMDB does. */
+static int take_away(burrow_env *b, int data, const char *path) {
   burrow_disk_remove(path);
   send_names(path);
-  return burrow_to_disk(b, b->lmdb->me_fd, burrow_disk_order);
+  return burrow_to_disk(b, data, burrow_disk_order);
 }
 
 /* ---- when it is not needed any more ---------------------------------------------------------------------------------- */
@@ -345,7 +346,7 @@ int burrow_prepare(MDB_txn **txns, int n, const char *name) {
   if (rc) {
     if (names >= 0) burrow_disk_close_names(names);
     if (file >= 0) close(file);
-    if (file >= 0) take_away(env_of(txns[0]), path);
+    if (file >= 0) take_away(env_of(txns[0]), env_of(txns[0])->lmdb->me_fd, path);
     for (int k = 0; k < n; k++) {
       if (!over || k != last) { burrow_abort(txns[k]); continue; }
       burrow_time_given(env_of(txns[k]));
@@ -381,7 +382,7 @@ int burrow_decided(burrow_env *b, int data, burrow_state *last) {
   for (int k = 0; !rc && k < BURROW_NOTES; k++) {
     if (!read_note(data, k, &n) || n.state.id <= last->id || !burrow_state_fits(data, &n.state)) continue;
     if ((rc = path_of(b, &n, path)) || (rc = find(&n, path, &d, &file))) continue;
-    if (file < 0) { if (is_own(b, &n)) rc = take_away(b, path); continue; }
+    if (file < 0) { if (is_own(b, &n)) rc = take_away(b, data, path); continue; }
     rc = write_again(file, path, &d, &names);
     if (!rc) rc = send(file, names, 1);
     close(file);
@@ -413,7 +414,7 @@ static int finish(burrow_env *b, MDB_txn *txn) {
   if (knows && !(rc = path_of(b, &n, path))) rc = find(&n, path, &d, &file);
   const int decided = file >= 0;
   if (!rc && !decided) {
-    if (knows && is_own(b, &n)) rc = take_away(b, path);
+    if (knows && is_own(b, &n)) rc = take_away(b, data, path);
     not_ready(b, txn->mt_txnid);
   }
   if (decided && safe && !(rc = write_again(file, path, &d, &names))) {

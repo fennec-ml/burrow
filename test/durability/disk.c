@@ -229,8 +229,12 @@ int burrow_disk_publish(burrow_disk *d, const void *meta, size_t size, off_t at)
   return rc ? rc : burrow_disk_put(d->fd, from + rest, sizeof none, at + (off_t)rest);
 }
 
+/* The system asks the disk for nothing if there is no such file. */
+static int is_open(int fd) { return fcntl(fd, F_GETFD) != -1; }
+
 /* Several may be at it at the same time, and each end says which beginning is its own. */
 static int take_time(int fd, int begun, int done) {
+  if (!is_open(fd)) return EBADF;
   enter();
   const file file = file_of(fd);
   const int change = changes;
@@ -251,6 +255,7 @@ int burrow_disk_order(int fd) { return take_time(fd, ORDER_BEGUN, ORDER_DONE); }
 int burrow_disk_sync(int fd) { return take_time(fd, SYNC_BEGUN, SYNC_DONE); }
 
 int burrow_disk_send(int fd) {
+  if (!is_open(fd)) return EBADF;
   enter();
   const file file = file_of(fd);
   const int rc = has_failed(file) ? EIO : 0;
