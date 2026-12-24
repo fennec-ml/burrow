@@ -516,6 +516,36 @@ let%test_unit "another process goes on" =
   Random.init 3;
   while_another [ ("a", some_level ()); ("b", some_level ()) ]
 
+(* The first one is killed when it is decided, and by then the second one waits to write into b. So one of its threads puts in place there what was decided, and
+   as long as that takes another one reads. *)
+let%test_unit "whoever reads several sees nothing of it before all of them have it" =
+  let dir = watched (begun a_and_b) in
+  let is_open, opened = Unix.pipe () and is_waiting, waits = Unix.pipe () and is_ready, ready = Unix.pipe () and may_go_on, go_on = Unix.pipe () in
+  let first dbs = Recorder.meanwhile ready may_go_on; commit 2 dbs in
+  let second dbs =
+    let b_is_at_it, at_it = Unix.pipe () and b_may_go_on, let_b_go_on = Unix.pipe () in
+    tell opened;
+    wait is_ready;
+    Recorder.meanwhile at_it b_may_go_on;
+    let read () =
+      tell waits;
+      wait b_is_at_it;
+      let go_on_soon () = Eio_unix.sleep 0.05; tell let_b_go_on in
+      Eio.Fiber.both (fun () -> Fun.protect (fun () -> looks dbs "while b is put in place") ~finally:(fun () -> tell let_b_go_on)) go_on_soon
+    in
+    Eio.Fiber.both (fun () -> write_alone (List.assoc "b" dbs)) read;
+    check "it is in both" (List.for_all (fun (_, db) -> has 2 db) dbs)
+  in
+  let second = Children.fork (fun () -> with_all dir a_and_b second) in
+  wait is_open;
+  let first = Children.fork (fun () -> with_all dir a_and_b first) in
+  wait is_waiting;
+  Recorder.kill Sent Decision;
+  tell go_on;
+  check "the first one was killed" (Children.is_killed (snd (Unix.waitpid [] first)));
+  check "all was well for the second one" (snd (Unix.waitpid [] second) = WEXITED 0);
+  List.iter Unix.close [ is_open; opened; is_waiting; waits; is_ready; ready; may_go_on; go_on ]
+
 (* Somebody was killed when it was decided, and something else has spoilt what he had left in b. *)
 let%test_unit "it cannot be read what was decided" =
   Random.init 20;

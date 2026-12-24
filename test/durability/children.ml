@@ -37,7 +37,7 @@ let hold_up pid = Unix.kill pid Sys.sigstop; Unix.sleepf (Random.float 0.03); Un
 (* One of each kind goes on until it is killed, which another one follows. In the end all of them are killed. *)
 let some_die begin_ kinds ~moments ~times =
   let processes = ref (List.map (fun kind -> (begin_ kind, kind)) kinds) in
-  let replace pid = processes := List.map (fun (p, kind) -> ((if p = pid then begin_ kind else p), kind)) !processes in
+  let without pid = let kind = List.assoc pid !processes in processes := List.remove_assoc pid !processes; kind in
   Fun.protect ~finally:(fun () -> List.iter (fun (pid, _) -> kill pid) !processes) @@ fun () ->
   for _ = 1 to times do
     Unix.sleepf (Random.float 0.03);
@@ -46,7 +46,8 @@ let some_die begin_ kinds ~moments ~times =
     Recorder.kill what file;
     wait_for "the moment" Recorder.killed;
     let pid, status = Unix.waitpid [] (-1) in
+    let kind = without pid in
     if not (is_killed status) then failwith "one ended by itself";
-    replace pid
+    processes := (begin_ kind, kind) :: !processes
   done;
   Unix.sleepf (Random.float 0.03)

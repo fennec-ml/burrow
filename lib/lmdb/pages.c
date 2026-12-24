@@ -333,6 +333,7 @@ int burrow_commit(MDB_txn *txn, uint64_t *id) {
   const int is_ready = txn->mt_flags & MDB_TXN_PREPARE; /* see together.c */
   *id = is_ready || wrote(txn) ? txn->mt_txnid : 0;
   const uint64_t state = *id ? *id : txn->mt_txnid - 1;
+  if (is_ready) atomic_store(&b->is_deciding, 0);
   int rc = *id && !is_ready && !(txn->mt_flags & MDB_TXN_ERROR) ? BURROW_WATCHED(txn, leave_freed(b, txn)) : 0;
   if (rc) mdb_txn_abort(txn);
   else rc = burrow_commit_child(txn);

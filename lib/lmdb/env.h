@@ -83,6 +83,9 @@ typedef struct {
   uint64_t held_back;   /* how many transactions found a reader of an older state */
   struct { uint64_t by; size_t n; } freed; /* the pages whose list is still in memory: of its last transaction, or 0 */
 
+  /* together.c */
+  _Atomic int is_deciding; /* a commit of several databases that this process has made ready here: none of them has it yet */
+
   /* syncer.c */
   int file; /* sync.mdb */
   burrow_lock recorder, trips; /* [trips] of the data file to the disk: one at a time */
@@ -195,7 +198,7 @@ int burrow_prepare(MDB_txn **, int n, const char *name, int *apart);
 void burrow_put_in_place(burrow_env *);
 static inline void burrow_look(burrow_env *b) { if (atomic_load_explicit(&b->shared->ready, memory_order_relaxed)) burrow_put_in_place(b); }
 
-/* Another process is about to change this database together with others, and may have changed those already. */
+/* A commit of several databases is about to change this one, and may have changed others already. One that this process is still deciding has not. */
 int burrow_is_coming(burrow_env *);
 
 /* When the file is opened after a power failure: [last] is the last state that was saved here, and becomes the one that was decided later, if there is one. */

@@ -246,6 +246,7 @@ static int settled(burrow_env *b) {
 /* For who has the writer's lock: neither this state nor a later one is going to be there. */
 static void not_ready(burrow_env *b, uint64_t id) {
   if (atomic_load(&b->shared->ready) >= id) atomic_store(&b->shared->ready, 0);
+  atomic_store(&b->is_deciding, 0);
   for (int k = 0; k < BURROW_NOTES; k++) if (atomic_load(&b->shared->prepared[k]) >= id) atomic_store(&b->shared->prepared[k], 0);
 }
 
@@ -278,6 +279,7 @@ static int make_ready(MDB_txn *txn, const char *path, uint64_t which, int *over)
   n.sum = sum_before(&n, offsetof(note, sum));
   if ((rc = burrow_disk_put(b->lmdb->me_fd, &n, sizeof n, NOTES + k * (off_t)sizeof n))) return rc;
   atomic_store(&b->shared->prepared[k], n.state.id);
+  atomic_store(&b->is_deciding, 1);
   atomic_store(&b->shared->ready, n.state.id);
   return 0;
 }
@@ -448,13 +450,13 @@ static int without_notes(burrow_env *b, int copy) {
   return b->lmdb->me_psize < PAGE ? 0 : burrow_disk_put(copy, none, sizeof none, NOTES);
 }
 
-int burrow_is_coming(burrow_env *b) { return atomic_load(&b->shared->ready) > burrow_newest(b) && atomic_load(&b->shared->writer.holder) != b->writer.me; }
+int burrow_is_coming(burrow_env *b) { return atomic_load(&b->shared->ready) > burrow_newest(b) && !atomic_load(&b->is_deciding); }
 
 /* Who reads can do that, for nobody opens a file to which he cannot write. He waits for no one: if somebody is alive who does it, he reads what was there
    before, and the lock of one who is not is his. */
 void burrow_put_in_place(burrow_env *b) {
   const uint32_t holder = atomic_load(&b->shared->writer.holder);
   MDB_txn *txn;
-  if (!burrow_is_coming(b) || (holder && burrow_lock_alive(&b->writer, holder))) return;
+  if (!burrow_is_coming(b) || holder == b->writer.me || (holder && burrow_lock_alive(&b->writer, holder))) return;
   if (burrow_begin_write(b, 0, &txn) == 0) burrow_abort(txn);
 }
