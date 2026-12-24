@@ -436,6 +436,20 @@ let%test_unit "sorting by long texts that begin alike, and are nearly in order" 
       Scan.close scan;
       Sort.close sort)
 
+(* Where they are so long that a pile is full before there are twice as many as are wanted, there is another one, and nobody knows yet what comes after the last one
+   that is wanted there. *)
+let%test_unit "the first ones by long texts" =
+  let n = 1000 and wanted = 300 in
+  with_table (fun txn table ->
+      List.iter (fun k -> L.put txn table (key k) (Codec.encode (d []))) (List.init n Fun.id);
+      let sort = Sort.create ~skip:0 ~limit:wanted in
+      (* the later ones come first, and are the long ones *)
+      let add k raw = Sort.add sort raw ~key:(Printf.sprintf "all begin alike, %s%s" (key (n - k)) (if k < 600 then "" else String.make 250_000 ' ')) in
+      List.iteri add (all txn table ());
+      let rec go found = if Sort.at_end sort then List.concat (List.rev found) else go (Sort.next sort ~most:max_int :: found) in
+      check_eq "these" ~show:(String.concat " ") ~expected:(List.init wanted (fun k -> key (n - 1 - k))) ~got:(List.map Raw.key (go []));
+      Sort.close sort)
+
 (* those of the documents that C takes, and how many it takes. What stood beside the keys is [met]. *)
 let met = Hashtbl.create 1000
 let compare_entries txn table spec docs =

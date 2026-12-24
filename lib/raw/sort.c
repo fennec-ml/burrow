@@ -22,7 +22,7 @@ typedef struct {
   size_t skip, wanted, most, taken; /* wanted: with those to skip; most: in a pile */
   pile *piles; /* the last one is being filled */
   size_t count, room;
-  int merging, bounded; /* bounded: nothing after [last] counts, which is in the only pile */
+  int merging, bounded; /* bounded: nothing after [last] counts, which is in the last pile */
   line last;
   buffer other; /* where the texts of that go next */
 } sort;
@@ -66,6 +66,7 @@ static pile *with_room(sort *s) {
     }
     p = &s->piles[s->count++];
     *p = (pile){ .count = 0 };
+    s->bounded = s->wanted == 0; /* by a text that has no bytes: nothing is before that */
   }
   if (p->count == p->room) {
     uint32_t room = p->room ? 4 * p->room : FEW;
@@ -99,7 +100,6 @@ value burrow_sort_create(value skip, value limit) {
   s->skip = Long_val(skip);
   s->wanted = s->skip + Long_val(limit);
   s->most = s->wanted > MOST_CUT ? PILE : 2 * s->wanted > FEW ? 2 * s->wanted : FEW;
-  s->bounded = s->wanted == 0; /* by a text that has no bytes: nothing is before that */
   return caml_copy_nativeint((intnat)s);
 }
 
