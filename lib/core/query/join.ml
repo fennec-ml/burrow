@@ -168,14 +168,16 @@ let lookup context spec =
   let run, stages = source vars name from pipeline in
   let stages = context.compile ~vars ~inside:name ?from stages in
   let is_near = match stages with { kind = Near _; _ } :: _ -> true | _ -> false in
-  let is_by_text = match stages with { kind = Match conditions; _ } :: _ -> List.exists Text_index.is_asked_in conditions | _ -> false in
+  let is_by_text = match stages with { kind = Match { conditions; _ }; _ } :: _ -> List.exists Text_index.is_asked_in conditions | _ -> false in
   if from = None || local <> None then if is_near then Nearby.not_first () else if is_by_text then Text_index.not_first ();
   let ours = Vars.make named in
   let varies spec = mentions ours spec || not (is_steady spec) in
   (* its own $documents can be others for each document *)
   let source_varies = match pipeline with first :: _ when from = None -> varies first | _ -> false in
   let bound, own, rest =
-    match stages with { kind = Match conditions; _ } :: rest -> let bound, own = List.partition varies conditions in (bound, own, rest) | _ -> ([], [], stages)
+    match stages with
+    | { kind = Match { conditions; _ }; _ } :: rest -> let bound, own = List.partition varies conditions in (bound, own, rest)
+    | _ -> ([], [], stages)
   in
   let matching = function [] -> [] | conditions -> [ Pipeline.matching ~vars conditions ] in
   let behind = matching bound @ rest in

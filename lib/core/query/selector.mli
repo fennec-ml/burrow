@@ -34,7 +34,9 @@ type condition =
           null. *)
 (** @canonical Burrow_core.Query.Selector.condition *)
 
-and inner = Itself of condition list | Within of test  (** what [$elemMatch] asks of an element, or of its fields *)
+(** What [$elemMatch] asks of an element, or of its fields.
+    @canonical Burrow_core.Query.Selector.inner *)
+and inner = Itself of condition list | Within of test
 
 (** A selector as it is run: every path is parsed, and what a missing field means is known. *)
 and test =
@@ -50,9 +52,10 @@ and test =
   | Not_all of test list
   | None_of of test list
   | Whole of (Bson.t -> bool)
-  | Value of { path : Path.t; missing : bool; holds : Bson.t -> bool; condition : condition }
-      (** [condition], asked of what an expression has at the path: just the value there. [holds] asks that of a whole document. Only OCaml does
+  | Value of { path : Path.t; missing : bool; expr : Expr.t; condition : condition }
+      (** [condition], asked of what an expression has at the path: just the value there. [expr] asks that of a whole document. Only OCaml does
           if there is an array on the way. *)
+  | Asks of Expr.t  (** which has to be {!Expr.truthy} *)
 (** @canonical Burrow_core.Query.Selector.test *)
 
 (** @canonical Burrow_core.Query.Selector.node *)

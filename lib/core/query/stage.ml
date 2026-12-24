@@ -3,22 +3,25 @@ open Options
 
 (* ---- one document for each ------------------------------------------------------------------- *)
 
-type change = { apply : Bson.t -> Bson.t; fate : string -> Projection.fate; reads : string list option; copied : Projection.t option }
+type how = Fields of Projection.t | Root of Expr.t | With_score of how
+type change = { how : how; fate : string -> Projection.fate; reads : string list option }
+
+let rec apply how doc =
+  match how with
+  | Fields p -> Projection.apply p doc
+  | With_score how -> Scored.carry doc (apply how doc)
+  | Root e -> (
+    match Expr.run e doc with
+    | Document _ as doc -> doc
+    | v -> refuse 40228 "'newRoot' expression must evaluate to an object, but resulting value was: %s" (Bson.brief (Fold.or_null v)))
 
 (* [spec] says what is computed *)
 let fields ?(spec = Bson.Null) p =
   let own () = Option.map (List.append (Projection.entered p)) (Expr.paths spec) in
   let reads = match Projection.paths p with None when Projection.fate p "" = Stays -> own () | reads -> reads in
-  { apply = Projection.apply p; fate = Projection.fate p; reads; copied = (if Projection.copies p then Some p else None) }
+  { how = Fields p; fate = Projection.fate p; reads }
 
-let root ?vars ?late e =
-  let value = Expr.compile ?vars ?late e in
-  let apply doc =
-    match Expr.run value doc with
-    | Document _ as doc -> doc
-    | v -> refuse 40228 "'newRoot' expression must evaluate to an object, but resulting value was: %s" (Bson.brief (Fold.or_null v))
-  in
-  { apply; fate = Fun.const Projection.Goes; reads = Expr.paths e; copied = None }
+let root ?vars ?late e = { how = Root (Expr.compile ?vars ?late e); fate = Fun.const Projection.Goes; reads = Expr.paths e }
 
 let unset : Bson.t -> string list = function
   | String name -> [ name ]
@@ -29,7 +32,7 @@ let unset : Bson.t -> string list = function
 (* What is made of a document has its score. *)
 let scored (vars : Vars.t) change =
   if vars.meta <> Scores then change
-  else { change with apply = (fun doc -> Scored.carry doc (change.apply doc)); fate = (fun name -> if name == Scored.field then Stays else change.fate name) }
+  else { change with how = With_score change.how; fate = (fun name -> if name == Scored.field then Stays else change.fate name) }
 
 let change ?(vars = Vars.none) ?late name spec =
   match name with
@@ -173,10 +176,10 @@ let update ?(vars = Vars.none) stages =
     | _ -> `Other (name, change ~vars ~late:true name spec)
   in
   let join stage rest = match (stage, rest) with `Sets a, `Sets b :: rest -> `Sets (a @ b) :: rest | _ -> stage :: rest in
-  let apply = function
+  let changes = function
     | `Sets l -> Projection.in_turn l
-    | `Other (_, Some change) -> change.apply
+    | `Other (_, Some change) -> apply change.how
     | `Other (name, None) -> refuse 72 "%s is not allowed to be used within an update" name
   in
-  let changes = List.map apply (List.fold_right join (List.map read (List.map of_spec stages)) []) in
+  let changes = List.map changes (List.fold_right join (List.map read (List.map of_spec stages)) []) in
   fun doc -> List.fold_left (fun doc change -> change doc) doc changes

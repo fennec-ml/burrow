@@ -22,12 +22,12 @@ and kind =
   | Near of (host -> asked:Bson.t list -> Bson.t)
       (** The documents from near to far, always as the first stage. Who has them can find them by this condition, to which [asked] are the
           conditions of a [$match] on what the stage says of the distance. *)
-  | Match of Bson.t list  (** conditions, all of which have to hold *)
+  | Match of { conditions : Bson.t list; asks : Matcher.t }  (** all of these have to hold, and here is what asks them *)
   | Sort of (int option -> Flow.stage)  (** given how many documents are wanted, if that is known *)
   | Ordering  (** brings the documents into an order of its own, whatever the one before was *)
   | Skip of int
   | Limit of int
-  | Change of Projection.t option  (** makes one document of each, and so does a [Join] *)
+  | Change of Stage.how option  (** makes one document of each, and so does a [Join]. [None]: in a way of its own. *)
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
       (** puts documents of another collection at a path, and is given which paths in them the stages behind it ask for *)
   | Union of (asked:string list option -> host -> Flow.stage)  (** lets others follow *)

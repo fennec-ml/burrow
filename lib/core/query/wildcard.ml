@@ -173,4 +173,4 @@ and of_condition name (condition : Selector.condition) =
 and of_test name : Selector.test -> string list = function
   | At { path; condition; _ } -> of_condition (name ^ "." ^ Path.to_string path) condition
   | All tests | Any tests | Not_all tests | None_of tests -> List.concat_map (of_test name) tests
-  | Whole _ | Value _ -> []
+  | Whole _ | Value _ | Asks _ -> []

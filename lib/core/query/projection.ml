@@ -10,7 +10,7 @@ end)
 type node =
   | Keep
   | Drop
-  | Compute of (Bson.t -> Bson.t)  (* from the whole document *)
+  | Compute of { run : Bson.t -> Bson.t; expr : Expr.t }  (* from the whole document *)
   | Tree of tree
   | First of { inner : Selector.inner; found : Bson.t -> Bson.t }  (* the first element that meets this, likewise from the whole *)
 
@@ -63,7 +63,7 @@ let rec grown t = of_nodes (List.rev_map (fun name -> (name, match Names.find na
 
 type reading = {
   stage : bool;  (* of $project, which has neither [$elemMatch] nor [a.$], and no [$slice] of its own *)
-  compute : Bson.t -> Bson.t -> Bson.t;
+  compute : Bson.t -> node;
   collation : Collation.t option;
   mutable chosen : growing;
   mutable stay : bool option;  (* the other fields, once a field has told *)
@@ -132,7 +132,7 @@ let sliced r path operand =
   r.cut <- (path, cut) :: r.cut
 
 let operator r path op operand =
-  let compute () = Compute (r.compute (Document [ (op, operand) ])) in
+  let compute () = r.compute (Document [ (op, operand) ]) in
   let expression () =
     if not (exists op) then refuse 31325 "Unknown expression %s" op;
     if r.stay = Some true then refuse 31252 "Cannot use expression other than $meta in exclusion projection";
@@ -166,7 +166,7 @@ let rec field r before (name, (v : Bson.t)) =
     List.iter (field r path) fields
   | v ->
     let value = r.compute v in
-    put r (path ()) (Leaf (Compute value));
+    put r (path ()) (Leaf value);
     tells r false (fun () -> refuse 31310 "Cannot use an expression %s: %s in an exclusion projection" name (Bson.to_string v))
 
 (* A mistake in a stage is told with its name. What is constant is computed when all has been read, so a mistake in that is told only if there is no other. *)
@@ -175,11 +175,12 @@ let computing ?stage ~vars ?(late = false) read =
   let read ~late =
     let made = ref 0 in
     let compute e =
-      let run = Expr.run (Expr.compile ~vars ~late e) in
+      let expr = Expr.compile ~vars ~late e in
+      let run = Expr.run expr in
       incr made;
       Pace.at !made;
       (* where there are many others go on in between: each may have to look for its fields in all of a large document *)
-      if !made land 15 = 0 then fun doc -> Pace.now (); run doc else run
+      Compute { run = (if !made land 15 = 0 then fun doc -> Pace.now (); run doc else run); expr }
     in
     read compute
   in
@@ -267,7 +268,7 @@ let add_fields ~stage ?(vars = Vars.none) ?late (spec : Bson.t) =
   match spec with
   | Document fields ->
     computing ~stage ~vars ?late @@ fun compute ->
-    { none with tree = grown (List.fold_left (fun all (path, v) -> insert ~meets:longest all path (Leaf (Compute (compute v)))) seed (leaves fields)) }
+    { none with tree = grown (List.fold_left (fun all (path, v) -> insert ~meets:longest all path (Leaf (compute v))) seed (leaves fields)) }
   | _ -> refuse 40272 "%s specification stage must be an object, got %s" stage (Schema.type_name spec)
 
 (* ---- applying -------------------------------------------------------------------------------------------------------- *)
@@ -304,7 +305,7 @@ and value others node root v =
   match node with
   | Keep -> v
   | Drop -> missing
-  | Compute f | First { found = f; _ } -> f root
+  | Compute { run = f; _ } | First { found = f; _ } -> f root
   | Tree tree -> inside others tree root v
 
 and inside others tree root (v : Bson.t) =
@@ -360,7 +361,7 @@ let hole = Bson.String "nothing yet"
 
 let rec with_holes tree =
   let node = function
-    | Compute f -> Compute (fun root -> match f root with v when v == missing -> hole | v -> v)
+    | Compute c -> Compute { c with run = (fun root -> match c.run root with v when v == missing -> hole | v -> v) }
     | Tree tree -> Tree (with_holes tree)
     | node -> node
   in
@@ -423,6 +424,7 @@ let names t =
   let is_kept (_, node) = match node with Keep -> true | Drop | Compute _ | Tree _ | First _ -> false in
   if (not t.others) && List.is_empty t.cuts && List.for_all is_kept t.tree.nodes then Some (List.map fst t.tree.nodes) else None
 
+let tree t = t.tree
 let asked t = List.filter_map (function _, First { inner; _ } -> Some inner | _ -> None) t.tree.nodes
 
 let copies t =

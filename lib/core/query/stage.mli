@@ -14,11 +14,15 @@ val check_length : Bson.t list -> unit
 
 (** {2 One document for each} *)
 
+(** What a document becomes: one with other fields, or what an expression makes of it, which has to be a document. In a search for texts it keeps the score. *)
+type how = Fields of Projection.t | Root of Expr.t | With_score of how
+
+val apply : how -> Bson.t -> Bson.t
+
 type change = {
-  apply : Bson.t -> Bson.t;
+  how : how;
   fate : string -> Projection.fate;  (** what becomes of a top-level field *)
   reads : string list option;  (** the paths that the result depends on, but for what is kept with all other fields *)
-  copied : Projection.t option;  (** what does the same, if it only copies: see {!Projection.copies} *)
 }
 
 val change : ?vars:Vars.t -> ?late:bool -> string -> Bson.t -> change option

@@ -46,7 +46,7 @@ let rec calls : Query.Selector.test -> int = function
   | At { path; condition; _ } -> along (Some path) + within condition
   | All l | Any l | Not_all l | None_of l -> 1 + most calls l
   | Value { condition; _ } -> 1 + within condition
-  | Whole _ -> 1
+  | Whole _ | Asks _ -> 1
 
 and along = function Some (path : Query.Path.t) -> 1 + along path.rest | None -> 0
 and most : 'a. ('a -> int) -> 'a list -> int = fun calls l -> List.fold_left (fun n x -> max n (calls x)) 0 l

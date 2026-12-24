@@ -17,7 +17,7 @@ enum { BOUND, BELOW, EQUAL };
 
 /* Selector.inner, Selector.test, and the parts of Selector.At and Selector.Value */
 enum { Itself, Within };
-enum { At, All, Any, Not_all, None_of, Whole, Value };
+enum { At, All, Any, Not_all, None_of, Whole, Value, Asks };
 enum { PATH, OPENS, MISSING, HOLDS, CONDITION };
 enum { WITHOUT = 1, OF_VALUE = 3 };
 

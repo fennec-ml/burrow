@@ -7,12 +7,12 @@ type host = {
 
 and kind =
   | Near of (host -> asked:Bson.t list -> Bson.t)
-  | Match of Bson.t list
+  | Match of { conditions : Bson.t list; asks : Matcher.t }
   | Sort of (int option -> Flow.stage)
   | Ordering
   | Skip of int
   | Limit of int
-  | Change of Projection.t option
+  | Change of Stage.how option
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
   | Union of (asked:string list option -> host -> Flow.stage)
   | Unwind of string
@@ -52,7 +52,8 @@ let matching ?vars conditions =
     | exprs, others ->
       Option.bind (Expr.paths (Array exprs)) (fun paths -> Option.map (List.append paths) (Matcher.paths (Options.selector ?vars (together others))))
   in
-  { name = "$match"; spec; kind = Match conditions; reads; fate = Fun.const Projection.Stays; flow = (fun _ -> Flow.filter (Matcher.matches matcher)) }
+  { name = "$match"; spec; kind = Match { conditions; asks = matcher }; reads; fate = Fun.const Projection.Stays;
+    flow = (fun _ -> Flow.filter (Matcher.matches matcher)) }
 
 (* ---- what they read ------------------------------------------------------------------------- *)
 
@@ -100,8 +101,8 @@ let rec add ?vars stage before =
   | (Sort _ | Ordering), { name = "$sort"; _ } :: rest -> add ?vars stage rest
   | Sort _, ({ kind = Join _ | Unwind _; _ } as previous) :: rest when all_stay previous stage.reads -> previous :: add ?vars stage rest
   | Sort _, _ -> Option.value (sorted_already stage before) ~default:[ stage ] @ before
-  | Match conditions, { kind = Match earlier; _ } :: rest -> add ?vars (matching ?vars (earlier @ conditions)) rest
-  | Match conditions, ({ kind = Change _ | Join _ | Unwind _ | Sort _; _ } as previous) :: rest -> (
+  | Match { conditions; _ }, { kind = Match earlier; _ } :: rest -> add ?vars (matching ?vars (earlier.conditions @ conditions)) rest
+  | Match { conditions; _ }, ({ kind = Change _ | Join _ | Unwind _ | Sort _; _ } as previous) :: rest -> (
     match List.partition (fun condition -> all_stay previous (matching ?vars [ condition ]).reads) conditions with
     | [], _ -> stage :: before
     | free, [] -> previous :: add ?vars (matching ?vars free) rest
@@ -188,7 +189,7 @@ type find = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option }
 let first host t =
   let rec asked = function
     | { kind = Match _; _ } :: rest -> asked rest
-    | { kind = Change _; _ } :: { kind = Match conditions; _ } :: _ -> conditions
+    | { kind = Change _; _ } :: { kind = Match { conditions; _ }; _ } :: _ -> conditions
     | _ -> []
   in
   match t with { kind = Near find; _ } :: rest -> ([ find host ~asked:(asked rest) ], rest) | _ -> ([], t)
@@ -203,7 +204,7 @@ let split host ?(conditions = []) t =
     | rest -> (find, rest)
   in
   let near, t = first host t in
-  let own, rest = match t with { kind = Match own; _ } :: rest -> (own, rest) | rest -> ([], rest) in
+  let own, rest = match t with { kind = Match own; _ } :: rest -> (own.conditions, rest) | rest -> ([], rest) in
   let selector = together (near @ conditions @ own) in
   let sort, rest = match rest with { name = "$sort"; spec; _ } :: rest -> (spec, rest) | rest -> (everything, rest) in
   window { selector; sort; skip = 0; limit = None } rest

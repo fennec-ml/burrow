@@ -57,6 +57,22 @@ val to_bson : t -> Bson.t
 val copies : t -> bool
 (** Whether there is nothing in the result that was not in the document: who has its bytes need not decode it. *)
 
+(** What becomes of a field.
+    @canonical Burrow_core.Query.Projection.node *)
+type node =
+  | Keep
+  | Drop
+  | Compute of { run : Bson.t -> Bson.t; expr : Expr.t }  (** from the whole document; [run] lets others go on in between if there are many of them *)
+  | Tree of tree  (** the same for each field inside of it *)
+  | First of { inner : Selector.inner; found : Bson.t -> Bson.t }  (** the first element that meets this, also from the whole *)
+
+(** The [nodes] have the order in which they were written, and [computes] says whether something in there is made.
+    @canonical Burrow_core.Query.Projection.tree *)
+and tree = private { nodes : (string * node) list; size : int; table : (string, node) Hashtbl.t option; computes : bool }
+
+val tree : t -> tree
+(** What it is made of, for who does the same without decoding a document. The fields that are not in there all have the same {!val-fate}. *)
+
 val asked : t -> Selector.inner list
 (** What each [$elemMatch] in it asks. *)
 

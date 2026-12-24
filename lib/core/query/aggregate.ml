@@ -99,7 +99,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
   in
   let gives_others ?kind reads flow = { (stage ?kind reads flow) with fate = Fun.const Projection.Goes } in
   match Stage.change ~vars name spec with
-  | Some { apply; fate; reads; copied } -> [ { (stage ~kind:(Change copied) reads (Fun.const (Flow.map apply))) with fate } ]
+  | Some { how; fate; reads } -> [ { (stage ~kind:(Change (Some how)) reads (Fun.const (Flow.map (Stage.apply how)))) with fate } ]
   | None -> (
     match name with
     | "$match" -> ( match spec with Document _ -> [ matching ~vars (conditions spec) ] | _ -> refuse 15959 "the match filter must be an expression in an object")
@@ -180,7 +180,7 @@ and compile place specs =
   let place = if scored then { place with vars = { place.vars with meta = Scores }; asked = asked_first specs } else place in
   let stages = List.concat_map (fun (name, spec) -> read place name spec) specs in
   List.iteri (check place ~last:(List.length specs - 1)) specs;
-  let does_something = function { kind = Match [] | Skip 0; _ } -> false | _ -> true in
+  let does_something = function { kind = Match { conditions = []; _ } | Skip 0; _ } -> false | _ -> true in
   arrange ~vars:place.vars (List.filter does_something stages)
 
 (* ---- the whole --------------------------------------------------------------------------------------------- *)
@@ -211,7 +211,7 @@ let with_stages t stages = { t with stages; anew = None }
 
 let part ?asked ?after ~vars stages =
   let stages = match after with None -> stages | Some (before, conditions) -> arrange ~vars (before.stages @ meeting ~vars conditions stages) in
-  let asks_for_text = function { kind = Match conditions; _ } :: _ -> List.exists Text_index.is_asked_in conditions | _ -> false in
+  let asks_for_text = function { kind = Match { conditions; _ }; _ } :: _ -> List.exists Text_index.is_asked_in conditions | _ -> false in
   { stages; output = None; scored = asks_for_text stages; asked; taken = Atomic.make false; anew = None }
 
 let nobody = nobody
@@ -237,7 +237,10 @@ let paths t = Option.map (List.filter (( != ) Scored.field)) (paths ?asked:t.ask
 let fields t = Option.map Path.tops (paths t)
 let is_empty t = t.stages = []
 
-let copied t = match t.stages with [ { kind = Change copied; _ } ] when (not t.scored) && t.asked = None -> copied | _ -> None
+let copied t =
+  match t.stages with
+  | [ { kind = Change (Some (Fields p)); _ } ] when (not t.scored) && t.asked = None && Projection.copies p -> Some p
+  | _ -> None
 
 let is_near t = match t.stages with { kind = Near _; _ } :: _ -> true | _ -> false
 let check_measurements ~is_measured t = match t.stages with { kind = Near _; spec; _ } :: _ -> Nearby.check_measurements ~is_measured spec | _ -> ()

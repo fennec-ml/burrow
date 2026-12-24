@@ -57,7 +57,7 @@ let rec is_by collation : Selector.condition -> bool = function
 and is_all_by collation : Selector.test -> bool = function
   | At { condition; _ } | Value { condition; _ } -> is_by collation condition
   | All l | Any l | Not_all l | None_of l -> List.for_all (is_all_by collation) l
-  | Whole _ -> true
+  | Whole _ | Asks _ -> true
 
 let rec of_test ?collation number : Selector.test -> test = function
   | (At { path; condition; _ } | Value { path; condition; _ }) as test ->
@@ -66,7 +66,7 @@ let rec of_test ?collation number : Selector.test -> test = function
   | Any l -> Any (List.map (of_test ?collation number) l)
   | Not_all l -> Not_all (List.map (of_test ?collation number) l)
   | None_of l -> None_of (List.map (of_test ?collation number) l)
-  | Whole _ -> Unsure
+  | Whole _ | Asks _ -> Unsure
 
 (* What comes behind it are the fields that do not decide. *)
 let beginning ?collation test =

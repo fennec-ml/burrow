@@ -236,7 +236,8 @@ and passes test doc =
   | Any l -> passes_any l doc
   | Not_all l -> not (passes_all l doc)
   | None_of l -> not (passes_any l doc)
-  | Whole holds | Value { holds; _ } -> holds doc
+  | Whole holds -> holds doc
+  | Asks e | Value { expr = e; _ } -> Expr.truthy (Expr.run e doc)
 
 and passes_all l doc = match l with [] -> true | t :: rest -> passes t doc && passes_all rest doc
 and passes_any l doc = match l with [] -> false | t :: rest -> passes t doc || passes_any rest doc
@@ -306,7 +307,7 @@ let id ?collation t =
 let is_long test =
   let exception Long in
   let rec count n = function
-    | At _ | Whole _ | Value _ -> if n >= many then raise_notrace Long else n + 1
+    | At _ | Whole _ | Value _ | Asks _ -> if n >= many then raise_notrace Long else n + 1
     | All l | Any l | Not_all l | None_of l -> List.fold_left count n l
   in
   match count 0 test with _ -> false | exception Long -> true

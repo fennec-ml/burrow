@@ -28,7 +28,8 @@ and test =
   | Not_all of test list
   | None_of of test list
   | Whole of (Bson.t -> bool)
-  | Value of { path : Path.t; missing : bool; holds : Bson.t -> bool; condition : condition }
+  | Value of { path : Path.t; missing : bool; expr : Expr.t; condition : condition }
+  | Asks of Expr.t
 
 type node =
   | Field of string * condition
