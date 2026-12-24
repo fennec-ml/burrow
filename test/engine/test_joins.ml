@@ -278,6 +278,33 @@ let%test_unit "what many find together is what each of them finds" =
   in
   for n = 1 to 70 do round n done
 
+(* up to three of them, one behind the other, with something else before and between them *)
+let some_joins ~foreign =
+  let open Test_random in
+  let first =
+    pick
+      [ []; []; [ d [ ("$sort", d [ ("n", up); ("_id", down) ]) ]; d [ ("$limit", i (1 + Random.int 30)) ] ];
+        [ d [ ("$match", d [ ("n", i (Random.int 7)) ]) ] ]; [ d [ ("$group", d [ ("_id", s "$x"); ("y", d [ ("$last", s "$y") ]) ]) ] ] ]
+  in
+  let join () =
+    let into = pick [ "found"; "x"; "y"; "other"; "other.b" ] in
+    let from = pick [ "its"; "its"; "its"; "ours"; "view"; "nobody" ] and field = pick [ "_id"; foreign ] in
+    let local = pick [ "x"; "y"; "_id"; "found._id"; "other.a" ] in
+    let unwind more = [ d [ ("$unwind", d (("path", s ("$" ^ pick [ into; into; into; "x" ])) :: more)) ] ] in
+    d [ ("$lookup", d [ ("from", s from); ("localField", s local); ("foreignField", s field); ("as", s into) ]) ]
+    :: pick
+         [ []; [ d [ ("$unwind", s ("$" ^ into)) ] ]; unwind [ ("preserveNullAndEmptyArrays", Bson.bool (Random.bool ())) ];
+           unwind [ ("includeArrayIndex", s "at") ] ]
+  in
+  let show fields = [ d [ ("$project", d (List.map (fun (name, v) -> (name, i v)) fields)) ] ] in
+  let also () =
+    pick
+      [ []; []; []; [ d [ ("$limit", i 9) ] ]; [ d [ ("$match", selector 1) ] ];
+        [ d [ ("$match", d [ (pick [ "found.b"; "other.a.k"; "x" ], condition ()) ]) ] ]; show [ ("found.b", 1); ("y", 1) ];
+        show [ ("x", 0); ("other.a", 0) ]; [ d [ ("$set", d [ ("z", s "$x") ]) ] ] ]
+  in
+  first @ List.concat (List.init (Random.int 4) (fun _ -> join () @ also ()))
+
 (* For who only writes them the bytes of the documents are copied, and they are those of what the stages make. *)
 let%test_unit "what is filled in without a look at it" =
   let open Test_random in
@@ -286,30 +313,7 @@ let%test_unit "what is filled in without a look at it" =
         Engine.create_collection db (Engine.collection db "some") ~kind:(Kind.view ~on:"ours" [ d [ ("$match", d [ ("n", d [ ("$gt", i 2) ]) ]) ] ]) ();
         let ask db tx =
           let ours = Engine.collection db "ours" and some_of_ours = Engine.collection db "some" in
-          let first =
-            pick
-              [ []; []; [ d [ ("$sort", d [ ("n", up); ("_id", down) ]) ]; d [ ("$limit", i (1 + Random.int 30)) ] ];
-                [ d [ ("$match", d [ ("n", i (Random.int 7)) ]) ] ];
-                [ d [ ("$group", d [ ("_id", s "$x"); ("y", d [ ("$last", s "$y") ]) ]) ] ] ]
-          in
-          let join () =
-            let into = pick [ "found"; "x"; "y"; "other"; "other.b" ] in
-            let from = pick [ "its"; "its"; "its"; "ours"; "view"; "nobody" ] and field = pick [ "_id"; foreign ] in
-            let local = pick [ "x"; "y"; "_id"; "found._id"; "other.a" ] in
-            let unwind more = [ d [ ("$unwind", d (("path", s ("$" ^ pick [ into; into; into; "x" ])) :: more)) ] ] in
-            d [ ("$lookup", d [ ("from", s from); ("localField", s local); ("foreignField", s field); ("as", s into) ]) ]
-            :: pick
-                 [ []; [ d [ ("$unwind", s ("$" ^ into)) ] ]; unwind [ ("preserveNullAndEmptyArrays", Bson.bool (Random.bool ())) ];
-                   unwind [ ("includeArrayIndex", s "at") ] ]
-          in
-          let show fields = [ d [ ("$project", d (List.map (fun (name, v) -> (name, i v)) fields)) ] ] in
-          let also () =
-            pick
-              [ []; []; []; [ d [ ("$limit", i 9) ] ]; [ d [ ("$match", selector 1) ] ];
-                [ d [ ("$match", d [ (pick [ "found.b"; "other.a.k"; "x" ], condition ()) ]) ] ]; show [ ("found.b", 1); ("y", 1) ];
-                show [ ("x", 0); ("other.a", 0) ]; [ d [ ("$set", d [ ("z", s "$x") ]) ] ] ]
-          in
-          let stages = first @ List.concat (List.init (Random.int 4) (fun _ -> join () @ also ())) in
+          let stages = some_joins ~foreign in
           let asked = pick [ ours; ours; ours; some_of_ours ] in
           let expected = answered (fun () -> List.map Codec.encode (Engine.aggregate db ?tx asked stages)) in
           Populate.at_once := pick [ 1; 300; 1 lsl 20 ];
@@ -322,6 +326,54 @@ let%test_unit "what is filled in without a look at it" =
   in
   let as_ever = !Populate.at_once in
   Fun.protect ~finally:(fun () -> Populate.at_once := as_ever) (fun () -> for n = 1 to 60 do round n done)
+
+(* Several ask for the same at once: domains, each with a state of its own, and those who take turns in one that stays. There they also ask after one that was
+   broken off in the middle, between the pages of a cursor, and from another domain. *)
+let%test_unit "and it is the same for whoever asks" =
+  let broken_off = ref 0 in
+  let round n =
+    with_ours_and_its ~many:80 n (fun db ~foreign ~change ->
+        let all = List.init 10 (fun _ -> some_joins ~foreign) in
+        let encoded ?pace ?tx db stages = answered (fun () -> Engine.aggregate_encoded db ?tx ?pace (Engine.collection db "ours") stages) in
+        let value ?tx db stages = answered (fun () -> List.map Codec.encode (Engine.aggregate db ?tx (Engine.collection db "ours") stages)) in
+        let values ?tx db = List.map (value ?tx db) all in
+        let same expected got = match (expected, got) with Error _, Error _ -> true | _ -> expected = got in
+        let is what expected got = check (Printf.sprintf "round %d: %s" n what) (List.for_all2 same expected got) in
+        let elsewhere f = Eio_unix.run_in_systhread (fun () -> List.map Domain.join (List.init 2 (fun _ -> Domain.spawn f))) in
+        let in_turns what ?tx db =
+          let turn = ref 0 in
+          let pace () = incr turn; if !turn land 7 = 0 then Eio.Fiber.yield () in
+          is what (values ?tx db) (Eio.Fiber.List.map (encoded ~pace ?tx db) all)
+        in
+        let committed = values db in
+        List.iter (is "in domains of their own" committed) (elsewhere (fun () -> List.map (encoded db) all));
+        let tx = Engine.begin_txn ~snapshot:true db in
+        ignore (change db None);
+        in_turns "in a snapshot" ~tx db;
+        let its = Engine.collection db "its" and left = ref 0 and read = ref [] in
+        let whole = List.map Codec.encode (Engine.find db ~tx its (d [])) and pages = Engine.cursor db ~tx its (d []) in
+        let pace () = decr left; if !left < 0 then (incr broken_off; raise Exit) in
+        let after_others stages =
+          left := Random.int 12;
+          (match encoded ~pace ~tx db stages with _ -> () | exception Exit -> ());
+          read := !read @ List.map Codec.encode (Engine.next ~tx pages 3);
+          encoded ~tx db stages
+        in
+        is "where others were broken off" committed (List.map after_others all);
+        check (Printf.sprintf "round %d: a page between two of them" n) (!read = List.filteri (fun k _ -> k < List.length !read) whole);
+        let once_more () = Domain.join (Domain.spawn (fun () -> List.map (encoded ~tx db) all)) in
+        is "from another domain" committed (Eio_unix.run_in_systhread once_more);
+        Engine.abort_txn db tx;
+        let tx = Engine.begin_txn db in
+        ignore (change db (Some tx));
+        in_turns "in a transaction" ~tx db;
+        Engine.abort_txn db tx;
+        let draft = Engine.draft db in
+        if change draft None then in_turns "in a draft" draft;
+        Engine.end_draft draft)
+  in
+  for n = 1 to 20 do round n done;
+  check (Printf.sprintf "%d were broken off" !broken_off) (!broken_off > 50)
 
 (* There are many that are the same as one of another type, and some that are the same as nothing else although they look like it. *)
 let%test_unit "values of every type" =
