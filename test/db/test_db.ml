@@ -12,13 +12,18 @@ let on_disk f =
   ignore (Sys.command ("rm -r " ^ Filename.quote dir));
   result
 
+(* An observer that has to look at the disk for longer lets others go on meanwhile, and so whoever has written can be there before it. *)
+let settle is_so =
+  let rec go tries = if tries > 0 && not (is_so ()) then begin Eio_unix.sleep 0.001; go (tries - 1) end in
+  go 5000
+
 let doc = Bson.doc
 let some = doc [ ("n", Bson.int 1) ]
 let every = doc []
 
 let%test_unit "the contract, in memory" = (let db = in_memory () in Contract.run db; Contract.undone db)
 let%test_unit "the contract, in memory, under a scheduler" = Eio_main.run (fun _ -> let db = in_memory () in Contract.run db; Contract.together db)
-let%test_unit "the contract, on disk" = on_disk (fun ~dir:_ db -> Contract.run db; Contract.undone db; Contract.together db)
+let%test_unit "the contract, on disk" = on_disk (fun ~dir:_ db -> Contract.run ~settle db; Contract.undone db; Contract.together db)
 
 let%test_unit "a collection is the same one however often it is opened" =
   let db = in_memory () in
