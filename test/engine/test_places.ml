@@ -418,6 +418,16 @@ let%test_unit "a partial one, one of two, and one that is unique" =
       refused 11000 (fun () -> Engine.insert db unique (d [ ("p", pair (7., 50.)) ]));
       ignore (Engine.insert db unique (d [ ("p", point (7., 50.0001)) ])))
 
+let%test_unit "an index with two fields before the place is one for whoever asks for the first" =
+  with_docs (List.init 30 (fun n -> d [ ("_id", i n); ("a", i (n mod 3)); ("b", i (n mod 5)); ("p", point (float_of_int n, 0.)) ])) (fun db c ->
+      index db c [ ("a", up); ("b", up); ("p", sphere) ];
+      let nearest beside = Engine.find db c (d (beside @ [ ("p", d [ ("$near", point (0., 0.)) ]) ])) ~limit:4 in
+      check_ids "one value" [ "1"; "4"; "7"; "10" ] (nearest [ ("a", i 1) ]);
+      check_ids "from one on" [ "1"; "2"; "4"; "5" ] (nearest [ ("a", d [ ("$gte", i 1) ]) ]);
+      check_ids "both" [ "1"; "16" ] (nearest [ ("a", i 1); ("b", i 1) ]);
+      refused 291 (fun () -> nearest [ ("b", i 1) ]);
+      refused 291 (fun () -> nearest []))
+
 let%test_unit "what is nearest is changed, and a place has to be one" =
   let at n = point (7. +. (0.001 *. float_of_int n), 50.) in
   with_docs (List.init 50 (fun n -> d [ ("_id", i n); ("p", at n) ])) (fun db c ->

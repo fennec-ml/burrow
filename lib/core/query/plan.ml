@@ -1125,7 +1125,7 @@ let one_of_each t ?collation ?(most = max_int) selector one ~other =
 let is_of_places t i = List.exists (fun (f : Key.field) -> f.is_place) (t.about i).spec.fields
 
 (* What an index can do for a [$near], and on how many values it begins there, if one is known of each field before the place. As with
-   MongoDB it is none for it if nothing is said of one of them. *)
+   MongoDB it is none for it if nothing is said of the first one. *)
 let toward t nodes (near : Matcher.near) i =
   let { spec; _ } as about = t.about i and facts, all = Facts.of_nodes nodes in
   let is_near (f : Key.field) = f.is_place && String.equal f.name near.field in
@@ -1134,7 +1134,7 @@ let toward t nodes (near : Matcher.near) i =
     let same, beside = List.partition (fun (f : Facts.t) -> String.equal f.name near.field) facts in
     let c = candidate t (beside, all && List.compare_length_with same 1 = 0) (Entries i) about ~partly:true ~given:(given spec) ~id:(behind_values t (of_id t facts) []) in
     let before = List.filteri (fun i _ -> i < at) (List.map snd c.columns) in
-    if List.mem Anything before then None
+    if (match before with Anything :: _ -> true | _ -> false) then None
     else
       let begins = List.for_all (function One _ | Points { leads = true } -> true | _ -> false) before in
       let points = spec.frame.on_plane || List.nth about.arrays at = 0 in
