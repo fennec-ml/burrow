@@ -34,6 +34,9 @@ val both : t -> t -> t
 val source : t -> Bson.t
 (** What it was compiled from, *)
 
+val compiled_with : t -> Vars.t
+(** with which variables, *)
+
 val collation : t -> Collation.t option
 (** and by which one its texts are compared. *)
 

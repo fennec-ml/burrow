@@ -78,3 +78,11 @@ let%test_unit "a batch has 16 MB, or one document" =
       let found = batches run "c" [ ("find", s "c"); ("projection", d [ ("t", i 1) ]) ] in
       same "with a field" some (List.concat found);
       check_eq "how many of these" ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected:[ 2; 1; 1; 3 ] ~got:(List.map List.length found))
+
+let%test_unit "chance chooses once, and not in each batch anew" =
+  with_client (fun _ run ->
+      ignore (run [ ("insert", s "c"); ("documents", l (List.init 2000 (fun k -> d [ ("_id", i k); ("n", i (k * 7 mod 2000)) ]))) ]);
+      let some = d [ ("$sampleRate", Bson.float 0.5) ] and by_n = d [ ("n", i 1) ] in
+      let half what found = check (what ^ ": half of them") (abs (List.length (List.concat found) - 1000) < 200) in
+      half "a find" (batches run "c" [ ("find", s "c"); ("filter", some); ("sort", by_n) ]);
+      half "a pipeline" (batches run "c" [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$match", some) ]; d [ ("$sort", by_n) ] ]); ("cursor", d []) ]))

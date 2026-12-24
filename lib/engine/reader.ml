@@ -518,7 +518,7 @@ let next_into ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q
   let keys = function [] -> None | keys -> Some (Keys keys) in
   (* without those that are gone, or do not match any more *)
   let these records all =
-    let meets = meets w q.selector in
+    let meets = meets w (Chance.once_more q.selector) in
     let still key = match Store.find w.txn records key with Some raw when meets raw -> [ raw ] | _ -> [] in
     let { count; last; more } = take (Seq.map still (List.to_seq all)) in
     Option.iter (fun effort -> Effort.fetched effort count) w.effort;

@@ -78,3 +78,4 @@ module Overlap = Overlap
 module Side = Side
 module Leaf = Leaf
 module Cover = Cover
+module Chance = Chance

@@ -267,6 +267,41 @@ let%test_unit "between two parts others can write" =
       Engine.drop_collection db "t";
       refused 175 (fun () -> Engine.next c' 1))
 
+let%test_unit "what chance has chosen once is chosen" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" and many = 2000 in
+      let fill () = ignore (Engine.insert_many db c (List.init many (fun n -> d [ ("_id", i n); ("n", i 1); ("m", i (n * 7 mod many)); ("tags", l [ i n; i (n + 1) ]) ]))) in
+      index db c [ ("n", up); ("m", up) ];
+      index db c [ ("tags", up) ];
+      let half what n = if n < many * 4 / 10 || n > many * 6 / 10 then failwith (Printf.sprintf "%s: %d of %d" what n many) in
+      let expr e = [ ("$expr", e) ] and from path least = d [ ("$gte", l [ s path; i least ]) ] and drawn = d [ ("$lt", l [ d [ ("$rand", d []) ]; Bson.float 0.5 ]) ] in
+      let n_is v = ("n", i v) and by_tags = d [ ("tags", up) ] in
+      let ways =
+        [ ("$sampleRate", [ n_is 1; ("$sampleRate", Bson.float 0.5) ]);
+          ("in an $and", [ ("$and", l [ d [ ("$and", l [ d [ n_is 1 ] ]) ]; d [ ("$sampleRate", Bson.float 0.5) ] ]) ]);
+          ("beside an $expr", [ ("$and", l [ d (expr (from "$n" 1)); d (expr drawn) ]) ]);
+          ("inside of an $expr", expr (d [ ("$and", l [ drawn; from "$n" 1 ]) ])) ]
+      in
+      List.iter
+        (fun (what, asked) ->
+          let half way n = half (what ^ ", " ^ way) n and with_tags = d (("tags", d [ ("$gte", i 0) ]) :: asked) and asked = d asked in
+          let all_of cursor = List.length (List.concat (in_parts cursor 100)) in
+          fill ();
+          half "as they lie" (all_of (Engine.cursor db c asked));
+          half "sorted" (all_of (Engine.cursor db ~sort:by_tags c asked));
+          half "by an index of arrays" (all_of (Engine.cursor db ~hint:"tags_1" c with_tags));
+          half "sorted by what an index has" (all_of (Engine.cursor db ~hint:"n_1_m_1" ~sort:(d [ ("m", up) ]) c asked));
+          half "in a pipeline" (List.length (Engine.aggregate db c [ d [ ("$match", asked) ]; d [ ("$sort", by_tags) ] ]));
+          half "changed" (Engine.update db c ~multi:true ~upsert:false ~hint:"tags_1" with_tags (set [ ("changed", Bool true) ])).matched;
+          half "removed" (Engine.remove db c ~hint:"tags_1" with_tags);
+          (* what else is asked is asked again *)
+          let listed = Engine.cursor db ~sort:by_tags c asked in
+          ignore (Engine.next listed 1);
+          ignore (Engine.update db c ~multi:true ~upsert:false all (set [ n_is (-1) ]));
+          check_ids what [] (List.concat (in_parts listed 100));
+          ignore (Engine.remove db c all))
+        ways)
+
 (* Whatever others do between two parts, a document that nobody touches comes once, in its place. *)
 let%test_unit "in the order of an index, between two parts others can write" =
   Random.init 7;
