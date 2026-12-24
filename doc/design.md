@@ -336,8 +336,9 @@ That makes it a quarter smaller than a page of OCaml with the same.
 |---|---|
 | `test/conformance` | The `*.txt` files have questions, and below each what a real `mongod` said. Memory has to give the same answers, with and without indexes; so do the engine, with five kinds of index, and JavaScript. `record.sh` asks again. |
 | `test/contract` | What every kind of database can do, as one program that runs on all of them: memory, disk, `mongod`, and the driver against our own server. |
-| `test/core`, `test/places`, `test/text` | The parts of `lib/core` and `lib/text`, one by one. |
+| `test/core`, `test/text` | The parts of `lib/core` and `lib/text`, one by one. |
 | `test/raw` | C against OCaml. |
+| `test/places` | No tests: it makes places by chance, for `test/raw` and `test/engine`. |
 | `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. And processes are killed while they write. |
 | `test/engine` | The rest of the engine: it is killed while it writes, read while its indexes change, given random queries, and compared to the memory. |
 | `test/db` | An address, and transactions among fibers and threads. |

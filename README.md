@@ -70,7 +70,7 @@ starts. MongoDB's C driver is built in, so the machine where the program runs ne
 
 - **MongoDB's language.** Every query operator, every update operator, every aggregation stage for documents and about 170
   expressions, with its rules for arrays, for missing fields and for numbers of different kinds. More than 4000 answers of a real
-  server are recorded in this repository, and memory, disk and JavaScript have to give the same.
+  server are recorded in this repository, and memory, disk and JavaScript are held to them.
 - **Writes that last.** A write that has returned survives a crash and a power failure. Those that wait at the same time share one
   trip to the disk.
 - **Damage that stays where it is.** Where a disk or another program has changed the file so that it does not fit together any

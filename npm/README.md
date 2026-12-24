@@ -185,7 +185,7 @@ import { Collection } from "@fennec-ml/burrow/lite";
 ```
 
 This is the same without pipelines, expressions (`$expr`, computed fields in projections), indexes, `$jsonSchema` and places, and it
-says so when it is asked for one of them. It has 67 KB instead of 165 KB when compressed with Brotli, or 77 KB instead of 194 KB with
+says so when it is asked for one of them. It has 67 KB instead of 168 KB when compressed with Brotli, or 77 KB instead of 198 KB with
 gzip.
 
 ## How fast
