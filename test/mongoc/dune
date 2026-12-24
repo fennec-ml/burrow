@@ -11,7 +11,7 @@
 (executable
  (name orphan)
  (modules orphan)
- (libraries burrow-mongoc unix))
+ (libraries burrow.core burrow.db burrow-mongoc eio eio_main unix))
 
 (test
  (name main)

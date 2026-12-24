@@ -10,6 +10,10 @@
 
     It has the options of MongoDB's drivers, so it works as whoever runs the servers gives it out. What there is to know of them here:
 
+    - [directConnection=true] stays with the server of the address. Without it the driver goes to all members of its replica set, by the names
+      that the set has for them, and those of a set in a container are often not known outside of it.
+    - [tls=true] encrypts, and [tlsCAFile] is for a certificate that the system does not know. The server has to be called as its certificate
+      says, and a Burrow by a name: it does not take an address in numbers.
     - [maxPoolSize], 100 by default, is how many commands are under way at the same time. The others wait for their turn, or for
       [waitQueueTimeoutMS] if that is said. Live queries have one more connection for each database, which does not count.
     - [retryWrites] and [retryReads] are on. When a connection breaks, or another server becomes the primary, reads and writes to one

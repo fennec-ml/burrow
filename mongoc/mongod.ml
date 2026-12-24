@@ -97,6 +97,7 @@ let stop t =
   end
 
 let rec start ?dir ?port ?(arguments = []) () =
+  Driver.install ();
   let mongod =
     match find () with
     | Some path -> path

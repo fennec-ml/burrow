@@ -57,18 +57,19 @@ let%test_unit "a mistake is told with what to do about it" =
   within (fun env ->
       Eio.Switch.run @@ fun outer ->
       let encrypts = serve ~env ~sw:outer ~users ~tls:(self_signed ()) () and plain = serve ~env ~sw:outer ~users () in
+      let elsewhere = serve ~env ~sw:outer ~users ~replica_set:(Burrow_server.replica_set "one" ~host:"nobody.invalid:27017") () in
       Eio.Switch.run @@ fun sw ->
-      let says advice ?(login = "ada:love%20lace") port options =
-        let db = Burrow_db.connect ~sw (Printf.sprintf "mongodb://%s@localhost:%d/s?serverSelectionTimeoutMS=1000%s" login port options) in
+      let says advice ?(login = "ada:love%20lace") ?(host = "localhost") port options () =
+        let db = Burrow_db.connect ~sw (Printf.sprintf "mongodb://%s@%s:%d/s?serverSelectionTimeoutMS=1000%s" login host port options) in
         match Burrow_db.count (Burrow_db.collection db "c") (d []) with
         | _ -> fail (options ^ " is no mistake")
         | exception (Burrow_db.Unreachable { why; _ } | Query.Refused.Refused (_, why)) -> check why (contains why advice)
       in
-      says "tlsCAFile=" encrypts "&tls=true";
-      says "tls=true" encrypts "";
-      says "does not speak TLS" plain "&tls=true";
-      says "rs.initiate()" plain "&replicaSet=other";
-      says "authSource=admin" plain ~login:"ada:wrong" "")
+      (* side by side, for each waits a second *)
+      Eio.Fiber.all
+        [ says "tlsCAFile=" encrypts "&tls=true"; says "tls=true" encrypts ""; says "called by its name" encrypts ~host:"127.0.0.1" "&tls=true";
+          says "does not speak TLS" plain "&tls=true"; says "rs.status()" plain "&replicaSet=other"; says "directConnection=true" elsewhere "&replicaSet=one";
+          says "authSource=admin" plain ~login:"ada:wrong" "" ])
 
 let%test_unit "as an address says" =
   need_ports ();

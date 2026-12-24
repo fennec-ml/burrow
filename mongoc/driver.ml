@@ -155,3 +155,5 @@ let connect ~sw ~uri ~db : Burrow_db.Driver.database =
           match raw with Transaction t -> List.iter (Changes.wrote live ~at) t.changed | _ -> ()
         in
         { raw; commit; abort = (fun () -> Client.abort tx) }) }
+
+let install () = Burrow_db.Driver.install connect
