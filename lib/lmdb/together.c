@@ -16,9 +16,10 @@
    which one it is, and a mark is a number that nothing else is. The file lies in the directory of the first one, which stays so long if that database is
    dropped.
 
-   With the decision all of them have the commit, also if the disk does not take it: nobody is to see it in one of them and not in another. But those that
-   are to be safe have failed then, so nobody is told that it is, and nothing more is written there. When they are opened anew they have it or not, as after a
-   power failure. The system may take for written what the disk has refused, so whoever finds a decision writes it again before he goes by it.
+   With the decision all of them have the commit, also if the disk does not take it: nobody is to see it in one of them and not in another. It holds as soon as
+   it can be read, whatever the system has said when it was written. But those that are to be safe have failed then, so nobody is told that it is, and nothing
+   more is written there. When they are opened anew they have it or not, as after a power failure. The system may take for written what the disk has refused, so
+   whoever finds a decision writes it again before he goes by it.
 
    The next such commits do not wait for that. When one of them has put its pages in order, the disk has the decision before it, which stands for all that
    are older: so it puts the marks for those. But nothing except its note leads to such a file, and if a mark was lost with the power and the note as well,
@@ -140,10 +141,17 @@ static int write_again(int file, const char *path, const decision *d, int *names
   return rc ? rc : open_names(path, names);
 }
 
-/* What was not finished says nothing, and nobody is to find it again. */
-static int take_away(const char *path) {
+/* The system can say that it has not taken it, and have it all the same. */
+static int can_be_read(int file, const decision *d) {
+  decision there;
+  return read_all(file, &there, sizeof there, 0) && memcmp(&there, d, sizeof there) == 0;
+}
+
+/* What was not finished says nothing, and never will. It is not to lie there for ever: its note is written over after this. */
+static int take_away(burrow_env *b, const char *path) {
   burrow_disk_remove(path);
-  return send_names(path);
+  send_names(path);
+  return burrow_to_disk(b, b->lmdb->me_fd, burrow_disk_order);
 }
 
 /* ---- when it is not needed any more ---------------------------------------------------------------------------------- */
@@ -317,7 +325,7 @@ int burrow_prepare(MDB_txn **txns, int n, const char *name) {
   const char *first = env_of(txns[0])->dir;
   const size_t parent = (size_t)(strrchr(first, '/') + 1 - first);
   char path[PATH_MAX], beside[PATH_MAX + 3];
-  int rc = 0, over = 0, last = 0, file = -1, names = -1, another = 0;
+  int rc = 0, over = 0, last = 0, file = -1, names = -1, another = 0, lost = 0;
   if (snprintf(path, sizeof path, "%s/commit-%s", first, name) >= (int)sizeof path) rc = ENAMETOOLONG;
   snprintf(beside, sizeof beside, "../%s", path + parent);
   for (int k = 0; k < n && !rc; k++) {
@@ -333,10 +341,11 @@ int burrow_prepare(MDB_txn **txns, int n, const char *name) {
   if (!rc) rc = burrow_disk_create(path, &file); /* and not before all notes are in order, for without them nobody would find it */
   const decision d = decision_of(path, (uint64_t)n, (uint64_t)safe, !rc && safe && safe < n ? run_of(file) : 0);
   if (!rc) rc = burrow_disk_put(file, &d, sizeof d, 0);
+  if (rc && file >= 0 && can_be_read(file, &d)) { lost = rc; rc = 0; }
   if (rc) {
     if (names >= 0) burrow_disk_close_names(names);
     if (file >= 0) close(file);
-    if (file >= 0 && !take_away(path)) burrow_to_disk(env_of(txns[0]), txns[0]->mt_env->me_fd, burrow_disk_order);
+    if (file >= 0) take_away(env_of(txns[0]), path);
     for (int k = 0; k < n; k++) {
       if (!over || k != last) { burrow_abort(txns[k]); continue; }
       burrow_time_given(env_of(txns[k]));
@@ -346,8 +355,9 @@ int burrow_prepare(MDB_txn **txns, int n, const char *name) {
   }
   /* from here on there is no way back */
   if (safe) rc = send(file, names, another);
+  if (rc) lost = rc;
   close(file);
-  for (int k = 0; rc && k < safe; k++) burrow_syncer_fail(env_of(txns[k]), rc);
+  for (int k = 0; lost && k < safe; k++) burrow_syncer_fail(env_of(txns[k]), lost);
   for (int k = 0; k < n; k++) atomic_fetch_add(&env_of(txns[k])->shared->turn, 1);
   return 0;
 }
@@ -371,7 +381,7 @@ int burrow_decided(burrow_env *b, int data, burrow_state *last) {
   for (int k = 0; !rc && k < BURROW_NOTES; k++) {
     if (!read_note(data, k, &n) || n.state.id <= last->id || !burrow_state_fits(data, &n.state)) continue;
     if ((rc = path_of(b, &n, path)) || (rc = find(&n, path, &d, &file))) continue;
-    if (file < 0) { if (is_own(b, &n) && !(rc = take_away(path))) rc = burrow_to_disk(b, data, burrow_disk_order); continue; }
+    if (file < 0) { if (is_own(b, &n)) rc = take_away(b, path); continue; }
     rc = write_again(file, path, &d, &names);
     if (!rc) rc = send(file, names, 1);
     close(file);
@@ -403,8 +413,8 @@ static int finish(burrow_env *b, MDB_txn *txn) {
   if (knows && !(rc = path_of(b, &n, path))) rc = find(&n, path, &d, &file);
   const int decided = file >= 0;
   if (!rc && !decided) {
-    if (knows && is_own(b, &n) && !(rc = take_away(path))) rc = burrow_to_disk(b, data, burrow_disk_order);
-    if (!rc || atomic_load(&b->shared->error)) not_ready(b, txn->mt_txnid);
+    if (knows && is_own(b, &n)) rc = take_away(b, path);
+    not_ready(b, txn->mt_txnid);
   }
   if (decided && safe && !(rc = write_again(file, path, &d, &names))) {
     const int lost = send(file, names, are_apart(data, path));

@@ -57,7 +57,7 @@ static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static char watched[PATH_MAX], run[BURROW_RUN];
 static unsigned slow; /* microseconds that the disk may take */
 static int broken, saving, changes; /* how often another directory was watched */
-static int fails;                   /* so many times until the disk fails once, or 0 */
+static int fails, in_a_row;         /* so many times until the disk fails, or 0, and how often then */
 
 static int number_of(const char *name) {
   for (int k = all->names - 1; k >= 0; k--) if (strcmp(all->name[k], name) == 0) return k;
@@ -178,6 +178,12 @@ static int put(int fd, file file, const void *data, size_t size, off_t at) {
   return 0;
 }
 
+static int has_failed(file file) {
+  if (broken || file.kind == OTHER || !fails || --fails) return broken;
+  if (--in_a_row > 0) fails = 1;
+  return 1;
+}
+
 /* ---- disk.h ------------------------------------------------------------------------------------------------------------ */
 
 struct burrow_disk { int fd; };
@@ -190,11 +196,16 @@ burrow_disk *burrow_disk_open(int fd) {
 
 void burrow_disk_close(burrow_disk *d) { free(d); }
 
+/* The system can say of a decision that it did not take it, and have it all the same. */
 int burrow_disk_put(int fd, const void *data, size_t size, off_t at) {
+  static int has_it;
   enter();
-  const int rc = put(fd, file_of(fd), data, size, at);
+  const file file = file_of(fd);
+  const int lost = file.kind == DECISION && !broken && has_failed(file);
+  int rc = lost && (has_it = !has_it) ? EIO : put(fd, file, data, size, at);
+  if (lost) note(FAILED, file, (off_t)atomic_load(&all->number), NULL, 0);
   leave();
-  return rc;
+  return lost ? EIO : rc;
 }
 
 void *burrow_disk_place(burrow_disk *d, size_t size, off_t at) { (void)d; (void)size; (void)at; return NULL; }
@@ -217,8 +228,6 @@ int burrow_disk_publish(burrow_disk *d, const void *meta, size_t size, off_t at)
   if (!rc) rc = burrow_disk_put(d->fd, from, rest, at);
   return rc ? rc : burrow_disk_put(d->fd, from + rest, sizeof none, at + (off_t)rest);
 }
-
-static int has_failed(file file) { return broken || (file.kind != OTHER && fails && --fails == 0); }
 
 /* Several may be at it at the same time, and each end says which beginning is its own. */
 static int take_time(int fd, int begun, int done) {
@@ -302,8 +311,9 @@ int burrow_disk_create(const char *path, int *fd) {
 
 int burrow_disk_remove(const char *path) {
   enter();
-  const int rc = unlink(path) ? errno : 0;
-  note(REMOVED, file_that_may_be(path), 0, NULL, 0);
+  const file file = file_that_may_be(path);
+  const int lost = has_failed(file), rc = lost ? EIO : unlink(path) ? errno : 0;
+  note(lost ? FAILED : REMOVED, file, lost ? (off_t)atomic_load(&all->number) : 0, NULL, 0);
   leave();
   return rc;
 }
@@ -376,7 +386,7 @@ value power_asked(value unit) {
 }
 
 value power_broken(value yes) { broken = Bool_val(yes); return Val_unit; }
-value power_fail_after(value n) { fails = Int_val(n); return Val_unit; }
+value power_fail_after(value n, value times) { fails = Int_val(n); in_a_row = Int_val(times); return Val_unit; }
 value power_slow(value most) { slow = (unsigned)Int_val(most); return Val_unit; }
 
 value power_watch(value dir) {
@@ -398,7 +408,7 @@ value power_saving(value unit) { (void)unit; return Val_bool(saving); }
 value power_position(value unit) { (void)unit; return Val_long(atomic_load(&all->number)); }
 value power_kill(value what, value file) { atomic_store(&all->killer, moment(Int_val(what), Int_val(file))); return Val_unit; }
 static size_t behind(value n) { return n == Val_int(0) ? 0 : atomic_load(&all->number) + (size_t)Long_val(n); }
-value power_kill_after(value n) { atomic_store(&all->last, behind(n)); return Val_unit; }
+value power_kill_after(value n) { atomic_store(&all->killer, 0); atomic_store(&all->last, behind(n)); return Val_unit; }
 value power_break_after(value n) { atomic_store(&all->breaks, behind(n)); return Val_unit; }
 value power_number(value n) { which = Int_val(n); return Val_unit; }
 value power_take_turns(value first, value second) {

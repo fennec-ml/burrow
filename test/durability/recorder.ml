@@ -68,9 +68,9 @@ external broken : bool -> unit = "power_broken"
 external break_after : int -> unit = "power_break_after"
 (** the same for whoever does the event that is so many behind the last one, right then; for nobody if it is 0 *)
 
-external fail_after : int -> unit = "power_fail_after"
-(** Of the times that this process tells the disk something from now on, this one fails, and no other. What the file had not brought to the disk by then may be
-    lost, and nobody says so again. *)
+external fail_after : int -> times:int -> unit = "power_fail_after"
+(** Of the times that this process tells the disk something from now on, or writes a decision, this one fails, and so many in a row. What the file had not
+    brought to the disk by then may be lost, and nobody says so again. *)
 
 type reading =
   | Quick

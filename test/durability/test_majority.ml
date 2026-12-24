@@ -78,9 +78,9 @@ let%test_unit "what a transaction has only read is safe with what it has made of
 
 let at path doc = List.fold_left (fun v name -> Option.bind v (fun v -> Bson.get v name)) (Some doc) path
 
-(* One trip to the disk fails, whichever it is, and afterwards the system says that all is well. If the commit is refused then, it has not happened. If it is
-   only not known whether it is safe, the client hears that, and hears it again if it asks once more. *)
-let commit_while_one_fails files time =
+(* One trip to the disk fails, whichever it is, or two in a row, and afterwards the system says that all is well. If the commit is refused then, it has not
+   happened. If it is only not known whether it is safe, the client hears that, and hears it again if it asks once more. *)
+let commit_while_one_fails files ~times time =
   let dir = watched files and elsewhere = Children.directory "elsewhere" in
   let outcome = ref `Refused in
   let both name = List.mem 1 (there elsewhere name) in
@@ -88,7 +88,7 @@ let commit_while_one_fails files time =
     let ask db command = Burrow_server.Client.ask client ~db command in
     let commit () = ask "admin" ([ ("commitTransaction", i 1) ] @ within 1 (concern (s "majority"))) in
     let is_there name = at [ "cursor"; "firstBatch" ] (ask name [ ("find", s "c"); ("filter", d [ ("_id", i 1) ]) ]) <> Some (Bson.array []) in
-    Recorder.fail_after time;
+    Recorder.fail_after time ~times;
     ignore (ask "a" (one 1 (within 1 [ ("startTransaction", Bson.bool true) ])));
     ignore (ask "b" (one 1 (within 1 [])));
     let answer = commit () in
@@ -119,8 +119,10 @@ let commit_while_one_fails files time =
 let%test_unit "a disk that fails while a client waits for it" =
   Random.init 3;
   let files = Lazy.force begun in
-  let rec go time outcomes = match commit_while_one_fails files time with outcome, true -> go (time + 1) (outcome :: outcomes) | _, false -> outcomes in
-  let outcomes = go 1 [] in
+  let rec go times time outcomes =
+    match commit_while_one_fails files ~times time with outcome, true -> go times (time + 1) (outcome :: outcomes) | _, false -> outcomes
+  in
+  let outcomes = go 2 1 (go 1 1 []) in
   List.iter (fun it -> check "each of them has been there" (List.mem it outcomes)) [ `Safe; `There; `Refused ]
 
 let () = exit (run ())

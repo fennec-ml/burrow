@@ -188,10 +188,9 @@ let one_after_the_other step dbs =
 let around_again step dbs =
   let without_b = List.remove_assoc "b" dbs in
   commit 2 dbs;
-  commit 3 without_b;
-  commit 4 without_b;
+  for n = 3 to 5 do commit n without_b done;
   Recorder.kill_after step;
-  commit 5 without_b
+  commit 6 without_b
 
 let fork_until step dir levels work = Children.fork (fun () -> with_all dir levels (work step))
 let some_level () = pick [ Store.Relaxed; Relaxed; Full ]
@@ -589,7 +588,7 @@ let%test_unit "the disk fails once" =
       let dir = watched files in
       (* then what is saved and what is decided are on their way at the same time *)
       Recorder.slow (pick [ 0; 0; 1000 ]);
-      ends (in_spite_of_it dir levels (fun dbs -> Recorder.fail_after time; five 2 dbs));
+      ends (in_spite_of_it dir levels (fun dbs -> Recorder.fail_after time ~times:1; five 2 dbs));
       Recorder.slow 0;
       if go_on_afterwards dir levels files (Printf.sprintf "time %d has failed" time) ~images:5 then go (time + 1 + Random.int 4) else time
     in
@@ -599,38 +598,54 @@ let%test_unit "the disk fails once" =
   every [ ("a", Relaxed); ("b", Relaxed); ("c", Relaxed) ];
   every [ ("a", No_sync); ("b", Relaxed); ("c", Full) ]
 
+(* When something is decided, and then when that is taken back. It can be on the disk nevertheless, and only one of them writes after that. *)
+let%test_unit "the disk fails twice" =
+  Random.init 22;
+  let files = begun a_and_b in
+  let writes db = try write_alone db; Engine.sync db with e when is_failure e -> () in
+  for time = 1 to 8 do
+    for _ = 1 to 4 do
+      let dir = watched files in
+      ends (in_spite_of_it dir a_and_b (fun dbs -> Recorder.fail_after time ~times:2; perhaps 2 dbs commit; writes (snd (pick dbs))));
+      ignore (go_on_afterwards dir a_and_b files (Printf.sprintf "time %d and the next have failed" time) ~images:6)
+    done
+  done
+
 (* It fails when it is decided, and the process is killed on its way from there. Whoever is opened first, the other one has what it needs. *)
 let%test_unit "the disk fails for the one that is to be safe" =
   Random.init 21;
   let every levels =
     let files = begun levels in
-    let rec go step =
+    let is_killed step =
       let dir = watched files in
-      let work dbs = Recorder.fail_after (pick [ 3; 3; 1 + Random.int 4 ]); Recorder.kill_after step; perhaps 2 dbs commit in
+      let work dbs = Recorder.fail_after (pick [ 4; 5; 1 + Random.int 6 ]) ~times:1; Recorder.kill_after step; perhaps 2 dbs commit in
       let killed = Children.is_killed (snd (Unix.waitpid [] (in_spite_of_it dir levels work))) in
       Recorder.kill_after 0;
       let events = Recorder.events () in
       Recorder.explained_by events (fun () -> look dir levels ~safe:(safe events ~before:[ 1 ]) (Printf.sprintf "killed at step %d" step));
-      if killed then go (if Random.int 3 = 0 then step + 1 else step) else step
+      killed
     in
-    check "it takes many steps" (go 1 > 15)
+    check "it takes many steps" (List.length (List.filter is_killed (List.init 90 (fun n -> 1 + (n / 3)))) > 40)
   in
   every [ ("a", Relaxed); ("b", No_sync) ];
   every [ ("a", No_sync); ("b", Relaxed) ]
 
-(* The first one is killed in the middle of a commit. For the second one, who has them open and brings that to its end, the disk fails, and the third one comes
-   while the second one is still there. *)
+(* The first one is killed in the middle of a commit, and the second one, who has them open, brings that to its end. The disk fails for one of the two, and for
+   the first one it does so just before he is killed. The third one comes while the second one is still there. *)
 let%test_unit "the disk fails for who goes on" =
   Random.init 17;
   let levels = [ ("a", some_level ()); ("b", some_level ()) ] in
   let files = begun levels in
   let one () =
-    let step = 1 + Random.int 60 and time = 1 + Random.int 8 in
+    let for_the_first = Random.bool () in
+    let step = 1 + Random.int 60 and time = pick [ 5; 6; 1 + Random.int 8 ] in
     let dir = watched files and is_there, there = Unix.pipe () and may_go_on, go_on = Unix.pipe () in
-    let second dbs = tell there; wait may_go_on; Recorder.fail_after time; five 20 dbs; tell there; wait may_go_on in
+    let fails () = Recorder.fail_after time ~times:1 in
+    let second dbs = tell there; wait may_go_on; if not for_the_first then fails (); five 20 dbs; tell there; wait may_go_on in
     let second = in_spite_of_it dir levels second in
     wait is_there;
-    ignore (Unix.waitpid [] (fork_until step dir levels one));
+    let fails_and_dies dbs = fails (); Recorder.kill Failed Decision; perhaps 2 dbs commit in
+    ignore (Unix.waitpid [] (if for_the_first then in_spite_of_it dir levels fails_and_dies else fork_until step dir levels one));
     Recorder.kill_after 0;
     tell go_on;
     wait is_there;
@@ -638,9 +653,11 @@ let%test_unit "the disk fails for who goes on" =
     tell go_on;
     ends second;
     List.iter Unix.close [ is_there; there; may_go_on; go_on ];
-    ignore (go_on_afterwards dir levels files (Printf.sprintf "killed at step %d, and then time %d has failed" step time) ~images:3)
+    let first = if for_the_first then "when that has failed" else Printf.sprintf "at step %d" step in
+    let what = Printf.sprintf "time %d fails, and the first one was killed %s" time first in
+    ignore (go_on_afterwards dir levels files what ~images:3)
   in
-  for _ = 1 to 25 do one () done
+  for _ = 1 to 50 do one () done
 
 (* ---- many at the same time --------------------------------------------------------------------------------------------------------- *)
 
