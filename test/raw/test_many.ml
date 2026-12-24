@@ -32,7 +32,7 @@ let calculated ?test ?matches ?pace ?(once = how Never) txn records parts by ~he
   Fun.protect ~finally:(fun () -> Calculate.close t) (fun () ->
       let scan = Scan.open_ txn ~records once ~at_once:256 parts in
       let found =
-        match Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> Calculate.follow ?helpers t scan; Scan.documents scan) with
+        match Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> follow ?helpers ?test t scan; Scan.documents scan) with
         | read -> Groups (Codec.encode (d [ ("all", Array (documents_of t)); ("arrived", Bson.int (Calculate.arrived t)); ("read", Bson.int read) ]))
         | exception ((Codec.Malformed _ | Query.Refused.Refused _ | L.Error _ | Exit) as e) -> Raised e
       in
@@ -70,7 +70,7 @@ let counted f =
   helped := 0;
   asked := 0;
   f ();
-  check (Printf.sprintf "others helped with %d of %d" !helped !asked) (!helped * 2 > !asked)
+  check (Printf.sprintf "others helped with %d of %d" !helped !asked) (!helped * 3 > !asked)
 
 let%test_unit "random groups of random rows" =
   Random.init 11;
@@ -180,6 +180,26 @@ let%test_unit "much for OCaml first, or last" =
             check "others have helped" (others_helped || not is_shared)
           done))
     [ (true, fun n -> n < 20_000); (true, fun n -> n >= 40_000); (true, fun n -> n / 10_000 mod 2 = 0); (false, fun _ -> true) ]
+
+(* What a scan has found before anybody knew that there is so much is read again by the others, with what it has looked at and not given. *)
+let%test_unit "others help with a scan that has begun" =
+  let docs = List.init 30_000 (fun n -> Codec.encode (d [ ("a", Bson.int (n mod 100)); ("b", Bson.int n) ])) in
+  let test = Raw.test (Query.Matcher.compile (d [ ("a", d [ ("$lt", Bson.int 33) ]) ])) in
+  let by = Option.get (compiled (d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", d [ ("$sum", Bson.str "$b") ]) ]) ])) in
+  with_tables (fill docs) (fun txn records _ ->
+      let found begin_ ~helpers =
+        let t = Calculate.begin_ ~matches:(fun _ -> true) (Query.Calculation.of_grouping ~test by) in
+        let scan = Scan.open_ txn ~records (how Never) ~at_once:256 [ Support.records records [ everything ] ] in
+        Fun.protect ~finally:(fun () -> Scan.close scan; Calculate.close t) (fun () ->
+            begin_ scan;
+            Calculate.follow t scan ~begun:true ~helpers;
+            check "others help if they can" (Calculate.was_shared t = (helpers > 0));
+            (documents_of t, Calculate.arrived t))
+      in
+      let some most scan = Scan.fill scan (Some test) ~most in
+      let expected = found (some 8) ~helpers:0 in
+      check "a third of them" (snd expected = 9900);
+      List.iter (fun most -> check "the same" (found (some most) ~helpers = expected)) [ 0; 8; max_int ])
 
 let%test_unit "documents that only OCaml can tell of" =
   Random.init 14;

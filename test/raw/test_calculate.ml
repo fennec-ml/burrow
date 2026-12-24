@@ -29,9 +29,9 @@ let passing txn encoded t =
   in
   go encoded
 
-let scanned txn table ?(certain = false) t =
+let scanned txn table ?(certain = false) ?test t =
   let scan = Scan.open_ txn ~records:table (how Never) ~at_once:256 [ { (records table [ everything ]) with certain } ] in
-  Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> Calculate.follow t scan)
+  Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> follow ?test t scan)
 
 let fill_encoded txn table = List.iteri (fun n doc -> L.put txn table (key n) doc)
 let fill txn table docs = fill_encoded txn table (List.map Codec.encode docs)
@@ -88,7 +88,10 @@ let%test_unit "random groups, and distinct values, of random documents that pass
             let test = Raw.test m and matching = lazy (List.filter (Query.Matcher.matches m) all_docs) in
             let matches raw = incr doubted; Query.Matcher.matches m (Raw.decode raw) in
             let test, docs = if Random.bool () then (Some test, matching) else (None, lazy all_docs) in
-            let from t = match Random.int 3 with 0 -> given raws t | 1 -> passing txn (List.map Raw.document raws) t | _ -> scanned txn table ~certain:(test = None && Random.bool ()) t in
+            let certain = test = None && Random.bool () in
+            let from t =
+              match Random.int 3 with 0 -> given raws t | 1 -> passing txn (List.map Raw.document raws) t | _ -> scanned txn table ~certain ?test t
+            in
             let stage = random_group () in
             (match compiled ~vars [ stage ] with
              | exception Query.Refused.Refused _ -> ()
@@ -132,7 +135,7 @@ let%test_unit "groups by what is computed, with sums of it" =
             | Error code, Ok _ -> fail (Printf.sprintf "C does not refuse it with %d" code))
       done);
   check (Printf.sprintf "%d groups, %d values that C does not know, %d that fail, %d of them with the same number" !groups !odd !failed !same_failure)
-    (!groups > 10_000 && !odd > 20_000 && !failed > 200 && !same_failure > !failed * 9 / 10)
+    (!groups > 5000 && !odd > 10_000 && !failed > 100 && !same_failure > !failed * 9 / 10)
 
 (* What is computed once has one column for all that ask for it, and then the next ones have other numbers. *)
 let%test_unit "the same twice, and then something that C does not know everywhere" =

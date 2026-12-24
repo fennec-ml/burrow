@@ -16,10 +16,11 @@ val close : t -> unit
     cannot be read, they raise what is wrong with the first one, however many are looked at together. Only what groups begin with is asked for at the end, if
     nobody but OCaml knows it. *)
 
-val follow : ?helpers:int -> t -> Scan.t -> unit
+val follow : ?helpers:int -> ?begun:bool -> t -> Scan.t -> unit
 (** All documents that this scan leads to, and that pass the test if there is one. If they are many, {!Helpers.most} threads help, unless most of the work
     is what only OCaml can do.
-    @param helpers so many of them, whatever the work is *)
+    @param helpers so many of them, whatever the work is
+    @param begun what {!Scan.fill} has found last comes first, and there was nothing before that *)
 
 val was_shared : t -> bool
 (** Whether they were called. *)

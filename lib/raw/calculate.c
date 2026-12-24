@@ -141,11 +141,12 @@ static value begin_with(calculation *c, source *from, int64_t times) {
 }
 
 /* What comes next: all documents that a scan leads to, or the rows of somebody else, or the documents of a list, or what the groups of another one become. */
-value burrow_calculate_follow(value v, value scan, value helpers, value always) {
+value burrow_calculate_follow(value v, value scan, value begun, value helpers, value always) {
   calculation *c = Calculation_val(v);
   documents *d = &c->portion.own;
   const int is_first = !c->is_used;
   d->scan = scan_of(scan);
+  d->begun = Bool_val(begun) ? items_of(scan) : NULL;
   d->passing = 0;
   begin_with(c, &d->source, 1);
   if (is_first && !c->letters) c->helpers = (uint32_t)Long_val(helpers);

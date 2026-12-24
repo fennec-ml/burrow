@@ -21,7 +21,7 @@ type stage = At_end | More | In_doubt | Odd_values | Unwritten | Unsorted | Too_
 
 external begin_ : Calculation.t -> Collation.t option -> nativeint = "burrow_calculate_begin"
 external close : nativeint -> unit = "burrow_calculate_close" [@@noalloc]
-external follow : nativeint -> Scan.t -> int -> bool -> unit = "burrow_calculate_follow" [@@noalloc]
+external follow : nativeint -> Scan.t -> begun:bool -> int -> bool -> unit = "burrow_calculate_follow" [@@noalloc]
 external read : nativeint -> Source.t -> unit = "burrow_calculate_read" [@@noalloc]
 external give : nativeint -> int -> bool -> Raw.t list -> unit = "burrow_calculate_give"
 external take : nativeint -> nativeint -> unit = "burrow_calculate_take"
@@ -118,8 +118,8 @@ let rec go t =
   | Wrong, Some (e, trace) -> Printexc.raise_with_backtrace e trace
   | next, _ -> answer t next; go t
 
-let follow ?helpers t scan =
-  follow t.handle scan (match helpers with Some n -> n | None -> Helpers.most ()) (Option.is_some helpers);
+let follow ?helpers ?(begun = false) t scan =
+  follow t.handle scan ~begun (match helpers with Some n -> n | None -> Helpers.most ()) (Option.is_some helpers);
   Fun.protect ~finally:(fun () -> rest t.handle) (fun () -> go t)
 
 let read t source = read t.handle source; go t

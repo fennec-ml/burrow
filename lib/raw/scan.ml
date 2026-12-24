@@ -25,7 +25,7 @@ external admits : value list -> whole:int -> string -> id:string -> bool = "burr
 external estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> string -> string option -> int = "burrow_scan_estimate"
 external behind : string -> int -> bool -> int = "burrow_scan_behind" [@@noalloc]
 
-let fill t test = ignore (next t test max_int max_int)
+let fill ?(steps = max_int) ?(most = max_int) t test = ignore (next t test most steps)
 let next ?(steps = max_int) t test ~most = if next t test most steps = 0 then [] else items t
 let count t test = let sure = count t test in (sure, items t)
 let estimate txn table { lo; hi } = estimate txn table lo hi

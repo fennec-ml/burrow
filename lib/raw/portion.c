@@ -13,8 +13,9 @@ static int next_batch(source *s, batch *b) {
   const item *next;
   uint32_t n = 0;
   if (d->scan) {
-    const items *found;
-    const int rc = next_documents(d->scan, GATHERED, &found);
+    const items *found = d->begun;
+    const int rc = found ? MDB_SUCCESS : next_documents(d->scan, GATHERED, &found);
+    d->begun = NULL;
     if (rc) return rc;
     next = found->items;
     n = found->count;

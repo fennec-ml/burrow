@@ -136,7 +136,7 @@ let%test_unit "very many groups" =
       let part = records table [ everything ] in
       let shared t =
         let scan = Scan.open_ txn ~records:table (how Never) ~at_once:256 [ part ] in
-        Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> Calculate.follow ~helpers:3 t scan);
+        Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> follow ~helpers:3 t scan);
         check "others helped" (Calculate.was_shared t)
       in
       let groups = Result.get_ok (run ~vars [ first ] docs) in

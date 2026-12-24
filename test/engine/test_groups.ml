@@ -43,6 +43,38 @@ let%test_unit "whatever is read, as values and as bytes" =
             behind)
         [ (c, []); (c, some); (view, []); (view, [ ("m", i 2) ]); (series, []); (series, some) ])
 
+(* It takes longer to begin a calculation in C than to go from one to the next, and which of both it is nobody sees. *)
+let%test_unit "few documents, or some more" =
+  let few = !Reader.few in
+  Fun.protect ~finally:(fun () -> Reader.few := few) @@ fun () ->
+  with_db (fun db ->
+      let named ?kind name = let c = Engine.collection db name in Engine.create_collection db c ?kind (); c in
+      let c = named "t" and series = named ~kind:(Kind.series ~meta:"m" "t") "series" in
+      index db c [ ("m", up) ];
+      List.iter (fun c -> ignore (Engine.insert_many db c (take 60 docs))) [ c; series ];
+      let large = List.init 3 (fun k -> d [ ("_id", i (1000 + k)); ("m", i 7); ("a", i k); ("b", i k); ("s", s (String.make 5000 's')) ]) in
+      ignore (Engine.insert_many db c large);
+      let below k = [ ("_id", d [ ("$lt", i k) ]) ] and some = d [ ("$in", l [ i 0; i 2 ]) ] in
+      let of_text = ("b", d [ ("$regex", s "x") ]) in
+      let either = [ ("$or", l [ d (below 4); d [ of_text ] ]) ] and with_test = ("a", d [ ("$lt", i 300) ]) :: below 30 in
+      let asked = [ [ ("_id", i 5) ]; [ ("_id", i 99) ]; [ ("m", i 7) ]; [ ("m", some) ]; with_test; either ] in
+      let looked effort = List.map (fun (look : Effort.look) -> look.matched) (Effort.looks effort) in
+      let ask few f = Reader.few := few; let effort = Effort.make () in let found = f effort in (found, looked effort) in
+      let same what f =
+        let expected, matched = ask 0 f in
+        List.iter (fun few -> let found, its = ask few f in check_docs what expected found; check (what ^ ", as many of them") (its = matched)) [ 1; 8; 50 ]
+      in
+      List.iter
+        (fun c ->
+          List.iter
+            (fun q ->
+              let what = Engine.name c ^ " " ^ Bson.to_string (d q) in
+              List.iter (fun behind -> same what (fun effort -> Engine.aggregate db ~effort c (match_ q :: by_a :: behind))) behind;
+              same what (fun effort -> Engine.aggregate db ~effort c [ match_ q; sort [ ("b", down) ]; limit 4; by_a ]);
+              same what (fun effort -> Engine.distinct db ~effort c "b" (d q)))
+            (List.init 12 below @ asked))
+        [ c; series ])
+
 let%test_unit "each stage has its documents counted, if somebody asks for that" =
   with_docs docs (fun db c ->
       let counted ~stages =

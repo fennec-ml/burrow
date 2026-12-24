@@ -472,7 +472,7 @@ int begin_cuts(cuts *c, scan *of, size_t *pieces) {
   uint32_t leaves;
   int rc;
   *c = (cuts){ .of = of, .entries = (uint32_t)entries };
-  if (of->ended || of->first < of->last || of->runs_end - of->runs != 1 || p->end - p->at != 1 || of->once || of->each || of->asked.n_places) return MDB_INCOMPATIBLE;
+  if (of->ended || of->runs_end - of->runs != 1 || p->end - p->at != 1 || of->once || of->each || of->asked.n_places) return MDB_INCOMPATIBLE;
   if ((rc = walk_ready(of->txn, of->records, 1, &leaves)) != MDB_SUCCESS) return rc;
   if ((rc = walk_ready(of->txn, of->runs->table, c->entries, &c->leaves)) != MDB_SUCCESS) return rc;
   *pieces = entries_of(of, ENOUGH * entries) / entries;

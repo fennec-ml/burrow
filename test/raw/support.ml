@@ -71,6 +71,12 @@ let trial txn index ?(backwards = false) ~steps range values =
   Scan.close scan;
   found
 
+(* A calculation of all that a scan leads to, which can have found the first ones before. *)
+let follow ?helpers ?test t scan =
+  let begun = Random.bool () in
+  if begun then Scan.fill scan test ~steps:(Random.int 100) ~most:(Random.int 20);
+  Calculate.follow ?helpers ~begun t scan
+
 (* what comes of a calculation, and of one of single values: they are gone when the next ones come *)
 let documents_of t = List.of_seq (Seq.concat_map (fun raws -> List.to_seq (List.map Raw.decode raws)) (Calculate.documents t))
 let ids = List.map (function Bson.Document [ ("_id", v) ] -> v | doc -> fail ("not an _id alone: " ^ Bson.to_string doc))

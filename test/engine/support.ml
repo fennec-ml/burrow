@@ -10,6 +10,9 @@ let down = i (-1)
 let show_docs docs = String.concat "\n" (List.map Bson.to_string docs)
 let dirs = ref 0
 
+(* What is asked here of a few documents is asked to see what C makes of them. *)
+let () = Reader.few := 0
+
 let rec remove path =
   if Sys.is_directory path then begin
     Array.iter (fun f -> remove (Filename.concat path f)) (Sys.readdir path);

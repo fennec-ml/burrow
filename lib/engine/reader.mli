@@ -73,6 +73,10 @@ val count : _ Catalog.work -> Catalog.collection -> ?most:int -> Query.Matcher.t
 
 val distinct : _ Catalog.work -> Catalog.collection -> ?collation:Query.Collation.t -> Query.Matcher.t -> string -> Bson.t list
 
+val few : int ref
+(** With no more documents than these, if they are not large, a [distinct] and a [$group] go from one to the next in OCaml, since it takes as long to begin
+    a calculation in C. For a test of C it is 0. *)
+
 val alike : _ Catalog.work -> Catalog.collection -> Catalog.index -> bytes:int -> Bson.t list list * bool
 (** The [_id]s of documents that have a key of the index together, key by key, until they take so many bytes; and whether these are all. *)
 

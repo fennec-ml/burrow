@@ -70,7 +70,7 @@ val passed : t -> int array
 val next : ?steps:int -> t -> Query.Selector.test option -> most:int -> Raw.t list
 (** The test is for all that is not certain. After so many [steps], entries or documents, the call ends. *)
 
-val fill : t -> Query.Selector.test option -> unit
+val fill : ?steps:int -> ?most:int -> t -> Query.Selector.test option -> unit
 (** As [next], for others in C who use the batch where it is. *)
 
 val items : t -> Raw.t list

@@ -36,6 +36,7 @@ typedef struct {
   source source;
   gathering *gathering;
   scan *scan;
+  const items *begun; /* what it has found before, which comes first, or NULL */
   item *given;
   uint32_t at, count, room;
   int passing;
