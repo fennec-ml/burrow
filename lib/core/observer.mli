@@ -72,9 +72,9 @@ type shown
 val is_window : query -> bool
 (** Whether one document can push out another or let it in: with [skip] or [limit]. *)
 
-val wide : Backend.query -> Backend.query
-(** What to read for {!show}: whole documents, and for a window all from the first one on and some more than it shows. When one
-    leaves it, the next one is known then. *)
+val wide : query -> Backend.query -> Backend.query
+(** What to read for {!show}, if this is asked: for a window all from the first one on and some more than it shows. When one leaves it, the next one is known
+    then. Of each document it asks for the fields that are shown or sorted by, and whoever has the whole of it may as well give that. *)
 
 val show : query -> remember:bool -> row list -> shown
 (** Of what {!wide} has found. With [remember] all that is shown is kept, for who does not hear how a document was before a

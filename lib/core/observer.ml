@@ -135,8 +135,17 @@ let is_window q = q.skip > 0 || q.limit > 0
 let reserve limit = max 10 limit
 let most q = Num.sum (wanted q) (reserve q.limit)
 
-let wide (q : Backend.query) =
-  { q with skip = 0; limit = (if q.limit = 0 then 0 else Num.sum (Num.sum q.skip q.limit) (reserve q.limit)); fields = Document [] }
+(* A row has the document as it is shown, and the values by which it is sorted. *)
+let of_a_row q : Bson.t =
+  match Projection.paths q.projection with
+  | Some shown when not (q.scored || Projection.positional q.projection) ->
+    let near = Option.map (fun (near : Matcher.near) -> near.field) (Matcher.near q.selector) in
+    let read = ("_id" :: Option.to_list near) @ List.map fst (Sorter.fields q.order) @ shown in
+    Document (List.map (fun name -> (name, Bson.Int 1)) (Path.tops read))
+  | _ -> Document []
+
+let wide q (asked : Backend.query) =
+  { asked with skip = 0; limit = (if q.limit = 0 then 0 else most q); fields = of_a_row q }
 
 let show q ~remember rows =
   if is_window q then

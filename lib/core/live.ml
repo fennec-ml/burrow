@@ -217,8 +217,9 @@ let join t (asked : Backend.query) ~text ~read =
     let query = asking asked words in
     let kept = t.remember || is_text || Observer.is_window query in
     let g =
-      { number = count t; name; text; words; query; read = read (Observer.wide asked); kept; shown = (if kept then None else Some (Observer.show query ~remember:false []));
-        at = min_int; behind = false; members = 1; listeners = Numbers.empty; late = []; news = Hearer.create ignore; route = None; due = [] }
+      { number = count t; name; text; words; query; read = read (Observer.wide query asked); kept;
+        shown = (if kept then None else Some (Observer.show query ~remember:false [])); at = min_int; behind = false; members = 1;
+        listeners = Numbers.empty; late = []; news = Hearer.create ignore; route = None; due = [] }
     in
     g.news <- Hearer.create (evaluate t g);
     if kept then t.tardy <- Numbers.add g.number g t.tardy else Hearer.ready g.news;

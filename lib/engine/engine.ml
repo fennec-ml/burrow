@@ -918,10 +918,11 @@ let observe t c ?settled q tell =
   let c = Catalog.seen t.catalog c in
   let read asked =
     let q = Observer.query asked in
+    let give = Reader.with_score ?only:(Query.Projection.paths q.projection) in
     let found catalog txn =
       let w = Catalog.work catalog txn and c = Catalog.seen catalog c in
       Views.refuse_to_observe w c;
-      (Store.id txn, List.map (fun doc -> (Observer.nowhere, doc)) (Reader.find ?most:t.most w c q ~give:Reader.(with_score ?only:None)))
+      (Store.id txn, List.map (fun doc -> (Observer.nowhere, doc)) (Reader.find ?most:t.most w c q ~give))
     in
     fun () -> within t ~using:(fun f -> catch_up t; Commits.read t.commits f) found
   in

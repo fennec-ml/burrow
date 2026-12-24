@@ -416,6 +416,7 @@ gets the documents of a change stream, of which there is one for each database h
 - A `$text` is asked of the document that has changed, by the index but not in it: that takes some 20 µs for a mail and a search. What was found is kept,
   for if the index is made anew with other weights or fields, all is read again and compared.
 - A commit is told at once, with what came of it, and not what went in and out again meanwhile.
+- What is read at the beginning are the fields that the query shows or sorts by.
 
 `fence` answers the question that comes up after a write: have my observers heard of it? On a server they have when the change stream has come to the time
 of the write.

@@ -54,7 +54,7 @@ val observe :
 (** Tells what the query finds before it returns, and from then on what changes, until the function that it returns is called. After all that was found, and
     after all that a commit has changed, it calls [settled].
 
-    [read query ()] reads. It runs outside of all locks, and its first argument alone may prepare it.
+    [read query ()] reads. It runs outside of all locks, and its first argument alone may prepare it. More than the [fields] that it is asked for does no harm.
 
     A query that others observe already need not be read, if they know all that this one has to see: what the caller has
     written, above all. [known at] says so, where they read at [at] and have heard of everything since that was told. Without

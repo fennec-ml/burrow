@@ -679,7 +679,9 @@ let any_queries c ~settle =
        query ~selector:(doc [ ("$or", Bson.array [ doc [ ("room", int 1) ]; doc [ ("n", int 3) ] ]) ]) ~sort:(n 1) ~skip:1 ();
        query ~selector:(doc [ near ]) ~limit:3 (); query ~selector:(doc [ ("room", int 1); near ]) ~skip:1 ~limit:2 ();
        query ~selector:(called "ADA") (); query ~selector:(called "ADA") ~collation:in_any_case ();
-       query ~sort:(doc [ ("name", int 1); ("_id", int 1) ]) ~limit:3 ~collation:in_any_case () |]
+       query ~sort:(doc [ ("name", int 1); ("_id", int 1) ]) ~limit:3 ~collation:in_any_case ();
+       query ~sort:(n 1) ~skip:1 ~limit:3 ~fields:(doc [ ("room", int 1) ]) (); query ~selector:(doc [ near ]) ~limit:2 ~fields:(doc [ ("name", int 1) ]) ();
+       query ~selector:(called "ADA") ~sort:(doc [ ("at.coordinates", int 1); ("_id", int 1) ]) ~fields:(doc [ ("n", int 1) ]) () |]
   in
   let any_query () = queries.(any (Array.length queries)) in
   (* an id can be anything, and those of two documents nearly the same *)

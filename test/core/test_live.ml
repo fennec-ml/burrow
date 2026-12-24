@@ -134,6 +134,22 @@ let counting c query =
   let read q () = incr reads; (0, List.mapi (fun at doc -> (at, doc)) (C.fetch (C.of_query c q))) in
   (live, reads, fun tell -> Live.observe live ~read query tell)
 
+let%test_unit "what is shown and sorted by is read, and no more" =
+  let asked (query : Backend.query) =
+    let fields = ref Bson.Null in
+    let read (q : Backend.query) = fields := q.fields; fun () -> (0, []) in
+    Live.observe (Live.create ()) ~read query ignore ();
+    !fields
+  in
+  let shows what ~expected query = check_eq what ~expected:(List.map (fun name -> (name, i 1)) expected) ~got:(Bson.fields (asked query)) in
+  let names = d [ ("name", i 1); ("home.city", i 1) ] in
+  shows "all of it" ~expected:[] (Backend.query ~sort:(d [ ("n", i 1) ]) ());
+  shows "the fields and the _id" ~expected:[ "_id"; "home"; "name" ] (Backend.query ~fields:names ());
+  shows "the _id though it is not shown" ~expected:[ "_id"; "n" ] (Backend.query ~fields:(d [ ("_id", i 0); ("n", i 1) ]) ());
+  shows "what a window is sorted by" ~expected:[ "_id"; "at"; "home"; "name" ] (Backend.query ~fields:names ~sort:(d [ ("at.hour", i (-1)) ]) ~limit:3 ());
+  shows "for all but one field all of it" ~expected:[] (Backend.query ~fields:(d [ ("name", i 0) ]) ());
+  shows "for the element that was found all of it" ~expected:[] (Backend.query ~selector:(d [ ("tags", i 3) ]) ~fields:(d [ ("tags.$", i 1) ]) ())
+
 let written ?before ?after at id place = Live.Written (at, [ { id = i id; place; is_new = before = None; before; after } ])
 
 let%test_unit "the same query is one, however many observe it" =
