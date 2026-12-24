@@ -114,7 +114,9 @@ let%test_unit "which are alike" =
       ignore (make [ ("n", "n_1", []) ]);
       is "the same again" "note" (s "all indexes already exist") (make [ ("n", "n_1", [ ("background", yes) ]) ]);
       let refused code why specs =
-        let say = function Query.Refused.Refused (c, text) -> c = code && String.starts_with ~prefix:why text | _ -> false in
+        (* what is found out while it is built has a beginning of its own, see specifications.txt in ../conformance *)
+        let told text = String.starts_with ~prefix:why text || String.starts_with ~prefix:"Index build failed: " text && String.ends_with ~suffix:why text in
+        let say = function Query.Refused.Refused (c, text) -> c = code && told text | _ -> false in
         check_raises why say (fun () -> make specs)
       in
       refused 85 "Index already exists with a different name: n_1" [ ("n", "other", []) ];

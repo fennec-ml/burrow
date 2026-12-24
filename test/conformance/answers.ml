@@ -38,7 +38,10 @@ let rec like (mongod : B.t) (v : B.t) : B.t =
   | _ -> v
 
 (* of these it has the types of the numbers too, and every digit *)
-let is_exact topic = List.mem topic [ "update"; "changes"; "events"; "output"; "stages"; "joins"; "numbers"; "arrays"; "texts"; "collations"; "transactions" ]
+let exact =
+  [ "update"; "changes"; "events"; "output"; "stages"; "joins"; "numbers"; "arrays"; "texts"; "collations"; "transactions"; "specifications" ]
+
+let is_exact topic = List.mem topic exact
 
 let said show f = match f () with v -> show v | exception Refused.Refused (code, _) -> Printf.sprintf "refused with %d" code
 let expected show v = match v with B.Document [ ("error", Int code) ] -> Printf.sprintf "refused with %d" code | v -> show v

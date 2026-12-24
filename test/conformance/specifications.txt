@@ -1,0 +1,348 @@
+# Specifications of indexes: what becomes of them, as listIndexes tells it, and what is said of those that are refused. They are asked for in a new
+# collection: a plain one, or a "series" (of the time t and the meta m), one that is "clustered", one with a collation ("french"), or "none" that is there.
+
+# ---- what it has to have
+{"ask": [{"key": {"a": 1}, "name": "n"}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n"}]
+{"ask": [{"name": "n"}]}
+=> {"error":{"$numberInt":"9"},"says":"Error in specification { name: \"n\" } :: caused by :: The 'key' field is a required property of an index specification"}
+{"ask": [{"key": {"a": 1}}]}
+=> {"error":{"$numberInt":"9"},"says":"Error in specification { key: { a: 1 } } :: caused by :: The 'name' field is a required property of an index specification"}
+{"ask": [{"key": 5, "name": "n"}]}
+=> {"error":{"$numberInt":"14"},"says":"Error in specification { key: 5, name: \"n\" } :: caused by :: The field 'key' must be an object, but got int"}
+{"ask": [{"key": {"a": 1}, "name": 5}]}
+=> {"error":{"$numberInt":"14"},"says":"Error in specification { key: { a: 1 }, name: 5 } :: caused by :: The field 'name' must be a string, but got int"}
+{"ask": [{"key": {}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: {}, name: \"n\" } :: caused by :: Index keys cannot be empty."}
+{"ask": [{"key": {"a": 1}, "name": "n", "nonsense": 1, "unique": "x"}]}
+=> {"error":{"$numberInt":"197"},"says":"Error in specification { key: { a: 1 }, name: \"n\", nonsense: 1, unique: \"x\" } :: caused by :: The field 'nonsense' is not valid for an index specification. Specification: { key: { a: 1 }, name: \"n\", nonsense: 1, unique: \"x\" }"}
+{"ask": [{"key": {"a": 1}, "name": "n", "unique": "x", "nonsense": 1}]}
+=> {"error":{"$numberInt":"197"},"says":"Error in specification { key: { a: 1 }, name: \"n\", unique: \"x\", nonsense: 1 } :: caused by :: The field 'nonsense' is not valid for an index specification. Specification: { key: { a: 1 }, name: \"n\", unique: \"x\", nonsense: 1 }"}
+
+# ---- its name
+{"ask": [{"key": {"a": 1}, "name": ""}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"\", v: 2 } :: caused by :: index name cannot be empty"}
+{"ask": [{"key": {"a": 1}, "name": "*"}]}
+=> {"error":{"$numberInt":"2"},"says":"The index name '*' is not valid."}
+{"ask": [{"key": {"a": 1}, "name": "a\u0000b"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"a\u0000b\", v: 2 } :: caused by :: index name cannot contain NUL bytes"}
+{"ask": [{"key": {"a": 1}, "name": "_id_"}]}
+=> {"error":{"$numberInt":"2"},"says":"The index name '_id_' is reserved for the _id index, which must have key pattern {_id: 1}, found key: { a: 1 }"}
+{"ask": [{"key": {"_id": 1}, "name": "other"}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"}]
+{"ask": [{"key": {"_id": -1}, "name": "n"}]}
+=> {"error":{"$numberInt":"2"},"says":"The field 'key' for an _id index must be {_id: 1}, but got { _id: -1 }"}
+{"ask": [{"key": {"_id": "hashed"}, "name": "n"}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"_id":"hashed"},"name":"n"}]
+
+# ---- its fields
+{"ask": [{"key": {"a": 0}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 0 }, name: \"n\" } :: caused by :: Values in the index key pattern cannot be 0."}
+{"ask": [{"key": {"a": true}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: true }, name: \"n\" } :: caused by :: Values in v:2 index key pattern cannot be of type bool. Only numbers > 0, numbers < 0, and strings are allowed."}
+{"ask": [{"key": {"a": {"$numberDouble": "NaN"}}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: nan }, name: \"n\" } :: caused by :: Values in the index key pattern cannot be NaN."}
+{"ask": [{"key": {"a": {"$numberDouble": "-0.5"}, "b": {"$numberLong": "3"}, "c": {"$numberDecimal": "1.50"}}, "name": "n"}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberDouble":"-0.5"},"b":{"$numberLong":"3"},"c":{"$numberDecimal":"1.50"}},"name":"n"}]
+{"ask": [{"key": {"a": "x"}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: \"x\" }, name: \"n\" } :: caused by :: Unknown index plugin 'x'"}
+{"ask": [{"key": {"a": "", "b": 0}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: \"\", b: 0 }, name: \"n\" } :: caused by :: Values in the index key pattern cannot be 0."}
+{"ask": [{"key": {"a": ""}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: \"\" }, name: \"n\" } :: caused by :: Values in the index key pattern cannot be empty strings"}
+{"ask": [{"key": {"a": "2d", "b": "2dsphere"}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: \"2d\", b: \"2dsphere\" }, name: \"n\" } :: caused by :: Can't use more than one index plugin for a single index."}
+{"ask": [{"key": {"a": "geoHaystack"}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: \"geoHaystack\" }, name: \"n\" } :: caused by :: GeoHaystack indexes cannot be created in version 5.0 and above"}
+{"ask": [{"key": {"": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { : 1 }, name: \"n\" } :: caused by :: Index keys cannot be an empty field."}
+{"ask": [{"key": {"a..b": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a..b: 1 }, name: \"n\" } :: caused by :: Index keys cannot contain an empty field."}
+{"ask": [{"key": {"a.": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a.: 1 }, name: \"n\" } :: caused by :: Index keys cannot contain an empty field."}
+{"ask": [{"key": {"$a": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { $a: 1 }, name: \"n\" } :: caused by :: Index key contains an illegal field name: field name starts with '$'."}
+{"ask": [{"key": {"a.$b": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a.$b: 1 }, name: \"n\" } :: caused by :: Index key contains an illegal field name: field name starts with '$'."}
+{"ask": [{"key": {"a.$id": 1}, "name": "n"}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a.$id":{"$numberInt":"1"}},"name":"n"}]
+{"ask": [{"key": {"_fts": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { _fts: 1 }, name: \"n\" } :: caused by :: Index key contains an illegal field name: '_fts'"}
+
+# ---- its version, and what is on or off
+{"ask": [{"key": {"a": 1}, "name": "n", "v": 1}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"1"},"key":{"a":{"$numberInt":"1"}},"name":"n"}]
+{"ask": [{"key": {"a": 1}, "name": "n", "v": {"$numberDouble": "2.5"}}]}
+=> {"error":{"$numberInt":"2"},"says":"Error in specification { key: { a: 1 }, name: \"n\", v: 2.5 } :: caused by :: Index version must be representable as a 32-bit integer, but got 2.5"}
+{"ask": [{"key": {"a": 1}, "name": "n", "v": 3}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", v: 3 } :: caused by :: Invalid index specification { key: { a: 1 }, name: \"n\", v: 3 }; cannot create an index with v=3"}
+{"ask": [{"key": {"a": 1}, "name": "n", "v": "2"}]}
+=> {"error":{"$numberInt":"14"},"says":"Error in specification { key: { a: 1 }, name: \"n\", v: \"2\" } :: caused by :: The field 'v' must be a number, but got string"}
+{"ask": [{"key": {"a": 1}, "name": "n", "v": {"$numberDouble": "1e300"}}]}
+=> {"error":{"$numberInt":"2"},"says":"Error in specification { key: { a: 1 }, name: \"n\", v: 1e+300 } :: caused by :: Index version must be representable as a 32-bit integer, but got 1e+300"}
+{"ask": [{"key": {"a": 1}, "name": "n", "unique": 1, "sparse": {"$numberDouble": "0.0"}, "background": 5}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n","background":true,"unique":true,"sparse":false}]
+{"ask": [{"key": {"a": 1}, "name": "n", "unique": null}]}
+=> {"error":{"$numberInt":"14"},"says":"Error in specification { key: { a: 1 }, name: \"n\", unique: null } :: caused by :: The field 'unique has value unique: null, which is not convertible to bool"}
+{"ask": [{"key": {"a": 1}, "name": "n", "hidden": 1}]}
+=> {"error":{"$numberInt":"14"},"says":"Error in specification { key: { a: 1 }, name: \"n\", hidden: 1 } :: caused by :: The field 'hidden' must be a bool, but got int"}
+{"ask": [{"key": {"a": 1}, "name": "n", "unique": false, "hidden": false, "sparse": false, "background": false}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n","background":false,"sparse":false}]
+{"ask": [{"key": {"a": 1}, "name": "n", "unique": true, "prepareUnique": true}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", unique: true, prepareUnique: true } :: caused by :: Invalid index specification { key: { a: 1 }, name: \"n\", unique: true, prepareUnique: true }; cannot create an index with the 'unique' option and the 'prepareUnique' option"}
+{"ask": [{"key": {"a": 1}, "name": "n", "prepareUnique": true, "hidden": true, "ns": "x", "dropDups": true}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n","hidden":true,"prepareUnique":true}]
+
+# ---- when documents go
+{"ask": [{"key": {"a": 1}, "name": "n", "expireAfterSeconds": {"$numberDouble": "5.9"}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n","expireAfterSeconds":{"$numberInt":"5"}}]
+{"ask": [{"key": {"a": 1}, "name": "n", "expireAfterSeconds": -1}]}
+=> {"error":{"$numberInt":"67"},"says":". Index spec: { key: { a: 1 }, name: \"n\", expireAfterSeconds: -1 } :: caused by :: TTL index 'expireAfterSeconds' option cannot be less than 0"}
+{"ask": [{"key": {"a": 1}, "name": "n", "expireAfterSeconds": "x"}]}
+=> {"error":{"$numberInt":"67"},"says":". Index spec: { key: { a: 1 }, name: \"n\", expireAfterSeconds: \"x\" } :: caused by :: TTL index 'expireAfterSeconds' option must be numeric, but received a type of 'string"}
+{"ask": [{"key": {"a": 1}, "name": "n", "expireAfterSeconds": {"$numberDouble": "NaN"}}]}
+=> {"error":{"$numberInt":"67"},"says":". Index spec: { key: { a: 1 }, name: \"n\", expireAfterSeconds: nan } :: caused by :: TTL index 'expireAfterSeconds' option must not be NaN"}
+{"ask": [{"key": {"a": 1}, "name": "n", "expireAfterSeconds": {"$numberLong": "3000000000"}}]}
+=> {"error":{"$numberInt":"67"},"says":". Index spec: { key: { a: 1 }, name: \"n\", expireAfterSeconds: 3000000000 } :: caused by :: TTL index 'expireAfterSeconds' must be within the range of a 32-bit integer"}
+{"ask": [{"key": {"a": 1, "b": 1}, "name": "n", "expireAfterSeconds": 5}]}
+=> {"error":{"$numberInt":"67"},"says":"TTL indexes are single-field indexes, compound indexes do not support TTL. Index spec: { key: { a: 1, b: 1 }, name: \"n\", expireAfterSeconds: 5 }"}
+{"ask": [{"key": {"_id": 1}, "name": "_id_", "expireAfterSeconds": 5}]}
+=> {"error":{"$numberInt":"197"},"says":"The field 'expireAfterSeconds' is not valid for an _id index specification. Specification: { key: { _id: 1 }, name: \"_id_\", expireAfterSeconds: 5, v: 2 }"}
+
+# ---- which documents it has
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": 5}]}
+=> {"error":{"$numberInt":"14"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: 5 } :: caused by :: The field 'partialFilterExpression' must be an object, but got int"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n","partialFilterExpression":{}}]
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": {"$gt": 1, "$lte": 5}, "$or": [{"b": 1}, {"c": {"$exists": true}}], "d": {"$in": [1, 2]}, "e": {"$type": "string"}}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n","partialFilterExpression":{"a":{"$gt":{"$numberInt":"1"},"$lte":{"$numberInt":"5"}},"$or":[{"b":{"$numberInt":"1"}},{"c":{"$exists":true}}],"d":{"$in":[{"$numberInt":"1"},{"$numberInt":"2"}]},"e":{"$type":"string"}}}]
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": {"$all": [1, 2]}}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n","partialFilterExpression":{"a":{"$all":[{"$numberInt":"1"},{"$numberInt":"2"}]}}}]
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": {"$ne": 1}}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { a: { $ne: 1 } }, v: 2 } :: caused by :: Expression not supported in partial index: $not\n    a $eq 1\n"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"$or": [{"a": 1}, {"b": {"$exists": false}}]}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { $or: [ { a: 1 }, { b: { $exists: false } } ] }, v: 2 } :: caused by :: Expression not supported in partial index: $not\n    b exists\n"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"b": 1, "a": {"$not": {"$gt": 1, "$lt": 0}}}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { b: 1, a: { $not: { $gt: 1, $lt: 0 } } }, v: 2 } :: caused by :: Expression not supported in partial index: $not\n    $and\n        a $gt 1\n        a $lt 0\n"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"$nor": [{"a": 1}, {"b": {"$gt": 2}, "c": "x"}]}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { $nor: [ { a: 1 }, { b: { $gt: 2 }, c: \"x\" } ] }, v: 2 } :: caused by :: Expression not supported in partial index: $nor\n    a $eq 1\n    $and\n        b $gt 2\n        c $eq \"x\"\n"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": {"$elemMatch": {"b": 1, "c": {"$gt": 1}}}}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { a: { $elemMatch: { b: 1, c: { $gt: 1 } } } }, v: 2 } :: caused by :: Expression not supported in partial index: a $elemMatch (obj)\n    $and\n        b $eq 1\n        c $gt 1\n"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": {"$elemMatch": {"$gt": 1, "$ne": 5}}}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { a: { $elemMatch: { $gt: 1, $ne: 5 } } }, v: 2 } :: caused by :: Expression not supported in partial index: a $elemMatch (value)\n     $gt 1\n    $not\n         $eq 5\n"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": {"$nin": [2, {"$regularExpression": {"pattern": "x", "options": "i"}}, "y"]}}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { a: { $nin: [ 2, /x/i, \"y\" ] } }, v: 2 } :: caused by :: Expression not supported in partial index: $not\n    a $in [ 2 \"y\"/x/i ]\n"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": {"$regex": "x", "$options": "i"}}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { a: /x/i }, v: 2 } :: caused by :: Expression not supported in partial index: a regex /x/i\n"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": {"$size": 2}}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { a: { $size: 2 } }, v: 2 } :: caused by :: Expression not supported in partial index: a $size : 2\n"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": {"$mod": [4, 1]}}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { a: { $mod: [ 4, 1 ] } }, v: 2 } :: caused by :: Expression not supported in partial index: a mod 4 % x == 1\n"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": {"$bitsAllSet": 5}}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { a: { $bitsAllSet: 5 } }, v: 2 } :: caused by :: Expression not supported in partial index: a $bitsAllSet: [0, 2]\n"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"$sampleRate": {"$numberDouble": "0.25"}}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { $sampleRate: 0.25 }, v: 2 } :: caused by :: Expression not supported in partial index: $expr {$lt: [{$rand: {}}, {$const: 0.25}]}\n"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"$alwaysTrue": 1}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { $alwaysTrue: 1 }, v: 2 } :: caused by :: Expression not supported in partial index: $alwaysTrue: 1\n"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"$expr": {"$eq": ["$a", 1]}}}]}
+=> {"error":{"$numberInt":"224"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { $expr: { $eq: [ \"$a\", 1 ] } } } :: caused by :: $expr is not allowed in this context"}
+{"ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": {"$nonsense": 1}}}]}
+=> {"error":{"$numberInt":"2"},"says":"Error in specification { key: { a: 1 }, name: \"n\", partialFilterExpression: { a: { $nonsense: 1 } } } :: caused by :: unknown operator: $nonsense"}
+
+# ---- its order
+{"ask": [{"key": {"a": 1}, "name": "n", "collation": {"locale": "de"}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n","collation":{"locale":"de","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]
+{"ask": [{"key": {"a": 1}, "name": "n", "collation": {"locale": "simple"}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n"}]
+{"ask": [{"key": {"a": 1}, "name": "n", "collation": {}}]}
+=> {"error":{"$numberInt":"2"},"says":"Error in specification { key: { a: 1 }, name: \"n\", collation: {} } :: caused by :: The field 'collation' cannot be an empty object."}
+{"ask": [{"key": {"a": 1}, "name": "n", "collation": 5}]}
+=> {"error":{"$numberInt":"14"},"says":"Error in specification { key: { a: 1 }, name: \"n\", collation: 5 } :: caused by :: The field 'collation' must be an object, but got int"}
+{"ask": [{"key": {"a": 1}, "name": "n", "collation": {"locale": "xx"}}]}
+=> {"error":{"$numberInt":"2"},"says":"failed to add collation information to index spec for index creation: { key: { a: 1 }, name: \"n\", collation: { locale: \"xx\" }, v: 2 } :: caused by :: Field 'locale' is invalid in: { locale: \"xx\" }"}
+{"ask": [{"key": {"a": 1}, "name": "n", "collation": {"locale": "de"}, "v": 1}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", collation: { locale: \"de\" }, v: 1 } :: caused by :: Invalid index specification { key: { a: 1 }, name: \"n\", collation: { locale: \"de\" }, v: 1 }; cannot create an index with the 'collation' option and v=1"}
+{"ask": [{"key": {"a": "text"}, "name": "n", "collation": {"locale": "de"}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: \"text\" }, name: \"n\", v: 2, collation: { locale: \"de\", caseLevel: false, caseFirst: \"off\", strength: 3, numericOrdering: false, alternate: \"non-ignorable\", maxVariable: \"punct\", normalization: false, backwards: false, version: \"57.1\" } } :: caused by :: Index type 'text' does not support collation: { locale: \"de\", caseLevel: false, caseFirst: \"off\", strength: 3, numericOrdering: false, alternate: \"non-ignorable\", maxVariable: \"punct\", normalization: false, backwards: false, version: \"57.1\" }"}
+{"on": "french", "ask": [{"key": {"a": 1}, "name": "n"}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"fr","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n","collation":{"locale":"fr","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]
+{"on": "french", "ask": [{"key": {"a": 1}, "name": "n", "collation": {"locale": "simple"}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"fr","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n"}]
+{"on": "french", "ask": [{"key": {"a": 1}, "name": "n", "v": 1}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"fr","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"1"},"key":{"a":{"$numberInt":"1"}},"name":"n"}]
+{"on": "french", "ask": [{"key": {"_id": 1}, "name": "_id_"}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"fr","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]
+{"on": "french", "ask": [{"key": {"_id": 1}, "name": "_id_", "collation": {"locale": "de"}}]}
+=> {"error":{"$numberInt":"2"},"says":"The _id index must have the same collation as the collection. Index collation: { locale: \"de\", caseLevel: false, caseFirst: \"off\", strength: 3, numericOrdering: false, alternate: \"non-ignorable\", maxVariable: \"punct\", normalization: false, backwards: false, version: \"57.1\" }, collection collation: { locale: \"fr\", caseLevel: false, caseFirst: \"off\", strength: 3, numericOrdering: false, alternate: \"non-ignorable\", maxVariable: \"punct\", normalization: false, backwards: false, version: \"57.1\" }"}
+
+# ---- of texts and places
+{"ask": [{"key": {"a": "text"}, "name": "n"}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"name":"n","weights":{"a":{"$numberInt":"1"}},"default_language":"english","language_override":"language","textIndexVersion":{"$numberInt":"3"}}]
+{"ask": [{"key": {"x": 1, "_fts": "text", "_ftsx": 1, "y": -1}, "name": "n", "weights": {"b": {"$numberDouble": "2.7"}, "a": 1}, "default_language": "german", "language_override": "l", "textIndexVersion": 2}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"x":{"$numberInt":"1"},"_fts":"text","_ftsx":{"$numberInt":"1"},"y":{"$numberInt":"-1"}},"name":"n","weights":{"a":{"$numberInt":"1"},"b":{"$numberInt":"2"}},"default_language":"german","language_override":"l","textIndexVersion":{"$numberInt":"2"}}]
+{"ask": [{"key": {"a": "text"}, "name": "n", "weights": {"a": 0}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: \"text\" }, name: \"n\", weights: { a: 0 }, v: 2 } :: caused by :: text index weight must be in the exclusive interval (0,100000) but found: 0"}
+{"ask": [{"key": {"a": "text"}, "name": "n", "weights": 5}]}
+=> {"error":{"$numberInt":"14"},"says":"Error in specification { key: { a: \"text\" }, name: \"n\", weights: 5 } :: caused by :: The field 'weights' must be an object, but got int"}
+{"ask": [{"key": {"a": 1}, "name": "n", "weights": {"a": 1}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", weights: { a: 1 } } :: caused by :: Invalid index specification { key: { a: 1 }, name: \"n\", weights: { a: 1 } }; the field 'weights' can only be specified with text indexes"}
+{"ask": [{"key": {"a": "text"}, "name": "n", "default_language": "klingon"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: \"text\" }, name: \"n\", default_language: \"klingon\", v: 2 } :: caused by :: default_language is not valid"}
+{"ask": [{"key": {"a": "text"}, "name": "n", "textIndexVersion": 4}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: \"text\" }, name: \"n\", textIndexVersion: 4, v: 2 } :: caused by :: bad textIndexVersion: 4"}
+{"ask": [{"key": {"a": "text", "b": 1, "c": "text"}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: \"text\", b: 1, c: \"text\" }, name: \"n\", v: 2 } :: caused by :: 'text' fields in index must all be adjacent"}
+{"ask": [{"key": {"a": "2dsphere"}, "name": "n", "finestIndexedLevel": 20, "coarsestIndexedLevel": {"$numberDouble": "3.7"}, "2dsphereIndexVersion": {"$numberLong": "3"}}]}
+=> {"error":{"$numberInt":"2"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: index build on empty collection failed: <uuid> :: caused by :: Expected field \"coarsestIndexedLevel\" to have a value exactly representable as a 64-bit integer, but found coarsestIndexedLevel: 3.7"}
+{"ask": [{"key": {"a": "2dsphere"}, "name": "n", "finestIndexedLevel": 31}]}
+=> {"error":{"$numberInt":"16748"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: index build on empty collection failed: <uuid> :: caused by :: finestIndexedLevel must be <= 30"}
+{"ask": [{"key": {"a": "2dsphere"}, "name": "n", "2dsphereIndexVersion": 9}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: \"2dsphere\" }, name: \"n\", 2dsphereIndexVersion: 9, v: 2 } :: caused by :: unsupported geo index version { 2dsphereIndexVersion : 2dsphereIndexVersion: 9 }, only versions: [1,2,3,4] are supported"}
+{"ask": [{"key": {"a": "2d"}, "name": "n", "min": -10, "max": 10, "bits": {"$numberDouble": "20.0"}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":"2d"},"name":"n","bits":{"$numberInt":"20"},"min":{"$numberDouble":"-10.0"},"max":{"$numberDouble":"10.0"}}]
+{"ask": [{"key": {"a": "2d"}, "name": "n", "bits": 33}]}
+=> {"error":{"$numberInt":"72"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: index build on empty collection failed: <uuid> :: caused by :: bits for hash must be > 0 and <= 32, but 33 bits were specified"}
+{"ask": [{"key": {"a": "2d"}, "name": "n", "min": 10, "max": -10}]}
+=> {"error":{"$numberInt":"72"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: index build on empty collection failed: <uuid> :: caused by :: region for hash must be valid and have positive area, but [10, -10] was specified"}
+{"ask": [{"key": {"b": 1, "a": "2d"}, "name": "n"}]}
+=> {"error":{"$numberInt":"16801"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: index build on empty collection failed: <uuid> :: caused by :: 2d has to be first in index"}
+
+# ---- on all fields
+{"ask": [{"key": {"$**": 1}, "name": "n", "wildcardProjection": {"a": 1, "b.c": 1}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"$**":{"$numberInt":"1"}},"name":"n","wildcardProjection":{"a":{"$numberInt":"1"},"b.c":{"$numberInt":"1"}}}]
+{"ask": [{"key": {"a": 1, "$**": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1, $**: 1 }, name: \"n\" } :: caused by :: Compound wildcard indexes on all fields must also specify 'wildcardProjection' option"}
+{"ask": [{"key": {"a": 1, "$**": 1}, "name": "n", "wildcardProjection": {"b": 0}}]}
+=> {"error":{"$numberInt":"7246209"},"says":"Error in specification { key: { a: 1, $**: 1 }, name: \"n\", wildcardProjection: { b: 0 } } :: caused by :: wildcardProjection paths must exclude all regular index fields, however 'a'is not excluded"}
+{"ask": [{"key": {"a": 1, "a.$**": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"7246204"},"says":"Error in specification { key: { a: 1, a.$**: 1 }, name: \"n\" } :: caused by :: A wildcard index field should not overlap with and index key fields if wildcard projection is empty, however 'a' is overlapping with the wildcard index field."}
+{"ask": [{"key": {"a.$**": 1}, "name": "n", "wildcardProjection": {"a": 1}}]}
+=> {"error":{"$numberInt":"9"},"says":"Error in specification { key: { a.$**: 1 }, name: \"n\", wildcardProjection: { a: 1 } } :: caused by :: The field 'wildcardProjection' is only allowed when 'key' is {\"$**\": ±1}"}
+{"ask": [{"key": {"$**": 1}, "name": "n", "wildcardProjection": {}}]}
+=> {"error":{"$numberInt":"9"},"says":"Error in specification { key: { $**: 1 }, name: \"n\", wildcardProjection: {} } :: caused by :: The 'wildcardProjection' field can't be an empty object"}
+{"ask": [{"key": {"$**": "hashed"}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { $**: \"hashed\" }, name: \"n\" } :: caused by :: Index key contains an illegal field name: field name starts with '$'."}
+
+# ---- what is said to those who keep it, and what does not go together
+{"ask": [{"key": {"a": 1}, "name": "n", "storageEngine": {"wiredTiger": {}}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n","storageEngine":{"wiredTiger":{}}}]
+{"ask": [{"key": {"a": 1}, "name": "n", "storageEngine": {}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", storageEngine: {}, v: 2 } :: caused by :: Empty \"storageEngine\" options are invalid. Please remove the field or include valid options."}
+{"ask": [{"key": {"a": 1}, "name": "n", "storageEngine": {"other": {}}}]}
+=> {"error":{"$numberInt":"72"},"says":"Error in specification { key: { a: 1 }, name: \"n\", storageEngine: { other: {} }, v: 2 } :: caused by :: other is not a registered storage engine for this server"}
+{"ask": [{"key": {"a": 1}, "name": "n", "storageEngine": {"wiredTiger": 5}}]}
+=> {"error":{"$numberInt":"2"},"says":"Error in specification { key: { a: 1 }, name: \"n\", storageEngine: { wiredTiger: 5 }, v: 2 } :: caused by :: 'storageEngine.wiredTiger' has to be an embedded document."}
+{"ask": [{"key": {"a": "hashed"}, "name": "n", "unique": true}]}
+=> {"error":{"$numberInt":"16764"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: index build on empty collection failed: <uuid> :: caused by :: Currently hashed indexes cannot guarantee uniqueness. Use a regular index."}
+{"on": "none", "ask": [{"key": {"a": "hashed"}, "name": "n", "unique": true}]}
+=> {"error":{"$numberInt":"16764"},"says":"Currently hashed indexes cannot guarantee uniqueness. Use a regular index."}
+{"docs": [{"_id": 1}], "ask": [{"key": {"a": "hashed"}, "name": "n", "unique": true}, {"key": {"b": 1}, "name": "b"}]}
+=> {"error":{"$numberInt":"16764"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: Caught exception during index builder (<uuid>) initialization on namespace conformance.plain (<uuid>). 2 index specs provided. First index spec: { v: 2, unique: true, key: { a: \"hashed\" }, name: \"n\" } :: caused by :: Currently hashed indexes cannot guarantee uniqueness. Use a regular index."}
+{"ask": [{"key": {"a": 1}, "name": "n", "sparse": true, "partialFilterExpression": {"a": 1}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { a: 1 }, name: \"n\", sparse: true, partialFilterExpression: { a: 1 }, v: 2 } :: caused by :: cannot mix \"partialFilterExpression\" and \"sparse\" options"}
+{"ask": [{"key": {"a": 1}, "name": "n", "originalSpec": {"key": {"b": 1}, "name": "n"}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n","originalSpec":{"key":{"b":{"$numberInt":"1"}},"name":"n","v":{"$numberInt":"2"}}}]
+
+# ---- what is there already
+{"there": [{"key": {"a": 1}, "name": "n"}], "ask": [{"key": {"a": 1}, "name": "n", "v": 2, "background": true}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n"}]
+{"there": [{"key": {"a": 1}, "name": "n"}], "ask": [{"key": {"a": 1}, "name": "other"}]}
+=> {"error":{"$numberInt":"85"},"says":"Index already exists with a different name: n"}
+{"there": [{"key": {"a": 1}, "name": "n"}], "ask": [{"key": {"b": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"86"},"says":"An existing index has the same name as the requested index. When index names are not specified, they are auto generated and can cause conflicts. Please refer to our documentation. Requested index: { v: 2, key: { b: 1 }, name: \"n\" }, existing index: { v: 2, key: { a: 1 }, name: \"n\" }"}
+{"there": [{"key": {"a": 1}, "name": "n"}], "ask": [{"key": {"a": 1}, "name": "n", "unique": true}]}
+=> {"error":{"$numberInt":"86"},"says":"An existing index has the same name as the requested index. When index names are not specified, they are auto generated and can cause conflicts. Please refer to our documentation. Requested index: { v: 2, unique: true, key: { a: 1 }, name: \"n\" }, existing index: { v: 2, key: { a: 1 }, name: \"n\" }"}
+{"there": [{"key": {"a": 1}, "name": "n"}], "ask": [{"key": {"a": 1}, "name": "u", "unique": true}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"u","unique":true}]
+{"there": [{"key": {"a": 1}, "name": "n"}], "ask": [{"key": {"a": 1}, "name": "n", "hidden": true}]}
+=> {"error":{"$numberInt":"85"},"says":"An equivalent index already exists with the same name but different options. Requested index: { v: 2, hidden: true, key: { a: 1 }, name: \"n\" }, existing index: { v: 2, key: { a: 1 }, name: \"n\" }"}
+{"there": [{"key": {"a": 1}, "name": "n", "expireAfterSeconds": 5}], "ask": [{"key": {"a": 1}, "name": "other", "expireAfterSeconds": 6}]}
+=> {"error":{"$numberInt":"85"},"says":"An equivalent index already exists with a different name and options. Requested index: { v: 2, key: { a: 1 }, name: \"other\", expireAfterSeconds: 6 }, existing index: { v: 2, key: { a: 1 }, name: \"n\", expireAfterSeconds: 5 }"}
+{"there": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": {"$eq": 1}}}], "ask": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": 1}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n","partialFilterExpression":{"a":{"$eq":{"$numberInt":"1"}}}}]
+{"there": [{"key": {"a": 1}, "name": "n", "partialFilterExpression": {"a": 1}}], "ask": [{"key": {"a": 1}, "name": "m", "partialFilterExpression": {"a": 2}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n","partialFilterExpression":{"a":{"$numberInt":"1"}}},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"m","partialFilterExpression":{"a":{"$numberInt":"2"}}}]
+{"there": [{"key": {"a": 1}, "name": "n"}], "ask": [{"key": {"a": 1}, "name": "m", "collation": {"locale": "de"}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"n"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"m","collation":{"locale":"de","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]
+{"there": [{"key": {"a": "text"}, "name": "n"}], "ask": [{"key": {"b": "text"}, "name": "m"}]}
+=> {"error":{"$numberInt":"85"},"says":"An equivalent index already exists with a different name and options. Requested index: { v: 2, key: { _fts: \"text\", _ftsx: 1 }, name: \"m\", weights: { b: 1 }, default_language: \"english\", language_override: \"language\", textIndexVersion: 3 }, existing index: { v: 2, key: { _fts: \"text\", _ftsx: 1 }, name: \"n\", weights: { a: 1 }, default_language: \"english\", language_override: \"language\", textIndexVersion: 3 }"}
+{"ask": [{"key": {"a": 1}, "name": "n"}, {"key": {"a": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"68"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: index build on empty collection failed: <uuid> :: caused by :: Identical index already exists: n"}
+{"docs": [{"_id": 1}], "ask": [{"key": {"a": 1}, "name": "n"}, {"key": {"a": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"96"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: Cannot build two identical indexes. Try again without duplicate indexes."}
+{"on": "none", "ask": [{"key": {"a": 1}, "name": "n"}, {"key": {"b": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"86"},"says":"An existing index has the same name as the requested index. When index names are not specified, they are auto generated and can cause conflicts. Please refer to our documentation. Requested index: { v: 2, key: { b: 1 }, name: \"n\" }, existing index: { v: 2, key: { a: 1 }, name: \"n\" }"}
+
+# ---- in a time series, where they are of the buckets
+{"on": "series", "ask": [{"key": {"m": 1, "t": -1}, "name": "n"}, {"key": {"m.room": 1}, "name": "o", "sparse": true}, {"key": {"v": 1, "t": 1}, "name": "p"}, {"key": {"v": "2dsphere"}, "name": "q"}]}
+=> [{"v":{"$numberInt":"2"},"key":{"m":{"$numberInt":"1"},"t":{"$numberInt":"1"}},"name":"m_1_t_1"},{"v":{"$numberInt":"2"},"key":{"m":{"$numberInt":"1"},"t":{"$numberInt":"-1"}},"name":"n"},{"v":{"$numberInt":"2"},"key":{"m.room":{"$numberInt":"1"}},"name":"o","sparse":true},{"v":{"$numberInt":"2"},"key":{"v":{"$numberInt":"1"},"t":{"$numberInt":"1"}},"name":"p"},{"v":{"$numberInt":"2"},"key":{"v":"2dsphere"},"name":"q","2dsphereIndexVersion":{"$numberInt":"4"}}]
+{"on": "series", "ask": [{"key": {"t": 1}, "name": "n", "expireAfterSeconds": 5, "partialFilterExpression": {"m": 1}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"m":{"$numberInt":"1"},"t":{"$numberInt":"1"}},"name":"m_1_t_1"},{"v":{"$numberInt":"2"},"key":{"t":{"$numberInt":"1"}},"name":"n","partialFilterExpression":{"m":{"$numberInt":"1"}},"expireAfterSeconds":{"$numberInt":"5"}}]
+{"on": "series", "ask": [{"key": {"t": 1}, "name": "n", "expireAfterSeconds": 5}]}
+=> {"error":{"$numberInt":"72"},"says":"TTL indexes on time-series collections require a partialFilterExpression on the metaField"}
+{"on": "series", "ask": [{"key": {"v": 1}, "name": "n", "unique": true}]}
+=> {"error":{"$numberInt":"72"},"says":"Unique indexes are not supported on time-series collections"}
+{"on": "series", "ask": [{"key": {"v": 1}, "name": "n", "sparse": true}]}
+=> {"error":{"$numberInt":"72"},"says":"Sparse indexes are not supported on time-series measurements"}
+{"on": "series", "ask": [{"key": {"v": "hashed"}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"BadValue: Invalid index spec for time-series collection: { v: \"hashed\" }. Indexes on measurement fields must be ascending or descending (numbers only), or '2dsphere': v: \"hashed\""}
+{"on": "series", "ask": [{"key": {"t": "2dsphere"}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"BadValue: Invalid index spec for time-series collection: { t: \"2dsphere\" }. Indexes on the time field must be ascending or descending (numbers only): t: \"2dsphere\""}
+{"on": "series", "ask": [{"key": {"m": "text"}, "name": "n"}]}
+=> {"error":{"$numberInt":"72"},"says":"Text indexes are not supported on time-series collections"}
+{"on": "series", "ask": [{"key": {}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"},"says":"BadValue: Empty object is not a valid index spec"}
+{"on": "series", "ask": [{"key": 5, "name": "n"}]}
+=> {"error":{"$numberInt":"10065"},"says":"invalid parameter: expected an object (key)"}
+{"on": "series", "ask": [{"key": {"v": 1}, "name": "n", "nonsense": 1}]}
+=> {"error":{"$numberInt":"197"},"says":"Error in specification { name: \"n\", nonsense: 1, key: { control.min.v: 1, control.max.v: 1 }, originalSpec: { key: { v: 1 }, name: \"n\", nonsense: 1 } } :: caused by :: The field 'nonsense' is not valid for an index specification. Specification: { name: \"n\", nonsense: 1, key: { control.min.v: 1, control.max.v: 1 }, originalSpec: { key: { v: 1 }, name: \"n\", nonsense: 1 } }"}
+{"on": "series", "ask": [{"key": {"v": 1}, "name": "n", "partialFilterExpression": {"v": {"$gt": 5}, "m.a": 1}}]}
+=> [{"v":{"$numberInt":"2"},"key":{"m":{"$numberInt":"1"},"t":{"$numberInt":"1"}},"name":"m_1_t_1"},{"v":{"$numberInt":"2"},"key":{"v":{"$numberInt":"1"}},"name":"n","partialFilterExpression":{"v":{"$gt":{"$numberInt":"5"}},"m.a":{"$numberInt":"1"}}}]
+{"on": "series", "ask": [{"key": {"v": 1}, "name": "n", "partialFilterExpression": {"v": {"$ne": 5}}}]}
+=> {"error":{"$numberInt":"5916301"},"says":"Error translating non-metadata time-series predicate to operate on buckets: can't handle this predicate: { v: { $not: { $eq: 5 } } }"}
+{"on": "series", "ask": [{"key": {"v": 1}, "name": "n", "partialFilterExpression": {"v": null}}]}
+=> {"error":{"$numberInt":"5916301"},"says":"Error translating non-metadata time-series predicate to operate on buckets: can't handle comparison to null: { v: { $eq: null } }"}
+{"on": "series", "ask": [{"key": {"v": 1}, "name": "n", "partialFilterExpression": {"t": {"$gt": 5}}}]}
+=> {"error":{"$numberInt":"5916301"},"says":"Error translating non-metadata time-series predicate to operate on buckets: can't handle comparison of time field to a non-Date type: { t: { $gt: 5 } }"}
+{"on": "series", "ask": [{"key": {"v": 1}, "name": "n", "partialFilterExpression": {"m.a": {"$ne": 5}}}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { name: \"n\", partialFilterExpression: { meta.a: { $not: { $eq: 5 } } }, key: { control.min.v: 1, control.max.v: 1 }, originalSpec: { key: { v: 1 }, name: \"n\", partialFilterExpression: { m.a: { $ne: 5 } }, v: 2 }, v: 2 } :: caused by :: Expression not supported in partial index: $not\n    $and\n        meta.a $eq 5\n"}
+{"on": "series", "there": [{"key": {"v": 1}, "name": "n"}], "ask": [{"key": {"v": 1}, "name": "o"}]}
+=> {"error":{"$numberInt":"85"},"says":"An equivalent index already exists with a different name and options. Requested index: { v: 2, key: { control.min.v: 1, control.max.v: 1 }, name: \"o\", originalSpec: { key: { v: 1 }, name: \"o\", v: 2 } }, existing index: { v: 2, key: { control.min.v: 1, control.max.v: 1 }, name: \"n\", originalSpec: { key: { v: 1 }, name: \"n\", v: 2 } }"}
+{"on": "series", "there": [{"key": {"m": 1}, "name": "n"}], "ask": [{"key": {"m": 1}, "name": "o"}]}
+=> {"error":{"$numberInt":"85"},"says":"Index already exists with a different name: n"}
+
+# ---- in one that is an index of its _id by itself
+{"on": "clustered", "ask": [{"key": {"_id": 1}, "name": "_id_", "unique": true, "clustered": true}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"own","unique":true,"clustered":true}]
+{"on": "clustered", "ask": [{"key": {"_id": 1}, "name": "_id_"}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"own","unique":true,"clustered":true}]
+{"on": "clustered", "ask": [{"key": {"a": 1}, "name": "own"}]}
+=> {"error":{"$numberInt":"6100906"},"says":"Error in specification { key: { a: 1 }, name: \"own\", v: 2 } :: caused by :: Cannot create an index where the name matches the clusteredIndex but the key does not - indexSpec: { key: { a: 1 }, name: \"own\", v: 2 }, clusteredIndex: { v: 2, key: { _id: 1 }, name: \"own\", unique: true }"}
+{"on": "clustered", "ask": [{"key": {"a": 1}, "name": "n", "unique": true, "clustered": true}]}
+=> {"error":{"$numberInt":"6243700"},"says":"Error in specification { key: { a: 1 }, name: \"n\", unique: true, clustered: true, v: 2 } :: caused by :: Cannot create index with option 'clustered' that does not match an existing clustered index"}
+{"on": "clustered", "ask": [{"key": {"_id": 1}, "name": "own", "unique": true, "clustered": true, "hidden": 5}]}
+=> {"error":{"$numberInt":"197"},"says":"Error in specification { key: { _id: 1 }, name: \"own\", unique: true, clustered: true, hidden: 5 } :: caused by :: The field 'hidden' is not valid for a clustered index specification. Specification: { key: { _id: 1 }, name: \"own\", unique: true, clustered: true, hidden: 5 }"}
+{"on": "clustered", "ask": [{"key": {"_id": 1}, "name": "own", "clustered": true}]}
+=> {"error":{"$numberInt":"67"},"says":"Error in specification { key: { _id: 1 }, name: \"own\", clustered: true } :: caused by :: The 'unique' field is required when 'clustered' is specified"}
+{"on": "clustered", "ask": [{"key": {"_id": 1}, "name": "own", "unique": true, "clustered": false}]}
+=> {"error":{"$numberInt":"6492800"},"says":"Error in specification { key: { _id: 1 }, name: \"own\", unique: true, clustered: false } :: caused by :: Value 'false' for field 'clustered' is invalid"}
+{"ask": [{"key": {"_id": 1}, "name": "own", "unique": true, "clustered": true}]}
+=> {"error":{"$numberInt":"6243700"},"says":"Error in specification { key: { _id: 1 }, name: \"own\", unique: true, clustered: true, v: 2 } :: caused by :: Cannot create index with option 'clustered' that does not match an existing clustered index"}
+{"on": "none", "ask": [{"key": {"_id": 1}, "name": "own", "unique": true, "clustered": true}]}
+=> {"error":{"$numberInt":"6100900"},"says":"Cannot implicitly create a new collection with createIndex 'clustered' option"}
+
+# ---- while it is filled with what is there
+{"docs": [{"_id": 1, "a": [1, 2], "b": [3], "c": {"d": [4]}}], "ask": [{"key": {"a": 1, "x": 1, "b": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"171"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: cannot index parallel arrays [b] [a]"}
+{"docs": [{"_id": 1, "a": [1, 2], "b": [3], "c": {"d": [4]}}], "ask": [{"key": {"x": 1, "c.d.e": "hashed"}, "name": "n"}]}
+=> {"error":{"$numberInt":"16766"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: Error: hashed indexes do not currently support array values. Found array at path: c.d"}
+{"docs": [{"_id": 1, "a": "here", "b": [3]}], "ask": [{"key": {"a": "2dsphere"}, "name": "n"}]}
+=> {"error":{"$numberInt":"16755"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: Can't extract geo keys: { _id: 1, a: \"here\", b: [ 3 ] }  geo element must be an array or object: a: \"here\""}
+{"docs": [{"_id": 1, "a": "here", "b": [3]}], "ask": [{"key": {"b": "2d"}, "name": "n"}]}
+=> {"error":{"$numberInt":"13068"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: geo field only has 1 element :: caused by :: { _id: 1, a: \"here\", b: [ 3 ] }"}
+{"docs": [{"_id": 1, "a": 1, "b": 1}, {"_id": 2, "a": 2, "b": 1}], "ask": [{"key": {"a": 1, "b": 1}, "name": "n", "unique": true}]}
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"},"b":{"$numberInt":"1"}},"name":"n","unique":true}]
+{"docs": [{"_id": 1, "a": 1, "b": 1}, {"_id": 2, "a": 2, "b": 1}], "ask": [{"key": {"b": 1}, "name": "n", "unique": true}]}
+=> {"error":{"$numberInt":"11000"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: E11000 duplicate key error collection: conformance.plain index: n dup key: { b: 1 }"}
+{"docs": [{"_id": 1, "a": "x", "b": [1]}], "ask": [{"key": {"b": 1, "a": "text"}, "name": "n"}]}
+=> {"error":{"$numberInt":"201"},"says":"Index build failed: <uuid>: Collection conformance.plain ( <uuid> ) :: caused by :: Field 'b' of text index contains an array in document: { _id: 1, a: \"x\", b: [ 1 ] }"}

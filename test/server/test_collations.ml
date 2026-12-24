@@ -14,7 +14,7 @@ let%test_unit "in which words it refuses" =
         let is_so = function Query.Refused.Refused (c, why) -> c = code && String.equal text why | _ -> false in
         check_raises what is_so (fun () -> ignore (f ()))
       in
-      refused "a name that is none" 2 {|Field 'locale' is invalid in: {locale: "de_XX@x"}. Did you mean 'de'?|} (fun () -> run [ ("find", s "c"); other ]);
+      refused "a name that is none" 2 {|Field 'locale' is invalid in: { locale: "de_XX@x" }. Did you mean 'de'?|} (fun () -> run [ ("find", s "c"); other ]);
       refused "an order that is not here" 72 "Burrow does not have the order zh@collation=zhuyin" (fun () ->
           run [ ("find", s "c"); ("collation", d [ ("locale", s "zh@collation=zhuyin") ]) ]);
       ignore (index "name" [ ("unique", yes) ]);

@@ -181,7 +181,7 @@ if (!lite) {
 topics.delete("changes");
 topics.delete("events");
 // whole commands of a server, and there are neither texts, collations, time series nor transactions here
-for (const topic of ["texts", "collations", "languages", "buckets", "transactions"]) topics.delete(topic);
+for (const topic of ["texts", "collations", "languages", "buckets", "transactions", "specifications"]) topics.delete(topic);
 if (lite) for (const topic of ["indexes", "expr", "numbers", "arrays", "strings", "dates", "aggregate", "stages", "joins", "nearby", "output"]) topics.delete(topic);
 if (topics.size) wrong.push(`nobody asks what is in ${[...topics]}`);
 

@@ -113,8 +113,7 @@ let kind ask name cmd =
 
 let collation cmd =
   let all = Option.bind (Fields.object_opt cmd "collation") Collation.of_collection in
-  if not (Collation.same (Indexes.collation ~usual:all (Fields.object_ cmd "idIndex")) all) then
-    Refused.refuse 2 "'idIndex' must have the same collation as the collection.";
+  Option.iter (Specification.check_first ~usual:all) (Fields.object_opt cmd "idIndex");
   all
 
 (* ---- all of it ---------------------------------------------------------------------------------------------- *)
@@ -147,8 +146,7 @@ let create (ask : Ask.t) =
   if name <> "system.profile" then ignore (Ask.to_write ask name);
   let kind = kind ask name cmd and collation = collation cmd in
   if Fields.there cmd "encryptedFields" then Ask.refuse_option "encryptedFields";
-  List.iter (fun d -> Indexes.check_storage (Fields.object_ d "storageEngine")) [ cmd; Fields.object_ cmd "indexOptionDefaults" ];
-  Option.iter (Indexes.check_on_id cmd ~usual:collation) (Fields.object_opt cmd "idIndex");
+  List.iter (fun d -> Specification.check_engines (Fields.object_ d "storageEngine")) [ cmd; Fields.object_ cmd "indexOptionDefaults" ];
   check_images ask;
   check_levels ask;
   let has_images = has_images cmd and validation () = match kind with View _ -> None | _ -> Validation.of_options cmd in

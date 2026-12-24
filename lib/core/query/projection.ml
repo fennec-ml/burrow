@@ -228,7 +228,7 @@ let project ?vars ?late (spec : Bson.t) =
   | _ -> refuse 15969 "$project specification must be an object"
 
 let choose spec =
-  let compute _ = refuse 51271 "Bad projection specification, cannot use computed fields" in
+  let compute _ = refuse 51271 "Bad projection specification, cannot use computed fields when parsing a spec in kBanComputedFields mode" in
   read ~stage:true compute (Bson.fields spec)
 
 let remove names = read_all ~stage:"$unset" (List.map (fun name -> (name, Bson.Bool false)) names)

@@ -80,7 +80,7 @@ let of_bson ~usual spec =
   | Some locale -> (
     match usual locale with
     | Error meant ->
-      refuse 2 "Field 'locale' is invalid in: %s%s" (Bson.to_string spec) (match meant with Some name -> ". Did you mean '" ^ name ^ "'?" | None -> "")
+      refuse 2 "Field 'locale' is invalid in: %s%s" (Message.value spec) (match meant with Some name -> ". Did you mean '" ^ name ^ "'?" | None -> "")
     | Ok usual ->
       let s =
         { locale; case_level = flag "caseLevel" usual.case_level; case_first = one_of case_firsts "caseFirst" usual.case_first;

@@ -14,18 +14,6 @@ val unfinished : Engine.collection -> string list
 val create_fields : (string * Fields.kind) list
 val create : Ask.t -> Answer.t
 
-val collation : usual:Query.Collation.t option -> Bson.t -> Query.Collation.t option
-(** That of an index with this description, which is the usual one if it says none.
-    @raise Query.Refused.Refused *)
-
-val check_storage : Bson.t -> unit
-(** [{wiredTiger: {...}}], which means nothing here.
-    @raise Query.Refused.Refused (72) for another engine *)
-
-val check_on_id : Bson.t -> usual:Query.Collation.t option -> Bson.t -> unit
-(** What a command says of the first index of a new collection with this collation: nothing can be said of it.
-    @raise Query.Refused.Refused *)
-
 val list_fields : (string * Fields.kind) list
 val list : Ask.t -> Answer.t
 

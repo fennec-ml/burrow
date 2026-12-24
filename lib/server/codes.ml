@@ -22,6 +22,7 @@ let names =
     (239, "SnapshotTooOld"); (241, "ConversionFailure"); (246, "SnapshotUnavailable"); (251, "NoSuchTransaction"); (256, "TransactionCommitted");
     (257, "TransactionTooLarge"); (260, "InvalidResumeToken"); (261, "TooManyLogicalSessions"); (262, "ExceededTimeLimit");
     (263, "OperationNotSupportedInTransaction"); (264, "TooManyFilesOpen"); (266, "FailPointSetFailed"); (267, "PreparedTransactionInProgress"); (276, "IndexBuildAborted");
+    (278, "UnsatisfiableCommitQuorum");
     (279, "ClientDisconnect"); (280, "ChangeStreamFatalError"); (286, "ChangeStreamHistoryLost"); (290, "TransactionExceededLifetimeLimitSeconds");
     (291, "NoQueryExecutionPlans"); (292, "QueryExceededMemoryLimitNoDiskUseAllowed"); (317, "ConnectionPoolExpired"); (322, "APIVersionError");
     (323, "APIStrictError"); (324, "APIDeprecationError"); (334, "MechanismUnavailable"); (347, "APIMismatchError");

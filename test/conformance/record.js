@@ -122,6 +122,25 @@ const statements = (name) => {
   };
 };
 
+// what a collection lists once it has these indexes, or what is said of the one that is refused: without what is another thing each time
+const kinds = {
+  series: { timeseries: { timeField: "t", metaField: "m" } },
+  clustered: { clusteredIndex: { key: { _id: 1 }, unique: true, name: "own" } },
+  french: { collation: { locale: "fr" } },
+};
+const specifications = ({ on = "plain", docs = [], there, ask }) => {
+  t[on].drop();
+  if (on !== "none") t.createCollection(on, kinds[on]);
+  add(on, docs);
+  if (there) run({ createIndexes: on, indexes: there });
+  try { run({ createIndexes: on, indexes: ask }); } catch (e) {
+    if (e.code === undefined) throw e;
+    const says = e.message.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "<uuid>").replace(/collection scan stopped\..*?:: caused by :: /, "");
+    return { error: e.code, says };
+  }
+  return batch({ listIndexes: on }, typed);
+};
+
 const find = (name) => (c) => {
   const near = /"\$near/.test(JSON.stringify(c.q));
   const docs = batch({ find: name, filter: c.q || {}, ...(near ? {} : { sort: { _id: 1 } }), ...some(c, ["sort", "skip", "limit"]), projection: c.fields || {}, batchSize: 1000 });
@@ -183,6 +202,7 @@ const topics = {
     ];
     return batch({ aggregate: "texts", pipeline, cursor: { batchSize: 1000 }, collation }).map((d) => d.same);
   },
+  specifications,
   texts: commands("texts"),
   collations: commands("collations"),
   buckets: commands("buckets"),
