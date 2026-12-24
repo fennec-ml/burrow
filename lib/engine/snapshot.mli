@@ -30,4 +30,6 @@ val read : t -> ([ `R ] Store.txn -> 'a) -> 'a
 val between : was:t * Store.db option -> now:t * Store.db option -> (Bson.t option * Bson.t option) list Seq.t option
 (** The documents of a table that are not the same in both, as they were and as they are, in the order of their keys and some at a
     time. It is read while it goes on, once, in about the time that the changes took. [None] if there are none. Both have to be
-    kept until the end. It can also be two tables that are compared, or one with none. *)
+    kept until the end. It can also be two tables that are compared, or one with none.
+
+    What cannot be read any more, in a file that is damaged, counts as not there. *)

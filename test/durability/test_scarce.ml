@@ -18,11 +18,10 @@ let with_directory f =
   let dir = Filename.temp_dir "burrow-scarce" "" in
   Fun.protect ~finally:(fun () -> remove dir) (fun () -> f dir)
 
-(* Each time one place later, until there was memory for all of it. [sound] has all the memory that there is. *)
-let each what f ~sound =
+(* Each time one place later, until there was memory for all of it. [sound] has all the memory that there is, and [f] until it says that it begins. *)
+let each_from what f ~sound =
   let rec go and_later n =
-    Scarce.after n and_later;
-    let result = match f () with v -> Ok v | exception Out_of_memory -> Error Out_of_memory | exception e -> Error e in
+    let result = match f ~begins:(fun () -> Scarce.after n and_later) with v -> Ok v | exception Out_of_memory -> Error Out_of_memory | exception e -> Error e in
     let missing = Scarce.enough () in
     let told = Printf.sprintf "%s, without memory %s after %d times" what (if and_later then "for good" else "once") n in
     (match result with
@@ -33,6 +32,8 @@ let each what f ~sound =
   in
   go false 0;
   go true 0
+
+let each what f = each_from what (fun ~begins -> begins (); f ())
 
 type within = { within : 'a. ?durability:Store.durability -> string -> (Engine.t -> Engine.collection -> 'a) -> 'a }
 
@@ -132,6 +133,31 @@ let%test_unit "a write is done, or nothing of it" =
           let other = Engine.collection db (Printf.sprintf "c%d" id) in
           ignore (Engine.insert db other (document 1));
           Engine.drop_collection db (Engine.name other)))
+
+let%test_unit "who observes hears of it all the same" =
+  with_documents (fun db c ->
+      let shown = Hashtbl.create 64 and counted = ref 0 and turn = ref 0 in
+      let id doc = Bson.get doc "_id" in
+      let added doc = Hashtbl.replace shown (id doc) doc and removed doc = Hashtbl.remove shown (id doc) in
+      ignore (Engine.observe db c (Backend.query ()) (Observer.by_document ~added ~changed:(fun doc _ -> added doc) ~removed) : unit -> unit);
+      ignore (Engine.observe_count db c (d []) (( := ) counted) : unit -> unit);
+      (* so many that they are not kept in memory, but compared page by page *)
+      let more_than_1000_changes ~begins =
+        incr turn;
+        Engine.together db (fun tx ->
+            for _ = 1 to 4 do ignore (Engine.update db ~tx c ~multi:true ~upsert:false (d []) (d [ ("$inc", d [ ("g", i 1) ]) ])) done;
+            ignore (Engine.insert db ~tx c (document (300 + !turn)));
+            begins ())
+      in
+      each_from "very many changes" more_than_1000_changes ~sound:(fun _ ->
+          goes_on db c;
+          let heard, told = Eio.Promise.create () in
+          Engine.fence c (Eio.Promise.resolve told);
+          Eio.Promise.await heard;
+          let docs = Engine.find db c (d []) in
+          let is_shown doc = Option.fold ~none:false ~some:(Bson.same doc) (Hashtbl.find_opt shown (id doc)) in
+          if not (List.length docs = Hashtbl.length shown && List.length docs = !counted && List.for_all is_shown docs) then
+            failwith (Printf.sprintf "%d documents, %d shown, %d counted" (List.length docs) (Hashtbl.length shown) !counted)))
 
 (* f new_one within, where [within dir g] opens the database of a directory for g, and closes it *)
 let with_databases f =

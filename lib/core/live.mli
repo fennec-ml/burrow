@@ -28,7 +28,7 @@ type news =
   | Written of int * written list
       (** The number of a commit, or its time, and what it has written, in order. Who observes is told of all that at once, and only of
           what came of it. If not all of it is known yet, the rest can follow under the same number. *)
-  | Again of int  (** What happened up to then is not known. Only with [remember]. *)
+  | Again of int  (** What happened up to then is not known. Only those hear of it whose query is kept: with [remember] that is all of them. *)
 
 val create : ?remember:bool -> ?each:((unit -> unit) list -> unit) -> ?failed:(exn -> bool) -> unit -> t
 (** With [remember], [before] is not known and always [None]. What the queries show is kept then, which it is otherwise only for those

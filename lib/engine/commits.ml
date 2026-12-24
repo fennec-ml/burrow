@@ -36,14 +36,6 @@ let nothing_since t (c : Catalog.collection) lsn = lsn >= max c.logged t.since
 
 let written at changes = Live.Written (at, List.map (fun (before, after) -> Live.written ?before ?after ()) changes)
 
-(* Changes that cannot be read, as in a damaged file or without memory for it, are not passed over in silence: the observers have to
-   look for themselves. *)
-let rec or_again at changes () =
-  match changes () with
-  | Seq.Cons (some, rest) -> Seq.Cons (some, or_again at rest)
-  | Seq.Nil -> Seq.Nil
-  | exception _ -> Seq.return (Live.Again at) ()
-
 (* The catalog in memory is that of [now]. If it was another one, the collection may have had another table, or none. A document can
    lie in another place by now, and in its old one is none or another: that it has gone from there is told first. *)
 let difference t ~was ~now (c : Catalog.collection) =
@@ -60,13 +52,17 @@ let difference t ~was ~now (c : Catalog.collection) =
     | _, None -> None
     | there -> Some there
   in
-  let what_is_there () = Seq.map (List.filter_map there) (Option.value ~default:Seq.empty (read ())) () in
-  let all_of changes =
-    if Snapshot.read was (Catalog.fresh t.catalog) then changes else Seq.append (Seq.map (List.filter_map gone) changes) what_is_there
+  let all () =
+    if Snapshot.read was (Catalog.fresh t.catalog) then read ()
+    else
+      match (read (), read ()) with
+      | Some once, Some again -> Some (Seq.append (Seq.map (List.filter_map gone) once) (Seq.map (List.filter_map there) again))
+      | _ -> None
   in
   let at = Snapshot.id now in
-  match Option.map all_of (read ()) with
-  | changes -> Option.map (fun changes -> or_again at (Seq.map (written at) changes)) changes
+  match all () with
+  | changes -> Option.map (Seq.map (written at)) changes
+  (* the catalog is damaged: nobody can say where the documents lie *)
   | exception _ -> Some (Seq.return (Live.Again at))
 
 (* With so many commits before them they are slow. All that comes after those they hear in one piece, once they are there. *)

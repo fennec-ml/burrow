@@ -63,7 +63,7 @@ let is_same a b table key =
   | Some (x : Raw.t), Some (y : Raw.t) -> x.at = y.at || (x.size = y.size && String.equal (Raw.document x) (Raw.document y))
   | _ -> false
 
-let is_untouched a b table = match Store.between ~was:(a, Some table) ~now:(b, Some table) with None -> true | Some (_, close) -> close (); false
+let is_untouched a b table = Option.is_none (Store.between ~was:(a, Some table) ~now:(b, Some table))
 
 (* Of its own catalog the numbers of tables are those of the state, and in all others the tables have other handles. *)
 let table d (c : Catalog.collection) = match Catalog.numbered d.real.catalog c.number with Some table -> table | None -> changed_since d c
@@ -161,9 +161,7 @@ let make d w (c : Catalog.collection) =
 let changes d ~was (c : Catalog.collection) f =
   let read f = Snapshot.read d.at f in
   let rec go changes = match read (fun _ -> Between.next changes) with [] -> () | some -> f some; go changes in
-  match read (fun at -> Store.between ~was:(at, was) ~now:(d.txn, c.records)) with
-  | None -> ()
-  | Some (changes, close) -> Fun.protect ~finally:(fun () -> read (fun _ -> close ())) (fun () -> go changes)
+  Option.iter go (read (fun at -> Store.between ~was:(at, was) ~now:(d.txn, c.records)))
 
 (* Where nobody else has written nothing has to be compared. *)
 let bring_documents d (w : Write.work) (c : Catalog.collection) =

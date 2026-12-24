@@ -20,14 +20,12 @@ let compared was now = Names.bindings (Names.merge (fun _ a b -> if a = b then N
 let found was now =
   match Store.between ~was ~now with
   | None -> []
-  | Some (changes, close) ->
+  | Some changes ->
     let key a b = Raw.key (Option.get (if a = None then b else a)) in
     let rec go () =
       match List.map (fun (a, b) -> (key a b, (Option.map Raw.document a, Option.map Raw.document b))) (Between.next changes) with [] -> [] | some -> some @ go ()
     in
-    let all = go () in
-    close ();
-    all
+    go ()
 
 let show changes =
   let one = function None -> "nothing" | Some text -> Printf.sprintf "%d bytes" (String.length text) in
@@ -69,15 +67,3 @@ let one_after_the_other seed =
       List.iter (Store.end_read store) !states)
 
 let%test_unit "random writes" = for seed = 1 to 6 do one_after_the_other seed done
-
-let%test_unit "what is not wanted any more is closed with the transaction" =
-  with_store (fun store ->
-      let table = write store (fun txn -> let table = Store.db txn "t" in for n = 0 to 999 do Store.put txn table (string_of_int n) "x" done; table) in
-      let was = Store.begin_read store in
-      write store (fun txn -> Store.clear txn table);
-      let now = Store.begin_read store in
-      let changes, close = Option.get (Store.between ~was:(was, Some table) ~now:(now, Some table)) in
-      check "some of them" (List.length (Between.next changes) = 64);
-      Store.end_read store was;
-      close ();
-      Store.end_read store now)

@@ -457,7 +457,8 @@ val on_scan : (string -> selector:Bson.t -> unit) ref
 
 val observe : t -> collection -> ?settled:(unit -> unit) -> Backend.query -> (Observer.move -> unit) -> unit -> unit
 (** The documents of the query as [Added], then what happens to them, until the result is called. {!Observer.by_fields} and
-    {!Observer.by_document} make the function out of three. It may write.
+    {!Observer.by_document} make the function out of three. It may write. If it takes so long that a thousand commits wait for it, it hears of the next ones
+    in one piece. What cannot be read any more, in a file that is damaged, is gone for it.
     @param settled is called after all that was there, and after all that a commit has changed *)
 
 val observe_count : t -> collection -> ?collation:Bson.t -> Bson.t -> (int -> unit) -> unit -> unit

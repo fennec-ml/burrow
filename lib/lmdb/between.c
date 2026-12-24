@@ -9,10 +9,12 @@ typedef struct {
   MDB_page *page[CURSOR_STACK];
   uint32_t at[CURSOR_STACK];
   int top, over;
+  int wrong;     /* why a part of it cannot be read */
   uint64_t left; /* so many pages it can still come to */
 } side;
 
 struct between { side was, now; };
+const size_t between_size = sizeof(between);
 
 static MDB_node *node(const side *s) { return NODEPTR(s->page[s->top], s->at[s->top]); }
 static pgno_t page_ahead(const side *s) { return s->top < 0 ? s->cursor.mc_db->md_root : NODEPGNO(node(s)); }
@@ -25,42 +27,43 @@ static void pass(side *s) {
   if (s->top < 0) s->over = 1;
 }
 
-static int go_into(side *s) {
+/* What cannot be read is passed over like what is not there, so that all the rest is found. */
+static void go_into(side *s) {
   MDB_page *page;
-  const int rc = page_of_tree(&s->cursor, page_ahead(s), &page);
-  if (rc) return rc;
-  if (s->left-- == 0 || IS_LEAF(page) != (height(s) == 1)) return MDB_CORRUPTED;
-  s->page[++s->top] = page;
-  s->at[s->top] = 0;
-  return MDB_SUCCESS;
+  int rc = s->left ? page_of_tree(&s->cursor, page_ahead(s), &page) : MDB_CORRUPTED;
+  if (!rc && IS_LEAF(page) != (height(s) == 1)) rc = MDB_CORRUPTED;
+  if (!rc) {
+    s->page[++s->top] = page;
+    s->at[s->top] = 0;
+  }
+  else {
+    s->wrong = rc;
+    pass(s);
+  }
+  if (s->left) s->left--;
+  else s->over = 1;
 }
 
-static int begin_side(side *s, MDB_txn *txn, MDB_dbi table) {
+static void begin_side(side *s, MDB_txn *txn, MDB_dbi table) {
   s->top = -1;
   s->over = 1;
-  if (!TXN_DBI_EXIST(txn, table, DB_USRVALID)) return MDB_SUCCESS;
+  s->wrong = MDB_SUCCESS;
+  if (!TXN_DBI_EXIST(txn, table, DB_USRVALID)) return;
   mdb_cursor_init(&s->cursor, txn, table, NULL);
   const int rc = mdb_page_search(&s->cursor, NULL, MDB_PS_ROOTONLY);
-  if (rc == MDB_NOTFOUND || rc == MDB_BAD_DBI) return MDB_SUCCESS;
+  if (rc == MDB_NOTFOUND || rc == MDB_BAD_DBI) return;
   s->cursor.mc_snum = 0; /* the way is here, and begins with the root once more */
-  s->over = 0;
+  s->over = rc != MDB_SUCCESS;
+  s->wrong = rc;
   s->left = txn->mt_next_pgno;
-  return rc;
 }
 
-int between_open(MDB_txn *was, MDB_dbi its, MDB_txn *now, MDB_dbi table, between **out) {
-  between *b = malloc(sizeof *b);
-  *out = NULL;
-  if (!b) return ENOMEM;
-  int rc = begin_side(&b->was, was, its);
-  if (!rc) rc = begin_side(&b->now, now, table);
-  const int same = b->was.over || b->now.over ? b->was.over && b->now.over : page_ahead(&b->was) == page_ahead(&b->now);
-  if (rc || same) free(b);
-  else *out = b;
-  return rc;
+int between_open(MDB_txn *was, MDB_dbi its, MDB_txn *now, MDB_dbi table, between *b) {
+  begin_side(&b->was, was, its);
+  begin_side(&b->now, now, table);
+  if (b->was.over || b->now.over) return !b->was.over || !b->now.over || b->was.wrong || b->now.wrong;
+  return page_ahead(&b->was) != page_ahead(&b->now);
 }
-
-void between_close(between *b) { free(b); }
 
 static int same_leaf(const side *a, const side *b) { return a->page[a->top] == b->page[b->top] && a->at[a->top] == b->at[b->top]; }
 
@@ -80,36 +83,37 @@ static int compare_entries(const side *was, const side *now) {
   return compare(&key, node(now));
 }
 
+static MDB_val value_of(side *s, entry *e) {
+  const int rc = read_node(&s->cursor, node(s), e);
+  if (rc) e->data = (MDB_val){ 0, NULL }, s->wrong = rc;
+  return e->data;
+}
+
 /* both stand before entries, or one is at its end; [n] stays if there was no change */
-static int next_entry(side *was, side *now, entry *into, uint32_t *n) {
+static void next_entry(side *was, side *now, entry *into, uint32_t *n) {
   const int c = compare_entries(was, now);
-  int rc = MDB_SUCCESS, same = c == 0 && same_pages(node(was), node(now));
-  if (!same) {
+  if (c != 0 || !same_pages(node(was), node(now))) {
     memset(into, 0, 2 * sizeof *into);
-    if (c <= 0) rc = read_node(&was->cursor, node(was), &into[0]);
-    if (c >= 0 && !rc) rc = read_node(&now->cursor, node(now), &into[1]);
-    const MDB_val *a = &into[0].data, *b = &into[1].data;
-    same = c == 0 && a->mv_size == b->mv_size && memcmp(a->mv_data, b->mv_data, a->mv_size) == 0;
+    const MDB_val a = c <= 0 ? value_of(was, &into[0]) : into[0].data, b = c >= 0 ? value_of(now, &into[1]) : into[1].data;
+    const int same = a.mv_data && b.mv_data ? a.mv_size == b.mv_size && memcmp(a.mv_data, b.mv_data, a.mv_size) == 0 : a.mv_data == b.mv_data;
+    if (!same) ++*n;
   }
   if (c <= 0) pass(was);
   if (c >= 0) pass(now);
-  if (!same) ++*n;
-  return rc;
 }
 
 int between_next(between *b, entry *into, uint32_t room, uint32_t *n) {
   side *was = &b->was, *now = &b->now;
-  int rc = MDB_SUCCESS;
   *n = 0;
-  while (!rc && *n < room && !(was->over && now->over)) {
+  while (*n < room && !(was->over && now->over)) {
     const int a = height(was), c = height(now);
     if (a > 0 && a == c && page_ahead(was) == page_ahead(now)) pass(was), pass(now);
     else if (a > 0 || c > 0) { /* the higher one first, until they meet */
-      if (a >= c) rc = go_into(was);
-      if (c >= a && !rc) rc = go_into(now);
+      if (a >= c) go_into(was);
+      if (c >= a) go_into(now);
     }
     else if (a == 0 && c == 0 && same_leaf(was, now)) pass_leaf(was), pass_leaf(now);
-    else rc = next_entry(was, now, into + 2 * *n, n);
+    else next_entry(was, now, into + 2 * *n, n);
   }
-  return rc;
+  return *n ? MDB_SUCCESS : was->wrong ? was->wrong : now->wrong;
 }

@@ -369,16 +369,19 @@ let at_random seed file () =
    | _ -> Bytes.blit b (any_page () * page) b (any_page () * page) page);
   Bytes.unsafe_to_string b
 
-(* one leaf of each of these tables is not a page any more *)
-let opened_without tables f =
+let opened_with damage f =
   let file = Lazy.force whole and dir = inside "spoilt" in
   let b = Bytes.of_string file in
-  List.iter (fun table -> one_leaf (fun b at -> set16 b (at + 20) 4000) (parts file table) b) tables;
+  List.iter (fun (table, change) -> change (parts file table) b) damage;
   Unix.mkdir dir 0o700;
   write (Filename.concat dir "data.mdb") (Bytes.unsafe_to_string b);
   Fun.protect ~finally:(fun () -> remove dir) @@ fun () ->
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw -> f (Engine.open_ ~sw ~durability:No_sync dir)
+
+(* one leaf of each of these tables is not a page any more *)
+let no_page = one_leaf (fun b at -> set16 b (at + 20) 4000)
+let opened_without tables = opened_with (List.map (fun table -> (table, no_page)) tables)
 
 (* the documents of a compact copy, in which no page is lost any more *)
 let copied db =
@@ -413,6 +416,28 @@ let%test_unit "a damaged collection is told, and dropped" =
   Engine.drop_collection db "t";
   check "the other one stays" (is_sound db "other" && Engine.collection_names db = [ "other" ]);
   check "and in a compact copy" (copied db = [ ("other", 1) ])
+
+let%test_unit "who observes a damaged collection hears that it is gone" =
+  let no_document t b = set32 b (data t.file (List.hd (nodes t.file (List.nth t.leaves (List.length t.leaves - 2))))) 3 in
+  opened_with [ ("documents:1", no_page); ("documents:1", no_document) ] @@ fun db ->
+  let c = Engine.collection db "t" in
+  let follow lo hi =
+    let selector = d [ ("_id", d [ ("$gte", id lo); ("$lt", id hi) ]) ] and shown = Hashtbl.create 64 and counted = ref 0 in
+    let added id _ = Hashtbl.replace shown id () and removed = Hashtbl.remove shown in
+    ignore (Engine.observe db c (Backend.query ~selector ()) (Observer.by_fields ~added ~changed:(fun _ _ _ -> ()) ~removed) : unit -> unit);
+    ignore (Engine.observe_count db c selector (( := ) counted) : unit -> unit);
+    fun what expected ->
+      let heard, told = Eio.Promise.create () in
+      Engine.fence c (Eio.Promise.resolve told);
+      Eio.Promise.await heard;
+      check_eq what ~show:(fun (a, b) -> Printf.sprintf "%d, %d counted" a b) ~expected:(expected, expected) ~got:(Hashtbl.length shown, !counted)
+  in
+  let first = follow 1 11 and last = follow 470 480 in
+  first "the first ones" 10; last "the last ones" 10;
+  Engine.drop_collection db "t";
+  first "the first ones are gone" 0; last "and the last ones" 0;
+  ignore (Engine.insert_many db c [ document 5; document 475 ]);
+  first "a new one" 1; last "another new one" 1
 
 let number name usual = Option.fold ~none:usual ~some:int_of_string (Sys.getenv_opt name)
 

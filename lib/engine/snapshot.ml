@@ -13,10 +13,11 @@ let read t f = Mutex.protect t.lock (fun () -> Store.go_on t.store t.txn f)
 
 let between ~was:(was, its) ~now:(now, table) =
   let both f = read was (fun a -> read now (fun b -> f a b)) in
-  let decoded (a, b) = (Option.map Raw.decode a, Option.map Raw.decode b) in
-  let rec go (changes, close) () =
-    match both (fun _ _ -> List.map decoded (Between.next changes)) with
-    | [] -> both (fun _ _ -> close ()); Seq.Nil
-    | some -> Seq.Cons (some, go (changes, close))
+  let document raw = match Raw.decode raw with doc -> Some doc | exception Codec.Malformed _ -> None in
+  let decoded (a, b) = match (Option.bind a document, Option.bind b document) with None, None -> None | change -> Some change in
+  let rec go changes () =
+    match both (fun _ _ -> match Between.next changes with [] -> None | some -> Some (List.filter_map decoded some)) with
+    | None | (exception Store.Damaged) -> Seq.Nil
+    | Some some -> Seq.Cons (some, go changes)
   in
   Option.map go (both (fun a b -> Store.between ~was:(a, its) ~now:(b, table)))

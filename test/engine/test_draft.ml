@@ -60,11 +60,9 @@ let%test_unit "it makes tables, and has children" =
 let changes ~was ~now =
   match Store.between ~was ~now with
   | None -> []
-  | Some (changes, close) ->
+  | Some changes ->
     let rec go () = match Between.next changes with [] -> [] | some -> some @ go () in
-    let found = List.map (fun (a, b) -> (Option.map (fun r -> (Raw.key r, Raw.document r)) a, Option.map (fun r -> (Raw.key r, Raw.document r)) b)) (go ()) in
-    close ();
-    found
+    List.map (fun (a, b) -> (Option.map (fun r -> (Raw.key r, Raw.document r)) a, Option.map (fun r -> (Raw.key r, Raw.document r)) b)) (go ())
 
 module Model = Map.Make (String)
 

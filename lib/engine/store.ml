@@ -338,8 +338,7 @@ let walk txn db ?at_once ?(rev = false) ?(certain = true) range =
   scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ (range, false) ]; values = []; inside = [] } ]; certain; key = None } ]
 
 let between ~was ~now =
-  let open_ () = Between.open_ ~was:((fst was).raw, snd was) ~now:((fst now).raw, snd now) in
-  Option.map (fun changes -> (changes, hold (fst was) (fun () -> Between.close changes))) (guarded open_ ())
+  Between.open_ ~was:((fst was).raw, snd was) ~now:((fst now).raw, snd now)
 
 let first ?(rev = false) txn db =
   let scan, close = walk txn db ~at_once:1 ~rev everything in

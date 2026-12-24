@@ -271,9 +271,8 @@ val nearest :
 val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> ?certain:bool -> range -> Scan.t * (unit -> unit)
 (** One range of one table. Only if it is not [certain] does a selector have a say. *)
 
-val between : was:[ `R ] txn * db option -> now:_ txn * db option -> (Between.t * (unit -> unit)) option
-(** What is not the same in both, the second of which can be a {!draft} of the first. It is closed with the first, or before that with the
-    function. *)
+val between : was:[ `R ] txn * db option -> now:_ txn * db option -> Between.t option
+(** What is not the same in both, the second of which can be a {!draft} of the first. *)
 
 val hold : _ txn -> (unit -> unit) -> unit -> unit
 (** The same for anything else that has to be released: what it is given is called once. *)
