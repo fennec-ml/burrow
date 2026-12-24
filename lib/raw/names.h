@@ -125,6 +125,24 @@
 #define values_at burrow_values_at
 #define values_in_part burrow_values_in_part
 #define values_inside burrow_values_inside
+/* formula.h, frame.h */
+#define compute burrow_compute
+#define compute_choice burrow_compute_choice
+#define compute_for burrow_compute_for
+#define compute_number burrow_compute_number
+#define compute_piece burrow_compute_piece
+#define computed burrow_computed
+#define decide_by burrow_decide_by
+#define decide_truth burrow_decide_truth
+#define decimal_number burrow_decimal_number
+#define forget_frame burrow_forget_frame
+#define formula_of burrow_formula_of
+#define frame_of burrow_frame_of
+#define have_arguments burrow_have_arguments
+#define make_room_at burrow_make_room_at
+#define needs_documents burrow_needs_documents
+#define total_number burrow_total_number
+#define values_of burrow_values_of
 /* portion.h */
 #define begin_portion burrow_begin_portion
 #define forget_portion burrow_forget_portion

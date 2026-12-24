@@ -36,6 +36,33 @@ static inline void add_number(total *t, const slot *s) {
   t->numbers++;
 }
 
+/* The same with decimals, which have their sum [d] from the first one on. */
+static inline void add_any(total *t, const slot *s, decimals *d) {
+  if (s->type != DECIMAL) { add_number(t, s); return; }
+  t->decimals = d;
+  d->sum = add_decimals(d->sum, decimal_at(s->at));
+  d->numbers++;
+}
+
+/* What it comes to without its decimals, as Total.sum has it: a double, if there was one, or else a whole number, if there is one so large. */
+static inline double double_in(const total *t) { return t->sum != t->sum ? t->plain : t->sum; }
+static inline slot sum_in(const total *t) {
+  const int is_too_large = !((t->sum < 0x1p63 || (t->sum == 0x1p63 && t->lost < 0)) && (t->sum > -0x1p63 || (t->sum == -0x1p63 && t->lost >= 0)));
+  if (t->doubles || is_too_large) return (slot){ .type = DOUBLE, .size = 8, .real = double_in(t) };
+  const uint64_t high = t->sum == 0x1p63 ? 1ull << 63 : (uint64_t)(int64_t)t->sum;
+  const int64_t n = (int64_t)(high + (uint64_t)(int64_t)t->lost);
+  const int is_long = t->longs || n != (int32_t)n;
+  return (slot){ .type = is_long ? INT64 : INT32, .size = is_long ? 8 : 4, .whole = n };
+}
+
+/* The same with its decimals, if there are any. 0 if only OCaml knows: of doubles among them 34 digits count. */
+static inline int decimal_sum_in(const total *t, decimal *sum) {
+  if (t->doubles || !(t->sum < 0x1p100 && t->sum > -0x1p100)) return 0;
+  const __int128 whole = (__int128)t->sum + (__int128)t->lost;
+  *sum = add_decimals(t->decimals->sum, (decimal){ .digits = (wide)(whole < 0 ? -whole : whole), .is_negative = whole < 0 });
+  return 1;
+}
+
 /* Many doubles for one total, without counting them. The first one does nothing and is 0 if they have to be added one after the other. */
 enum { AT_ONCE = 512, A_FEW = 8 };
 int add_at_once(total *t, const double *x, uint32_t n);

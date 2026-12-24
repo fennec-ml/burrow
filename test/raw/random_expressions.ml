@@ -1,0 +1,187 @@
+(* Documents with lists and other documents in them, and expressions about them that mostly make sense: numbers are added, and dates are compared with dates. *)
+open Random_bson
+
+type kind = Number | Truth | Text | Date | List | Object
+
+let s = Bson.str
+let kinds = [ Number; Truth; Text; Date; List; Object ]
+
+(* ---- documents ------------------------------------------------------------------------------------ *)
+
+let small () : Bson.t =
+  match Random.int 12 with
+  | 0 | 1 | 2 -> Int (Random.int 9)
+  | 3 -> Int64 (Int64.of_int (Random.int 9))
+  | 4 | 5 | 6 -> Float (float_of_int (Random.int 40) /. 8.)
+  | 7 -> Float (float_of_int (Random.int 10_000) /. 100.)
+  | 8 -> Int (-Random.int 100)
+  | 9 -> Decimal128 (pick [ "19.99"; "5"; "5.00"; "0.1"; "-0.00"; "1E+3"; "-4.50" ])
+  | _ -> number ()
+
+let text () = Bson.String (match Random.int 4 with 0 -> text () | _ -> pick [ "paid"; "open"; "late"; "a"; "p" ])
+let date () = Bson.Date (match Random.int 9 with 0 -> long () | _ -> Int64.of_int (1_700_000_000_000 + (86_400_000 * Random.int 400)))
+
+let rec of_kind = function
+  | Number -> small ()
+  | Truth -> Bson.Bool (Random.bool ())
+  | Text -> text ()
+  | Date -> date ()
+  | List -> let kind = pick kinds in Array (List.init (Random.int 5) (fun _ -> of_kind (if Random.int 9 = 0 then pick kinds else if kind = List then Number else kind)))
+  | Object -> item ()
+
+(* mostly there, and of this kind *)
+and fields names =
+  let one (name, kind) =
+    match Random.int 16 with
+    | 0 -> None
+    | 1 -> Some (name, Bson.Null)
+    | 2 -> Some (name, value 1)
+    | _ -> Some (name, of_kind kind)
+  in
+  d (List.filter_map one names)
+
+and item () = fields [ ("p", Number); ("q", Number); ("t", Text); ("on", Date) ]
+
+let items () = Bson.Array (List.init (match Random.int 20 with 0 -> 300 | _ -> Random.int 6) (fun _ -> if Random.int 40 = 0 then value 1 else item ()))
+
+(* In some of the lists there is more of everything, and in few documents all numbers are doubles, as they are in most of all. *)
+let document () =
+  let doc =
+    fields
+      [ ("n", Number); ("m", Number); ("k", Number); ("f", Truth); ("s", Text); ("w", Date); ("v", Date); ("l", List); ("g", List); ("o", Object); ("r", Object) ]
+  in
+  match doc with
+  | Document fields when Random.int 9 > 0 -> d (fields @ [ ("items", items ()) ] @ if Random.int 3 = 0 then [ ("deep", Bson.array [ d [ ("items", items ()) ]; d [ ("items", item ()) ] ]) ] else [])
+  | doc -> doc
+
+let documents n =
+  let doubles = Random.bool () in
+  let rec as_double (v : Bson.t) : Bson.t =
+    match v with
+    | Int n -> Float (float_of_int n +. 0.25)
+    | Array l -> Array (List.map as_double l)
+    | Document fields -> Document (List.map (fun (name, v) -> (name, as_double v)) fields)
+    | v -> v
+  in
+  List.init n (fun _ -> let doc = document () in if doubles then as_double doc else doc)
+
+(* ---- expressions ----------------------------------------------------------------------------------- *)
+
+let call op args = d [ (op, Bson.array args) ]
+let alone op arg = d [ (op, arg) ]
+
+(* [vars]: names with what they mostly are *)
+let rec expression vars kind depth : Bson.t =
+  let kind = if Random.int 25 = 0 then pick kinds else kind in
+  let go = expression vars in
+  let some least most kind = List.init (least + Random.int (most - least + 1)) (fun _ -> go kind (depth - 1)) in
+  let one kind = go kind (depth - 1) in
+  if depth = 0 || Random.int 6 = 0 then leaf vars kind
+  else
+    match Random.int 12 with
+    | 0 -> call "$cond" [ one Truth; one kind; one kind ]
+    | 1 ->
+      let branch _ = d [ ("case", one Truth); ("then", one kind) ] in
+      alone "$switch" (d (("branches", Bson.array (List.init (1 + Random.int 3) branch)) :: if Random.int 5 = 0 then [] else [ ("default", one kind) ]))
+    | 2 -> call "$ifNull" (some 2 3 kind)
+    | 3 ->
+      let name = pick [ "x"; "y"; "z" ] and its = pick kinds in
+      let vars_ = (name, its) :: if Random.bool () then [ ("u", Number) ] else [] in
+      let vars_ = List.map (fun (name, kind) -> ((name, kind), one kind)) vars_ in
+      alone "$let" (d [ ("vars", d (List.map (fun ((name, _), e) -> (name, e)) vars_)); ("in", expression (List.map fst vars_ @ vars) kind (depth - 1)) ])
+    | _ -> (
+      match kind with
+      | Number -> number vars depth
+      | Truth -> truth vars depth
+      | Date -> if Random.bool () then call "$add" (List.map (fun (_, e) -> e) (List.sort compare [ (Random.bits (), one Date); (Random.bits (), one Number) ])) else call "$subtract" [ one Date; one Number ]
+      | Text -> if Random.int 5 = 0 then call "$concat" (some 1 3 Text) else alone "$type" (one (pick kinds))
+      | Object -> (
+        match Random.int 6 with
+        | 0 -> alone "$first" (one List)
+        | 1 -> s "$$ROOT"
+        | 2 -> alone "$mergeObjects" (Bson.array (some 1 2 Object))
+        | _ -> d (List.init (1 + Random.int 3) (fun k -> (pick [ "p"; "q"; "t"; "on"; "a" ] ^ (if k = 0 then "" else string_of_int k), one (pick kinds)))))
+      | List -> list vars depth)
+
+and leaf vars kind =
+  let fields =
+    match kind with
+    | Number -> [ "n"; "m"; "k"; "o.p"; "r.q"; "l"; "deep.items.p" ]
+    | Truth -> [ "f"; "n" ]
+    | Text -> [ "s"; "o.t" ]
+    | Date -> [ "w"; "v"; "o.on" ]
+    | List -> [ "l"; "g"; "items"; "items.p"; "items.q"; "items.t"; "deep.items.q"; "deep.items" ]
+    | Object -> [ "o"; "r"; "deep" ]
+  in
+  match List.filter (fun (_, its) -> its = kind || its = Object) vars with
+  | _ :: _ as vars when Random.int 3 > 0 ->
+    let name, its = pick vars in
+    s ("$$" ^ name ^ if its = kind then "" else match kind with Number -> pick [ ".p"; ".q" ] | Text -> ".t" | Date -> ".on" | _ -> ".x")
+  | _ -> if Random.int 4 = 0 then alone "$literal" (of_kind kind) else s ("$" ^ pick fields)
+
+and number vars depth =
+  let one kind = expression vars kind (depth - 1) in
+  let some least most kind = List.init (least + Random.int (most - least + 1)) (fun _ -> one kind) in
+  match Random.int 30 with
+  | 0 | 1 | 2 -> call "$add" (some 1 4 Number)
+  | 3 | 4 | 5 -> call "$multiply" (some 1 4 Number)
+  | 6 | 7 -> call "$subtract" [ one Number; one Number ]
+  | 8 -> call "$subtract" [ one Date; one Date ]
+  | 9 | 10 -> call "$divide" [ one Number; one Number ]
+  | 11 -> call "$mod" [ one Number; one Number ]
+  | 12 | 13 ->
+    let op =
+      pick
+        [ "$abs"; "$ceil"; "$floor"; "$sqrt"; "$exp"; "$ln"; "$log10"; "$sigmoid"; "$sin"; "$cos"; "$tan"; "$asin"; "$acos"; "$atan"; "$sinh"; "$cosh"; "$tanh";
+          "$asinh"; "$acosh"; "$atanh"; "$degreesToRadians"; "$radiansToDegrees" ]
+    in
+    alone op (one Number)
+  | 14 -> call (pick [ "$round"; "$trunc" ]) (one Number :: (match Random.int 4 with 0 -> [] | 1 -> [ one Number ] | _ -> [ Bson.Int (Random.int 6 - 2) ]))
+  | 15 -> call (pick [ "$log"; "$pow"; "$atan2" ]) [ one Number; one Number ]
+  | 16 -> call "$cmp" (let kind = pick kinds in [ one kind; one kind ])
+  | 17 -> alone "$size" (one List)
+  | 18 -> alone "$bsonSize" (one Object)
+  | 19 -> call "$arrayElemAt" [ one List; (if Random.int 3 = 0 then one Number else Int (Random.int 6 - 3)) ]
+  | 20 -> alone (pick [ "$first"; "$last" ]) (one List)
+  | 21 -> alone "$getField" (d [ ("field", if Random.int 3 = 0 then one Text else s (pick [ "p"; "q"; "n" ])); ("input", one Object) ])
+  | 22 -> call (pick [ "$sum"; "$avg"; "$min"; "$max"; "$stdDevPop"; "$stdDevSamp" ]) (some 2 4 Number)
+  | 23 | 24 | 25 | 26 -> alone (pick [ "$sum"; "$sum"; "$avg"; "$min"; "$max"; "$stdDevPop"; "$stdDevSamp" ]) (one List)
+  | _ ->
+    let its = pick [ Number; Object ] in
+    let inner = ("this", its) :: ("value", Number) :: vars in
+    let body = if Random.int 3 = 0 then expression inner Number (depth - 1) else call (pick [ "$add"; "$multiply"; "$max" ]) [ s "$$value"; expression inner Number (depth - 1) ] in
+    alone "$reduce" (d [ ("input", list_of vars its (depth - 1)); ("initialValue", if Random.bool () then Int 0 else one Number); ("in", body) ])
+
+and truth vars depth =
+  let one kind = expression vars kind (depth - 1) in
+  let some least most kind = List.init (least + Random.int (most - least + 1)) (fun _ -> one kind) in
+  match Random.int 14 with
+  | 0 | 1 | 2 | 3 | 4 ->
+    let kind = pick (Number :: kinds) in
+    call (pick [ "$eq"; "$ne"; "$gt"; "$gte"; "$lt"; "$lte" ]) [ one kind; one kind ]
+  | 5 -> call "$and" (some 0 3 Truth)
+  | 6 -> call "$or" (some 0 3 Truth)
+  | 7 -> call "$not" [ one Truth ]
+  | 8 -> alone (pick [ "$isNumber"; "$isArray" ]) (one (pick kinds))
+  | 9 | 10 ->
+    let kind = pick kinds in
+    call "$in" [ one kind; (if Random.bool () then alone "$literal" (Bson.array (List.init (Random.int 12) (fun _ -> of_kind kind))) else one List) ]
+  | 11 -> call (pick [ "$anyElementTrue"; "$allElementsTrue" ]) [ one List ]
+  | _ -> call (pick [ "$eq"; "$gt"; "$lte" ]) [ one Number; alone "$literal" (small ()) ]
+
+(* mostly with such elements *)
+and list_of vars kind depth =
+  if Random.int 3 = 0 then list vars (Int.max 1 depth) else s ("$" ^ pick (if kind = Object then [ "items"; "deep.items" ] else [ "l"; "g"; "items.p"; "items.q" ]))
+
+and list vars depth =
+  let one kind = expression vars kind (depth - 1) in
+  let its = pick [ Number; Object; Object ] and name = pick [ "this"; "x"; "y" ] in
+  let inner = (name, its) :: (if Random.int 4 = 0 then [ ("IDX", Number) ] else []) @ vars in
+  let called = if name = "this" then [] else [ ("as", s name) ] in
+  match Random.int 9 with
+  | 0 | 1 -> Array (List.init (Random.int 4) (fun _ -> one (pick kinds)))
+  | 2 | 3 | 4 -> alone "$map" (d ([ ("input", list_of vars its (depth - 1)) ] @ called @ [ ("in", expression inner (pick kinds) (depth - 1)) ]))
+  | 5 | 6 | 7 -> alone "$filter" (d ([ ("input", list_of vars its (depth - 1)) ] @ called @ [ ("cond", expression inner Truth (depth - 1)) ]))
+  | _ -> call (pick [ "$concatArrays"; "$slice" ]) [ one List; (if Random.bool () then one List else Int 2) ]
+
+let expression () = expression [] (pick (Number :: Number :: Truth :: kinds)) (1 + Random.int 4)
