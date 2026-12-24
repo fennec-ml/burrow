@@ -22,6 +22,15 @@ decimal decimal_of_long(int64_t n);
 
 decimal add_decimals(decimal a, decimal b);
 
+/* These answer whether they could. They could not by zero, and where the result has a power that no decimal has: there digits get lost, or zeros come to them,
+   which hardly anybody ever sees. */
+int multiply_decimals(decimal a, decimal b, decimal *product);
+int divide_decimals(decimal a, decimal b, decimal *quotient);
+int rest_of_decimals(decimal a, decimal b, decimal *rest);
+
+/* What a double is among decimals: its first 15 digits, also if they are zeros. */
+decimal decimal_of_double(double f);
+
 /* less than 0 if a comes first; what is not a number does before all others */
 int compare_decimals(decimal a, decimal b);
 

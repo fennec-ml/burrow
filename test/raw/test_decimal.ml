@@ -3,6 +3,10 @@ open Support
 
 external read : string -> string = "burrow_test_read_decimal"
 external add : string -> string -> string = "burrow_test_add_decimals"
+external multiply : string -> string -> string = "burrow_test_multiply_decimals"
+external divide : string -> string -> string = "burrow_test_divide_decimals"
+external rest : string -> string -> string = "burrow_test_rest_of_decimals"
+external of_double : float -> string = "burrow_test_decimal_of_double"
 external compare_them : string -> string -> int = "burrow_test_compare_decimals"
 external compare_float : string -> float -> int = "burrow_test_compare_with_double"
 external of_text : string -> string = "burrow_test_decimal_of_text"
@@ -41,6 +45,56 @@ let%test_unit "sums have the same digits" =
     if got <> bytes sum then fail (Printf.sprintf "%s + %s is not %s" (text a) (text b) (text sum))
   done;
   check (Printf.sprintf "%d of them were rounded" !rounded) (!rounded > 30_000)
+
+(* C leaves to OCaml what hardly ever happens *)
+let%test_unit "products, quotients and rests have the same digits" =
+  Random.init 47;
+  let left = ref 0 and rounded = ref 0 and exact = ref 0 in
+  let is what in_c a b (d : Decimal.t) =
+    match in_c (bytes a) (bytes b) with
+    | "" -> incr left
+    | got -> if got <> bytes d then fail (Printf.sprintf "%s %s %s is not %s" (text a) what (text b) (text d))
+  in
+  let usual (d : Decimal.t) = match d with Finite { exp; _ } -> exp > -3000 && exp < 3000 | _ -> true in
+  (* with all its zeros the second one has more than 128 bits, of which the last ones are a small number *)
+  let small = Decimal.of_int64 12345678901234L and large = Option.get (Decimal.of_string "6847079553323086266172404565E+35") in
+  is "%" rest small large small;
+  for _ = 1 to 200_000 do
+    let a, b = Random_numbers.decimals () in
+    let before = !left in
+    let product = Decimal.mul a b in
+    is "x" multiply a b product;
+    if Decimal.mul ~precision:80 a b <> product then incr rounded;
+    if (match b with Finite { digits = "0"; _ } -> false | _ -> true) then begin
+      let quotient = Decimal.div a b in
+      if Decimal.div ~precision:80 a b = quotient then incr exact;
+      is "/" divide a b quotient;
+      (match (a, b) with
+       | Finite x, Finite y when x.exp - y.exp > 5000 -> ()
+       | _ -> is "%" rest a b (Decimal.rem a b))
+    end;
+    if !left > before + 1 && usual a && usual b then fail (Printf.sprintf "%s and %s are left to OCaml" (text a) (text b))
+  done;
+  check (Printf.sprintf "%d products were rounded, %d quotients were exact, and %d were left" !rounded !exact !left)
+    (!rounded > 50_000 && !exact > 10_000 && !left < 60_000)
+
+let%test_unit "a double has 15 digits as a decimal" =
+  Random.init 48;
+  let near f = f *. (1. +. (Random.float 1e-14 -. 5e-15)) in
+  let one () =
+    match Random.int 5 with
+    | 0 -> Random_numbers.float ()
+    | 1 -> Float.of_string (Printf.sprintf "%d.%02d" (Random.int 1_000_000) (Random.int 100))
+    | 2 -> near (10. ** float_of_int (Random.int 100 - 50))
+    (* halfway between two of them *)
+    | 3 -> Float.of_string (Printf.sprintf "%d5e%d" (100_000_000_000_000 + Random.full_int 900_000_000_000_000) (Random.int 50 - 25))
+    | _ -> Float.ldexp (float_of_int (Random.bits ())) (Random.int 200 - 130)
+  in
+  for _ = 1 to 500_000 do
+    let f = one () in
+    let d = Decimal.of_float f in
+    if of_double f <> bytes d then fail (Printf.sprintf "%.40g is not %s" f (text d))
+  done
 
 let%test_unit "they are in the same order, among themselves and among doubles" =
   Random.init 43;

@@ -1,7 +1,10 @@
 #include "decimal.h"
 
 #include <float.h>
+#include <limits.h>
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 enum { KEPT = 34 /* digits */, LEAST = -6176, MOST = 6111 /* powers */, ROOM = 37 /* digits that two bits less than a [wide] have room for */ };
 
@@ -122,7 +125,7 @@ int spell_decimal(const decimal *d, char to[LONGEST_SPELLED]) {
 
 /* ---- arithmetic --------------------------------------------------------------------------------------------- */
 
-/* As near as 34 digits can be to n, and to a little more than that if there is a [rest]: then n has 36 digits at least. */
+/* As near as 34 digits can be to n, and to a little more than that if there is a [rest]: then n has more digits than that. */
 static decimal rounded(wide n, int power, int rest, int is_negative) {
   const int extra = size_of(n) - KEPT;
   if (extra > 0) {
@@ -176,17 +179,95 @@ int compare_decimals(decimal a, decimal b) {
   return a.is_negative ? -c : c;
 }
 
-/* A number times the inverse of five is a fifth of it, if it has one, and otherwise more than any fifth. So nothing is divided, and an even one that has a tenth
-   has it when the lowest bit, which is 0, has gone round to the highest place. */
-decimal without_zeros(decimal d) {
+/* Without the zeros at its end, up to this power. A number times the inverse of five is a fifth of it, if it has one, and otherwise more than any fifth. So
+   nothing is divided, and an even one that has a tenth has it when the lowest bit, which is 0, has gone round to the highest place. */
+static decimal shorter(decimal d, int up_to) {
   const wide inverse = (wide)0xccccccccccccccccull << 64 | 0xcccccccccccccccdull, most = ~(wide)0 / 10;
-  while (d.digits) {
+  while (d.digits && d.power < up_to) {
     const wide fifth = d.digits * inverse, tenth = fifth >> 1 | fifth << 127;
     if (tenth > most) break;
     d.digits = tenth;
     d.power++;
   }
   return d;
+}
+
+decimal without_zeros(decimal d) { return shorter(d, INT_MAX); }
+
+static int within_powers(decimal d, decimal *to) { *to = d; return d.kind != FINITE || (d.power >= LEAST && d.power <= MOST); }
+
+/* so many zeros as a decimal can have, if it is one */
+static int zero_to(int power, int is_negative, decimal *to) {
+  *to = (decimal){ .power = power < LEAST ? LEAST : power > MOST ? MOST : power, .is_negative = (uint8_t)is_negative };
+  return 1;
+}
+
+int multiply_decimals(decimal a, decimal b, decimal *product) {
+  const int is_negative = a.is_negative != b.is_negative, power = a.power + b.power;
+  if (a.kind != FINITE || b.kind != FINITE) {
+    const int is_none = a.kind == NOT_A_NUMBER || b.kind == NOT_A_NUMBER || (a.kind == FINITE && !a.digits) || (b.kind == FINITE && !b.digits);
+    *product = is_none ? (decimal){ .kind = NOT_A_NUMBER } : (decimal){ .kind = INFINITE, .is_negative = (uint8_t)is_negative };
+    return 1;
+  }
+  if (!a.digits || !b.digits) return zero_to(power, is_negative, product);
+  if (!((a.digits | b.digits) >> 64)) return within_powers(rounded(a.digits * b.digits, power, 0, is_negative), product);
+  /* each is two halves of 17 digits, and what comes of them is two halves of 34 */
+  const wide half = tens[KEPT / 2], high_a = a.digits / half, low_a = a.digits % half, high_b = b.digits / half, low_b = b.digits % half;
+  const wide middle = high_a * low_b + low_a * high_b;
+  wide high = high_a * high_b + middle / half, low = low_a * low_b + middle % half * half;
+  if (low >= tens[KEPT]) { low -= tens[KEPT]; high++; }
+  if (!high) return within_powers(rounded(low, power, 0, is_negative), product);
+  const int free = ROOM - size_of(high), zeros = free < KEPT ? free : KEPT;
+  const wide by = tens[KEPT - zeros], kept = low / by;
+  return within_powers(rounded(high * tens[zeros] + kept, power + KEPT - zeros, kept * by != low, is_negative), product);
+}
+
+/* An exact quotient has no more zeros at its end than the powers of both ask for. */
+int divide_decimals(decimal a, decimal b, decimal *quotient) {
+  const int is_negative = a.is_negative != b.is_negative, wanted = a.power - b.power;
+  if (a.kind != FINITE || b.kind != FINITE) {
+    if (a.kind == NOT_A_NUMBER || b.kind == NOT_A_NUMBER || a.kind == b.kind) { *quotient = (decimal){ .kind = NOT_A_NUMBER }; return 1; }
+    if (b.kind == INFINITE) return zero_to(LEAST, is_negative, quotient);
+    *quotient = (decimal){ .kind = INFINITE, .is_negative = (uint8_t)is_negative };
+    return 1;
+  }
+  if (!b.digits) return 0;
+  if (!a.digits) return zero_to(wanted, is_negative, quotient);
+  /* First a few digits more, for most of those that end do it soon, and then as many as there is room for. */
+  const int free = ROOM - size_of(b.digits);
+  int power = wanted, more = free < 6 ? free : 6;
+  wide all = a.digits / b.digits, left = a.digits - all * b.digits;
+  for (int size; left && (size = size_of(all)) <= KEPT; more = free) {
+    if (more > KEPT + 1 - size) more = KEPT + 1 - size;
+    left *= tens[more];
+    const wide next = left / b.digits;
+    all = all * tens[more] + next;
+    left -= next * b.digits;
+    power -= more;
+  }
+  const decimal d = left ? (decimal){ all, power, 0, FINITE } : shorter((decimal){ all, power, 0, FINITE }, wanted);
+  return within_powers(rounded(d.digits, d.power, left != 0, is_negative), quotient);
+}
+
+/* With the sign of the first one, and as many digits behind the point as the one that has more of them. */
+int rest_of_decimals(decimal a, decimal b, decimal *rest) {
+  enum { TOO_FAR = 200 };
+  const int apart = a.power - b.power;
+  if (a.kind != FINITE || b.kind == NOT_A_NUMBER) { *rest = (decimal){ .kind = NOT_A_NUMBER }; return 1; }
+  *rest = a;
+  if (b.kind == INFINITE) return 1;
+  if (!b.digits || apart > TOO_FAR) return 0;
+  if (apart <= 0) {
+    /* b gets zeros, unless it is more than a without all of them */
+    if (size_of(b.digits) - apart <= ROOM) rest->digits = a.digits % (b.digits * tens[-apart]);
+    return 1;
+  }
+  const int free = ROOM - size_of(b.digits);
+  wide left = a.digits % b.digits;
+  for (int zeros = apart; zeros > 0; zeros -= free) left = left * tens[zeros < free ? zeros : free] % b.digits;
+  rest->digits = left;
+  rest->power = b.power;
+  return 1;
 }
 
 /* ---- among other numbers ---------------------------------------------------------------------------------------- */
@@ -266,6 +347,57 @@ int double_below(const decimal *d, double *f) {
   w[1] = (uint64_t)d->digits;
   for (int left = below; left > 0; left -= FIVES) divide(w, n, some_fives(left));
   return of_words(w, n, 64 * (n - 2) + below, f);
+}
+
+/* OCaml has 34 digits first, and of these 15, each time rounded to the nearest and a tie to the even one. That is the same as if it was done once, unless the
+   first time makes a tie, and no double from 1e-18 to 1e38 comes so near to one. */
+enum { SHOWN = 15 };
+
+/* [kept] and what is [left] of the next one */
+static decimal nearest(wide kept, wide left, wide half, int power, int is_negative) {
+  kept += left > half || (left == half && (kept & 1));
+  if (kept == tens[SHOWN]) { kept = tens[SHOWN - 1]; power++; }
+  return (decimal){ kept, power, (uint8_t)is_negative, FINITE };
+}
+
+static decimal by_text(double f, int is_negative) {
+  char s[KEPT + 16];
+  wide digits = 0;
+  snprintf(s, sizeof s, "%.*e", KEPT - 1, f);
+  for (int i = 0; i <= KEPT; i++) if (i != 1) digits = digits * 10 + (wide)(s[i] - '0');
+  const wide by = tens[KEPT - SHOWN], kept = digits / by;
+  return nearest(kept, digits - kept * by, by / 2, atoi(s + KEPT + 2) - SHOWN + 1, is_negative);
+}
+
+decimal decimal_of_double(double f) {
+  const int is_negative = signbit(f) != 0;
+  if (f != f) return (decimal){ .kind = NOT_A_NUMBER };
+  if (isinf(f)) return (decimal){ .kind = INFINITE, .is_negative = (uint8_t)is_negative };
+  if (f == 0) return (decimal){ .is_negative = (uint8_t)is_negative };
+  f = fabs(f);
+  uint64_t bits;
+  memcpy(&bits, &f, 8);
+  const uint64_t digits = (bits & ((1ull << (BITS - 1)) - 1)) | 1ull << (BITS - 1);
+  const int power = (int)(bits >> (BITS - 1)) - HALFWAY; /* of its first bit */
+  /* Multiplied by a power of ten, or divided by one, it has 15 digits before the point, and all that is behind that is here, too. Only the largest and the
+     smallest ones have no room for that. */
+  for (int more = SHOWN - 1 - (power * 1233 >> 12); more <= FIVES && power > -HALFWAY && power < 128;) {
+    const int behind = BITS - 1 - power - (more > 0 ? more : 0);
+    wide all = digits, kept, by;
+    if (more >= 0) {
+      all *= some_fives(more);
+      kept = all >> behind;
+      by = (wide)1 << behind;
+    } else {
+      if (behind < 0) all <<= -behind;
+      by = tens[-more] << (behind > 0 ? behind : 0);
+      kept = all / by;
+    }
+    if (kept >= tens[SHOWN]) { more--; continue; }
+    if (kept < tens[SHOWN - 1]) { more++; continue; }
+    return nearest(kept, all - kept * by, by / 2, -more, is_negative);
+  }
+  return by_text(f, is_negative);
 }
 
 int whole_below(const decimal *d, int64_t *n) {

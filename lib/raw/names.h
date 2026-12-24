@@ -60,10 +60,14 @@
 #define compare_decimals burrow_compare_decimals
 #define compare_with_double burrow_compare_with_double
 #define decimal_at burrow_decimal_at
+#define decimal_of_double burrow_decimal_of_double
 #define decimal_of_long burrow_decimal_of_long
 #define decimal_of_text burrow_decimal_of_text
+#define divide_decimals burrow_divide_decimals
 #define double_below burrow_double_below
+#define multiply_decimals burrow_multiply_decimals
 #define put_decimal burrow_put_decimal
+#define rest_of_decimals burrow_rest_of_decimals
 #define spell_decimal burrow_spell_decimal
 #define spell_digits burrow_spell_digits
 #define whole_below burrow_whole_below
