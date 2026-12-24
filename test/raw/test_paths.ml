@@ -60,6 +60,12 @@ let%test_unit "C reads what the paths ask for, and nothing else" =
       done;
       check (Printf.sprintf "nearly always: not %d times" !given_up) (!given_up * 50 < 500 * 300))
 
+let%test_unit "what a DBPointer has is found, also in an array" =
+  let one = By_hand.pointer "b" in
+  let docs = By_hand.[ document [ one "a" ]; document [ array [ of_value (Int 1); one ] "a" ]; document [ array [ array [ one ] ] "a" ] ] in
+  let ask raw path = same path ~expected:(Codec.decode_fields [ "a" ] (Raw.document raw)) ~got:(Raw.decode ~only:[ path ] raw) in
+  with_bytes docs (List.iter (fun raw -> List.iter (ask raw) [ "a"; "a.$id"; "a.b.$ref" ]))
+
 let%test_unit "each value is what Codec makes of it, and C makes nearly all" =
   Random.init 22;
   let given_up = ref 0 in

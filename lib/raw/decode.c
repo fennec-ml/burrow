@@ -161,7 +161,7 @@ static value fields(task *t, raw v, int levels, const value *wanted, size_t more
   if (here > most) t->most = here < PIECE ? here : PIECE;
   while (found == FOUND && left && (found = next(&r, &f)) == FOUND) {
     const uint64_t last = named ? last_word(f.name, f.name_size, t->end) : 0;
-    const int is_open = f.value.type == DOCUMENT || f.value.type == ARRAY;
+    const int type = f.value.type, is_open = type == DOCUMENT || type == ARRAY;
     const value *of = wanted;
     if (wanted && named) {
       const value its = wanted_of(t, *wanted, &f, last, levels == LEVELS, &left);
@@ -172,7 +172,8 @@ static value fields(task *t, raw v, int levels, const value *wanted, size_t more
     const size_t words = FIELD + (named ? string_words(f.name_size) + 1 : 0);
     if (words > FIELD + NAME) CAMLreturn(0);
     value x;
-    if (of && !named && (!is_open || *of == Nothing)) { x = Null; room(&t->h, words, words + about(t, r.at)); }
+    /* a DBPointer has fields as well, but only Codec makes one */
+    if (of && !named && (*of == Nothing || !(is_open || type == POINTER))) { x = Null; room(&t->h, words, words + about(t, r.at)); }
     else x = is_open ? fields(t, f.value, levels - 1, of, words) : plain(t, &f.value, words);
     if (!x) CAMLreturn(0);
     if (named) x = block2(&t->h, 0, name(t, &f, last), x);
