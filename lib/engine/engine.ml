@@ -35,7 +35,6 @@ type t = {
   bell : Bell.t; (* when anything was written *)
   mutable held : held option;
   builds : (collection * string list) list Atomic.t; (* the indexes that are being built here, by their names *)
-  mutable expiring : bool;
   mutable passes : int; (* how often it was looked for what has expired *)
   mutable expired : int;
   claims : Claims.t; (* what the open drafts have changed *)
@@ -1179,25 +1178,27 @@ let expire t =
     try go () with Stays -> ()
   in
   t.passes <- t.passes + 1;
-  (* a copy hears what is gone *)
-  if not (Oplog.follows t.log) then List.iter (fun c -> List.iter (Hearer.contained (expire_by c)) (expiring c)) (Catalog.all t.catalog)
+  let pass () =
+    (* what another process has changed counts, too *)
+    in_state t ignore;
+    (* a copy hears what is gone *)
+    if not (Oplog.follows t.log) then List.iter (fun c -> List.iter (Hearer.contained (expire_by c)) (expiring c)) (Catalog.all t.catalog)
+  in
+  Hearer.contained pass ()
 
 type expired = { passes : int; documents : int }
 
 let expired (t : t) = { passes = t.passes; documents = t.expired }
 
-(* begun by the first collection that needs it *)
+(* Also where nothing expires yet, for who says that it does may be another process, or a transaction that is still open. *)
 let watch_expiry t =
-  if Option.is_none t.draft && (not t.expiring) && List.exists (fun c -> expiring c <> []) (Catalog.all t.catalog) then begin
-    t.expiring <- true;
-    in_background ~sw:t.sw (fun () ->
-        while not (Atomic.get t.closed) do
-          Eio_unix.sleep 60.;
-          if not (Atomic.get t.closed) then expire t
-        done)
-  end
+  in_background ~sw:t.sw (fun () ->
+      while not (Atomic.get t.closed) do
+        Eio_unix.sleep 60.;
+        if not (Atomic.get t.closed) then expire t
+      done)
 
-let is_at_work t = t.expiring || List.exists (fun (c : collection) -> unfinished c.indexes <> []) (Catalog.all t.catalog)
+let is_at_work t = List.exists (fun (c : collection) -> expiring c <> [] || unfinished c.indexes <> []) (Catalog.all t.catalog)
 
 (* What one of those who commit at the same time writes into these, and the states of others that it has read. *)
 type part = { into : t list; read : (t * int) list; by : Bson.t option; put : (t -> session) -> unit; seen : unit -> unit }
@@ -1257,8 +1258,7 @@ let commit_drafts ts ?by ?pace ?(note = fun _ _ -> ()) () =
     | [ _ ] -> ( match commit_parts [ part ] ~leave:ignore with [ Ok time ] -> at time | [ Error e ] -> raise e | _ -> assert false)
     | several -> at (Jointly.go (commits ()) several part commit_parts)
   in
-  Fun.protect commit ~finally:(fun () -> List.iter end_draft ts);
-  List.iter watch_expiry part.into
+  Fun.protect commit ~finally:(fun () -> List.iter end_draft ts)
 
 let commit_draft t = commit_drafts [ t ]
 
@@ -1294,10 +1294,7 @@ let build t ?tx ?pace c wanted ~logged =
   in
   let is_logged () = logged and at_once = tx <> None || Option.is_some t.draft in
   let make () =
-    if new_ones c wanted <> [] then begin
-      (match change t ?tx (fun w -> accompanied w ?pace begin_) with [] -> () | made -> finish t c made ~is_logged);
-      if List.exists (fun (s : Query.Key.spec) -> s.expire_after <> None) wanted then watch_expiry t
-    end
+    if new_ones c wanted <> [] then match change t ?tx (fun w -> accompanied w ?pace begin_) with [] -> () | made -> finish t c made ~is_logged
   in
   if new_ones c wanted = [] && unfinished c.indexes = [] then ()
   else if Option.is_some t.draft && not (is_own c) then
@@ -1355,15 +1352,13 @@ let alike t ?tx ?pace (c : collection) name ~bytes =
 
 let modify t ?tx c options =
   outside t "collMod";
-  change t ?tx (fun w -> Collections.modify t.write w c options);
-  watch_expiry t
+  change t ?tx (fun w -> Collections.modify t.write w c options)
 
 let set_validation t ?tx c v = if not (Bson.same (Validation.all v) (Validation.all c.Catalog.validation)) then modify t ?tx c (Validation.all v)
 
 let create_collection t ?tx ?uuid (c : collection) ?collation ?storage ?validation ?(images = false) ?(kind = Kind.ordinary) () =
   if not (is_own c || Bson.same (Validation.all validation) (Validation.all c.validation)) then outside t "collMod";
-  change t ?tx (fun w -> Collections.create t.write w c ?uuid ?collation ?storage validation ~images kind);
-  watch_expiry t
+  change t ?tx (fun w -> Collections.create t.write w c ?uuid ?collation ?storage validation ~images kind)
 
 let ensure_collation t ?tx (c : collection) spec =
   let wanted = Query.Collation.of_collection spec in
@@ -1514,7 +1509,7 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
         most = query_limit; sw; domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0; queue = Eio.Stream.create 4096;
         closed = Atomic.make false; ended; at_the_end = Eio.Switch.null_hook; crowded = false; at_once = 0; seen = Atomic.make seen; elsewhere = 0; turn = Atomic.make 0;
         keeper = Atomic.make `Nobody; commits;
-        others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; builds = Atomic.make []; expiring = false; passes = 0; expired = 0;
+        others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; builds = Atomic.make []; passes = 0; expired = 0;
         claims = Claims.none (); drafts = Atomic.make []; latest = Atomic.make None; states = Atomic.make 0; draft = None }
     in
     heard := Hearer.contained (fun () -> catch_up t);

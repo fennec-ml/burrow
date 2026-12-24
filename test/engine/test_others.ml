@@ -32,6 +32,7 @@ let write dir what =
          wait_for 3;
          Engine.drop_collection db "t"
        | "drop" -> Engine.drop_collection db "t"
+       | "let them expire" -> index ~expire_after:60. db c [ ("at", up) ]
        | "make again" ->
          Engine.drop_collection db "t";
          ignore (Engine.insert_many db c (List.init 5 (fun n -> doc n [])))
@@ -185,6 +186,15 @@ let%test_unit "several look for what another one has made, and there is no room 
       with_other dir "fewer" ignore;
       check_ids "it goes on when there is" [ "1" ] (Engine.find db c all);
       Engine.close db)
+
+let%test_unit "what expires since another one has said so goes from here, too" =
+  let dir = directory () in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" in
+      ignore (Engine.insert db c (doc 1 [ ("at", Date 0L) ]));
+      with_other dir "let them expire" ignore;
+      Engine.expire db;
+      check_eq "also if it has not been asked for anything since" ~show:string_of_int ~expected:1 ~got:(Engine.expired db).documents)
 
 let%test_unit "two who are about to make it at the same moment have one in common" =
   let dir = directory () in
