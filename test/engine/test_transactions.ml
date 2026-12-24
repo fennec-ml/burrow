@@ -91,6 +91,72 @@ let%test_unit "a transaction that nobody ends is given up with the database" =
       ignore (Engine.insert db ~tx:(Engine.begin_txn db) c (d [ ("_id", i 2) ])));
   with_db ~dir (fun db -> check_ids "it left nothing" [ "1" ] (Engine.find db (Engine.collection db "t") all))
 
+exception Mine
+
+(* so many that it takes some turns to look at them, and to bring them into the index *)
+let many = List.init 12_000 (fun n -> doc n [ ("x", s (Printf.sprintf "%05d%s" (n * 7919 mod 12_000) (String.make 120 'x'))) ])
+
+let%test_unit "closing gives up a transaction that is still open" =
+  let dir = directory () in
+  let closed what f = check_raises what (( = ) Engine.Closed) f in
+  check_raises "who fails in the middle of it hears why" (( = ) Mine) (fun () ->
+      with_db ~dir (fun db ->
+          let c = Engine.collection db "t" in
+          index db c [ ("x", up) ];
+          ignore (Engine.insert db c (doc (-1) []));
+          ignore (Engine.insert db ~tx:(Engine.begin_txn db) c (doc (-2) []));
+          raise Mine));
+  let closes_during what use =
+    with_db ~dir (fun db ->
+        let c = Engine.collection db "t" and tx = Engine.begin_txn db in
+        ignore (Engine.insert_many db ~tx c many);
+        Eio.Fiber.both
+          (fun () ->
+            use db tx c;
+            check (what ^ ": it was closed meanwhile") (Engine.is_closed db);
+            closed "who writes" (fun () -> Engine.insert db ~tx c (doc (-2) []));
+            closed "who reads" (fun () -> Engine.count db ~tx c all);
+            closed "a part of it" (fun () -> Engine.part tx ignore);
+            closed "who ends it" (fun () -> Engine.commit_txn db tx);
+            Engine.abort_txn db tx)
+          (fun () -> Engine.close db))
+  in
+  closes_during "a function" (fun db tx c ->
+      Engine.part tx (fun tx ->
+          Eio_unix.sleep 0.002;
+          ignore (Engine.insert db ~tx c (doc (-2) []))));
+  closes_during "a long call" (fun db tx c -> count "all of them" 12_001 (Engine.count db ~tx ~pace:Eio.Fiber.yield c (d [ ("y", Bson.Null) ])));
+  closes_during "a large one" (fun db tx c -> count "one of them" 1 (List.length (Engine.find db ~tx ~hint:"x_1" ~limit:1 c all)));
+  with_db ~dir (fun db -> check_ids "nothing of them is there" [ "-1" ] (Engine.find db (Engine.collection db "t") all));
+  with_docs many (fun db c ->
+      let at = Engine.begin_txn ~snapshot:true db in
+      Eio.Fiber.both
+        (fun () -> closed "who is in the middle of a snapshot" (fun () -> Engine.count db ~tx:at ~pace:Eio.Fiber.yield c (d [ ("y", Bson.Null) ])))
+        (fun () ->
+          Engine.create_collection db (Engine.collection db "other") ();
+          Engine.close db))
+
+let%test_unit "closing waits for a transaction that ends by itself" =
+  let dir = directory () in
+  let closes_during n write =
+    with_db ~dir (fun db ->
+        let c = Engine.collection db "t" in
+        let slowly tx =
+          ignore (Engine.insert db ~tx c (doc n []));
+          Eio_unix.sleep 0.002;
+          check "it was closed meanwhile" (Engine.is_closed db);
+          count "it still reads" n (Engine.count db ~tx c all);
+          ignore (Engine.insert db ~tx c (doc (n + 1) []))
+        in
+        Eio.Fiber.both (fun () -> write db slowly) (fun () -> Engine.close db))
+  in
+  closes_during 1 (fun db f -> Engine.together db f);
+  closes_during 3 (fun db f ->
+      let tx = Engine.begin_txn ~awaited:true db in
+      f tx;
+      Engine.commit_txn db tx);
+  with_db ~dir (fun db -> check_ids "all is there" [ "1"; "2"; "3"; "4" ] (Engine.find db (Engine.collection db "t") all))
+
 let%test_unit "a refused write does not end the session" =
   with_docs [ doc 1 [] ] (fun db c ->
       let tx = Engine.begin_txn db in

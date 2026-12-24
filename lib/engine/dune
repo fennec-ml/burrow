@@ -10,4 +10,5 @@
   burrow.system
   eio
   eio.unix
+  threads.posix
   unix))

@@ -52,7 +52,7 @@ let in_engine tx engine =
   | Some e when e.db == engine -> e.txn
   | Some _ -> one_database ()
   | None ->
-    let txn = Burrow.Engine.begin_txn engine in
+    let txn = Burrow.Engine.begin_txn ~awaited:true engine in
     tx.engine <- Some { db = engine; txn };
     txn
 

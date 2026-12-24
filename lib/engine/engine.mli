@@ -50,7 +50,11 @@ exception Other_format of string
 val close : t -> unit
 (** After what is waiting has been written and, unless it is [No_sync], is on the disk, and once nobody reads any more: a function
     that is called while documents are read must not call this. The end of [sw] does it as well. Using it afterwards raises
-    {!Closed}. *)
+    {!Closed}.
+
+    It waits for the function of {!together}, which ends by itself, and gives up what was begun with {!begin_txn} in this thread and is
+    still open. So a program that fails in the middle of a transaction can close the database on its way out, and tell why it has
+    failed. *)
 
 exception Closed
 
@@ -65,8 +69,11 @@ val destroy : t -> bool
 type session
 (** What is written in it is seen by it alone until it is committed. All other writes wait meanwhile. *)
 
-val begin_txn : ?snapshot:bool -> t -> session
-(** A [snapshot] is the state of this moment, to be read from for a while. It stops no one from writing, and a write in it is
+val begin_txn : ?snapshot:bool -> ?awaited:bool -> t -> session
+(** Whoever begins one has to end it, also when something fails, for nobody else can write before that. If the database is closed
+    first, nothing of it is written and using it raises {!Closed}, unless it is [awaited]: then closing waits for its end.
+
+    A [snapshot] is the state of this moment, to be read from for a while. It stops no one from writing, and a write in it is
     refused; so is any use of it (246, SnapshotUnavailable) once a collection or an index has come or gone. What it sees is
     kept meanwhile, in the file, also if it was changed or removed since. *)
 
