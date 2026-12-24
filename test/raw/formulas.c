@@ -9,7 +9,7 @@
 #include "outside.h"
 
 /* The type and the bytes of each value, for the last document first and of each the last expression first, and how often it has stopped: since it had worked for long
-   enough, and since there was so much. That is soon the case, if it is not [patient]. */
+   enough, and since there was so much. That is soon the case, if it is not [patient]. Behind a gate that is not open there are no values. */
 value burrow_test_compute(value from, value made, value fields, value collation, value patient) {
   CAMLparam1(collation);
   CAMLlocal3(all, link, one);
@@ -41,10 +41,12 @@ value burrow_test_compute(value from, value made, value fields, value collation,
       if (until < b.rows) parts++;
       for (; next < until; next++) {
         if (!has_bit(b.chosen, next)) continue;
+        int is_open = 1;
         for (uint32_t k = 0; k < p->n_results; k++) {
           uint8_t room[8];
-          const slot v = slot_at(computed(f, k), next);
+          const slot v = is_open ? slot_at(computed(f, k), next) : odd_value;
           const raw r = as_raw(&v, room);
+          if (k < p->n_gates && v.type == BOOL && !v.whole) is_open = 0;
           one = caml_alloc_string(1 + (v.type == ODD ? 0 : r.size));
           Bytes_val(one)[0] = v.type;
           if (v.type != ODD && r.size) memcpy(Bytes_val(one) + 1, r.at, r.size);

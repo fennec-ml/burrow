@@ -93,7 +93,10 @@ let known =
        {"$group": {"_id": "$s", "v": {"$sum": "$x"}, "first": {"$first": "$x"}}}]|};
     {|[{"$set": {"x": {"$add": ["$n", 1]}}}, {"$match": {"$expr": {"$and": [{"$gt": ["$x", 5]}, {"$or": [{"$lt": ["$x", "$m"]}, {"$ne": ["$s", "paid"]}]}]}}},
        {"$set": {"y": {"$multiply": ["$x", 2]}}}, {"$match": {"$expr": {"$lt": ["$y", 100]}}},
-       {"$group": {"_id": null, "y": {"$sum": "$y"}, "n": {"$sum": 1}}}]|} ]
+       {"$group": {"_id": null, "y": {"$sum": "$y"}, "n": {"$sum": 1}}}]|};
+    {|[{"$match": {"$nor": [{"$expr": {"$gt": ["$n", "$m"]}}, {"$expr": {"$eq": ["$k", "$n"]}}]}}, {"$group": {"_id": "$s", "n": {"$sum": "$n"}}}]|};
+    {|[{"$match": {"$or": [{"$expr": {"$gt": ["$n", "$m"]}}, {"$and": [{"$expr": {"$gt": ["$m", 3]}}, {"$expr": "$f"}]}]}},
+       {"$group": {"_id": "$s", "n": {"$sum": "$n"}}}]|} ]
 
 let%test_unit "what C knows" =
   let empty, documents, _ = Test_formulas.usual in
@@ -127,6 +130,8 @@ let%test_unit "a mistake in front of a group" =
       (* also if a later stage leaves it out *)
       fails 2 (Printf.sprintf {|[%s, {"$project": {"g": 1}}, %s]|} y group);
       fails 2 (Printf.sprintf {|[{"$project": {"g": 1, "z": {"y": {"$divide": ["$a", "$b"]}}}}, {"$unset": "z"}, %s]|} group);
+      (* or if it is in another document, which nobody asks for it *)
+      fails 2 (Printf.sprintf {|[{"$replaceWith": {"g": "$g", "z": {"y": {"$divide": ["$a", "$b"]}}}}, %s]|} group);
       (* but not one that has not come so far *)
       has 700 (Printf.sprintf "[%s, %s, %s]" only_those_with_b y group);
       fails 2 (Printf.sprintf "[%s, %s, %s]" y only_those_with_b group);
@@ -152,3 +157,80 @@ let%test_unit "who is not let through is in no group" =
           check "all have come" (arrived = 5000);
           check (Printf.sprintf "C does not know %d values" odd) (odd >= least && odd <= most))
         [ ({|{"$add": ["$a", 0]}|}, 0, 0); ({|{"$cond": [{"$lt": ["$a", 3000]}, "$a", {"$sqrt": "$squared"}]}|}, 2000, 4000) ])
+
+(* ---- with little room ---------------------------------------------------------------------------------------------------- *)
+
+(* What the formula has for each document, gate after gate and then what stands behind them, while it has to stop all the time: what OCaml has, or
+   that C does not know. Whoever does not get through a gate needs nothing more, nor does a mistake. *)
+let same_results (counts : Test_formulas.counts) txn table ~what (formula : Query.Formula.t) fields (column : int -> Query.Calculation.column) docs =
+  L.clear txn table;
+  fill txn table docs;
+  let deciding = Random.int (Array.length fields + 1) and flags = List.map (Fun.const 1) docs in
+  let source = Test_formulas.recode fields deciding (all txn table ()) flags (Random.bool ()) (Random.bits ()) in
+  let got, pauses, parts = Test_formulas.compute source formula fields None false in
+  ignore (Test_formulas.close source);
+  counts.pauses <- counts.pauses + pauses;
+  counts.parts <- counts.parts + parts;
+  let columns = List.init (Array.length formula.results) column in
+  let is_odd = Test_formulas.is_odd and is_true = Test_formulas.bytes_of (Bool true) in
+  let run doc (column : Query.Calculation.column) =
+    match column.value doc with v -> Some (Test_formulas.bytes_of v) | exception Query.Refused.Refused _ -> None
+  in
+  (* it asks OCaml for something before a gate is closed *)
+  let rec asks n = function [] -> false | v :: others -> is_odd v || ((n >= formula.gates || v = is_true) && asks (n + 1) others) in
+  let rec are_same doc n expected got =
+    match (expected, got) with
+    | v :: expected, mine :: got ->
+      if is_odd mine then counts.odd <- counts.odd + 1
+      else if Some mine = v then counts.values <- counts.values + 1
+      else begin
+        let v = Option.fold ~none:"a mistake" ~some:Test_formulas.shown v in
+        fail (Printf.sprintf "%s: %d of %s is %s, and C has %s" what n (show doc) v (Test_formulas.shown mine))
+      end;
+      if n >= formula.gates || v = Some is_true then are_same doc (n + 1) expected got
+    | _ -> ()
+  in
+  let one doc got =
+    let expected = List.map (run doc) columns in
+    (* a mistake in front of the group is one of all that is asked for *)
+    if List.exists Option.is_some expected then are_same doc 0 expected got
+    else if asks 0 got then counts.failed <- counts.failed + 1
+    else fail (Printf.sprintf "%s: C does not see the mistake in %s" what (show doc))
+  in
+  let n = List.length columns in
+  let got = Array.of_list (List.rev got) in
+  check "as many values" (Array.length got = n * List.length docs);
+  List.iteri (fun k doc -> one doc (Array.to_list (Array.sub got (k * n) n))) docs
+
+let computed pipeline =
+  match calculation pipeline with Some { computed = Some (formula, column); fields; _ } -> Some (formula, fields, column) | _ -> None
+
+let%test_unit "random stages, while there is little room" =
+  Random.init 67;
+  let counts = Test_formulas.counted () in
+  with_table (fun txn table ->
+      for round = 1 to 2000 do
+        let asked = Random_expressions.stages () in
+        match Query.Aggregate.compile ~vars:(vars None) asked with
+        | exception Query.Refused.Refused _ -> ()
+        | pipeline -> (
+          match computed pipeline with
+          | None -> ()
+          | Some (formula, fields, column) ->
+            let docs = Random_expressions.documents (if round mod 100 = 0 then 1500 else 1 + Random.int 100) in
+            same_results counts txn table ~what:(String.concat ", " (List.map show asked)) formula fields column docs)
+      done);
+  check
+    (Printf.sprintf "%d values, and %d that C does not know, %d mistakes, and %d times it stops and %d times it has too much" counts.values counts.odd
+       counts.failed counts.pauses counts.parts)
+    (counts.values > 50_000 && counts.odd < counts.values && counts.failed > 1000 && counts.pauses > 100 && counts.parts > 100)
+
+(* For some documents alone it is more than there may be. Those are not known, and all the others are. *)
+let%test_unit "a gate that has too much of one document" =
+  let docs = List.init 300 (fun n -> d [ ("n", Bson.Int n); ("s", Bson.str (String.make (if n mod 7 = 3 then 30_000 else n) 's')) ]) in
+  let large = List.length (List.filter (fun doc -> String.length (Codec.encode doc) > 30_000) docs) in
+  let front = {|[{"$match": {"$expr": {"$ne": [["$s", "$s"], "$n"]}}}, {"$group": {"_id": {"$add": ["$n", 1]}}}]|} in
+  let formula, fields, column = Option.get (computed (Query.Aggregate.compile (stages front))) in
+  let counts = Test_formulas.counted () in
+  with_table (fun txn table -> same_results counts txn table ~what:front formula fields column docs);
+  check (Printf.sprintf "%d of %d are not known" counts.odd (2 * 300)) (counts.odd = large && counts.values = 600 - large)
