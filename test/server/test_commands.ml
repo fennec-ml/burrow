@@ -225,6 +225,7 @@ let%test_unit "what an index has of a document, instead of the document" =
       gives "{_id: 2}" [ ("_id", i 2) ];
       gives "{_id: 3} {_id: 4}" [ ("_id", from 3) ];
       gives "{_id: 1} {_id: 2} {_id: 3} {_id: 4}" [] ~more:[ sort "_id" ];
+      gives "{} {} {} {}" [] ~more:[ ("sort", d [ ("_id", i 1); ("b", i 1) ]) ];
       let index name key = d [ ("key", d key); ("name", s name) ] in
       let indexes = [ index "a" [ ("a", i 1) ]; index "ba" [ ("b", i (-1)); ("a", i 1) ]; index "cd" [ ("c.d", i 1) ] ] in
       ignore (run [ ("createIndexes", s "c"); ("indexes", l indexes) ]);
