@@ -15,10 +15,13 @@ type t = {
   mutable rested : float; (* when others could last go on *)
   mutable waited : float;
   memory : int;
-  mutable heap : int; (* when its turn began, or -1 in its first one *)
-  mutable allocated : int; (* the same, by this domain so far *)
-  mutable held : int; (* and by its queries outside of the heap *)
-  mutable grown : int; (* in all of its turns *)
+  mutable heap : int; (* as large as it was at the last minor collection that was seen, or -1 in its first turn *)
+  mutable collection : int; (* which one that was *)
+  mutable own : int; (* what its turns have allocated since then *)
+  mutable allocated : int; (* by this domain, when its turn began *)
+  mutable grown : int; (* what all of its turns have added to the heap *)
+  mutable held : int; (* what queries of this domain held outside of it when its turn began *)
+  mutable outside : int; (* what its own turns have added to that *)
   mutable over : bool;
 }
 
@@ -28,7 +31,8 @@ let start ?(takes_long = ignore) ?(memory = max_int) () =
   Pace.turns := 16;
   let now = Unix.gettimeofday () and ended, end_it = Eio.Promise.create () in
   { id = Atomic.fetch_and_add numbers 1; since = now; deadline = infinity; takes_long; long = false; ended; end_it; also = ignore; steps = 4; stride = 4;
-    looked = now; rested = now; waited = 0.; memory; heap = -1; allocated = 0; held = Burrow.Store.held (); grown = 0; over = false }
+    looked = now; rested = now; waited = 0.; memory; heap = -1; collection = -1; own = 0; allocated = 0; grown = 0; held = Burrow.Store.held (); outside = 0;
+    over = false }
 
 let limit t seconds = t.deadline <- Float.min t.deadline (t.since +. seconds)
 
@@ -47,6 +51,7 @@ let check_at t now =
   end
 
 let check t = check_at t (if t.deadline = infinity then 0. else Unix.gettimeofday ())
+
 let work t f = Fun.protect (fun () -> check t; f ()) ~finally:(fun () -> t.over <- true)
 let also t f = t.also <- f
 
@@ -56,23 +61,40 @@ let turn = 0.002
 let announce t = if not t.long then begin t.long <- true; t.takes_long t end
 
 let word = Sys.word_size / 8
-let heap () = (Gc.quick_stat ()).heap_words * word
 let allocated () = let _, _, words = Gc.counters () in int_of_float words * word
 
-(* What its turns add to the heap and nobody takes away again is what it holds, more or less: others allocate in turns of their own. Those in other domains
-   do so at the same time, but it cannot be more than was allocated here. What a sort or a group collects in C is not in the heap. *)
+(* What its turns add to the heap and nobody takes away again is what it holds, more or less. OCaml knows how large the heap is since the last minor
+   collection, and that can be hundreds of megabytes ago, for what is large is not allocated where that would have to make room. So what was added since the one
+   before is this command's as far as it has allocated so much: the rest is that of others, who had turns of their own or are in other domains. *)
+let see_heap t ~others =
+  let now = Gc.quick_stat () in
+  if now.minor_collections <> t.collection then begin
+    let heap = now.heap_words * word in
+    let added = min (heap - t.heap) t.own in
+    if t.heap >= 0 then t.grown <- max 0 (t.grown + if others then max 0 added else added);
+    t.heap <- heap;
+    t.collection <- now.minor_collections;
+    t.own <- 0
+  end
+
+(* what a sort or a group collects in C is not in the heap *)
+let holds t = t.grown + t.outside + Burrow.Store.held () - t.held
+
+(* Once it could hold half of what it may, it is seen in each turn what that has added, and nothing of others is taken for its own. *)
 let weigh t =
-  let in_heap = if t.heap >= 0 then min (heap () - t.heap) (allocated () - t.allocated) else 0 in
-  t.grown <- max 0 (t.grown + in_heap + Burrow.Store.held () - t.held);
-  if t.grown > t.memory then end_ t 146 (Printf.sprintf "the command would use more than %d MB of memory" (t.memory / 1024 / 1024))
+  if t.heap >= 0 then t.own <- t.own + allocated () - t.allocated;
+  if holds t + t.own > t.memory / 2 then Gc.minor ();
+  see_heap t ~others:false;
+  if holds t > t.memory then end_ t 146 (Printf.sprintf "the command would use more than %d MB of memory" (t.memory / 1024 / 1024))
 
 let make_room t =
   announce t;
   weigh t;
+  t.outside <- max 0 (t.outside + Burrow.Store.held () - t.held);
   let turns = !Pace.turns in
   if not (Burrow.Elsewhere.go ()) then Eio.Fiber.yield ();
   Pace.turns := turns;
-  t.heap <- heap ();
+  see_heap t ~others:true;
   t.allocated <- allocated ();
   t.held <- Burrow.Store.held ();
   t.rested <- Unix.gettimeofday ();
@@ -83,7 +105,7 @@ let make_room t =
 let rec fewer turns took = if turns > 1 && took > 0.0004 then fewer (turns / 2) (took /. 2.) else turns
 let adapt took = Pace.turns := if took < 0.0001 then min 256 (2 * !Pace.turns) else fewer !Pace.turns took
 
-let holds_too_much t = t.grown + Burrow.Store.held () - t.held > t.memory
+let holds_too_much t = holds t > t.memory
 
 let look t =
   let now = Unix.gettimeofday () in
@@ -106,10 +128,10 @@ let step t =
   t.steps <- t.steps - 1;
   if t.steps <= 0 || holds_too_much t then look_and_adapt t
 
-(* What others collect in C while this one waits is theirs. The function that this gives is to be called when it goes on. *)
+(* What others allocate while this one waits is theirs. The function that this gives is to be called when it goes on. *)
 let let_others t =
-  let own = Burrow.Store.held () - t.held in
-  fun () -> t.held <- Burrow.Store.held () - own
+  let held = Burrow.Store.held () - t.held and own = allocated () - t.allocated in
+  fun () -> t.held <- Burrow.Store.held () - held; t.allocated <- allocated () - own
 
 (* What is waited for and the reason to wait no longer can come in the same moment. If both raised there would be two errors at once. *)
 

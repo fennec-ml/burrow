@@ -119,6 +119,26 @@ let%test_unit "a command makes the memory grow by so much and no more" =
       refused 146 (fun () -> run command);
       is "the next one" "ok" (Float 1.) (run [ ("ping", i 1) ]))
 
+(* The more there is already, the longer it takes until OCaml looks how large its heap is, and what is large is not allocated where that would be seen. *)
+let%test_unit "large values count as soon as they are there" =
+  let others = Bytes.create 300_000_000 in
+  with_server ~max_command_memory:30_000_000 (fun server ->
+      let run = Client.run (server.connect ()) ~db:"t" in
+      ignore (run [ ("insert", s "c"); ("documents", l [ d [ ("_id", i 0); ("t", s (String.make 60_000 't')); ("l", l (List.init 10_000 i)) ] ]) ]);
+      let unwind = d [ ("$unwind", s "$l") ] and longer = d [ ("$concat", l [ s "$t"; s "x" ]) ] in
+      let each = d [ ("$map", d [ ("input", s "$l"); ("in", longer) ]) ] in
+      let made () = let minor, promoted, major = Gc.counters () in (minor +. major -. promoted) /. 131072. in
+      let stopped (what, stages) =
+        let before = made () in
+        refused 146 (fun () -> run [ ("aggregate", s "c"); ("pipeline", l stages); ("cursor", d []) ]);
+        check (Printf.sprintf "%s: %.0f MB were made of 600" what (made () -. before)) (made () -. before < 150.)
+      in
+      List.iter stopped
+        [ ("written for the client", [ unwind; d [ ("$sort", d [ ("l", i (-1)) ]) ] ]);
+          ("pushed", [ unwind; d [ ("$group", d [ ("_id", Null); ("all", d [ ("$push", longer) ]) ]) ]; d [ ("$count", s "n") ] ]);
+          ("in an expression", [ d [ ("$project", d [ ("n", d [ ("$size", each) ]) ]) ] ]) ];
+      ignore (Sys.opaque_identity others))
+
 (* to sort and to group is done in C, with memory that OCaml's collector knows nothing of *)
 let%test_unit "what a query holds outside of OCaml's heap counts, too" =
   with_server ~max_command_memory:4_000_000 (fun server ->
