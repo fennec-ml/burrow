@@ -357,8 +357,10 @@ let paths t =
     | Field (_, Never) -> found
     | Field (name, Not l) -> List.fold_left (fun found c -> go found (Field (name, c))) found l
     | Field (name, (Size _ | Exists)) -> Path.kind_of name :: found
-    (* nothing is there also where no document is on the way *)
-    | Field (name, c) -> let found = name :: found in if missing c then Path.(kind_of (top name)) :: found else found
+    | Field (name, c) ->
+      let top = Path.top name in
+      (* nothing is there also where no document is on the way *)
+      name :: (if String.equal top name || not (missing c) then found else Path.kind_of top :: found)
     | And l | Or l | Nor l -> List.fold_left go found l
     | Doc { reads = Some names; _ } -> List.rev_append names found
     | Text _ | Doc { reads = None; _ } -> raise Whole

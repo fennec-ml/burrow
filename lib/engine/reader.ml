@@ -2,10 +2,10 @@ open Query
 
 let at_once = 256
 
-(* what C is not sure about; a document can take long, so others go on after each *)
+(* what C is not sure about, which most often is none; a document can take long, so others go on after each *)
 let matches w selector =
-  let decode = Raw.decode ?only:(Matcher.paths selector) in
-  fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (decode raw) end
+  let decode = lazy (Raw.decode ?only:(Matcher.paths selector)) in
+  fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (Lazy.force decode raw) end
 
 (* most often C is sure of all of them *)
 let those_that matches batch = if List.for_all (fun (raw : Raw.t) -> raw.sure) batch then batch else List.filter matches batch
