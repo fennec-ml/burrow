@@ -40,6 +40,18 @@
    %{target}
    (run awk -f %{dep:paced.awk} %{dep:quickjs/dtoa.c}))))
 
+(rule
+ (target names.h)
+ (action
+  (with-stdout-to
+   %{target}
+   (run awk -v
+    "more=JS_DefinePropertyValueInt64 JS_DefinePropertyValueValue JS_DeletePropertyInt64 JS_ToInt64Clamp JS_ToInt64Sat js_parse_error \
+     lre_ctype_bits lre_id_continue_table_ascii lre_id_start_table_ascii qjsc_builtin_array_fromasync qjsc_builtin_array_fromasync_size \
+     qjsc_builtin_iterator_zip qjsc_builtin_iterator_zip_size qjsc_builtin_iterator_zip_keyed qjsc_builtin_iterator_zip_keyed_size"
+    -f %{dep:../names.awk} %{dep:quickjs/quickjs.h} %{dep:quickjs/libregexp.h} %{dep:quickjs/libunicode.h} %{dep:quickjs/dtoa.h} %{dep:quickjs/cutils.h}
+    %{dep:inside.h} %{dep:script.h}))))
+
 ; the text of helpers.js as C has it
 
 (rule
@@ -60,16 +72,18 @@
   (include_dirs ../raw ../lmdb)
   (extra_deps
    helpers.h
+   names.h
    (glob_files quickjs/*.h))
   (flags
-   (:standard -O2 -ffp-contract=off -Wno-trigraphs)))
+   (:standard -O2 -ffp-contract=off -Wno-trigraphs -include names.h)))
  (foreign_stubs
   (language c)
   (names quickjs libregexp libunicode dtoa)
   (extra_deps
    cutils.h
    inside.c
+   names.h
    (glob_files quickjs/*.h))
   (flags
-   (:standard -O2 -ffp-contract=off -w -std=gnu11 -D_GNU_SOURCE -DNDEBUG -Iquickjs)))
+   (:standard -O2 -ffp-contract=off -w -std=gnu11 -D_GNU_SOURCE -DNDEBUG -Iquickjs -include names.h)))
  (libraries burrow.core burrow_raw))

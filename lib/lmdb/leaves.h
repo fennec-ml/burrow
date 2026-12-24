@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 
+#include "mdb_names.h"
 #include "lmdb.h"
 
 /* so they are called in the program, which can have functions with such names of its own */

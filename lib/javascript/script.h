@@ -61,7 +61,7 @@ static inline script *this_script(void) { return this_machine()->more; }
 
 void define_documents(JSContext *ctx);
 JSValue of_raw(JSContext *ctx, raw v, source *s, int level);
-JSValue broken(JSContext *ctx); /* for bytes that are no document */
+JSValue unreadable(JSContext *ctx); /* for bytes that are no document */
 JSValue new_document(JSContext *ctx, source *s, raw at, enum kind kind);
 JSValue box(JSContext *ctx, enum kind kind, int type, const void *at, size_t size);
 /* what it is, or NULL for others */

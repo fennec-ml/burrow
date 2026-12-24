@@ -118,7 +118,7 @@ static bool put_fields(JSContext *ctx, buffer *b, raw v, int level) {
     if (!put_raw(ctx, b, (const char *)f.name, f.name_size, f.value, v.type == ARRAY, level + 1)) return false;
   }
   end_document(ctx, b, at);
-  if (is == BROKEN) broken(ctx);
+  if (is == BROKEN) unreadable(ctx);
   return is == END;
 }
 
@@ -159,7 +159,7 @@ static bool put_raw(JSContext *ctx, buffer *b, const char *name, size_t size, ra
     break;
   case UNDEFINED: return put_undefined(ctx, b, name, size, b->keeps);
   case CODE_WITH_SCOPE:
-    if (!without_scope(v, &v)) { broken(ctx); return false; }
+    if (!without_scope(v, &v)) { unreadable(ctx); return false; }
     type = CODE;
     break;
   case POINTER: type = OBJECT_ID; v.at += v.size - 12; v.size = 12; break;

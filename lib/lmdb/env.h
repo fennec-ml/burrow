@@ -10,6 +10,7 @@
 #include <sys/uio.h>
 
 #include "disk.h"
+#include "mdb_names.h"
 #include "lmdb.h"
 #include "lock.h"
 #include "midl.h"

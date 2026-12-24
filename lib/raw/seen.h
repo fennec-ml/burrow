@@ -8,6 +8,7 @@
 
 #include "hash.h"
 #include "held.h"
+#include "mdb_names.h"
 #include "lmdb.h"
 
 typedef struct { bytes at; uint32_t size, hash; } known;

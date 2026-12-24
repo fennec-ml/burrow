@@ -56,16 +56,16 @@ static JSValue stamp(JSContext *ctx, raw v) {
 
 /* ---- documents and lists ---------------------------------------------------------------------- */
 
-JSValue broken(JSContext *ctx) { return refuse(ctx, 22, "not a valid document"); }
+JSValue unreadable(JSContext *ctx) { return refuse(ctx, 22, "not a valid document"); }
 
 static JSValue list(JSContext *ctx, raw v, source *s, int level) {
   rest r = inside(v);
   field f;
   uint32_t size = 0;
   int is;
-  if (level > LEVELS) return broken(ctx);
+  if (level > LEVELS) return unreadable(ctx);
   while ((is = next(&r, &f)) == FOUND) size++, burrow_worked(16);
-  if (is == BROKEN) return broken(ctx);
+  if (is == BROKEN) return unreadable(ctx);
   JSValue *at, l = burrow_list(ctx, size, &at);
   r = inside(v);
   for (uint32_t i = 0; i < size && next(&r, &f) == FOUND; i++) {
@@ -114,10 +114,10 @@ JSValue of_raw(JSContext *ctx, raw v, source *s, int level) {
   case REGEX: return pattern(ctx, v);
   case TIMESTAMP: return stamp(ctx, v);
   case CODE: return code(ctx, v);
-  case CODE_WITH_SCOPE: return without_scope(v, &v) ? code(ctx, v) : broken(ctx);
+  case CODE_WITH_SCOPE: return without_scope(v, &v) ? code(ctx, v) : unreadable(ctx);
   case MIN_KEY: return JS_NewObjectProtoClass(ctx, this_script()->prototypes[SMALLEST], KEYS);
   case MAX_KEY: return JS_NewObjectProtoClass(ctx, this_script()->prototypes[GREATEST], KEYS);
-  default: return broken(ctx);
+  default: return unreadable(ctx);
   }
 }
 
@@ -159,7 +159,7 @@ static int get_field(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst ob
   const int is = memchr(n.at, 0, n.size) ? END : field_named(d->at, n.at, n.size, &v);
   burrow_named(ctx, &n);
   burrow_worked(d->at.size >> 3);
-  if (is == BROKEN) { broken(ctx); return -1; }
+  if (is == BROKEN) { unreadable(ctx); return -1; }
   if (is != FOUND) return 0;
   /* Also if nobody wants the value, for what is wrong with it is said then as well. */
   JSValue value = of_raw(ctx, v, d->of, 0);
@@ -187,7 +187,7 @@ int burrow_all_of(JSContext *ctx, JSValueConst obj, JSValueConst kept) {
     burrow_put_field(ctx, obj, name, v);
   }
   if (is == END) return 0;
-  broken(ctx);
+  unreadable(ctx);
   return -1;
 }
 

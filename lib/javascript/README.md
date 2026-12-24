@@ -8,6 +8,7 @@ beside it makes of it what a database can have in its own process. A program tha
 - `quickjs/` is the engine as it was published, and nobody edits it. `quickjs-libc.c`, which knows of files and processes, is not among it.
 - `paced.awk` makes the files that are compiled: copies with a few changes, each of which it names. If a file does not have these lines any more, the build ends
   and says which.
+- `../names.awk` has all functions begin with `burrow_`, so that a program can have another QuickJS as well.
 - `machine.c` and `stack.c`: a runtime with a stack and a memory of its own. It stops wherever it is, about every tenth of a millisecond, so that others can
   go on, and is told to go on or not. Whoever does not let it go on gives all of its memory back at once. An assertion of the engine that fails, or a wish for
   more memory than it may have, ends the machine and not the process.

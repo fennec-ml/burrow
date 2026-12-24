@@ -13,6 +13,15 @@
    %{target}
    (run awk -f %{dep:mdb.awk} mdb.c))))
 
+; no function of it has the name that another LMDB in the same program gives it
+
+(rule
+ (target mdb_names.h)
+ (action
+  (with-stdout-to
+   %{target}
+   (run awk -v more=mdb_env_sync0 -f %{dep:../names.awk} %{dep:lmdb.h} %{dep:midl.h}))))
+
 (library
  (name burrow_lmdb)
  (package burrow)
@@ -20,6 +29,6 @@
  (foreign_stubs
   (language c)
   (names bell disk lmdb lmdb_stubs lock memory syncer)
-  (extra_deps mdb_sound.c midl.c sound.h tables.h leaves.c ahead.c between.c sound.c map.c pages.c together.c draft.c)
+  (extra_deps mdb_sound.c mdb_names.h midl.c sound.h tables.h leaves.c ahead.c between.c sound.c map.c pages.c together.c draft.c)
   (flags
    (:standard -O2 -w))))

@@ -9,7 +9,9 @@
 (test
  (name main)
  (package burrow)
- (deps ../../bin/main.exe)
+ (deps
+  ../../bin/main.exe
+  (glob_files_rec ../../lib/lib*_stubs.a))
  (libraries
   burrow
   burrow.server
