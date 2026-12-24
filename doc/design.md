@@ -245,9 +245,12 @@ repair it.
 documents up many at a time, tests them, counts, sorts and groups them, and makes OCaml's values of those that are left.
 
 What a query means is written in OCaml, in `lib/core`, and only there. `Selector.test`, `Sorter.keys`, `Grouping.t` and `Path.t` are data that say
-what is to be done, and C reads them. When it comes to something that it does not know, like a regular expression or a decimal, it says that it is
+what is to be done, and C reads them. When it comes to something that it does not know, like a regular expression, it says that it is
 not sure, and OCaml decides about that document, or does the whole of it. So a new operator is written once, and told to C when it is worth it.
 `test/raw` gives both the same random documents and selectors and compares.
+
+Decimals are among what it knows, for money is made of them. Their 16 bytes are compared with any other number as they lie, and added with 34 digits
+(`decimal.c`), in a sum of their own that begins with the first one: whoever has none pays nothing.
 
 What a pipeline or a `distinct` asks of very many documents is such data as well: the fields, the test, what makes a group, and what is calculated for each
 (`Calculation.t`). A scan hands over up to 256 documents at once. One pass through each of them finds all of these fields (`gather.c`), and then one field
