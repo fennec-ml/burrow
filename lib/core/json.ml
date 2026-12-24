@@ -15,22 +15,29 @@ type t =
 
 (* ---- serialize ----------------------------------------------------------- *)
 
+let escaped = function
+  | '"' -> "\\\""
+  | '\\' -> "\\\\"
+  | '\n' -> "\\n"
+  | '\r' -> "\\r"
+  | '\t' -> "\\t"
+  | '\b' -> "\\b"
+  | '\012' -> "\\f"
+  | c -> Printf.sprintf "\\u%04x" (Char.code c)
+
+(* What needs no escape is copied in runs, and most texts have nothing else. *)
 let escape_string (buf : Buffer.t) (s : string) =
+  let start = ref 0 in
   Buffer.add_char buf '"';
-  String.iter
-    (fun c ->
-      match c with
-      | '"' -> Buffer.add_string buf "\\\""
-      | '\\' -> Buffer.add_string buf "\\\\"
-      | '\n' -> Buffer.add_string buf "\\n"
-      | '\r' -> Buffer.add_string buf "\\r"
-      | '\t' -> Buffer.add_string buf "\\t"
-      | '\b' -> Buffer.add_string buf "\\b"
-      | '\012' -> Buffer.add_string buf "\\f"
-      | c when Char.code c < 0x20 ->
-          Buffer.add_string buf (Printf.sprintf "\\u%04x" (Char.code c))
-      | c -> Buffer.add_char buf c (* UTF-8 bytes pass through unescaped *))
-    s;
+  for at = 0 to String.length s - 1 do
+    match String.unsafe_get s at with
+    | ('"' | '\\' | '\000' .. '\031') as c ->
+      if at > !start then Buffer.add_substring buf s !start (at - !start);
+      Buffer.add_string buf (escaped c);
+      start := at + 1
+    | _ -> () (* UTF-8 bytes pass through unescaped *)
+  done;
+  if !start = 0 then Buffer.add_string buf s else Buffer.add_substring buf s !start (String.length s - !start);
   Buffer.add_char buf '"'
 
 (* the integral cutoff shared by serialize and (in Ejson) the Int/Float decode boundary *)
@@ -119,9 +126,12 @@ let parse ?(number = fun s -> Number (float_of_string s)) ?(half = fun () -> 0xF
     done;
     !v
   in
-  let parse_string () =
-    expect '"';
-    let buf = Buffer.create 32 in
+  (* where the letters from here on that stand for themselves end *)
+  let rec plain at =
+    if at < n && (match String.unsafe_get s at with '"' | '\\' | '\000' .. '\031' -> false | _ -> true) then plain (at + 1) else at
+  in
+  let parse_escaped () =
+    let buf = Buffer.create 64 in
     let rec loop () =
       if !pos >= n then fail "unterminated string";
       let c = s.[!pos] in
@@ -162,10 +172,20 @@ let parse ?(number = fun s -> Number (float_of_string s)) ?(half = fun () -> 0xF
               loop ()
           | _ -> fail "bad escape")
       | c when c < ' ' -> fail "control character"
-      | c -> Buffer.add_char buf c; loop ()
+      | _ ->
+        let start = !pos - 1 in
+        pos := plain !pos;
+        Buffer.add_substring buf s start (!pos - start);
+        loop ()
     in
     loop ();
     Buffer.contents buf
+  in
+  let parse_string () =
+    expect '"';
+    let start = !pos in
+    let stop = plain start in
+    if stop < n && s.[stop] = '"' then (pos := stop + 1; String.sub s start (stop - start)) else parse_escaped ()
   in
   let rec parse_value () =
     skip_ws ();
