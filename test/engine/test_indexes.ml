@@ -59,6 +59,17 @@ let%test_unit "unique and sparse, or only for some" =
       refused 11000 (fun () -> Engine.insert db c (doc 5 [ ("mail", s "a") ]));
       refused 11000 (fun () -> Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 1) ]) (set [ ("live", Bool true) ])))
 
+let%test_unit "with a name as long as a book" =
+  let names = List.map (fun (n, last) -> String.make n 'n' ^ last) [ (10, ""); (2000, "a"); (2000, "b"); (20_000, "") ] and dir = directory () in
+  let all db = List.sort compare (Engine.index_names (Engine.collection db "t")) in
+  with_db ~dir (fun db ->
+      let make k name = Engine.ensure_index db (Engine.collection db "t") ~name ~keys:(d [ (Printf.sprintf "f%d" k, up) ]) ~unique:false ~sparse:false in
+      List.iteri make names);
+  with_db ~dir (fun db ->
+      check "all of them are there" (all db = List.sort compare names);
+      Engine.drop_index db (Engine.collection db "t") ~name:(List.nth names 1);
+      check "all but one" (all db = List.sort compare (List.filteri (fun k _ -> k <> 1) names)))
+
 let%test_unit "one that cannot be made is not there" =
   with_docs [ doc 1 [ ("u", i 1); ("p", l []); ("q", l []) ]; doc 2 [ ("u", i 1) ] ] (fun db c ->
       refused 11000 (fun () -> index ~unique:true db c [ ("u", up) ]);

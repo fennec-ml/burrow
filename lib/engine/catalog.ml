@@ -193,7 +193,8 @@ exception Other_format = Store.Other_format
 
 let format = "7"
 let collection_key name = "c\000" ^ name
-let index_key coll name = "i\000" ^ coll ^ "\000" ^ name
+(* the whole name is in the record, too *)
+let index_key coll name = "i\000" ^ coll ^ "\000" ^ Index.shorten name
 let tally_key name = "n\000" ^ name
 let documents_table number = "documents:" ^ string_of_int number
 let entries_table number = "entries:" ^ string_of_int number
