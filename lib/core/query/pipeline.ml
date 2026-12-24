@@ -46,13 +46,7 @@ let together conditions : Bson.t =
 let matching ?vars conditions =
   let spec = together conditions in
   let matcher = Options.selector ?vars spec in
-  let reads =
-    match List.partition_map (function Bson.Document [ ("$expr", e) ] -> Left e | condition -> Right condition) conditions with
-    | [], _ -> Matcher.paths matcher
-    | exprs, others ->
-      Option.bind (Expr.paths (Array exprs)) (fun paths -> Option.map (List.append paths) (Matcher.paths (Options.selector ?vars (together others))))
-  in
-  { name = "$match"; spec; kind = Match { conditions; asks = matcher }; reads; fate = Fun.const Projection.Stays;
+  { name = "$match"; spec; kind = Match { conditions; asks = matcher }; reads = Matcher.paths matcher; fate = Fun.const Projection.Stays;
     flow = (fun _ -> Flow.filter (Matcher.matches matcher)) }
 
 (* ---- what they read ------------------------------------------------------------------------- *)
@@ -72,7 +66,11 @@ let rec are_steady host stages = List.for_all Options.is_steady stages && List.f
 
 (* ---- the order ---------------------------------------------------------------------------------- *)
 
-let all_stay stage = function None -> false | Some paths -> List.for_all (fun path -> stage.fate (Path.top path) = Projection.Stays) paths
+let put ?(changes = []) sets =
+  let changes = Path.tops sets @ changes in
+  fun path : Projection.fate -> if List.mem path sets then Goes else if List.exists (Path.meets path) changes then Changes else Stays
+
+let all_stay stage = Option.fold ~none:false ~some:(List.for_all (fun path -> stage.fate path = Projection.Stays))
 
 (* The field with their distance, if they come from near to far. *)
 let rec by_distance = function

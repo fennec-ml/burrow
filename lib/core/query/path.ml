@@ -157,6 +157,7 @@ let rec find path (v : Bson.t) =
 
 let top path = match String.index_opt path '.' with Some i -> String.sub path 0 i | None -> path
 let tops paths = List.sort_uniq String.compare (List.map top paths)
+let meets a b = let a = a ^ "." and b = b ^ "." in String.starts_with ~prefix:a b || String.starts_with ~prefix:b a
 
 (* no field has this name *)
 let kind = "\000"

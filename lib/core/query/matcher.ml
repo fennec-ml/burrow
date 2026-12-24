@@ -354,9 +354,11 @@ let both t other = with_node t (And [ t.node; other.node ])
 let paths t =
   let exception Whole in
   let rec go found = function
-    | Field (_, (Never | Not [ Never ])) -> found
-    | Field (name, (Size _ | Exists | Not [ Exists ])) -> Path.kind_of name :: found
-    | Field (name, _) -> name :: found
+    | Field (_, Never) -> found
+    | Field (name, Not l) -> List.fold_left (fun found c -> go found (Field (name, c))) found l
+    | Field (name, (Size _ | Exists)) -> Path.kind_of name :: found
+    (* nothing is there also where no document is on the way *)
+    | Field (name, c) -> let found = name :: found in if missing c then Path.(kind_of (top name)) :: found else found
     | And l | Or l | Nor l -> List.fold_left go found l
     | Doc { reads = Some names; _ } -> List.rev_append names found
     | Text _ | Doc { reads = None; _ } -> raise Whole

@@ -86,6 +86,38 @@
 => [{"_id":{"$numberInt":"1"},"a":{"$numberInt":"2"},"b":{"$numberInt":"1"}}]
 {"from":"pairs","ask":[{"$sort":{"a":-1}},{"$skip":1},{"$limit":5},{"$limit":1}]}
 => [{"_id":{"$numberInt":"1"},"a":{"$numberInt":"2"},"b":{"$numberInt":"1"}}]
+# A condition goes before the stages that leave alone what it reads, by the whole path. So they fail for none that it leaves out.
+{"from":"docs","ask":[{"$set":{"addr.n":{"$abs":"$name"}}},{"$match":{"addr.city":"Paris"}}]}
+=> []
+{"from":"docs","ask":[{"$set":{"addr.n.x":{"$abs":"$name"}}},{"$match":{"addr.n.y":"Paris"}}]}
+=> []
+{"from":"docs","ask":[{"$set":{"addr.n":{"$abs":"$name"}}},{"$match":{"addr.n.y":"Paris"}}]}
+=> {"error":{"$numberInt":"28765"}}
+{"from":"docs","ask":[{"$set":{"addr.n":{"$abs":"$name"}}},{"$match":{"addr":"Paris"}}]}
+=> {"error":{"$numberInt":"28765"}}
+{"from":"docs","ask":[{"$project":{"addr.n":{"$abs":"$name"}}},{"$match":{"addr.city":"Paris"}}]}
+=> {"error":{"$numberInt":"28765"}}
+{"from":"docs","ask":[{"$set":{"addr.n":{"$abs":"$name"}}},{"$match":{"$expr":{"$eq":["$addr.city","Paris"]}}}]}
+=> []
+{"from":"docs","ask":[{"$unwind":"$emails"},{"$set":{"emails.n":{"$abs":"$name"}}},{"$match":{"emails.address":"none"}}]}
+=> []
+# Who asks for nothing finds it behind them, in what was no document before.
+{"from":"docs","ask":[{"$set":{"addr.n":1}},{"$match":{"addr.city":null}},{"$sort":{"_id":1}},{"$project":{"addr":1}}]}
+=> [{"_id":{"$numberInt":"3"},"addr":{"n":{"$numberInt":"1"}}},{"_id":{"$numberInt":"6"},"addr":{"n":{"$numberInt":"1"}}},{"_id":{"$numberInt":"7"},"addr":{"n":{"$numberInt":"1"}}},{"_id":{"$numberInt":"8"},"addr":{"zip":null,"n":{"$numberInt":"1"}}}]
+{"from":"docs","ask":[{"$set":{"addr.n":1}},{"$match":{"addr.city":{"$in":["Bonn",null]}}},{"$sort":{"_id":1}},{"$project":{"_id":1}}]}
+=> [{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}}]
+{"from":"docs","ask":[{"$set":{"tags.n":1}},{"$match":{"tags.x":{"$ne":null}}},{"$sort":{"_id":1}},{"$project":{"_id":1}}]}
+=> [{"_id":{"$numberInt":"3"}}]
+{"from":"docs","ask":[{"$set":{"tags.n":1}},{"$match":{"tags.0.n":1}},{"$sort":{"_id":1}},{"$project":{"tags":1}}]}
+=> [{"_id":{"$numberInt":"1"},"tags":[{"n":{"$numberInt":"1"}},{"n":{"$numberInt":"1"}}]},{"_id":{"$numberInt":"2"},"tags":[{"n":{"$numberInt":"1"}}]},{"_id":{"$numberInt":"5"},"tags":[{"n":{"$numberInt":"1"}},{"n":{"$numberInt":"1"}},{"n":{"$numberInt":"1"}}]}]
+{"from":"docs","ask":[{"$set":{"tags.n":1}},{"$match":{"tags.0.x":null}},{"$sort":{"_id":1}},{"$project":{"_id":1}}]}
+=> [{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}}]
+{"from":"docs","ask":[{"$unset":"tags.n"},{"$match":{"tags.x":null}},{"$sort":{"_id":1}},{"$project":{"_id":1}}]}
+=> [{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}}]
+{"from":"docs","ask":[{"$set":{"addr.n":1}},{"$match":{"$expr":{"$eq":[{"$type":"$addr"},"object"]}}},{"$sort":{"_id":1}},{"$project":{"_id":1}}]}
+=> [{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}}]
+{"from":"docs","ask":[{"$set":{"addr.n":1}},{"$match":{"$expr":{"$eq":[{"$type":"$addr.city"},"missing"]}}},{"$sort":{"_id":1}},{"$project":{"_id":1}}]}
+=> [{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}}]
 # Buckets: equal values stay together, and a granularity rounds the bounds to its numbers.
 {"from":"amounts","ask":[{"$bucketAuto":{"groupBy":"$v","buckets":3,"output":{"ids":{"$push":"$_id"},"sum":{"$sum":"$v"}}}}]}
 => [{"_id":{"min":{"$numberInt":"1"},"max":{"$numberInt":"2"}},"ids":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}],"sum":{"$numberDouble":"3.0"}},{"_id":{"min":{"$numberInt":"2"},"max":{"$numberLong":"8"}},"ids":[{"$numberInt":"4"},{"$numberInt":"5"}],"sum":{"$numberInt":"9"}},{"_id":{"min":{"$numberLong":"8"},"max":{"$numberLong":"8"}},"ids":[{"$numberInt":"6"}],"sum":{"$numberLong":"8"}}]

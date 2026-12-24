@@ -40,7 +40,7 @@ and stage = {
   spec : Bson.t;
   kind : kind;
   reads : string list option;  (** the paths that it asks for, see {!Expr.paths}; [None] for the whole document *)
-  fate : string -> Projection.fate;  (** what becomes of a top-level field *)
+  fate : string -> Projection.fate;  (** what becomes of a field, or of what is inside of one, see {!Projection.val-fate} *)
   flow : host -> Flow.stage;
 }
 (** @canonical Burrow_core.Query.Aggregate.stage *)
@@ -68,11 +68,15 @@ val others : Bson.t list -> string list
 val are_steady : host -> Bson.t list -> bool
 (** Whether these stages give the same each time, with all that they read. *)
 
+val put : ?changes:string list -> string list -> string -> Projection.fate
+(** What becomes of a field where a stage puts something at these paths, and [changes] what is at those. *)
+
 val arrange : ?vars:Vars.t -> stage list -> t
 (** What leaves documents away goes before what works on them:
     - [$skip] and [$limit] go before what makes one document of each,
     - [$sort] before [$lookup] and [$unwind], if they leave its fields alone, and in place of another one right before it,
-    - each condition of a [$match] before all of these and [$sort], if they leave its fields alone.
+    - each condition of a [$match] before all of these and [$sort], if they leave alone what it reads, which can be a part of a field: [{"user.name": "ada"}]
+      goes before [{$unset: "user.mail"}].
 
     MongoDB does the same, and it shows in more than the time: no stage fails for a document that nobody wants. *)
 

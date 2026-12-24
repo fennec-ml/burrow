@@ -35,7 +35,12 @@ let%test_unit "an index of the collection serves them" =
       let used v q = Option.value ~default:"none" (Bson.get_string (Engine.explain db v (d q)) "indexName") in
       check_eq "for its own condition" ~show:Fun.id ~expected:"age_1" ~got:(used adults []);
       check_eq "with that of the query" ~show:Fun.id ~expected:"city_1_age_1" ~got:(used adults [ ("city", s "Ulm") ]);
-      check_eq "with those of two views, and behind a projection" ~show:Fun.id ~expected:"city_1_age_1" ~got:(used names [ ("name", s "p20") ]))
+      check_eq "with those of two views, and behind a projection" ~show:Fun.id ~expected:"city_1_age_1" ~got:(used names [ ("name", s "p20") ]);
+      index db c [ ("user.name", up) ];
+      let hidden = Engine.collection db "hidden" in
+      Engine.create_collection db hidden ~kind:(Kind.view ~on:"t" [ d [ ("$project", d [ ("user.password", i 0) ]) ] ]) ();
+      check_eq "beside a part that is hidden" ~show:Fun.id ~expected:"user.name_1" ~got:(used hidden [ ("user.name", s "ada") ]);
+      check_eq "but not for that part" ~show:Fun.id ~expected:"none" ~got:(used hidden [ ("user.password", s "secret") ]))
 
 let%test_unit "other collections and views are joined with them" =
   with_views (fun db c _ _ ->

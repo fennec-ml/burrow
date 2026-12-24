@@ -22,7 +22,7 @@ val apply : how -> Bson.t -> Bson.t
 
 type change = {
   how : how;
-  fate : string -> Projection.fate;  (** what becomes of a top-level field *)
+  fate : string -> Projection.fate;  (** what becomes of a field, or of what is inside of one *)
   reads : string list option;  (** the paths that the result depends on, but for what is kept with all other fields *)
 }
 

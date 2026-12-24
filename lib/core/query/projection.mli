@@ -79,8 +79,10 @@ val asked : t -> Selector.inner list
 val shows : t -> string -> bool
 (** Whether a top-level field can appear in the result. *)
 
-(** What becomes of a top-level field, there or not: it comes out as it went in, something in it is another, or it is gone, or another one is in its place.
+(** What becomes of a field, there or not: it comes out as it went in, something in it is another, or it is gone, or another one is in its place.
     @canonical Burrow_core.Query.Projection.fate *)
 type fate = Stays | Changes | Goes
 
 val fate : t -> string -> fate
+(** Also of what lies inside of one. A field that was no document has become one if something is made in it, and all other parts are missing then: so what a
+    field is, see {!Path.kind}, stays only if nothing is made in it. A part with a number for a name can be an element, and changes with what is beside it. *)

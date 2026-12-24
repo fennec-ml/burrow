@@ -37,7 +37,8 @@ val collation : t -> Collation.t option
 (** and by which one its texts are compared. *)
 
 val paths : t -> string list option
-(** The paths the answer depends on, see {!Expr.paths}; [None] when that is the whole document. *)
+(** The paths the answer depends on, see {!Expr.paths}; [None] when that is the whole document. Who asks for what is missing in a field also asks what
+    that is. *)
 
 val fields : t -> string list option
 (** The top-level fields among them. *)

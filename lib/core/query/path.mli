@@ -57,6 +57,9 @@ val top : string -> string
 val tops : string list -> string list
 (** The same of several, each once. *)
 
+val meets : string -> string -> bool
+(** Whether one of them leads to the other, or into it. *)
+
 val kind : string
 (** No field has this name. Where it is said what is read it stands behind a path for what is there without anything that is in it: whether it is a document, how
     many elements an array has, and a value that has nothing in it as it is. *)

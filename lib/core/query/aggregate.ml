@@ -109,11 +109,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     Nearby.check_place ~behind:(own.at > 0) stages;
     if Scored.is_beside known && not (in_union && vars.meta <> []) then stages @ [ bare ] else stages
   in
-  let stage ?(kind = Other) ?(sets = []) ?(changes = []) reads flow =
-    let tops = Path.tops (sets @ changes) in
-    let fate name : Projection.fate = if List.mem name sets then Goes else if List.mem name tops then Changes else Stays in
-    { name; spec; kind; reads; fate; flow }
-  in
+  let stage ?(kind = Other) ?(sets = []) ?changes reads flow = { name; spec; kind; reads; fate = Pipeline.put ?changes sets; flow } in
   let join reads flow =
     let sets = named spec "as" in
     stage ~kind:(Join { at = List.hd sets; flow }) ~sets reads (flow ~asked:None)

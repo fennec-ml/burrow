@@ -438,9 +438,17 @@ let shows t name = match find name t.tree with None -> t.others | Some Drop -> f
 
 type fate = Stays | Changes | Goes
 
-let fate t name =
-  match find name t.tree with
-  | None -> if t.others then Stays else Goes
-  | Some Keep -> Stays
-  | Some (Tree _ | First _) -> Changes
-  | Some (Drop | Compute _) -> Goes
+let fate t path =
+  let rec go tree names =
+    match find (List.hd names) tree with
+    | None -> if t.others then Stays else Goes
+    | Some Keep -> Stays
+    | Some (Drop | Compute _) -> Goes
+    | Some (First _) -> Changes
+    | Some (Tree tree) -> (
+      match List.tl names with
+      | [ "\000" ] when t.others && not tree.computes -> Stays
+      | name :: _ as names when name >= ":" -> go tree names
+      | _ -> Changes)
+  in
+  go t.tree (String.split_on_char '.' path)
