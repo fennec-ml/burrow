@@ -273,6 +273,6 @@ let info ?collation ~rule doc =
     | None -> [ ("details", details ~vars:{ Vars.none with collation } ~holds:false rule doc) ]
     | Some clause ->
       [ ("note", Bson.str "failed to generate document validation error");
-        ("details", error 4994600 ("Cannot generate validation error details: no annotation found for expression " ^ Shown.value clause)) ]
+        ("details", error 4994600 ("Cannot generate validation error details: no annotation found for expression " ^ Message.value clause)) ]
   in
   Bson.Document (("failingDocumentId", Option.value ~default:Bson.Null (Bson.get doc "_id")) :: why)

@@ -54,7 +54,7 @@ let mechanisms (ask : Ask.t) =
   let one (v : Bson.t) =
     match List.find_opt (fun m -> v = String (Scram.name m)) Scram.mechanisms with
     | Some mechanism -> mechanism
-    | None -> Refused.refuse 2 "Unknown auth mechanism '%s'" (match v with String s -> s | v -> Shown.value v)
+    | None -> Refused.refuse 2 "Unknown auth mechanism '%s'" (match v with String s -> s | v -> Message.value v)
   in
   match Bson.get ask.cmd "mechanisms" with
   | None | Some Null -> None

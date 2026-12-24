@@ -213,7 +213,7 @@ let shown command =
   if Codec.length command <= largest then command
   else
     let comment = Option.fold ~none:[] ~some:(fun v -> [ ("comment", v) ]) (Bson.get command "comment") in
-    Bson.doc (("$truncated", Bson.String (Shown.brief ~most:largest command)) :: comment)
+    Bson.doc (("$truncated", Bson.String (Query.Message.brief ~most:largest command)) :: comment)
 
 let failure (e : Answer.error) =
   [ ("ok", Bson.Float 0.); ("errMsg", Bson.String e.why); ("errName", String (Codes.name e.code)); ("errCode", Int e.code) ]

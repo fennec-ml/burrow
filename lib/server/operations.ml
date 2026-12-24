@@ -45,7 +45,7 @@ let named (ask : Ask.t) =
       | Some f when Float.is_integer f && Float.abs f <= 0x1p63 ->
         if f < -0x1p31 || f >= 0x1p31 then Refused.refuse 26823 "invalid op : %.0f. Op ID cannot be represented with 32 bits" f;
         int_of_float f
-      | _ -> Refused.refuse 2 "Expected field \"op\" to have a value exactly representable as a 64-bit integer, but found op: %s" (Shown.value v))
+      | _ -> Refused.refuse 2 "Expected field \"op\" to have a value exactly representable as a 64-bit integer, but found op: %s" (Message.value v))
   in
   let one _ (peer : Peer.t) found = match peer.doing with Some doing when Running.id doing.running = id -> Some (peer, doing) | _ -> found in
   Hashtbl.fold one ask.server.peers None

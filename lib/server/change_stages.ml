@@ -64,7 +64,7 @@ let can_pass t ?(unknown = []) event =
   List.for_all (fun condition -> is_unknown condition || condition.holds event) t.conditions
 
 let check_token ~token event =
-  let shown v = Shown.value (Bson.doc (match v with Some id -> [ ("_id", id) ] | None -> [])) in
+  let shown v = Message.value (Bson.doc (match v with Some id -> [ ("_id", id) ] | None -> [])) in
   match Bson.get event "_id" with
   | Some id when Bson.equal id token -> ()
   | other ->

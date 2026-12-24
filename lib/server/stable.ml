@@ -133,4 +133,4 @@ let asked cmd = Bson.Document (List.filter (fun (name, _) -> List.mem name [ "ap
 
 let check_same cmd ~by before =
   let now = asked cmd in
-  if now <> before then Refused.refuse 347 "API parameter mismatch: %s used params %s, %s used %s" (said cmd) (Shown.value now) by (Shown.value before)
+  if now <> before then Refused.refuse 347 "API parameter mismatch: %s used params %s, %s used %s" (said cmd) (Message.value now) by (Message.value before)

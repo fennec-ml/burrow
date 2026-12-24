@@ -13,7 +13,7 @@ let stats_fields =
 
 let is_object name code = function
   | Bson.Document _ -> ()
-  | v -> Refused.refuse code "%s must take a nested object but found: %s: %s" name name (Shown.value v)
+  | v -> Refused.refuse code "%s must take a nested object but found: %s: %s" name name (Message.value v)
 
 let collection_stats (ask : Ask.t) name spec =
   is_object "$collStats" 5447000 spec;
@@ -28,7 +28,7 @@ let collection_stats (ask : Ask.t) name spec =
   in
   let storage = of_size "storageStats" (fun options t -> Bson.Document (Sizes.of_collection ~scale:(Sizes.scale options) t)) in
   let counted options (t : Sizes.t) =
-    if options <> Bson.Document [] then Refused.refuse 31170 "expected an empty object, but got %s" (Shown.value options);
+    if options <> Bson.Document [] then Refused.refuse 31170 "expected an empty object, but got %s" (Message.value options);
     Bson.Int t.sizes.documents
   in
   let count = of_size "count" counted in

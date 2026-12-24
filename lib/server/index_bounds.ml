@@ -202,8 +202,8 @@ let ends t =
 let shown t =
   let value : Bson.t -> string = function
     | v when v == Path.empty -> "undefined"
-    | String key when t.collated -> Shown.sort_key key
-    | v -> Shown.value v
+    | String key when t.collated -> Message.sort_key key
+    | v -> Message.value v
   in
   let text { from = from, first; upto = upto, last } =
     Bson.String (Printf.sprintf "%s%s, %s%s" (if first then "[" else "(") (value from) (value upto) (if last then "]" else ")"))

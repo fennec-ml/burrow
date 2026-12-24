@@ -61,7 +61,7 @@ let resource_of (doc : Bson.t) =
 let given d =
   let action = function
     | Bson.String action when List.mem action known -> action
-    | v -> Refused.refuse 2 "Unknown action type in privilege set: '%s'" (match v with String s -> s | v -> Shown.value v)
+    | v -> Refused.refuse 2 "Unknown action type in privilege set: '%s'" (match v with String s -> s | v -> Message.value v)
   in
   match (resource_of (Fields.object_ d "resource"), List.map action (Fields.list d "actions")) with
   | _, [] -> Refused.refuse 2 "'actions' field of privilege resource must not be empty"

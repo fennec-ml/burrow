@@ -109,7 +109,7 @@ let check_found t (e : Oplog.entry) events =
   | None -> events
   | Some ({ event; _ } as token) ->
     if events <> [] && (e.time, Oplog.nth e) > (token.time, (Option.get event).index) then
-      Refused.refuse 280 "cannot resume stream; the resume token was not found. %s" (Shown.closely (Resume_token.to_bson token));
+      Refused.refuse 280 "cannot resume stream; the resume token was not found. %s" (Message.closely (Resume_token.to_bson token));
     []
 
 let open_ databases listeners (asked : Change_options.t) stages =

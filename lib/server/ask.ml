@@ -104,7 +104,7 @@ let collection ask =
   match ask.cmd with
   | Document ((_, Binary { subtype; data }) :: _) when List.mem ask.name by_uuid -> (
     if subtype <> 4 || String.length data <> 16 then Refused.refuse 207 "uuid must be a 16-byte binary field with UUID (4) subtype";
-    match with_uuid ask data with Some name -> name | None -> Refused.refuse 26 "Unable to resolve %s" (Shown.uuid data))
+    match with_uuid ask data with Some name -> name | None -> Refused.refuse 26 "Unable to resolve %s" (Message.uuid data))
   | Document ((_, v) :: _) -> collection_name ask (Some v)
   | _ -> collection_name ask None
 

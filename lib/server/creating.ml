@@ -45,7 +45,7 @@ let not_with cmd what = List.iter (fun name -> if Fields.there cmd name then Ref
 
 let view cmd on =
   let there = Fields.there cmd in
-  if there "idIndex" then Refused.refuse 72 "'idIndex' is not allowed with 'viewOn': %s" (Shown.value (Fields.object_ cmd "idIndex"));
+  if there "idIndex" then Refused.refuse 72 "'idIndex' is not allowed with 'viewOn': %s" (Message.value (Fields.object_ cmd "idIndex"));
   if there "clusteredIndex" then Refused.refuse 6026500 "The 'clusteredIndex' option is not supported with views";
   not_with cmd (Printf.sprintf "option not supported on a view: %s") [ images ];
   Kind.view ~on (Fields.list cmd "pipeline")
@@ -64,7 +64,7 @@ let clustered cmd (index : Bson.t) =
      | None | Some 2 -> ()
      | Some v ->
        let shown = Bson.doc [ ("v", Bson.int v); ("key", Fields.object_ index "key"); ("name", String (Option.value ~default:"_id_" name)); ("unique", Bool true) ] in
-       Refused.refuse 5979704 "Invalid clusteredIndex specification %s; cannot create a clusteredIndex with v=%d" (Shown.value shown) v);
+       Refused.refuse 5979704 "Invalid clusteredIndex specification %s; cannot create a clusteredIndex with v=%d" (Message.value shown) v);
     Kind.clustered ?name ?expire_after:(Fields.number cmd "expireAfterSeconds") ()
   | _ ->
     Refused.refuse 5979703
@@ -123,17 +123,17 @@ let by_number stages = Bson.Document (List.mapi (fun i stage -> (string_of_int i
 
 let refuse_another ask there ~wanted ~collation =
   let refuse why = Refused.refuse 48 "namespace '%s' already exists, but %s" (Ask.namespace ask (Engine.name there)) why in
-  let shown c = Shown.value (Option.fold ~none:(Bson.Document []) ~some:Collation.to_bson c) and its = Engine.collation there in
+  let shown c = Message.value (Option.fold ~none:(Bson.Document []) ~some:Collation.to_bson c) and its = Engine.collation there in
   match (Engine.kind there, wanted) with
   | Kind.View _, Kind.View _ when not (Collation.same its collation) -> refuse (Printf.sprintf "with collation: %s rather than %s" (shown its) (shown collation))
   | View { on; _ }, View view when on <> view.on -> refuse (Printf.sprintf "is a view on %s rather than %s" (Ask.namespace ask on) (Ask.namespace ask view.on))
   | View { pipeline; _ }, View view ->
-    refuse (Printf.sprintf "with pipeline %s rather than %s" (Shown.value (by_number pipeline)) (Shown.value (by_number view.pipeline)))
+    refuse (Printf.sprintf "with pipeline %s rather than %s" (Message.value (by_number pipeline)) (Message.value (by_number view.pipeline)))
   | View _, _ -> refuse "is a view"
   | _, View _ -> refuse "is a collection rather than a view"
   | _ ->
     let uuid = ("uuid", Bson.Binary { subtype = 4; data = Engine.uuid there }) in
-    refuse ("with different options: " ^ Shown.value (Bson.Document (uuid :: Bson.fields (Engine.options there))))
+    refuse ("with different options: " ^ Message.value (Bson.Document (uuid :: Bson.fields (Engine.options there))))
 
 let not_in_a_transaction (ask : Ask.t) (kind : Kind.t) =
   if ask.transaction <> None then

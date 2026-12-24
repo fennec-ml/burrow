@@ -25,13 +25,13 @@ let duplicate into ((spec : Key.spec), key) : Answer.error =
   in
   let clustered = match Engine.kind into.collection with Clustered _ -> spec.name = "_id_" | _ -> false in
   let collation = Option.map Collation.to_bson spec.collation in
-  let index = (if clustered then "" else " index: " ^ spec.name) ^ Option.fold ~none:"" ~some:(fun c -> " collation: " ^ Shown.value c) collation in
+  let index = (if clustered then "" else " index: " ^ spec.name) ^ Option.fold ~none:"" ~some:(fun c -> " collation: " ^ Message.value c) collation in
   { code = Refused.duplicate_key;
     why =
-      Printf.sprintf "E11000 duplicate key error collection: %s%s dup key: %s%s" into.ns index (Shown.value (shown Shown.sort_key))
+      Printf.sprintf "E11000 duplicate key error collection: %s%s dup key: %s%s" into.ns index (Message.value (shown Message.sort_key))
         (if clustered then " found value: {}" else "");
     more =
-      [ ("keyPattern", spec.keys); ("keyValue", shown Shown.hex) ]
+      [ ("keyPattern", spec.keys); ("keyValue", shown Message.hex) ]
       @ (if List.exists is_key entry then [ ("hexEncoded", Bson.Array (List.map (fun v -> Bson.Bool (is_key v)) entry)) ] else [])
       @ Option.fold ~none:[] ~some:(fun c -> [ ("collation", c) ]) collation
       @ if clustered then [ ("foundValue", Bson.Document []) ] else [] }
@@ -439,7 +439,7 @@ let delete_all (ask : Ask.t) =
       match Option.bind limit Bson.as_float with
       | Some 0. | None -> true
       | Some 1. -> false
-      | Some _ -> Refused.refuse 9 "The limit field in delete objects must be 0 or 1. Got %s" (Shown.value (Option.get limit))
+      | Some _ -> Refused.refuse 9 "The limit field in delete objects must be 0 or 1. Got %s" (Message.value (Option.get limit))
     in
     Hint.check hint;
     delete ask into ~said:s index ~selector:(Fields.object_ s "q") ~multi ~hint

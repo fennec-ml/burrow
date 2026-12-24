@@ -74,7 +74,7 @@ let as_wrong ?(where = "") f = try f () with Refused.Refused (_, why) -> refuse 
 let is_never_elected m = match Bson.get m "priority" with Some (Float p) -> p <= 0. | Some p -> Fields.whole p <= Some 0 | None -> false
 
 let check_member code m =
-  as_wrong ~where:(Printf.sprintf "member: %s :: caused by :: " (Shown.value m)) (fun () ->
+  as_wrong ~where:(Printf.sprintf "member: %s :: caused by :: " (Message.value m)) (fun () ->
       Fields.check_all member_fields "MemberConfig" m;
       let host = Option.value ~default:"" (Fields.text m "host") and id = Option.value ~default:0 (Fields.number m "_id") in
       if host = "" then refuse 93 "Empty host component parsing HostAndPort from \"\"";

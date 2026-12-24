@@ -393,7 +393,7 @@ let on_express asked (plan : plan) =
     when String.equal f.name field && (field = "_id" || (asked.sort = nothing && (spec.unique || asked.limit = Some 1))) -> Some spec
   | _ -> None
 
-let named (spec : Key.spec) = [ ("keyPattern", Bson.String (Shown.value spec.keys)); ("indexName", Bson.String spec.name) ]
+let named (spec : Key.spec) = [ ("keyPattern", Bson.String (Message.value spec.keys)); ("indexName", Bson.String spec.name) ]
 
 let express name asked (spec : Key.spec) ~fields ~counts ~given read =
   let keys = if is_clustered asked then 0 else all_entries read in
@@ -589,8 +589,8 @@ let sorts t = fold (fun sorts t -> sorts || t.stage = "SORT") false t
 let rec scans_of t =
   match (t.uses, t.inputs) with
   | _ when t.stage = "IDHACK" || t.stage = "EXPRESS_CLUSTERED_IXSCAN" -> [ t.stage ]
-  | Some (_, keys), _ when t.stage = "EXPRESS_UPDATE" || t.stage = "EXPRESS_DELETE" -> [ Printf.sprintf "EXPRESS_IXSCAN %s,%s" (Shown.value keys) t.stage ]
-  | Some (_, keys), _ -> [ t.stage ^ " " ^ Shown.value keys ]
+  | Some (_, keys), _ when t.stage = "EXPRESS_UPDATE" || t.stage = "EXPRESS_DELETE" -> [ Printf.sprintf "EXPRESS_IXSCAN %s,%s" (Message.value keys) t.stage ]
+  | Some (_, keys), _ -> [ t.stage ^ " " ^ Message.value keys ]
   | None, [] -> [ t.stage ]
   | None, inputs -> List.concat_map scans_of inputs
 

@@ -112,4 +112,4 @@ let of_bson token =
   match Bson.get token "_data" with
   | Some (String "") -> Refused.refuse 40649 "invalid empty resume token"
   | Some (String data) -> decode (bytes_of_hex data)
-  | _ -> Refused.refuse 40647 "Bad resume token: _data of missing or of wrong type. Expected string, got %s" (Shown.closely token)
+  | _ -> Refused.refuse 40647 "Bad resume token: _data of missing or of wrong type. Expected string, got %s" (Message.closely token)

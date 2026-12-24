@@ -54,7 +54,7 @@ let change_document (ask : Ask.t) entry =
   let key =
     match Bson.get (if op = "u" then part "o2" entry else o) "_id" with
     | Some id -> Bson.doc [ ("_id", id) ]
-    | None -> Refused.refuse 4 "Failed to apply %s due to missing _id: %s" what (Shown.value entry)
+    | None -> Refused.refuse 4 "Failed to apply %s due to missing _id: %s" what (Message.value entry)
   in
   (* It was accepted once, and is written as it was. *)
   let as_it_is tx f = Engine.unchecked tx (fun tx -> Engine.verbatim tx f) in
@@ -70,7 +70,7 @@ let change_document (ask : Ask.t) entry =
     in
     Writing.as_one ask (Writing.into ask name) (fun tx -> as_it_is tx write)
   | None when op = "d" -> true
-  | None -> Refused.refuse 26 "cannot apply insert or update operation on a non-existent namespace %s.%s: %s" db name (Shown.value entry)
+  | None -> Refused.refuse 26 "cannot apply insert or update operation on a non-existent namespace %s.%s: %s" db name (Message.value entry)
 
 (* ---- all of them -------------------------------------------------------------------------------------------------------- *)
 

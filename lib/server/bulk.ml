@@ -37,7 +37,7 @@ let statement (ask : Ask.t) places index op =
     let _, v = List.hd (Bson.fields op) in
     match Fields.whole v with
     | Some i when i < Array.length places -> places.(i)
-    | _ -> Refused.refuse 2 "BulkWrite ops entry %s has an invalid nsInfo index." (Shown.value op)
+    | _ -> Refused.refuse 2 "BulkWrite ops entry %s has an invalid nsInfo index." (Message.value op)
   in
   let checked fields = Fields.check_all fields "bulkWrite.ops" op in
   match op with

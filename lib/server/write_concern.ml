@@ -9,14 +9,14 @@ let check_w ~alone (w : Bson.t) =
   | _, Some n when Float.is_nan n -> Refused.refuse 9 "w cannot be NaN"
   | Document [], _ -> Refused.refuse 9 "tagged write concern requires tags"
   | String s, _ when String.contains s '\000' -> Refused.refuse 9 "w has illegal embedded NUL byte, w: %s" s
-  | _, Some n when n <= -1. || n >= 51. -> Refused.refuse 9 "w has to be a non-negative number and not greater than 50; found: %s" (Shown.value w)
+  | _, Some n when n <= -1. || n >= 51. -> Refused.refuse 9 "w has to be a non-negative number and not greater than 50; found: %s" (Message.value w)
   | _, Some n when n > 1. && alone -> Refused.refuse 2 "cannot use 'w' > 1 when a host is not replicated"
   | _, Some _ | String "majority", _ -> ()
   | Document tags, _ when List.exists (fun (_, v) -> not (Fields.is_number v)) tags ->
     let name, v = List.find (fun (_, v) -> not (Fields.is_number v)) tags in
-    Refused.refuse 9 "tags must be a single level document with only number values; found: %s: %s" name (Shown.value v)
+    Refused.refuse 9 "tags must be a single level document with only number values; found: %s: %s" name (Message.value v)
   | (String _ | Document _), _ when not alone -> ()
-  | (String _ | Document _), _ -> Refused.refuse 2 "cannot use non-majority 'w' mode %s when a host is not a member of a replica set" (Shown.value w)
+  | (String _ | Document _), _ -> Refused.refuse 2 "cannot use non-majority 'w' mode %s when a host is not a member of a replica set" (Message.value w)
   | _ -> Refused.refuse 9 "w has to be a number, string, or object; found: %s" (Schema.type_name w)
 
 let read ~alone d =

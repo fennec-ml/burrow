@@ -73,7 +73,7 @@ let beginning spec =
 let read ~db ~collection spec =
   (match spec with
    | Bson.Document _ -> ()
-   | v -> Refused.refuse 6188500 "$changeStream must take a nested object but found: $changeStream: %s" (Shown.value v));
+   | v -> Refused.refuse 6188500 "$changeStream must take a nested object but found: $changeStream: %s" (Message.value v));
   Fields.check_all fields "$changeStream" spec;
   ignore (choice spec "version" ~usual:() [ ("v1", ()); ("v2", ()) ]);
   let events = events spec in

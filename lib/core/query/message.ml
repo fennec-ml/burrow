@@ -41,7 +41,7 @@ let rec value : Bson.t -> string = function
 let rec closely : Bson.t -> string = function
   | Float f when Float.is_integer f -> Printf.sprintf "%.15g" f
   | Object_id s -> s
-  | Date d -> Query.Date_text.iso d
+  | Date d -> Date_text.iso d
   | Binary { subtype; data } -> Printf.sprintf "BinData(%d, \"%s\")" subtype (String.uppercase_ascii (hex data))
   | Document fields -> "{" ^ String.concat ", " (List.map (fun (name, v) -> name ^ ": " ^ closely v) fields) ^ "}"
   | Array l -> "[" ^ String.concat ", " (List.map closely l) ^ "]"

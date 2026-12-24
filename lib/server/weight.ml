@@ -13,7 +13,7 @@ let whole (spec : Key.spec) bound =
     match (given, keys) with
     | [], rest -> List.map (fun (name, _) -> (name, Bson.Min_key)) rest
     | (name, v) :: given, (key, _) :: keys when name = key -> (name, v) :: go given keys
-    | _ -> Refused.refuse 16634 "field names of bound %s do not match those of keyPattern %s" (Shown.value bound) (Shown.value spec.keys)
+    | _ -> Refused.refuse 16634 "field names of bound %s do not match those of keyPattern %s" (Message.value bound) (Message.value spec.keys)
   in
   Bson.Document (go (Bson.fields bound) (Bson.fields spec.keys))
 

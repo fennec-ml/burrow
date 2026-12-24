@@ -72,7 +72,7 @@ let do_ t running (message : Frame.message) ~name ~db cmd =
 
 (* A command as it is told to who may not give it: not all of a large one. *)
 let shown (cmd : Bson.t) =
-  let text = Shown.value (Shown.for_others cmd) and most = 10_000 in
+  let text = Query.Message.value (Query.Message.for_others cmd) and most = 10_000 in
   if String.length text <= most then text else String.sub text 0 most ^ "..."
 
 (* What a command has written has the time that a change stream tells of it, for programs wait there until they hear of their own write.
@@ -89,7 +89,8 @@ let with_times t ~db f =
 let tell_of_login t ~name ~db cmd ~seconds =
   if List.mem name Login.commands && Tuning.is_told t.server.tuning ~slow:(Tuning.is_slow t.server.tuning seconds) then
     Peer.tell t.peer
-      (Slow { command = name; db; seconds; asked = Shown.for_others cmd; origin = None; plan = None; keys = 0; documents = 0; returned = None; error = None })
+      (let asked = Query.Message.for_others cmd in
+       Slow { command = name; db; seconds; asked; origin = None; plan = None; keys = 0; documents = 0; returned = None; error = None })
 
 let answer t message cmd =
   let name = match (cmd : Bson.t) with Document ((name, _) :: _) -> name | _ -> "" in

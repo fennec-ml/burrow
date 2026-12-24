@@ -26,7 +26,7 @@ let known =
 
 let check_known d =
   let one (name, _) =
-    if not (List.mem name known) then Refused.refuse 197 "The field '%s' is not valid for an index specification. Specification: %s" name (Shown.value d)
+    if not (List.mem name known) then Refused.refuse 197 "The field '%s' is not valid for an index specification. Specification: %s" name (Message.value d)
   in
   List.iter one (Bson.fields d)
 
@@ -45,7 +45,7 @@ let must_be_object name = function
 let check_flag d name =
   match Bson.get d name with
   | None | Some (Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _) -> ()
-  | Some v -> Refused.refuse 14 "The field '%s has value %s: %s, which is not convertible to bool" name name (Shown.value v)
+  | Some v -> Refused.refuse 14 "The field '%s has value %s: %s, which is not convertible to bool" name name (Message.value v)
 
 let check_number d name =
   match Bson.get d name with
@@ -63,10 +63,10 @@ let check_version d =
   | Some v -> (
     match Num.to_int32 v with
     | Some 1 when Fields.there d "collation" ->
-      Refused.refuse 67 "Invalid index specification %s; cannot create an index with the 'collation' option and v=1" (Shown.value d)
+      Refused.refuse 67 "Invalid index specification %s; cannot create an index with the 'collation' option and v=1" (Message.value d)
     | Some (1 | 2) -> ()
-    | None -> Refused.refuse 2 "Index version must be representable as a 32-bit integer, but got %s" (Shown.value v)
-    | _ -> Refused.refuse 67 "Invalid index specification %s; cannot create an index with v=%s" (Shown.value d) (Shown.value v))
+    | None -> Refused.refuse 2 "Index version must be representable as a 32-bit integer, but got %s" (Message.value v)
+    | _ -> Refused.refuse 67 "Invalid index specification %s; cannot create an index with v=%s" (Message.value d) (Message.value v))
 
 let check_expiry = function
   | None -> ()
@@ -84,11 +84,11 @@ let check_hidden = function
 let is_on_id d =
   let given (name, _) =
     if not (List.mem name [ "key"; "name"; "v"; "ns"; "collation" ] || Fields.flag d "clustered") then
-      Refused.refuse 197 "The field '%s' is not valid for an _id index specification. Specification: %s" name (Shown.value d)
+      Refused.refuse 197 "The field '%s' is not valid for an _id index specification. Specification: %s" name (Message.value d)
   in
   match Fields.object_ d "key" with
   | Document [ ("_id", v) ] when Bson.as_float v = Some 1. -> List.iter given (Bson.fields d); true
-  | Document [ ("_id", _) ] as keys -> Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value keys)
+  | Document [ ("_id", _) ] as keys -> Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Message.value keys)
   | _ -> false
 
 (* What does not say one has that of the collection. *)
@@ -100,7 +100,7 @@ let collation ~usual d =
 
 (* The one on [_id] can have no other. *)
 let collated ~on_id ~usual d =
-  let shown c = Shown.value (Option.fold ~none:(Bson.doc [ ("locale", String "simple") ]) ~some:Collation.to_bson c) and own = collation ~usual d in
+  let shown c = Message.value (Option.fold ~none:(Bson.doc [ ("locale", String "simple") ]) ~some:Collation.to_bson c) and own = collation ~usual d in
   if on_id && not (Collation.same own usual) then
     Refused.refuse 2 "The _id index must have the same collation as the collection. Index collation: %s, collection collation: %s" (shown own) (shown usual);
   let others = List.remove_assoc "collation" (Bson.fields d) in
@@ -143,12 +143,14 @@ let spec cmd ~kind ~usual d =
   if on_id then None else Some (Key.of_description ~of_series d)
 
 let check_on_id cmd ~usual d =
-  if Option.is_some (spec cmd ~kind:Kind.ordinary ~usual d) then Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value (Fields.object_ d "key"))
+  if Option.is_some (spec cmd ~kind:Kind.ordinary ~usual d) then
+    Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Message.value (Fields.object_ d "key"))
 
 let no_collection = 6100900
 
 let explained d f =
-  try f d with Refused.Refused (code, why) when code <> no_collection -> Refused.refuse code "Error in specification %s :: caused by :: %s" (Shown.value d) why
+  try f d
+  with Refused.Refused (code, why) when code <> no_collection -> Refused.refuse code "Error in specification %s :: caused by :: %s" (Message.value d) why
 
 (* of a time series it is about the buckets *)
 let check_buckets c (spec : Key.spec) =
@@ -268,8 +270,8 @@ let named c name =
 let with_keys c keys ~told =
   match List.filter (fun (spec : Key.spec) -> Bson.equal spec.keys keys) (all c) with
   | _ :: _ :: _ as several ->
-    let names = String.concat ", " (List.map (fun spec -> Shown.value (shown spec)) several) in
-    Refused.refuse 181 "%s%s" (told (Shown.value keys) (List.length several)) names
+    let names = String.concat ", " (List.map (fun spec -> Message.value (shown spec)) several) in
+    Refused.refuse 181 "%s%s" (told (Message.value keys) (List.length several)) names
   | one -> one
 
 let is_all : Bson.t option -> bool = function Some (String "*" | Array (String "*" :: _)) -> true | _ -> false
@@ -367,7 +369,7 @@ let change ask c d =
   if Option.fold ~none:false ~some:(fun n -> n < 0) expiry then Refused.refuse 72 "TTL index 'expireAfterSeconds' option cannot be less than 0";
   match find () with
   | [] ->
-    let what = match Fields.text d "name" with Some name -> name | None -> Shown.value (Fields.object_ d "keyPattern") in
+    let what = match Fields.text d "name" with Some name -> name | None -> Message.value (Fields.object_ d "keyPattern") in
     Refused.refuse 27 "cannot find index %s for ns %s" what (Ask.namespace ask (Engine.name c))
   | spec :: _ ->
     check_change d spec;

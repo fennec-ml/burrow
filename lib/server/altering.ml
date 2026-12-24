@@ -35,7 +35,7 @@ let change (ask : Ask.t) =
   Creating.check_levels ask;
   let index = Fields.object_opt cmd "index" in
   if name = Kind.profile && Fields.there cmd "validator" then
-    Refused.refuse 72 "Document validators not allowed on system collection %s with UUID %s" (Ask.namespace ask name) (Shown.uuid (Engine.uuid c));
+    Refused.refuse 72 "Document validators not allowed on system collection %s with UUID %s" (Ask.namespace ask name) (Message.uuid (Engine.uuid c));
   let of_index, answer = Option.fold ~none:([], []) ~some:(Indexes.change ask c) index in
   let of_the_collection = List.filter (fun (name, _) -> not (List.mem name of_an_index)) given in
   check_rule c (Bson.Document of_the_collection);

@@ -42,8 +42,8 @@ let check_capped (ask : Ask.t) c =
   | Capped _ -> ()
   | _ ->
     Refused.refuse 2 "error processing query: ns=%sTree: %s\nSort: {}\nProj: %s\n tailable cursor requested on non capped collection"
-      (Ask.namespace ask (Engine.name c)) (match Fields.object_ ask.cmd "filter" with Document [] -> "$and" | filter -> Shown.value filter)
-      (Shown.value (Fields.object_ ask.cmd "projection"))
+      (Ask.namespace ask (Engine.name c)) (match Fields.object_ ask.cmd "filter" with Document [] -> "$and" | filter -> Message.value filter)
+      (Message.value (Fields.object_ ask.cmd "projection"))
 
 let check_tail (ask : Ask.t) =
   let cmd = ask.cmd in

@@ -54,6 +54,7 @@ module Flaw = Flaw
 
 module Schema = Schema
 module Json_schema = Json_schema
+module Message = Message
 module Invalid = Invalid
 module Date_text = Date_text
 module Num = Num

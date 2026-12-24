@@ -34,7 +34,7 @@ let end_ (e : Oplog.entry) =
 
 let not_kept what ~of_ ~db (e : Oplog.entry) kind =
   let event = Bson.doc [ ("operationType", String kind); ("ns", place db e.ns); ("clusterTime", Clock.timestamp e.time) ] in
-  Printf.sprintf "Change stream was configured to require a %s for all %s events, but the %s was not found for event: %s" what of_ what (Shown.closely event)
+  Printf.sprintf "Change stream was configured to require a %s for all %s events, but the %s was not found for event: %s" what of_ what (Message.closely event)
 
 (* MongoDB looks for the document before the change, and then for the one after it. *)
 let lacks options ~db (e : Oplog.entry) kind =

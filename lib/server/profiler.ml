@@ -45,7 +45,7 @@ let run (ask : Ask.t) =
 let tell (ask : Ask.t) result ~seconds =
   let { Performed.origin; stages; keys; documents; returned; failed; _ } = Performed.whole ask result ~seconds in
   let plan = Option.map Stages.summary stages and error = Option.map (fun (e : Answer.error) -> (e.code, e.why)) failed in
-  Peer.tell ask.peer (Slow { command = ask.name; db = ask.db; seconds; asked = Shown.for_others ask.cmd; origin; plan; keys; documents; returned; error })
+  Peer.tell ask.peer (Slow { command = ask.name; db = ask.db; seconds; asked = Message.for_others ask.cmd; origin; plan; keys; documents; returned; error })
 
 let is_on (server : Server.t) = Profiles.any server.profiles
 
