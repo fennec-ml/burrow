@@ -20,7 +20,7 @@ val of_string : string -> Bson.t
 val of_string_opt : string -> Bson.t option
 
 val list_of_string : string -> Bson.t list
-(** An array of documents, or one document. *)
+(** An array of documents, or one document: [list_of_string {|[{"$sort": {"n": -1}}, {"$limit": 3}]|}] is a pipeline. *)
 
 val to_json : Bson.t -> Json.t
 val to_relaxed_json : Bson.t -> Json.t

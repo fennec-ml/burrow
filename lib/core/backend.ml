@@ -11,7 +11,8 @@ type query = {
   collation : Bson.t option;  (** as [{locale: "en", strength: 2}]; the default one of the collection if there is none *)
 }
 
-(** @raise Query.Refused.Refused if [skip] or [limit] is negative (2) *)
+(** [query ~selector ~sort ~limit:20 ()]: all documents, unless something else is said.
+    @raise Query.Refused.Refused if [skip] or [limit] is negative (2) *)
 let query ?(selector = Bson.Document []) ?(sort = Bson.Document []) ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) ?collation () =
   let not_negative name n = if n < 0 then Query.Refused.refuse 2 "BSON field '%s' value must be >= 0, actual value '%d'" name n in
   not_negative "skip" skip;
@@ -93,6 +94,12 @@ module type S = sig
   (** {2 Reading} *)
 
   val find : collection -> query -> Bson.t list
+  (** A selector can also be written as text, like every other document:
+      {[
+        let unpaid = Ejson.of_string {|{"paid": false, "total": {"$gte": 100}}|} in
+        Burrow_db.find orders (Backend.query ~selector:unpaid ~sort:(Bson.doc [ ("total", Bson.int (-1)) ]) ~limit:20 ())
+      ]} *)
+
   val find_one : collection -> query -> Bson.t option
 
   val iter : ?size:int -> collection -> query -> (Bson.t -> unit) -> unit
@@ -105,7 +112,10 @@ module type S = sig
   (** Of all documents, at once however many there are. A server that was not shut down as it should be can be a little wrong. *)
 
   val aggregate : ?collation:Bson.t -> collection -> Bson.t list -> Bson.t list
-  (** Can read the other collections of the database, and write to them with [$out] and [$merge], which a transaction cannot (263). *)
+  (** Can read the other collections of the database, and write to them with [$out] and [$merge], which a transaction cannot (263).
+      {[
+        Burrow_db.aggregate orders (Ejson.list_of_string {|[{"$match": {"paid": true}}, {"$group": {"_id": "$item", "sold": {"$sum": "$count"}}}]|})
+      ]} *)
 
   val iter_aggregate : ?size:int -> ?collation:Bson.t -> collection -> Bson.t list -> (Bson.t -> unit) -> unit
   (** For a result that should not be in memory all at once, as {!iter}. *)
@@ -116,7 +126,9 @@ module type S = sig
 
       They hear of all writes, whoever writes: this program, another one that has the same database open, and on a server everybody. A function of yours hears
       of one thing after the other, in no transaction and in whichever domain has written, and may read and write. What it raises before the call returns comes
-      to you, and what it raises later is dropped. *)
+      to you, and what it raises later is dropped.
+
+      For a list that is shown to somebody there is {!Burrow_db.subscribe}. *)
 
   val observe_changes :
     collection ->
