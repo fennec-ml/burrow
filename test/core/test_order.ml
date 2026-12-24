@@ -60,6 +60,8 @@ let%test_unit "what goes before a stage, and what does not" =
   was {|{"$or": [{"a": null}, {"o.t": {"$gt": 1}, "_id": {"$type": 2}}]}|} {|{"$or": [{"n": null}, {"o.t": {"$gt": 1}, "_id": {"$type": 2}}]}|} named;
   was {|{"o": 1, "a": 2, "b": 3, "c": 4}|} {|{"a": 1, "o": 2, "b": 3, "c": 4}|} set;
   was {|{"$and": [{"a": 1}, {"a": {"$ne": 2}}]}|} {|{"n": 1, "$and": [{"n": {"$ne": 2}}]}|} named;
+  was {|{"a": 1}|} {|{"n": 1}|} {|{"$set": {"n": {}, "n": "$a"}}|};
+  waits {|{"n": 1}|} [ {|{"$set": {"n": "$a", "n": {}}}|} ];
   List.iter (fun condition -> waits condition [ named ])
     [ {|{"t": 1}|}; {|{"m.n": 1}|}; {|{"e.n": 1}|}; {|{"e": 1}|}; {|{"nn": 1}|}; {|{"$or": [{"n": 1}, {"t": 1}]}|}; {|{"$expr": {"$eq": ["$n", 1]}}|} ];
   List.iter (fun variable -> waits {|{"n": 1}|} [ Printf.sprintf {|{"$set": {"n": "%s"}}|} variable ]) [ "$$ROOT"; "$$CURRENT"; "$$CURRENT.a"; "$$NOW" ];

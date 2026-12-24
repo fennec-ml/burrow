@@ -82,7 +82,8 @@ let behind n s = String.sub s n (String.length s - n)
 let named_before ?(vars = Vars.none) { name; spec; _ } path =
   let in_ made path =
     let top = Path.top path in
-    match Bson.get made top with
+    (* of two with this name the last one counts *)
+    match List.fold_left (fun last (name, v) -> if String.equal name top then Some v else last) None (Bson.fields made) with
     | Some (String s) when String.length s > 1 && s.[0] = '$' && s.[1] <> '$' && not (String.contains s '.') ->
       Some (behind 1 s ^ behind (String.length top) path)
     | _ -> None
