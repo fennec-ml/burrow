@@ -66,6 +66,7 @@ let rec has names : Bson.t -> bool = function
 
 let is_steady spec = not (has [ "$rand"; "$sample"; "$sampleRate"; "$createObjectId"; "$createUUID" ] spec)
 let calls_functions = has [ "$function"; "$accumulator" ]
+let is_the_same spec = is_steady spec && not (calls_functions spec)
 
 type lets = { named : (string * Bson.t ref) list; bind : Bson.t -> unit }
 

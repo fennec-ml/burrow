@@ -53,6 +53,9 @@ val is_steady : Bson.t -> bool
 val calls_functions : Bson.t -> bool
 (** Whether it calls functions in JavaScript. Nobody knows of them whether they do. *)
 
+val is_the_same : Bson.t -> bool
+(** Whether it certainly does: it is steady and calls none. *)
+
 type lets = {
   named : (string * Bson.t ref) list;  (** the variables alone that it gives *)
   bind : Bson.t -> unit;  (** gives them their values for a document *)

@@ -361,7 +361,7 @@ let partition ~(vars : Vars.t) by =
   in
   match by with
   | None -> None
-  | Some e when Expr.fields e = Some [] && not (mentions vars e) -> ignore (check (constant ~vars 14 e)); None
+  | Some e when Expr.fields e = Some [] && (not (mentions vars e)) && is_the_same e -> ignore (check (constant ~vars 14 e)); None
   | Some e -> let e = Expr.compile ~vars e in Some (fun doc -> check (Expr.run e doc))
 
 let set_fields ?(vars = Vars.none) spec : Flow.stage =

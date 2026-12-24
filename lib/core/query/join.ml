@@ -196,7 +196,7 @@ let lookup context spec =
   fun ~asked host ->
     let run = run host and view = Option.fold ~none:[] ~some:host.view from and are_steady = Pipeline.are_steady host in
     let through = function [] -> Fun.id | stages -> let flow = Pipeline.flow stages host in fun docs -> Flow.run flow (List.to_seq docs) in
-    let answers () = Answers.make ~keeps:(are_steady (view @ pipeline)) in
+    let answers () = Answers.make ~keeps:(are_steady (view @ pipeline) && not (List.exists calls_functions (view @ pipeline))) in
     (* each asks for its own, with all that is known of it *)
     let alone ?by () =
       let answers = answers () and conditions = match by with Some by -> List.map (having by.field) | None -> Fun.const [] in
