@@ -32,7 +32,8 @@ val open_ :
   ?log:Oplog.reach ->
   string ->
   t
-(** Makes the directory if it is not there. A process can open it only once, for which there is {!Databases}.
+(** Makes the directory if it is not there. A process can open it only once, for which there is {!Databases}. Who writes in another process is not waited
+    for, unless that one has it open with [No_sync] and here it is to be safe.
     @param name what [$out] and [$merge] call this database, if they do; that of the directory unless given
     @param durability [Full] unless given
     @param map_size the most bytes the file can grow to, 64 terabytes

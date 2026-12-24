@@ -334,17 +334,22 @@ let refuse_format store what =
     (Printf.sprintf "%s, and this Burrow reads format %s. Let the version that wrote it serve the directory with burrow --dbpath, and bring the documents over with \
        mongodump and mongorestore" what format)
 
-let open_ ~bell store =
-  Store.write store @@ fun txn ->
+let make txn =
   let meta = Store.db txn "meta" in
-  (match Store.get txn meta "format" with
-   | Some f when f = format -> ()
-   | Some f -> refuse_format store ("has format " ^ f)
-   | None when Store.entries txn meta = 0 -> Store.put txn meta "format" format
-   | None -> refuse_format store "is from before Burrow 0.1");
-  let t = { meta; bell; collections = Atomic.make Names.empty; tables = Numbers.empty; generation = ""; own = None } in
-  load t txn;
-  t
+  if Store.entries txn meta = 0 then Store.put txn meta "format" format
+
+let open_ ~bell store txn =
+  let opened meta =
+    match Store.get txn meta "format" with
+    | Some f when f = format ->
+      let t = { meta; bell; collections = Atomic.make Names.empty; tables = Numbers.empty; generation = ""; own = None } in
+      load t txn;
+      Some t
+    | Some f -> refuse_format store ("has format " ^ f)
+    | None when Store.entries txn meta = 0 -> None
+    | None -> refuse_format store "is from before Burrow 0.1"
+  in
+  Option.bind (Store.existing txn "meta") opened
 
 (* the tables of others have small numbers, for each takes the first that is free *)
 let first_own = 1_000_000_000

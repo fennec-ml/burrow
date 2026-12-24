@@ -16,8 +16,8 @@ type t = {
 let begin_ ~name (real : Write.t) claims at =
   let txn = Snapshot.read at (Store.draft real.store) in
   match
-    let catalog = Catalog.of_draft txn and log = Oplog.of_draft real.log txn in
-    ({ real with catalog; log }, Oplog.added log txn)
+    let catalog = Catalog.of_draft txn and log = Oplog.of_draft real.log txn and notes = lazy (Option.get (Store.existing txn "_notes")) in
+    ({ real with catalog; log; notes }, Oplog.added log txn)
   with
   | own, log -> { name; real; own; claims; owner = Claims.owner (); at; txn; log; touched = []; is_over = Atomic.make false }
   | exception e -> Store.abort txn; raise e

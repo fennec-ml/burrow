@@ -194,6 +194,12 @@ let read t f =
   let txn = fresh (with_a_place reading t) in
   match f txn with x -> recycle t txn; x | exception e -> recycle t txn; raise e
 
+let open_tables t f =
+  let txn = fresh (with_a_place reading t) in
+  match f txn with
+  | x -> end_ txn; L.commit_child txn.raw; leave t; x
+  | exception e -> recycle t txn; raise e
+
 let held = Raw.held
 
 type usage = { used_bytes : int64; free_bytes : int64; map_bytes : int64; disk_bytes : int64; disk_free_bytes : int64 }

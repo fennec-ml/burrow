@@ -8,7 +8,7 @@ let doc n more = d (("_id", i n) :: more)
 let store dir = Store.open_ ~map_size:(1 lsl 26) ~durability:No_sync dir
 let make_file dir name = close_out (open_out (Filename.concat dir name))
 
-let wait_for_file dir name =
+let wait_for_file ?(patience = patience) dir name =
   let limit = Unix.gettimeofday () +. patience in
   while not (Sys.file_exists (Filename.concat dir name)) && Unix.gettimeofday () < limit do Unix.sleepf 0.001 done
 
@@ -49,14 +49,28 @@ let write dir what =
            if n mod 5 = 0 then ignore (Engine.remove db c (d [ ("_id", s (Printf.sprintf "%d-%d" (Unix.getpid ()) (n - 1))) ]));
            if n mod 100 = 0 then ignore (Engine.insert_many db c (List.init 2000 (fun k -> d [ ("n", i (k mod 3)) ])))
          done
+       | "holds it" ->
+         let tx = Engine.begin_txn db in
+         ignore (Engine.insert db ~tx c (doc 2 []));
+         make_file dir "held";
+         wait_for_file ~patience:20. dir "enough";
+         Engine.commit_txn db tx
        | _ -> ());
       Engine.close db)
 
 (* This one is not in the middle of a transaction. *)
 let give_a_time dir = ignore (Store.give_time (store dir)); make_file dir "given"; wait_for_file dir "seen"
 
+let open_new dir who =
+  make_file dir who;
+  eio (fun sw ->
+      let db = Engine.open_ ~sw ~durability:No_sync ~log:logged dir in
+      ignore (Engine.insert db (Engine.collection db "t") (d [ ("_id", s who) ]));
+      Engine.close db)
+
 let child dir = function
   | "gives a time" -> give_a_time dir
+  | ("one" | "another") as who -> open_new dir who
   | "writes nothing" -> Store.write (store dir) ignore
   | what -> write dir what
 
@@ -66,6 +80,34 @@ let with_other dir what f =
   let pid = spawn dir what in
   f ();
   check "it ended well" (Eio_unix.run_in_systhread (fun () -> ended pid) = WEXITED 0)
+
+(* ---- opening ------------------------------------------------------------------------------------------------------ *)
+
+let%test_unit "whoever opens it does not wait for who is writing" =
+  let dir = directory () in
+  let there db = Engine.find db (Engine.collection db "t") all in
+  with_db ~dir (fun db -> ignore (Engine.insert db (Engine.collection db "t") (doc 1 [])));
+  eio (fun sw ->
+      with_other dir "holds it" (fun () ->
+          wait_for_file dir "held";
+          using ~dir ~sw (fun db -> check_ids "what was there before" [ "1" ] (there db));
+          make_file dir "enough"));
+  with_db ~dir (fun db -> check_ids "and then all" [ "1"; "2" ] (there db))
+
+let%test_unit "two who are about to make it at the same moment have one in common" =
+  let dir = directory () in
+  let store = store dir in
+  (* as long as nobody else can write, both see that there is nothing yet, and wait for their turn *)
+  let txn = Store.begin_write store in
+  let both = List.map (spawn dir) [ "one"; "another" ] in
+  List.iter (wait_for_file dir) [ "one"; "another" ];
+  Unix.sleepf 0.2;
+  Store.abort txn;
+  List.iter (fun pid -> check "it ended well" (ended pid = WEXITED 0)) both;
+  Store.close store;
+  with_db ~dir (fun db ->
+      check_ids "what they have written" [ {|"another"|}; {|"one"|} ] (Engine.find db (Engine.collection db "t") all);
+      check_eq "that is in the log, and the collection" ~show:string_of_int ~expected:3 ~got:(List.length (tail db)))
 
 (* ---- what is heard here ---------------------------------------------------------------------------------------- *)
 

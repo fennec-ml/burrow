@@ -95,8 +95,12 @@ val collections : t -> _ Store.txn -> after:int -> string list option
 
 (** {2 For the engine} *)
 
-val open_ : ?new_with:reach -> Store.t -> t
-(** @param new_with a database in which nothing was ever written keeps a log from now on, as with {!keep} *)
+val open_ : ?new_with:reach -> Store.t -> _ Store.txn -> t option
+(** [None] if there is nothing yet, and then it is to be {!make}. *)
+
+val make : ?new_with:reach -> Store.t -> [ `W ] Store.txn -> unit
+(** Behind that of the catalog.
+    @param new_with a database in which nothing was ever written keeps a log from now on, as with {!keep} *)
 
 val reach : t -> reach option
 (** [None] if no log is kept. That is written in the database, for all processes that write to it. *)

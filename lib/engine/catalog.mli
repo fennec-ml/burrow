@@ -42,8 +42,12 @@ type t
 exception Other_format of string
 (** The files are of another version of Burrow, or not Burrow's. *)
 
-val open_ : bell:Bell.t -> Store.t -> t
-(** @param bell is rung for all collections *)
+val open_ : bell:Bell.t -> Store.t -> _ Store.txn -> t option
+(** [None] if there is nothing yet, and then it is to be {!make}.
+    @param bell is rung for all collections
+    @raise Other_format *)
+
+val make : [ `W ] Store.txn -> unit
 
 val of_draft : [ `W ] Store.txn -> t
 (** That of a {!Store.draft}, which is one's own: it changes with what is written there, and nobody else sees that. *)

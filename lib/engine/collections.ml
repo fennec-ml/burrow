@@ -1,6 +1,6 @@
 open Query
 
-type t = Write.t = { store : Store.t; catalog : Catalog.t; log : Oplog.t }
+type t = Write.t = { store : Store.t; catalog : Catalog.t; log : Oplog.t; notes : Store.db Lazy.t }
 type work = Write.work
 type collection = Catalog.collection
 

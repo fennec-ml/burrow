@@ -1,8 +1,24 @@
 open Query
 
-type t = { store : Store.t; catalog : Catalog.t; log : Oplog.t }
+type t = { store : Store.t; catalog : Catalog.t; log : Oplog.t; notes : Store.db Lazy.t }
 type work = [ `W ] Catalog.work
 type updated = { matched : int; modified : int; upserted : Bson.t option }
+
+(* What is there is only read, which waits for nobody: another process may be writing, and take its time. Where something is missing it is made. If two
+   do that at once, the second one finds it there when it is its turn. *)
+let rec open_ ?log:new_with ~bell store =
+  let all txn =
+    let catalog = Catalog.open_ ~bell store txn in
+    let log = Oplog.open_ ?new_with store txn in
+    match (catalog, log, Store.existing txn "_notes") with
+    | Some catalog, Some log, Some notes -> Some { store; catalog; log; notes = Lazy.from_val notes }
+    | _ -> None
+  in
+  match Store.open_tables store all with
+  | Some t -> t
+  | None ->
+    Store.write store (fun txn -> Catalog.make txn; Oplog.make ?new_with store txn; ignore (Store.db txn "_notes"));
+    open_ ?log:new_with ~bell store
 
 let id_of doc = Option.value ~default:Bson.Null (Bson.get doc "_id")
 

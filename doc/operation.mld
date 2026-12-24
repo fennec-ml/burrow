@@ -82,8 +82,8 @@ Programs on one machine can share a database: an app in several processes, a job
 its address, and none needs to know of the others.
 
 - {b What one has written all others see} as soon as its write returns. Their live queries and change streams hear of it at once.
-- {b One of them writes at a time.} The others wait for it, as long as its transaction takes. A read does not wait, but for two: the one that opens the
-  database, and the first one after another program has made or dropped a collection or an index.
+- {b One of them writes at a time.} The others wait for it, as long as its transaction takes. A read does not wait, nor does who opens the database, but for
+  the first read after another program has made or dropped a collection or an index.
 - {b One that is killed} leaves nothing to clear away. Its transaction has never been, and whoever waited for it goes on at once. Only a live query may hear up
   to ten seconds later of the last thing that it wrote.
 - {b One with [sync=full]} is safe from a power failure, whatever the others have in their addresses.

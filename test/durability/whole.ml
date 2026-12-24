@@ -150,8 +150,7 @@ let check ?(logged = false) dir =
   let store = Store.open_ ~durability:No_sync dir in
   let found =
     Fun.protect ~finally:(fun () -> Store.close store) (fun () ->
-        let catalog = Catalog.open_ ~bell:(Bell.make ()) store in
-        let log = Oplog.open_ store in
+        let { Write.catalog; log; _ } = Write.open_ ~bell:(Bell.make ()) store in
         Store.read store (fun txn ->
             let last, entries = check_log txn log in
             let found = List.map (fun c -> (c, check_collection txn c)) (Catalog.all catalog) in

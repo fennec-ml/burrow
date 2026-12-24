@@ -1,8 +1,13 @@
 (** Changes to documents, with their indexes and the log. What is refused is refused before anything is written, except by an
     update of several documents: there the ones before it have changed, and the transaction has to be given up. *)
 
-type t = { store : Store.t; catalog : Catalog.t; log : Oplog.t }
+type t = { store : Store.t; catalog : Catalog.t; log : Oplog.t; notes : Store.db Lazy.t  (** see [Engine.note] *) }
 type work = [ `W ] Catalog.work
+
+val open_ : ?log:Oplog.reach -> bell:Bell.t -> Store.t -> t
+(** What a database has beside its collections, which is made in one that is new. No other process is waited for but then.
+    @param log see {!Oplog.make}
+    @raise Catalog.Other_format *)
 
 type updated = { matched : int; modified : int; upserted : Bson.t option  (** the id of a new document *) }
 

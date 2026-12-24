@@ -282,16 +282,24 @@ let follow t txn follows =
 
 let count added = added.next - added.from
 
-let open_ ?new_with store =
-  Store.write store @@ fun txn ->
-  let t =
-    { store; meta = Store.db txn "meta"; table = Store.db txn "_oplog"; reach = None; begun = start; follows = false; at = -1; front = 0; last = start;
-      old = 0; spare = 0; look_again = Clock.none; shrinks = false }
-  in
-  reload t txn;
-  let nothing_but_its_format = Store.entries txn t.meta <= 1 in
-  if new_with <> None && nothing_but_its_format then ignore (keep t txn new_with ~empty:true);
-  t
+let of_tables store meta table =
+  { store; meta; table; reach = None; begun = start; follows = false; at = -1; front = 0; last = start; old = 0; spare = 0; look_again = Clock.none;
+    shrinks = false }
+
+(* where there is nothing but its format *)
+let is_new txn meta = Store.entries txn meta <= 1
+
+let make ?new_with store txn =
+  let meta = Store.db txn "meta" and table = Store.db txn "_oplog" in
+  if new_with <> None && is_new txn meta then ignore (keep (of_tables store meta table) txn new_with ~empty:true)
+
+let open_ ?new_with store txn =
+  match (Store.existing txn "meta", Store.existing txn "_oplog") with
+  | Some meta, Some table when new_with = None || not (is_new txn meta) ->
+    let t = of_tables store meta table in
+    reload t txn;
+    Some t
+  | _ -> None
 
 (* ---- dropping old ones -------------------------------------------------------------------------------- *)
 

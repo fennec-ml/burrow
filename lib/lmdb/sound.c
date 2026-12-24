@@ -266,7 +266,7 @@ int burrow_given_up(MDB_txn *txn) {
   burrow_env *b = txn->mt_env->me_userctx;
   if (b->hold) burrow_pin(b->hold, 0);
   for (; txn; txn = txn->mt_parent) {
-    memset(txn->mt_cursors, 0, txn->mt_numdbs * sizeof *txn->mt_cursors);
+    if (txn->mt_cursors) memset(txn->mt_cursors, 0, txn->mt_numdbs * sizeof *txn->mt_cursors); /* one that reads has none */
     txn->mt_flags |= MDB_TXN_ERROR;
   }
   return BURROW_GIVEN_UP;

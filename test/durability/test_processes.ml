@@ -140,7 +140,8 @@ let start_system_anew dir =
 let%test_unit "killed while they open it after a power failure" =
   let dir = directory () in
   Random.init 1;
-  let pid = spawn dir "relaxed" in
+  (* what this one tells of is on the disk *)
+  let pid = spawn dir "full" in
   wait_for "the writes" (fun () -> List.compare_length_with (told dir) 40 > 0);
   kill pid;
   ignore (check_all dir);

@@ -98,6 +98,7 @@ external commit : txn -> int = "burrow_txn_commit"
 (** Its number, or 0 if it wrote nothing: then the next one has that number. The disk is not waited for. *)
 
 external commit_child : txn -> unit = "burrow_txn_commit_child"
+(** Or one that reads: the tables that it has opened are good for every transaction then. *)
 
 external abort : txn -> unit = "burrow_txn_abort"
 

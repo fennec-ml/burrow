@@ -15,7 +15,6 @@ type t = {
   catalog : Catalog.t;
   log : Oplog.t;
   write : Write.t;
-  notes : Store.db Lazy.t;
   most : int option;
   sw : Eio.Switch.t;
   domain : Domain.id; (* where [sw] is *)
@@ -496,8 +495,8 @@ let draft ?at t =
   | exception e -> Snapshot.release state; raise e
   | draft ->
     change_list t.drafts (List.cons draft);
-    let notes = lazy (Draft.read draft (fun w -> Option.get (Store.existing w.txn "_notes"))) and own = Draft.own draft in
-    { t with catalog = own.catalog; log = own.log; write = own; notes; draft = Some (draft, t) }
+    let own = Draft.own draft in
+    { t with catalog = own.catalog; log = own.log; write = own; draft = Some (draft, t) }
 
 let of_draft t = match t.draft with Some it -> it | None -> invalid_arg "Engine: this is no draft"
 let states t = Atomic.get t.states
@@ -1212,12 +1211,12 @@ let rebuild_indexes t ?pace (c : collection) which =
 (* ---- notes -------------------------------------------------------------------------------------------------------- *)
 
 let write_note (w : Write.work) t key v =
-  let notes = Lazy.force t.notes in
+  let notes = Lazy.force t.write.notes in
   match v with Some v -> Store.put w.txn notes key v | None -> ignore (Store.del w.txn notes key)
 
 let note t ?tx key v = match tx with Some tx -> write_note (to_write tx).work t key v | None -> submit t ~alone:false (fun w -> write_note w t key v)
-let noted t ?tx key = reading t ?tx (fun w -> Store.get w.txn (Lazy.force t.notes) key)
-let notes t f = reading t (fun w -> List.of_seq (Seq.filter_map (fun (key, v) -> f key v) (Store.entries_of w.txn (Lazy.force t.notes) Store.everything)))
+let noted t ?tx key = reading t ?tx (fun w -> Store.get w.txn (Lazy.force t.write.notes) key)
+let notes t f = reading t (fun w -> List.of_seq (Seq.filter_map (fun (key, v) -> f key v) (Store.entries_of w.txn (Lazy.force t.write.notes) Store.everything)))
 
 (* ---- the log ------------------------------------------------------------------------------------------------------ *)
 
@@ -1314,19 +1313,16 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
   let store = Store.open_ ?map_size ?max_dbs ?durability dir in
   let bell = Bell.make ?above () in
   match
-    let catalog = Catalog.open_ ~bell store in
-    let log = Oplog.open_ ?new_with:log store in
-    let notes = Store.write store (fun txn -> Store.db txn "_notes") in
-    let seen = Store.read store (fun txn -> if Catalog.fresh catalog txn then Store.id txn else -1) in
-    (catalog, log, notes, seen)
+    let write = Write.open_ ?log ~bell store in
+    (write, Store.read store (fun txn -> if Catalog.fresh write.catalog txn then Store.id txn else -1))
   with
   | exception e -> Store.close store; raise e
-  | catalog, log, notes, seen ->
+  | ({ catalog; log; _ } as write), seen ->
     let ended, ending = Eio.Promise.create () in
     let commits = Commits.make ~bell store catalog log in
     let heard = ref ignore in
     let t =
-      { name = Option.value ~default:(Filename.basename dir) name; store; catalog; log; notes = Lazy.from_val notes; write = { store; catalog; log };
+      { name = Option.value ~default:(Filename.basename dir) name; store; catalog; log; write;
         most = query_limit; sw; domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0; queue = Eio.Stream.create 4096;
         closed = Atomic.make false; ended; at_the_end = Eio.Switch.null_hook; crowded = false; at_once = 0; seen; elsewhere = 0; turn = Atomic.make 0; commits;
         others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; builds = Atomic.make []; expiring = false; passes = 0; expired = 0;

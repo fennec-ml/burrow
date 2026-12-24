@@ -424,7 +424,7 @@ let%test_unit "indexes are built while another process writes" =
           Out_channel.with_open_bin (Filename.concat dir "enough") ignore));
   eio (fun _ ->
       let store = Store.open_ ~durability:No_sync dir in
-      let c = Catalog.collection (Catalog.open_ ~bell:(Bell.make ()) store) "t" and txn = Store.begin_read store in
+      let c = Catalog.collection (Write.open_ ~bell:(Bell.make ()) store).catalog "t" and txn = Store.begin_read store in
       let docs = List.of_seq (Store.entries_of txn (Option.get c.records) Store.everything) in
       count "all are there" built (List.length c.indexes);
       List.iter

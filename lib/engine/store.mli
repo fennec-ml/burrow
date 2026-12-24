@@ -191,6 +191,11 @@ val db : [ `W ] txn -> string -> db
     @raise Query.Refused.Refused (264) if there are as many as [max_dbs] says, which {!existing} can say of a file that was opened with more *)
 
 val existing : _ txn -> string -> db option
+(** Of those that only read, for one that {!open_tables}. *)
+
+val open_tables : t -> ([ `R ] txn -> 'a) -> 'a
+(** {!read}, after which all others can use the tables that it asked for. Nobody else in this process may open or create any meanwhile. *)
+
 val entries : _ txn -> db -> int
 
 val bytes : _ txn -> db -> int
