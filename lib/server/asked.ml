@@ -14,6 +14,7 @@ type t = {
   output : Bson.t option;
   single : Grouping.single option;
   wanted : Calculation.wanted option;
+  facets : Aggregate.facets option;
 }
 
 let nothing = Bson.Document []
@@ -29,7 +30,7 @@ let in_collection (ask : Ask.t) name found ~vars ?(purpose = Find) ?hint ?min ?m
   | None ->
     if purpose = Find then Reading.no_texts ask name selector;
     { purpose; base = None; looks_for = looks_for Kind.ordinary Key.id None; selector; staged = None; near = false; rest = []; output = None; single = None;
-      wanted = None }
+      wanted = None; facets = None }
   | Some (_, c) ->
     Hint.check_for hint selector;
     let looks_for = looks_for (Engine.kind c) (on_id c) (Hint.name ?tx c hint) in
@@ -39,7 +40,7 @@ let in_collection (ask : Ask.t) name found ~vars ?(purpose = Find) ?hint ?min ?m
       | Count -> (None, Some How_many)
       | Find | Change _ -> (None, None)
     in
-    { purpose; base = found; looks_for; selector; staged = None; near = false; rest = []; output = None; single; wanted }
+    { purpose; base = found; looks_for; selector; staged = None; near = false; rest = []; output = None; single; wanted; facets = None }
 
 (* MongoDB shows what is in the documents, and not how that was said *)
 let shown_fields (fields : Bson.t) : Bson.t =
@@ -70,8 +71,9 @@ let in_pipeline (ask : Ask.t) (e, c) ~vars ?hint ?sort stages =
   let is_all = first.skip = 0 && first.limit = None in
   let single = if is_all && not scored then Option.map fst (Aggregate.single behind (Sorter.of_find ~vars sort)) else None in
   let wanted = if is_all && not scored then Calculation.wanted behind else None in
+  let facets = if Text_index.is_asked_in first.selector then None else Aggregate.facets ~vars behind in
   { purpose = Find; base = Some (e, staged.base); looks_for; selector = first.selector; staged = Some staged; near = Aggregate.is_near pipeline; rest; output;
-    single; wanted }
+    single; wanted; facets }
 
 let some_limit = function Some 0 | None -> None | limit -> limit
 
@@ -123,7 +125,8 @@ let of_statement (ask : Ask.t) s =
 
 let plan (ask : Ask.t) t =
   let { Stages.vars; sort; skip; limit; hint; min; max; _ } = t.looks_for in
-  Option.bind t.base (fun (e, c) -> Engine.plan e ?tx:(Ask.tx ask) ?hint ?min ?max ~vars ~sort ~skip ?limit ?single:t.single ?wanted:t.wanted c t.selector)
+  Option.bind t.base (fun (e, c) ->
+      Engine.plan e ?tx:(Ask.tx ask) ?hint ?min ?max ~vars ~sort ~skip ?limit ?single:t.single ?wanted:t.wanted ?facets:t.facets c t.selector)
 
 let in_full t (plan : Stages.plan option) =
   match plan with

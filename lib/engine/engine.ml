@@ -816,10 +816,16 @@ let aggregate_over t ?tx ?pace ?effort ?(vars = Query.Vars.none) ?behind docs st
   | None -> in_state t ?tx ?pace ?effort (fun w -> run w)
   | Some o -> write_out t ?tx ?pace ?effort o ~reads:(Query.Aggregate.others stages) run
 
-let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?single ?wanted c selector =
+let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?single ?wanted ?facets c selector =
   let vars = vars_of t ?tx c vars in
   let q = query ~vars ?sort ?skip ?limit selector in
-  reading t ?tx ?hint:(index_of ?min ?max ?collation:vars.collation c hint) c (fun w c -> Views.refuse w c; Reader.plan w c ?single ?wanted q)
+  reading t ?tx ?hint:(index_of ?min ?max ?collation:vars.collation c hint) c (fun w c ->
+      Views.refuse w c;
+      match facets with
+      | Some facets when Catalog.series w c = None ->
+        let find : Query.Aggregate.find = { selector; sort = Option.value ~default:(Bson.Document []) sort; skip = Option.value ~default:0 skip; limit } in
+        Reader.plan_facets w c ~vars ~find q facets
+      | _ -> Reader.plan w c ?single ?wanted q)
 
 let explain t ?vars ?sort ?limit c selector =
   reading t c (fun w c ->

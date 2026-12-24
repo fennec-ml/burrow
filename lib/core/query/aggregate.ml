@@ -38,26 +38,32 @@ let named spec option =
 
 (* ---- $facet ------------------------------------------------------------------------------------- *)
 
+let of_facets found = List.fold_left (fun doc (name, docs) -> Path.put [ name ] (Bson.Array docs) doc) everything found
+
+(* what takes the documents, and what has come out when all are there *)
+let started pipeline host =
+  let found = ref [] in
+  let sink = flow pipeline host { Flow.push = (fun doc -> found := doc :: !found; true); finish = ignore } in
+  (sink.push, fun () -> sink.finish (); List.rev !found)
+
 (* Every document goes to all the pipelines, as long as one of them wants more. *)
-let facet parts host (out : Flow.sink) : Flow.sink =
-  let start (name, pipeline) =
-    let found = ref [] in
-    let sink = flow pipeline host { Flow.push = (fun doc -> found := doc :: !found; true); finish = ignore } in
-    (sink, ref true, fun () -> (name, Bson.Array (List.rev !found)))
-  in
-  let parts = List.map start parts in
+let through_all parts host (out : Flow.sink) : Flow.sink =
+  let parts = List.map (fun (name, pipeline) -> let push, found = started pipeline host in (name, push, ref true, found)) parts in
   let push doc =
-    List.iter (fun ((sink : Flow.sink), wants, _) -> if !wants then wants := sink.push doc) parts;
-    List.exists (fun (_, wants, _) -> !wants) parts
+    List.iter (fun (_, push, wants, _) -> if !wants then wants := push doc) parts;
+    List.exists (fun (_, _, wants, _) -> !wants) parts
   in
   let finish () =
-    List.iter (fun ((sink : Flow.sink), _, _) -> sink.finish ()) parts;
-    ignore (out.push (List.fold_left (fun doc (_, _, result) -> let name, docs = result () in Path.put [ name ] docs doc) everything parts));
+    ignore (out.push (of_facets (List.map (fun (name, _, _, found) -> (name, found ())) parts)));
     out.finish ()
   in
   { push; finish }
 
-let facets compile (spec : Bson.t) =
+let facet spec parts =
+  let also names (_, pipeline) = Option.bind names (fun names -> Option.map (List.append names) (paths pipeline)) in
+  { name = "$facet"; spec; kind = Facet parts; reads = List.fold_left also (Some []) parts; fate = Fun.const Projection.Goes; flow = through_all parts }
+
+let read_facets compile (spec : Bson.t) =
   let facet (name, stages) =
     (* the rules for the names are those of an object *)
     ignore (Expr.compile (Document [ (name, Null) ]));
@@ -177,10 +183,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     | "$unionWith" ->
       let flow = Join.union { vars; compile } spec in
       [ stage ~kind:(Union flow) (Some []) (flow ~asked:None) ]
-    | "$facet" ->
-      let facets = facets (compile ~vars ~inside:name) spec in
-      let also names (_, pipeline) = Option.bind names (fun names -> Option.map (List.append names) (paths pipeline)) in
-      [ gives_others (List.fold_left also (Some []) facets) (facet facets) ]
+    | "$facet" -> [ facet spec (read_facets (compile ~vars ~inside:name) spec) ]
     | "$out" | "$merge" -> ignore (Output.read ~vars name spec); []
     | "$documents" | "$collStats" | "$indexStats" | "$planCacheStats" | "$changeStream" | "$changeStreamSplitLargeEvent" -> []
     | "$currentOp" | "$listSessions" | "$listLocalSessions" | "$queryStats" | "$querySettings" -> refuse 73 "%s is not about a collection" name
@@ -336,6 +339,50 @@ let counting t =
       from (fun n -> Bson.Document (("_id", id) :: List.map (fun (name, k) -> (name, Num.times (Bson.int n) (Bson.int k))) each)) rest
     | _ -> None)
   | _ -> None
+
+(* ---- the parts of a $facet ---- *)
+
+type facets = { parts : (string * t) list; some : bool list -> t; behind : t }
+
+(* A stage in front that says something else each time says it once for all of them. *)
+let facets ~vars t =
+  let inner stages = { (with_stages t stages) with leaves = false; asked = None } in
+  let rec go front = function
+    | { kind = Facet parts; _ } :: rest ->
+      let some chosen =
+        let those = List.filter_map (fun ((_, stages), it) -> if it then Some stages else None) (List.combine parts chosen) in
+        inner (List.rev_append front [ facet everything (List.mapi (fun i stages -> (string_of_int i, stages)) those) ])
+      in
+      let alone (name, stages) = (name, inner (arrange ~vars (List.rev_append front stages))) in
+      Some { parts = List.map alone parts; some; behind = with_stages t rest }
+    | ({ kind = Match _ | Change (Some _); spec; _ } as stage) :: rest when Options.is_steady spec -> go (stage :: front) rest
+    | _ -> None
+  in
+  let is_one (stage : stage) = match stage.kind with Facet _ -> true | _ -> false in
+  if t.scored || t.beside <> [] || not (List.exists is_one t.stages) then None else go [] t.stages
+
+let up_to_facet t =
+  let spec = Bson.String "n" in
+  let count = { name = "$count"; spec; kind = Other; reads = Some []; fate = Fun.const Projection.Goes; flow = Fun.const (Stage.count spec) } in
+  let rec go = function [] | { kind = Facet _; _ } :: _ -> [ count ] | stage :: stages -> stage :: go stages in
+  { (with_stages t (go t.stages)) with leaves = false; asked = None }
+
+let start ?(host = nobody) t = started t.stages host
+
+(* A sum of fractions can have another last digit then, as it can by another index, and nobody promises an order of what is in a set. *)
+let minds_order t =
+  let is_same_in_any : Grouping.fold -> bool = function
+    | Sum _ | Average _ | Min _ | Max _ | Add_to_set _ | Deviation_of_all _ | Deviation_of_some _ -> true
+    | First _ | Last _ | Push _ | Other -> false
+  in
+  let rec go = function
+    | { kind = Match _ | Change _ | Join _ | Unwind _; _ } :: rest -> go rest
+    | { kind = Sort _ | Ordering; _ } :: _ | { name = "$count"; _ } :: _ -> false
+    | { kind = Group group; _ } :: _ -> (
+      match Grouping.of_group group with Some { folds; _ } -> not (List.for_all is_same_in_any folds) | None -> true)
+    | _ -> true
+  in
+  go t.stages
 
 let documents ?vars e = Join.documents ?vars e ()
 

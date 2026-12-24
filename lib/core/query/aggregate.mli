@@ -117,6 +117,33 @@ val grouping : t -> (stage list * Grouping.t * t) option
 val single : t -> Sorter.t -> (Grouping.single * [ `First | `Last ]) option
 (** If it begins with a [$group] for which one document of each group does, given the order in which all come to it: see {!Grouping.val-single}. *)
 
+(** {3 The parts of a [$facet]}
+
+    Each asks something else of the same documents, and often one that an index knows. *)
+
+type facets = {
+  parts : (string * t) list;  (** each as a pipeline of its own, for the documents that come to the first stage *)
+  some : bool list -> t;
+      (** those of them for which it is true as one pipeline, which gives one document: in its fields, in their order, are the arrays of what they have found *)
+  behind : t;  (** what is to be done with the one document that {!of_facets} makes *)
+}
+
+val facets : vars:Vars.t -> t -> facets option
+(** If a [$facet] comes first, or behind stages that let a document through or make another one of it. *)
+
+val of_facets : (string * Bson.t list) list -> Bson.t
+(** What a [$facet] gives if its parts have found this. *)
+
+val up_to_facet : t -> t
+(** What is in front of it, and how many documents come out of that. *)
+
+val start : ?host:host -> t -> (Bson.t -> bool) * (unit -> Bson.t list)
+(** {!val-run} for who has the documents one after the other: what takes one, and says whether it wants more of them, and what has come out once all are
+    there. *)
+
+val minds_order : t -> bool
+(** Whether something else can come out if the documents come in another order. *)
+
 val counted : t -> (Bson.t * int ref) list * t
 (** The same, and its stages as they were arranged, each with how many documents came to it. *)
 

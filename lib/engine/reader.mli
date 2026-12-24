@@ -115,4 +115,9 @@ val plan :
     @param single one document of each group is enough
     @param wanted what is done with the documents, if that can be done without them *)
 
+val plan_facets :
+  _ Catalog.work -> Catalog.collection -> vars:Query.Vars.t -> find:Query.Aggregate.find -> Observer.query -> Query.Aggregate.facets ->
+  Query.Plan.about Query.Plan.t option
+(** The same for the parts of a [$facet], behind this [find]: how those are read that several of them share, or else how the first part is answered. *)
+
 val explain : _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t

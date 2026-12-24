@@ -108,6 +108,18 @@ documents side by side. What needs no others is answered out of these alone, whi
 No question has to name it: it is used wherever that is less work than to go to the documents. It does not find them, though. For the first page of a list there
 are the other indexes. {{!page-operation} Operation} says more.
 
+How many there are of each kind and in each range of prices, as beside a list with filters, is one [$facet]. Each of its parts is answered in the way that is
+best for it, by this index or another one, and what several of them have to read is read once for all:
+
+{[
+  let filters town =
+    let parts = Ejson.of_string {|{
+      "kinds": [{"$sortByCount": "$kind"}],
+      "prices": [{"$bucket": {"groupBy": "$price", "boundaries": [0, 50, 100, 500], "default": "more"}}],
+      "best": [{"$sort": {"price": 1, "_id": 1}}, {"$limit": 10}] }|} in
+    Burrow_db.aggregate places Bson.[ doc [ ("$match", doc [ ("town", str town) ]) ]; doc [ ("$facet", parts) ] ]
+]}
+
 {1 What is refused}
 
 A mistake that MongoDB would refuse raises {!Burrow_core.Query.Refused.Refused} with MongoDB's number, on every kind of database. So a

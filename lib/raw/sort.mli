@@ -17,6 +17,9 @@ val is_full : t -> Scan.t -> bool
 (** Whether it has more than are wanted, and does not know of some whether they count. Then [take] takes in no more, but asks these, and that goes on when the scan is
     at its end. *)
 
+val give : t -> Raw.t -> Query.Sorter.t -> bool
+(** Takes in one that counts and that no scan has brought here, unless only OCaml can tell its key: then it is to be {!add}ed. *)
+
 val add : t -> Raw.t -> key:string -> unit
 (** One of those, if it counts, with [Query.Sorter.t]'s fields as [Key_codec.encode] has them, turned around where it goes down. *)
 

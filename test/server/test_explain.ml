@@ -210,7 +210,23 @@ let%test_unit "columns" =
         (fun (what, stage, n) -> is what (Printf.sprintf "stages.%d.nReturned" stage) (i n) answer)
         [ ("the first condition", 0, 1000); ("a stage that computes", 1, 1000); ("the condition on it", 2, 50); ("the group", 3, 5) ];
       is "all of it from the columns" (first ^ "totalDocsExamined") (i 0) answer;
-      is "which are kept" "stages.0.$cursor.queryPlanner.winningPlan.inputStage.keyPattern" (d [ ("$**", s "columnstore") ]) answer)
+      is "which are kept" "stages.0.$cursor.queryPlanner.winningPlan.inputStage.keyPattern" (d [ ("$**", s "columnstore") ]) answer;
+      (* the parts of a $facet: what several have read together is shown, or how the first one has come to its own *)
+      let part name stages = (name, l (List.map (fun (name, what) -> d [ (name, what) ]) stages)) in
+      let many = part "many" [ ("$count", s "n") ] and each = part "each" [ sum ] and page = part "page" [ ("$sort", d [ ("x", i 1); ("_id", i 1) ]); ("$limit", i 3) ] in
+      let of_facets what front parts ~plan ~came =
+        let answer = explained run (pipeline ((above :: front) @ [ ("$facet", d parts); ("$unset", s "page") ])) in
+        check_eq what ~show:Fun.id ~expected:plan ~got:(tree (get (first ^ "executionStages") answer));
+        List.iteri (fun stage n -> is (Printf.sprintf "%s, stage %d" what stage) (Printf.sprintf "stages.%d.nReturned" stage) (i n) answer) (came @ [ 1; 1 ])
+      in
+      let by_columns fields = "PROJECTION_SIMPLE {_id: 0, " ^ fields ^ "n: 1, o: 1} (COLUMN_SCAN beside {n: {$gte: 5}} 4000 keys 0 docs)" in
+      let planned = run [ ("explain", d (pipeline [ above; ("$facet", d [ each; many ]) ])); ("verbosity", s "queryPlanner") ] in
+      let first = "stages.0.$cursor.queryPlanner.winningPlan.inputStage." in
+      is "the first of them, before it is done" (first ^ "stage") (s "COLUMN_SCAN") planned;
+      is "and for which documents" (first ^ "filter") (d [ ("n", d [ ("$gte", i 5) ]) ]) planned;
+      of_facets "each by the columns" [] [ each; many ] ~plan:(by_columns "") ~came:[ 1000 ];
+      of_facets "one of them reads documents" [] [ each; many; page ] ~plan:"COLLSCAN {n: {$gte: 5}} 2000 docs" ~came:[ 1000 ];
+      of_facets "with a condition on what is computed for all" [ half; small ] [ each; many ] ~plan:(by_columns "h: 1, ") ~came:[ 1000; 1000; 50 ])
 
 let%test_unit "places" =
   with_client (fun _ run ->

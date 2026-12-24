@@ -33,6 +33,7 @@ and kind =
   | Union of (asked:string list option -> host -> Flow.stage)  (** lets others follow *)
   | Unwind of string  (** takes the array at this path apart *)
   | Group of Group.t
+  | Facet of (string * t) list  (** makes one document of what comes out of each of these *)
   | Other
 
 and stage = {

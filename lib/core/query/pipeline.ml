@@ -17,6 +17,7 @@ and kind =
   | Union of (asked:string list option -> host -> Flow.stage)
   | Unwind of string
   | Group of Group.t
+  | Facet of (string * t) list
   | Other
 
 and stage = {

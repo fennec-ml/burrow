@@ -638,17 +638,18 @@ let%test_unit "sorting" =
             let skip = Random_bson.pick [ 0; 0; 3 ] and limit = Random_bson.pick [ max_int; 1; 7; 500; 5000 ] in
             let sorted () = List.map fst (Query.Sorter.sort_by order snd (List.to_seq docs)) in
             let expected = answer (fun () -> List.of_seq (Seq.take limit (Seq.drop skip (List.to_seq (sorted ()))))) in
-            let scan = Scan.open_ txn ~records:table (how Never) ~at_once:64 [ records table [ everything ] ] and sort = Sort.create ~wanted:(Query.Num.sum skip limit) in
             let turned (v, down) = let e = Query.Key_codec.encode v in if down then Query.Key_codec.complement e else e in
             let by raw = String.concat "" (List.map turned (Query.Sorter.keys order (Raw.decode raw))) in
-            let found =
-              answer (fun () ->
-                  while not (Scan.at_end scan) do List.iter (fun raw -> Sort.add sort raw ~key:(by raw)) (Sort.take sort scan None order) done;
-                  List.map Raw.key (those_of sort None ~skip ~limit))
+            let is_right how take =
+              let sort = Sort.create ~wanted:(Query.Num.sum skip limit) in
+              let found = answer (fun () -> take sort; List.map Raw.key (those_of sort None ~skip ~limit)) in
+              Sort.close sort;
+              if found <> expected then fail (Printf.sprintf "%d documents %s by %s, skip %d limit %d" n how (show (Bson.Document fields)) skip limit)
             in
+            let scan = Scan.open_ txn ~records:table (how Never) ~at_once:64 [ records table [ everything ] ] in
+            is_right "of a scan" (fun sort -> while not (Scan.at_end scan) do List.iter (fun raw -> Sort.add sort raw ~key:(by raw)) (Sort.take sort scan None order) done);
             Scan.close scan;
-            Sort.close sort;
-            if found <> expected then fail (Printf.sprintf "%d documents by %s, skip %d limit %d" n (show (Bson.Document fields)) skip limit)
+            is_right "one after the other" (fun sort -> List.iter (fun raw -> if not (Sort.give sort raw order) then Sort.add sort raw ~key:(by raw)) raws)
         done
       done)
 

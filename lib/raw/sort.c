@@ -220,6 +220,19 @@ value burrow_sort_full(value v, value from) { return Val_bool(is_full(Sort_val(v
 /* Sorter.t */
 enum { FIELDS = 0, COLLATION = 5 };
 
+/* Takes in a document that counts for sure, unless only OCaml can tell its key. */
+static int take_document(sort *s, const item *found, value fields, uint32_t paths, value letters) {
+  pile *p = with_room(s);
+  if (!p) caml_raise_out_of_memory();
+  const size_t start = p->texts.size;
+  if (is_too_large(found, paths) || !encode_for_sort(&p->texts, fields, document(found), letters)) {
+    p->texts.size = start;
+    return 0;
+  }
+  if (!add(s, p, start, found)) caml_raise_out_of_memory();
+  return 1;
+}
+
 /* The next ones of a scan, for which about so many documents are looked at if it takes [most] of them. Afterwards those are among its items that OCaml has to decide
    about, and those that have a key which only OCaml can tell. */
 value burrow_sort_take(value v, value from, value test, value order, value most) {
@@ -247,18 +260,17 @@ value burrow_sort_take(value v, value from, value test, value order, value most)
   s->brought += all->count;
   for (uint32_t i = 0; i < all->count; i++) {
     const item *found = &all->items[i];
-    pile *p = with_room(s);
-    if (!p) caml_raise_out_of_memory();
-    size_t start = p->texts.size;
-    if (found->sure && !is_too_large(found, paths) && encode_for_sort(&p->texts, fields, document(found), letters)) {
-      if (!add(s, p, start, found)) caml_raise_out_of_memory();
-    } else {
-      p->texts.size = start;
-      all->items[left++] = *found;
-    }
+    if (!found->sure || !take_document(s, found, fields, paths, letters)) all->items[left++] = *found;
   }
   all->count = left;
   return Val_unit;
+}
+
+value burrow_sort_give(value v, value raw_, value order) {
+  const value fields = Field(order, FIELDS);
+  item found = item_of(raw_);
+  found.sure = 1;
+  return Val_bool(take_document(Sort_val(v), &found, fields, length(fields), letters_of(Field(order, COLLATION))));
 }
 
 /* one that counts */

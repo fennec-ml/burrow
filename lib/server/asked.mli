@@ -24,6 +24,7 @@ type t = {
   output : Bson.t option;  (** the last one, if it writes what comes out *)
   single : Query.Grouping.single option;  (** if one document of each group is enough for what is done with them *)
   wanted : Query.Calculation.wanted option;  (** if it can be calculated where they lie *)
+  facets : Query.Aggregate.facets option;  (** if they are for the parts of a [$facet] *)
 }
 
 val of_command : Ask.t -> t
