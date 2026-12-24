@@ -30,6 +30,14 @@ type 'i source =
   | Records  (** the documents themselves, by the encoded [_id] *)
   | Entries of 'i
 
+(** What the documents are still to be sorted by, as far as the entries have it. *)
+type sort_key = {
+  places : (int * bool) list;  (** of the first fields: the number of the value in an entry, or -1 for the [_id] behind them, and whether it goes the other way *)
+  is_whole : bool;  (** that is all of them *)
+}
+
+val no_key : sort_key
+
 type 'i scan = {
   source : 'i source;
   runs : run list;  (** several are merged, by what follows their prefixes *)
@@ -39,6 +47,7 @@ type 'i scan = {
   once : bool;  (** a document can come up more than once, and counts the first time *)
   certain : bool;  (** what it leads to matches, but where a cell is on the border of an area *)
   expected : int option;  (** what was estimated already *)
+  sort_key : sort_key;
 }
 
 (** An index of places that gives the documents from near to far. *)
@@ -102,6 +111,7 @@ type 'i collection = {
   long_ids : bool;  (** as [cut], for the records *)
   ties_by_id : bool;  (** and so are those that have the same key in an index; otherwise they come as they were inserted *)
   as_inserted : bool;  (** a query without a sort wants that order; otherwise it takes any *)
+  by_entries : bool;  (** whoever sorts can take entries for it, and fetches no more documents than it takes to know the first ones *)
   documents : int;
   estimate : 'i scan -> int;  (** about how many entries its ranges have; this is asked where several ways would do *)
   tried : 'i scan -> entries:int -> steps:int -> reads;
@@ -151,6 +161,9 @@ val all_ranges : run -> range list
 
 val everything : range
 val is_everything : 'i scan -> bool
+
+val sorts_entries : 'i t -> bool
+(** Whether its entries have all that is sorted by. *)
 
 val range : Bounds.range -> range
 

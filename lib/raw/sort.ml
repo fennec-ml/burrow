@@ -1,14 +1,17 @@
 type t = nativeint
 
-external create : skip:int -> limit:int -> t = "burrow_sort_create"
+external create : wanted:int -> t = "burrow_sort_create"
 external close : t -> unit = "burrow_sort_close" [@@noalloc]
-external take : t -> Scan.t -> Query.Sorter.t -> unit = "burrow_sort_take"
+external take : t -> Scan.t -> Query.Selector.test option -> Query.Sorter.t -> most:int -> unit = "burrow_sort_take"
 external add : t -> Raw.t -> key:string -> unit = "burrow_sort_add"
 external taken : t -> int = "burrow_sort_taken" [@@noalloc]
+external fetched : t -> int = "burrow_sort_fetched" [@@noalloc]
 external at_end : t -> bool = "burrow_sort_ended" [@@noalloc]
-external next : t -> most:int -> Raw.t list = "burrow_sort_next"
+external skip : t -> most:int -> int = "burrow_sort_skip"
+external next : t -> Query.Selector.test option -> most:int -> steps:int -> only_keys:bool -> Raw.t list = "burrow_sort_next"
 
-let take t scan test order =
-  Scan.fill scan test;
-  take t scan order;
+let take ?(most = max_int) t scan test order =
+  take t scan test order ~most;
   Scan.items scan
+
+let next ?(only_keys = false) ?(steps = max_int) t test ~most = next t test ~most ~steps ~only_keys

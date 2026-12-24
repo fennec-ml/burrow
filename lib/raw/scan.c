@@ -26,8 +26,9 @@ typedef struct {
   size_t passed;
 } run;
 
-/* The runs at..end merged. [certain]: what they lead to is let through, unless a key is in doubt about its place. */
-typedef struct { int index /* one of them is */, certain; uint32_t at, end; } part;
+/* The runs at..end merged. [certain]: what they lead to is let through, unless a key is in doubt about its place. The [key] has no fields if there is none,
+   as where not all of them are of the same index. */
+typedef struct { int index /* one of them is */, certain; uint32_t at, end; sort_key key; } part;
 
 struct scan {
   MDB_txn *txn;
@@ -56,6 +57,8 @@ struct scan {
 
 items *items_of(value v) { return Scan_val(v)->found; }
 scan *scan_of(value v) { return Scan_val(v); }
+void records_of(const scan *s, MDB_txn **txn, MDB_dbi *records) { *txn = s->txn, *records = s->records; }
+const sort_key *sort_key_of(const scan *s) { return !s->ended && s->part->key.fields ? &s->part->key : NULL; }
 
 /* ---- the values in a key ------------------------------------------------------------------------ */
 
@@ -237,8 +240,9 @@ static void next_part(scan *s) {
 }
 
 /* What the next entries lead to: the keys of documents and, if [fetch], the documents. It can be nothing before the end. Those that
-   are sure are only counted with [passed]. */
-static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch, size_t *passed) {
+   are sure are only counted with [passed], and those that [by] takes are not among them. */
+static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch, size_t *passed, taker *by) {
+  const sort_key *key = by && s->part->key.fields ? &s->part->key : NULL;
   int index = s->part->index, rc = in_part(s, into, most, n);
   if (rc == MDB_NOTFOUND) {
     next_part(s);
@@ -253,10 +257,17 @@ static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch, 
       const int again = s->once == ALWAYS || (s->once == IF_SEVERAL && is_several(e)), counts = passed && e->sure;
       if (!counts || again) {
         /* an index leads to the keys of records */
-        if (index && e->data.mv_data && (e->key = id_of(e)).mv_size == 0) return MDB_CORRUPTED;
-        const int new = again ? is_new(&s->seen, &e->key) : 1;
+        const MDB_val id = index && e->data.mv_data ? id_of(e) : e->key;
+        if (id.mv_size == 0) return MDB_CORRUPTED;
+        const int new = again ? is_new(&s->seen, &id) : 1;
         if (new < 0) return ENOMEM;
         if (!new) continue;
+        if (key) {
+          const enum taken taken = by->take(by, e, key, s->asked.whole);
+          if (taken == NO_ROOM) return ENOMEM;
+          if (taken == TAKEN) continue;
+        }
+        e->key = id;
       }
       if (counts) { ++*passed; continue; }
       if (*n < i) into[*n] = *e;
@@ -310,14 +321,14 @@ static void begin_with(scan *s, size_t steps) { s->until = s->steps + (steps < S
    allocates, so what the selector is made of does not move. A [test] can be NOT_ASKED. */
 #define NOT_ASKED Val_int(1)
 
-static int go_on(scan *s, value test, uint32_t wanted, size_t *sure) {
+static int go_on(scan *s, value test, uint32_t wanted, size_t *sure, taker *by) {
   entry next[TOGETHER];
   size_t size = 0;
   uint32_t n;
   items *b = s->found;
   int rc = MDB_SUCCESS;
   b->count = 0;
-  while (rc == MDB_SUCCESS && s->steps < s->until && b->count < wanted && size < BYTES && !s->ended) {
+  while (rc == MDB_SUCCESS && s->steps < s->until && b->count < wanted && size < BYTES && !s->ended && !(by && by->has_enough)) {
     if (sure && s->part->certain && by_the_leaf(s)) {
       size_t passed = 0;
       rc = pass_over(s, PASSED * STEPS, &passed);
@@ -327,7 +338,7 @@ static int go_on(scan *s, value test, uint32_t wanted, size_t *sure) {
     uint32_t left = wanted - b->count, room = so_many_in(BYTES - size, size, b->count), most = s->each ? 1 : left < s->together ? left : s->together;
     if (most > room) most = room;
     size_t work = 0;
-    if ((rc = advance(s, next, most, &n, 1, sure)) != MDB_SUCCESS) break;
+    if ((rc = advance(s, next, most, &n, 1, sure, by)) != MDB_SUCCESS) break;
     for (uint32_t i = 0; i < n && rc == MDB_SUCCESS; i++) {
       if (!next[i].data.mv_data) continue;
       item found = { next[i].key, next[i].data, 1 };
@@ -348,14 +359,14 @@ static int go_on(scan *s, value test, uint32_t wanted, size_t *sure) {
 value burrow_scan_next(value v, value test, value most, value steps) {
   items *b = items_of(v);
   begin_with(Scan_val(v), Long_val(steps));
-  check(go_on(Scan_val(v), test, Long_val(most) < b->room ? (uint32_t)Long_val(most) : b->room, NULL));
+  check(go_on(Scan_val(v), test, Long_val(most) < b->room ? (uint32_t)Long_val(most) : b->room, NULL, NULL));
   return Val_long(b->count);
 }
 
 value burrow_scan_count(value v, value test) {
   size_t sure = 0;
   begin_with(Scan_val(v), STEPS);
-  check(go_on(Scan_val(v), test, items_of(v)->room, &sure));
+  check(go_on(Scan_val(v), test, items_of(v)->room, &sure, NULL));
   return Val_long(sure);
 }
 
@@ -363,7 +374,12 @@ int next_documents(scan *s, uint32_t wanted, const items **found) {
   *found = s->found;
   if (s->ended) return MDB_NOTFOUND;
   begin_with(s, STEPS);
-  return go_on(s, NOT_ASKED, wanted < s->found->room ? wanted : s->found->room, NULL);
+  return go_on(s, NOT_ASKED, wanted < s->found->room ? wanted : s->found->room, NULL, NULL);
+}
+
+int next_entries(scan *s, value test, uint32_t wanted, size_t steps, taker *by) {
+  begin_with(s, steps);
+  return go_on(s, test, wanted < s->found->room ? wanted : s->found->room, NULL, by);
 }
 
 value burrow_scan_skip(value v, value most) {
@@ -376,7 +392,7 @@ value burrow_scan_skip(value v, value most) {
     else {
       entry next[TOGETHER];
       uint32_t m = 0;
-      check(advance(s, next, left < TOGETHER ? (uint32_t)left : TOGETHER, &m, 0, NULL));
+      check(advance(s, next, left < TOGETHER ? (uint32_t)left : TOGETHER, &m, 0, NULL, NULL));
       s->steps++;
       n = m;
     }
@@ -514,6 +530,32 @@ value burrow_scan_admits(value values, value whole, value key, value id) {
 
 /* ---- opening ------------------------------------------------------------------------------------------- */
 
+/* a Scan.key option; nobody sorts by more fields */
+static void copy_key(sort_key *key, value v) {
+  int fields = 0, last = -1;
+  key->fields = key->values = key->known = 0;
+  key->from = 0;
+  if (v == Val_none) return;
+  key->is_whole = Bool_val(Field(Some_val(v), 2));
+  for_each(turned, Field(Some_val(v), 0)) if (key->values < MOST_VALUES) key->turned[key->values++] = Bool_val(turned) ? 255 : 0;
+  for_each(field, Field(Some_val(v), 1)) {
+    const long at = Long_val(Field(field, 0));
+    if (fields == MOST_VALUES || at >= key->values) return;
+    if (at > last) last = (int)at;
+    key->field[fields].at = (int8_t)at;
+    key->field[fields++].turn = Bool_val(Field(field, 1));
+  }
+  key->fields = (uint8_t)fields;
+  key->values = (uint8_t)(last + 1);
+}
+
+/* for a run in which all keys begin with these bytes */
+static void pass_known(sort_key *key, bytes same, size_t size) {
+  int first = key->values;
+  for (uint32_t i = 0; i < key->fields; i++) if (key->field[i].at >= 0 && key->field[i].at < first) first = key->field[i].at;
+  for (bytes p = same; key->known < first && (p = behind(p, same + size, key->turned[key->known])); key->known++) key->from = (uint32_t)(p - same);
+}
+
 /* Scan.how, and Scan.part list */
 value burrow_scan_open(value txn, value records, value how, value capacity, value parts) {
   size_t n_parts = 0, n_runs = 0, merging = 0;
@@ -563,7 +605,10 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
   uint32_t n = 0;
   for_each(p, parts) {
     part *to = s->parts_end++;
-    *to = (part){ 0, Bool_val(Field(p, 2)), n, n };
+    to->index = 0;
+    to->certain = Bool_val(Field(p, 2));
+    to->at = n;
+    copy_key(&to->key, Field(p, 3));
     for_each(r, Field(p, 1)) {
       run *of = &s->runs[n++];
       memset(of, 0, sizeof(run));
@@ -584,6 +629,11 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
       }
     }
     to->end = n;
+    const run *only = n - to->at == 1 ? &s->runs[to->at] : NULL;
+    if (to->key.fields && only && only->at < only->end) {
+      const MDB_val lo = s->asked.ranges[only->at].lo;
+      if (lo.mv_size >= only->prefix) pass_known(&to->key, lo.mv_data, only->prefix);
+    }
   }
   if (n_parts == 0) s->ended = 1;
   else start_part(s);

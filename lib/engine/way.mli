@@ -59,5 +59,8 @@ val nearest :
 val by_key : t -> found:bool -> unit
 (** That document was looked up. *)
 
+val fetched : t -> int -> unit
+(** So many more documents were looked up behind the scan, by whoever has sorted its entries. *)
+
 val matched : t -> int -> unit
 (** So many more were what is looked for. *)

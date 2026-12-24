@@ -15,10 +15,18 @@ type run = {
   inside : value list;  (** and what in the ranges that are inside *)
 }
 
+(** Where entries have what their documents are to be sorted by. *)
+type key = {
+  turned : bool list;  (** the values in them, as far as they are needed, and which way they are turned *)
+  fields : (int * bool) list;  (** the [places] of a {!Burrow_core.Query.Plan.type-sort_key} *)
+  is_whole : bool;
+}
+
 type part = {
   backwards : bool;
   runs : run list;  (** several are merged, by what follows their prefixes *)
   certain : bool;  (** the selector lets through what they lead to, unless a key does not say for sure whether its place is in the areas *)
+  key : key option;  (** for {!Sort.take}, which then does without most of the documents *)
 }
 
 (** When a document is looked for among those that were there already, and left out if it is one of them. *)

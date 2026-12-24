@@ -221,7 +221,7 @@ let%test_unit "scans" =
           { table = index; index = true; prefix = 1; ranges = nowhere_inside (turned (if Random.int 3 = 0 then [ whole ] else ranges points)); values = []; inside = [] }
         in
         let letters = List.filter (fun _ -> Random.int 3 > 0) [ 'a'; 'b'; 'c' ] in
-        let part : Scan.part = { backwards; runs = List.map run letters; certain = false } in
+        let part : Scan.part = { backwards; runs = List.map run letters; certain = false; key = None } in
         (* records by their keys, of which some are gone *)
         let wanted = turned (List.sort_uniq compare (List.init (Random.int 90) (fun _ -> key (Random.int 800)))) in
         let single = records table ~backwards (List.map (fun k : Scan.range -> { lo = k; hi = Some (k ^ "\000") }) wanted) in
@@ -295,7 +295,7 @@ let%test_unit "values in keys" =
           in
           let opened ~whole =
             let ranges = if backwards then List.rev ranges else ranges in
-            let part : Scan.part = { backwards; runs = [ { table = index; index = true; prefix = 0; ranges; values = asked; inside = less } ]; certain = true } in
+            let part : Scan.part = { backwards; runs = [ { table = index; index = true; prefix = 0; ranges; values = asked; inside = less } ]; certain = true; key = None } in
             Scan.open_ txn ~records:table { once; each; nulls = 0; whole } ~at_once:(1 + Random.int 70) [ part ]
           in
           let found ~whole =
@@ -413,14 +413,13 @@ let%test_unit "sorting" =
             let skip = Random_bson.pick [ 0; 0; 3 ] and limit = Random_bson.pick [ max_int; 1; 7; 500; 5000 ] in
             let sorted () = List.map fst (Query.Sorter.sort_by order snd (List.to_seq docs)) in
             let expected = answer (fun () -> List.of_seq (Seq.take limit (Seq.drop skip (List.to_seq (sorted ()))))) in
-            let scan = Scan.open_ txn ~records:table (how Never) ~at_once:64 [ records table [ everything ] ] and sort = Sort.create ~skip ~limit in
+            let scan = Scan.open_ txn ~records:table (how Never) ~at_once:64 [ records table [ everything ] ] and sort = Sort.create ~wanted:(Query.Num.sum skip limit) in
             let turned (v, down) = let e = Query.Key_codec.encode v in if down then Query.Key_codec.complement e else e in
             let by raw = String.concat "" (List.map turned (Query.Sorter.keys order (Raw.decode raw))) in
-            let rec go found = if Sort.at_end sort then List.concat (List.rev found) else go (Sort.next sort ~most:max_int :: found) in
             let found =
               answer (fun () ->
                   while not (Scan.at_end scan) do List.iter (fun raw -> Sort.add sort raw ~key:(by raw)) (Sort.take sort scan None order) done;
-                  List.map Raw.key (go []))
+                  List.map Raw.key (those_of sort None ~skip ~limit))
             in
             Scan.close scan;
             Sort.close sort;
@@ -434,10 +433,10 @@ let%test_unit "sorting by long texts that begin alike, and are nearly in order" 
   with_table (fun txn table ->
       let put k last = L.put txn table (key k) (Codec.encode (d [ ("t", Bson.str (alike ^ key last)) ])) in
       List.iter (fun k -> put k (if k = n - 1 then 0 else k + 1)) (List.init n Fun.id);
-      let scan = Scan.open_ txn ~records:table (how Never) ~at_once:64 [ records table [ everything ] ] and sort = Sort.create ~skip:0 ~limit:max_int in
+      let scan = Scan.open_ txn ~records:table (how Never) ~at_once:64 [ records table [ everything ] ] and sort = Sort.create ~wanted:max_int in
       while not (Scan.at_end scan) do check "none is left to OCaml" (Sort.take sort scan None (Query.Sorter.compile (d [ ("t", Bson.int 1) ])) = []) done;
-      let rec go found = if Sort.at_end sort then List.concat (List.rev found) else go (Sort.next sort ~most:max_int :: found) in
-      check_eq "in order" ~show:(String.concat " ") ~expected:(List.init n (fun k -> key (if k = 0 then n - 1 else k - 1))) ~got:(List.map Raw.key (go []));
+      let found = List.map Raw.key (those_of sort None ~skip:0 ~limit:max_int) in
+      check_eq "in order" ~show:(String.concat " ") ~expected:(List.init n (fun k -> key (if k = 0 then n - 1 else k - 1))) ~got:found;
       Scan.close scan;
       Sort.close sort)
 
@@ -447,12 +446,12 @@ let%test_unit "the first ones by long texts" =
   let n = 1000 and wanted = 300 in
   with_table (fun txn table ->
       List.iter (fun k -> L.put txn table (key k) (Codec.encode (d []))) (List.init n Fun.id);
-      let sort = Sort.create ~skip:0 ~limit:wanted in
+      let sort = Sort.create ~wanted in
       (* the later ones come first, and are the long ones *)
       let add k raw = Sort.add sort raw ~key:(Printf.sprintf "all begin alike, %s%s" (key (n - k)) (if k < 600 then "" else String.make 250_000 ' ')) in
       List.iteri add (all txn table ());
-      let rec go found = if Sort.at_end sort then List.concat (List.rev found) else go (Sort.next sort ~most:max_int :: found) in
-      check_eq "these" ~show:(String.concat " ") ~expected:(List.init wanted (fun k -> key (n - 1 - k))) ~got:(List.map Raw.key (go []));
+      let found = List.map Raw.key (those_of sort None ~skip:0 ~limit:wanted) in
+      check_eq "these" ~show:(String.concat " ") ~expected:(List.init wanted (fun k -> key (n - 1 - k))) ~got:found;
       Sort.close sort)
 
 (* those of the documents that C takes, and how many it takes. What stood beside the keys is [met]. *)
@@ -514,6 +513,109 @@ let%test_unit "entries of an index" =
   has "a long id" (fun s -> first s land 63 = 63);
   has "nothing but the id" (fun s -> String.length s = 1);
   has "seven fields in another order" (fun s -> order s > 720 && order s < 5040)
+
+(* An index can have all that they are sorted by. Then they come as they would without it, and few of them are looked at. *)
+let%test_unit "sorting by entries" =
+  Random.init 9;
+  let entries_taken = ref 0 and spared = ref 0 and left_open = ref 0 in
+  with_table (fun txn table ->
+      let index = Option.get (L.dbi_open txn "entries" ~create:true) in
+      let names = [ "a"; "b"; "c"; "d" ] in
+      let rec flat : Bson.t -> Bson.t = function
+        | Array l -> ( match l with [] -> Null | x :: _ -> flat x)
+        | Document f -> Document (List.map (fun (name, v) -> (name, flat v)) f)
+        | v -> v
+      in
+      for round = 1 to 400 do
+        let { Query.Vars.collation; _ } as vars = vars (if Random.bool () then None else Random_bson.pick collations) in
+        L.clear txn table;
+        L.clear txn index;
+        let n = if round mod 40 = 0 then 5000 else Random.int 300 in
+        (* few values or many, some of them so long that a key loses its end *)
+        let few = List.init 6 (fun _ -> flat (Random_bson.value 2)) and long = Random.int 4 = 0 in
+        let value () : Bson.t =
+          match Random.int 6 with
+          | 0 when long -> Bson.str (String.make (Random_bson.pick [ 1300; 1380; 1390; 2000 ]) 'l' ^ string_of_int (Random.int 9))
+          | 0 | 1 -> Bson.int (Random.int 1000)
+          | 2 | 3 -> Random_bson.pick few
+          | _ -> flat (Random_bson.value 2)
+        in
+        let document _ = d (List.filter_map (fun name -> if Random.int 8 = 0 then None else Some (name, value ())) names @ [ ("n", Bson.int (Random.int 100)) ]) in
+        let fields = List.filteri (fun i _ -> i <= Random.int 4) (List.sort (fun _ _ -> Random.int 3 - 1) names) in
+        let spec = Query.Key.spec ~name:"i" ?collation (d (List.map (fun name -> (name, Bson.int (Random_bson.pick [ 1; -1 ]))) fields)) in
+        let filling = Filling.create () and whole = 1384 and is_any_cut = ref false in
+        let put k doc =
+          let id = Query.Key_codec.encode (Bson.int k) in
+          let doc = d (("_id", Bson.int k) :: Bson.fields doc) in
+          let enter entry =
+            let is_cut = String.length entry > whole in
+            if is_cut then is_any_cut := true;
+            let entry = if is_cut then String.sub entry 0 whole ^ Digest.string entry else entry in
+            Filling.add filling ~key:entry ~id ~beside:(Beside.of_document spec Own ~id ~several:false ~cut:is_cut doc)
+          in
+          match Query.Key.entries spec doc with
+          (* a symbol has no collation *)
+          | exception Query.Refused.Refused _ -> None
+          | { keys; _ } -> L.put txn table id (Codec.encode doc); List.iter enter keys; Some doc
+        in
+        let docs = List.filter_map Fun.id (List.mapi put (List.init n document)) in
+        Filling.put_down filling txn index;
+        for _ = 1 to if n > 1000 then 6 else 12 do
+          (* by some of its fields, in any order, and perhaps the _id *)
+          let by = List.filter (fun _ -> Random.int 3 > 0) (List.sort (fun _ _ -> Random.int 3 - 1) ("_id" :: fields)) in
+          let by = if by = [] then [ List.hd fields ] else by in
+          let order_spec = d (List.map (fun name -> (name, Bson.int (Random_bson.pick [ 1; -1 ]))) by) in
+          let order = Query.Sorter.compile ~vars order_spec in
+          let place (name, dir) =
+            match List.find_index (fun (f : Query.Key.field) -> f.name = name) spec.fields with
+            | Some i -> (i, (List.nth spec.fields i).down <> (dir < 0))
+            | None -> (-1, dir < 0)
+          in
+          let places = List.map place (Query.Sorter.fields order) in
+          (* perhaps only the first of them *)
+          let is_whole = List.compare_length_with places 1 = 0 || Random.int 3 > 0 in
+          let fields = if is_whole then places else List.filteri (fun i _ -> i < List.length places - 1) places in
+          let key : Scan.key = { turned = List.map (fun (f : Query.Key.field) -> f.down) spec.fields; fields; is_whole } in
+          (* all of them count, or one in some; some of that only OCaml knows *)
+          let selector =
+            Random_bson.pick
+              [ None; Some (d [ ("n", d [ ("$lt", Bson.int (Random_bson.pick [ 0; 3; 30; 90 ])) ]) ]);
+                Some (d [ ("$or", Bson.array [ d [ ("n", d [ ("$lt", Bson.int 20) ]) ]; d [ ("$expr", d [ ("$gt", Bson.array [ Bson.str "$n"; Bson.int (Random_bson.pick [ 40; 97 ]) ]) ]) ] ]) ]) ]
+          in
+          let matcher = Option.map (Query.Matcher.compile ~vars) selector in
+          let counts doc = match matcher with None -> true | Some m -> Query.Matcher.matches m doc in
+          let test = Option.map (fun m -> Raw.test m) matcher in
+          let skip = Random_bson.pick [ 0; 0; 0; 1; 40 ] and limit = Random_bson.pick [ max_int; 1; 1; 7; 25; 200 ] in
+          let expected = List.of_seq (Seq.take limit (Seq.drop skip (List.to_seq (Query.Sorter.sort_by order Fun.id (List.to_seq (List.filter counts docs)))))) in
+          let run : Scan.run = { table = index; index = true; prefix = 0; ranges = nowhere_inside [ everything ]; values = []; inside = [] } in
+          let part : Scan.part = { backwards = Random.bool (); runs = [ run ]; certain = selector = None; key = Some key } in
+          let scan = Scan.open_ txn ~records:table { (how Never) with whole } ~at_once:(1 + Random.int 256) [ part ] and sort = Sort.create ~wanted:(Query.Num.sum skip limit) in
+          let turned (v, down) = let e = Query.Key_codec.encode v in if down then Query.Key_codec.complement e else e in
+          let by_document raw = String.concat "" (List.map turned (Query.Sorter.keys order (Raw.decode raw))) in
+          let matches raw = counts (Raw.decode raw) in
+          let most = if Random.int 3 = 0 then Some (Random_bson.pick [ 0; 1; 100; 1000 ]) else None in
+          while not (Scan.at_end scan) do
+            let before = Scan.documents scan + Sort.fetched sort in
+            List.iter (fun (raw : Raw.t) -> incr left_open; if raw.sure || matches raw then Sort.add sort raw ~key:(by_document raw)) (Sort.take sort scan test order ?most);
+            let looked_at = Scan.documents scan + Sort.fetched sort - before in
+            Option.iter (fun most -> check (Printf.sprintf "%d looked at, and not %d" looked_at most) (looked_at < Int.max 64 most + 32)) most
+          done;
+          let others = Option.map (fun _ -> matches) selector in
+          let found = List.map Raw.decode (those_of ?others sort test ~skip ~limit) in
+          let looked_at = Scan.documents scan + Sort.fetched sort in
+          entries_taken := !entries_taken + Sort.taken sort;
+          if looked_at < n then incr spared;
+          if selector = None && is_whole && (not !is_any_cut) && looked_at <> List.length found then
+            fail (Printf.sprintf "%d given, but %d and %d looked at of %d: by %s through %s, skip %d limit %d" (List.length found) (Scan.documents scan) (Sort.fetched sort) n (show order_spec) (show spec.keys) skip limit);
+          Scan.close scan;
+          Sort.close sort;
+          let ids = List.map (fun doc -> Option.get (Bson.get doc "_id")) in
+          if ids found <> ids expected then
+            fail (Printf.sprintf "%d of %d by %s through %s, where %s, skip %d limit %d: %d instead of %d" round n (show order_spec) (show spec.keys)
+                    (Option.fold ~none:"all" ~some:show selector) skip limit (List.length found) (List.length expected))
+        done
+      done);
+  check (Printf.sprintf "%d entries, %d times not all documents, %d left to OCaml" !entries_taken !spared !left_open) (!entries_taken > 100_000 && !spared > 1000 && !left_open > 500)
 
 (* One call does not take all of them. *)
 let%test_unit "very many values in a document" =

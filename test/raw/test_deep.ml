@@ -65,7 +65,7 @@ let%test_unit "orders, groups and entries of too many levels are left to OCaml" 
       let raws = List.map fst docs in
       let scanned f = let scan = Scan.open_ txn ~records:table (how Never) ~at_once:64 [ { (records table [ everything ]) with certain = true } ] in f scan; Scan.close scan in
       let by field =
-        let name = Bson.str ("$" ^ field) and sort = Sort.create ~skip:0 ~limit:max_int and filling = Filling.create () in
+        let name = Bson.str ("$" ^ field) and sort = Sort.create ~wanted:max_int and filling = Filling.create () in
         let spec = d [ (field, one) ] in
         scanned (fun scan ->
             let left = Sort.take sort scan None (Query.Sorter.compile spec) in

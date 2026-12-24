@@ -120,7 +120,10 @@
 /* scan.h */
 #define items_of burrow_items_of
 #define next_documents burrow_next_documents
+#define next_entries burrow_next_entries
+#define records_of burrow_records_of
 #define scan_of burrow_scan_of
+#define sort_key_of burrow_sort_key_of
 /* unwritten.h */
 #define answer_to burrow_answer_to
 #define list_unwritten burrow_list_unwritten

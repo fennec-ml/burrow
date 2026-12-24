@@ -3,7 +3,8 @@ type range = Query.Plan.range = { lo : string; hi : string option }
 type place = Query.Plan.place = { frame : Query.Cell.frame; areas : Query.Area.t list }
 type value = Query.Plan.value = { turned : bool; within : range list; place : place option }
 type run = { table : Burrow_lmdb.dbi; index : bool; prefix : int; ranges : (range * bool) list; values : value list; inside : value list }
-type part = { backwards : bool; runs : run list; certain : bool }
+type key = { turned : bool list; fields : (int * bool) list; is_whole : bool }
+type part = { backwards : bool; runs : run list; certain : bool; key : key option }
 type once = Never | If_several | Always
 type how = { once : once; each : int; nulls : int; whole : int }
 

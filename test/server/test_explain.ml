@@ -49,6 +49,14 @@ let%test_unit "a find" =
       shows "by an index that has all of them" {|FETCH {n: {$eq: 3}} 40 docs (IXSCAN t_1 "[MinKey, MaxKey]" 80 keys)|} [ filter [ ("n", i 3) ]; ("hint", s "t_1") ];
       shows "from one key to another" {|FETCH {n: {$gte: 5}} 4 docs (IXSCAN n_1_m_-1 4 keys)|}
         [ filter [ ("n", d [ ("$gte", i 5) ]) ]; ("hint", s "n_1_m_-1"); ("min", d [ ("n", i 5); ("m", i 25) ]); ("max", d [ ("n", i 6); ("m", i 26) ]) ];
+      let many = filter [ ("n", d [ ("$gte", i 5) ]) ] and by_m = ("sort", d [ ("m", i (-1)) ]) and scan = {|(IXSCAN n_1_m_-1 "[5, inf]" "[MaxKey, MinKey]" 20 keys)|} in
+      shows "entries are sorted, and only some documents fetched" ("FETCH 3 docs (SORT 3 default " ^ scan ^ ")") [ many; by_m; ("limit", i 3) ];
+      shows "but for the first of them" ("FETCH 3 docs (SKIP 2 (SORT 5 default " ^ scan ^ "))") [ many; by_m; ("skip", i 2); ("limit", i 3) ];
+      shows "and all others" ("FETCH 18 docs (SKIP 2 (SORT default " ^ scan ^ "))") [ many; by_m; ("skip", i 2); ("hint", s "n_1_m_-1") ];
+      shows "with some fields of these" ("PROJECTION_SIMPLE {s: 1} (FETCH 3 docs (SORT 3 default " ^ scan ^ "))") [ many; by_m; ("limit", i 3); ("projection", d [ ("s", i 1) ]) ];
+      (* MongoDB fetches all twenty before it sorts them *)
+      shows "until there are enough" ("LIMIT 3 (FETCH {s: {$lt: \"x37\"}} 6 docs (SORT default " ^ scan ^ "))")
+        [ filter [ ("n", d [ ("$gte", i 5) ]); ("s", d [ ("$lt", s "x37") ]) ]; by_m; ("limit", i 3) ];
       shows "without an index" {|COLLSCAN {n: {$eq: 3}} 40 docs|} [ filter [ ("n", i 3) ]; ("hint", d [ ("$natural", i 1) ]) ];
       shows "what nothing can match" "EOF predicateEvalsToFalse" [ filter [ ("n", d [ ("$in", l []) ]) ] ];
       check_eq "where there is nothing" ~show:Fun.id ~expected:"EOF nonExistentNamespace"
@@ -114,6 +122,8 @@ let%test_unit "other commands" =
       shows "all of them deleted" {|BATCHED_DELETE 4 deleted (FETCH 4 docs (IXSCAN n_1 "[3, 3]" 4 keys))|} [ ("delete", s "c"); ("deletes", l [ d [ ("q", three); ("limit", i 0) ] ]) ];
       shows "the first one taken" {|DELETE 1 deleted (LIMIT 1 (FETCH 1 docs (IXSCAN n_1_m_-1 "[3, 3]" "[MinKey, MaxKey]" 1 keys)))|}
         [ ("findAndModify", s "c"); ("query", three); ("sort", d [ ("m", i 1) ]); ("remove", yes) ];
+      shows "the first one changed" {|UPDATE 1 modified (FETCH 1 docs (SORT 1 default (IXSCAN n_1_m_-1 "[5, inf]" "[MaxKey, MinKey]" 20 keys)))|}
+        [ ("findAndModify", s "c"); ("query", d [ ("n", d [ ("$gte", i 5) ]) ]); ("sort", d [ ("m", i (-1)) ]); ("update", d [ ("$set", d [ ("z", i 1) ]) ]) ];
       is "and nothing is gone" "n" (i 40) (run [ ("count", s "c") ]);
       is "nor changed" "n" (i 0) (run [ ("count", s "c"); ("query", d [ ("z", i 1) ]) ]);
       refused 20 (fun () -> run [ ("explain", d [ ("ping", i 1) ]) ]);

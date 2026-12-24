@@ -53,10 +53,16 @@ let run w records (s : _ Plan.scan) (r : Plan.run) : Scan.run =
   { table = table w records s; index; prefix = r.prefix; ranges = (if s.points && not index then List.map only r.ranges else r.ranges); values = s.values;
     inside = Plan.asked_inside r s.values }
 
+let sort_key : _ Plan.scan list -> Scan.key option = function
+  | [ { source = Entries (index : Catalog.index); sort_key = { places = _ :: _ as fields; is_whole }; _ } ] ->
+    Some { turned = List.map (fun (f : Key.field) -> f.down) index.spec.fields; fields; is_whole }
+  | _ -> None
+
 let part w records scans : Scan.part =
   { backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) scans;
     runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run w records s) s.runs) scans;
-    certain = List.for_all (fun (s : _ Plan.scan) -> s.certain) scans }
+    certain = List.for_all (fun (s : _ Plan.scan) -> s.certain) scans;
+    key = sort_key scans }
 
 (* A few steps through the largest of its ranges stand for all of them. One inside of an area comes first: at the border of it few may be in it. *)
 let tried (w : _ Catalog.work) records scan ~entries ~steps : Plan.reads =
@@ -98,6 +104,7 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.co
     long_ids = c.long_ids;
     ties_by_id = by_id;
     as_inserted = false;
+    by_entries = true;
     documents = Store.entries w.txn records;
     estimate = estimate w records;
     tried = tried w records;
@@ -214,4 +221,5 @@ let test { plan; _ } selector =
     Some (Raw.test (Matcher.vouched names selector))
 
 let by_key { look; _ } ~found = if found then Option.iter (fun look -> Effort.read look [| 1 |] ~documents:1) look
+let fetched { look; _ } n = Option.iter (fun look -> Effort.read look [||] ~documents:n) look
 let matched { look; _ } n = Option.iter (fun look -> Effort.matched look n) look

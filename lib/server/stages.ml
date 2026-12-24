@@ -131,7 +131,7 @@ let said asked (index : Plan.about) bounds (condition : Bson.t) =
     let spec = Key.spec ~name:field ?collation:index.spec.collation (Bson.doc [ (field, Int 1) ]) and matcher = Matcher.compile ~vars:asked.vars condition in
     let alone : _ Plan.collection =
       { collation = None; indexes = [ spec ]; about = (fun spec -> { spec; arrays = [ 0 ]; cut = false }); insisted = false; by_id = false; long_ids = false; ties_by_id = false;
-        as_inserted = false; on_path = (fun _ _ -> None); documents = 0; estimate = (fun _ -> 1); tried = (fun _ ~entries:_ ~steps:_ -> { read = 1; fit = 1 });
+        as_inserted = false; by_entries = false; on_path = (fun _ _ -> None); documents = 0; estimate = (fun _ -> 1); tried = (fun _ ~entries:_ ~steps:_ -> { read = 1; fit = 1 });
         costs = { lying = 1; tested = 1; fetched = 1; asked = 1; placed = 1; compared = 1; sorted = 1 } }
     in
     let plan = Plan.choose alone matcher Sorter.none ~reading:true ~wanted:max_int in
@@ -219,7 +219,7 @@ let approached asked (n : Plan.about Plan.nearest) read =
   let selector = matcher asked and spec = n.index.spec and entries = all_entries read in
   let bounds =
     Index_bounds.of_scan spec selector
-      { source = Entries n.index; runs = [ Plan.run n.begins ]; points = false; values = n.beside; backwards = false; once = false; certain = n.certain; expected = None }
+      { source = Entries n.index; runs = [ Plan.run n.begins ]; points = false; values = n.beside; backwards = false; once = false; certain = n.certain; expected = None; sort_key = Plan.no_key }
   in
   let scan = index_scan asked n.index bounds ~backwards:false ~read:entries ~given:(min entries read.looked_at) in
   let input = fetched asked { read with matched = read.looked_at } scan in
@@ -267,7 +267,7 @@ let by_scans asked (plan : plan) read =
   let of_index ((scan : _ Plan.scan), passed) =
     let index = index_of asked scan and entries = List.fold_left ( + ) 0 passed in
     let bounds = bounds_of asked index selector scan in
-    let given = if has_several index && is_alone then min entries read.looked_at else entries in
+    let given = if has_several index && is_alone then min entries (if Plan.sorts_entries plan then read.matched else read.looked_at) else entries in
     (index, bounds, index_scan asked index bounds ~backwards:scan.backwards ~read:entries ~given)
   in
   let several name about scans =
@@ -410,7 +410,7 @@ let keeps_order asked =
 let skipped asked input = above "SKIP" [ ("skipAmount", number asked.skip) ] input ~given:(max 0 (input.given - asked.skip))
 
 (* nobody asks for more once there are enough, so those below do not know whether they have come to their end *)
-let rec left t = { t with ended = false; inputs = List.map left t.inputs }
+let rec left t = { t with ended = false; inputs = (if t.stage = "SORT" then t.inputs else List.map left t.inputs) }
 let enough input = { input with inputs = List.map left input.inputs }
 let limited n input = let t = above "LIMIT" [ ("limitAmount", number n) ] input ~given:(min n input.given) in if input.given >= n then enough t else t
 
@@ -418,20 +418,21 @@ let limited n input = let t = above "LIMIT" [ ("limitAmount", number n) ] input 
 let is_sorted asked (plan : plan) = (plan.sorted && Option.is_none plan.text) || asked.sort = nothing || Hint.is_natural asked.sort
 
 (* no document is fetched to be passed over *)
-let skip_first asked t =
-  match t with
-  | { stage = "FETCH"; inputs = [ found ]; filter; _ } when filter = nothing ->
-    let found = skipped asked found in
-    { t with given = found.given; steps = found.given; inputs = [ found ] }
-  | _ -> skipped asked t
+let before_fetch t f = match t with { inputs = [ found ]; _ } -> let found = f found in { t with given = found.given; steps = found.given; inputs = [ found ] } | _ -> f t
+let skip_first asked t = match t with { stage = "FETCH"; filter; _ } when filter = nothing -> before_fetch t (skipped asked) | _ -> skipped asked t
 
 let ordered asked ?simple (plan : plan) ~given input =
   let project = asked.fields <> nothing and skip t = if asked.skip > 0 then skipped asked t else t in
   let projected t = if project then projected asked t else t in
+  let limited t = match asked.limit with Some n -> limited n t | None -> t in
   planned_apart asked
-    (if is_sorted asked plan then
-       let t = projected (if asked.skip > 0 then skip_first asked input else input) in
-       match asked.limit with Some n -> limited n t | None -> t
+    (if is_sorted asked plan then limited (projected (if asked.skip > 0 then skip_first asked input else input))
+     else if Plan.sorts_entries plan then
+       (* those that are given are fetched, or as many as it takes until there are enough *)
+       if input.filter = nothing then projected (before_fetch input (fun found -> skip (sorted asked ~simple:false ~given found)))
+       else
+         let given = given + asked.skip and all found = { (sorted { asked with skip = 0; limit = None } ~simple:false ~given found) with given = input.documents } in
+         limited (projected (skip { (before_fetch input all) with given }))
      else if asked.limit = None && project && keeps_order asked then skip (sorted asked ?simple ~given:(max given input.given) (projected input))
      else projected (skip (sorted asked ?simple ~given input)))
 

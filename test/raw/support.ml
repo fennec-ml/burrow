@@ -32,7 +32,7 @@ let key n = Printf.sprintf "%06d" n
 let how ?(each = 0) once : Scan.how = { once; each; nulls = 0; whole = max_int }
 let nowhere_inside = List.map (fun range -> (range, false))
 let records ?(backwards = false) table ranges : Scan.part =
-  { backwards; runs = [ { table; index = false; prefix = 0; ranges = nowhere_inside ranges; values = []; inside = [] } ]; certain = false }
+  { backwards; runs = [ { table; index = false; prefix = 0; ranges = nowhere_inside ranges; values = []; inside = [] } ]; certain = false; key = None }
 let everything = { Scan.lo = ""; hi = None }
 
 (* gives an index these entries, which say no more than where their documents are and which of them have several *)
@@ -49,10 +49,24 @@ let all txn table ?test () =
   Scan.close scan;
   found
 
+(* So many of a sort that has taken in everything, but for the first ones. If there are [others] it is they who say of those that are not sure whether they count,
+   and then nobody can pass over the first ones without a look. *)
+let those_of ?others sort test ~skip ~limit =
+  let counts = match others with Some matches -> List.filter (fun (raw : Raw.t) -> raw.sure || matches raw) | None -> Fun.id in
+  let rec go skip limit found =
+    if limit = 0 || Sort.at_end sort then List.concat (List.rev found)
+    else if skip > 0 && others = None then go (skip - Sort.skip sort ~most:skip) limit found
+    else
+      let batch = counts (Sort.next sort test ~most:(Query.Num.sum skip limit) ?steps:(if Random.int 3 = 0 then Some (1 + Random.int 99) else None)) in
+      let some = List.filteri (fun i _ -> i >= skip) batch in
+      go (Int.max 0 (skip - List.length batch)) (if limit = max_int then limit else limit - List.length some) (some :: found)
+  in
+  go skip limit []
+
 (* what some steps through these entries of an index say of them *)
 let trial txn index ?(backwards = false) ~steps range values =
   let run : Scan.run = { table = index; index = true; prefix = 0; ranges = [ (range, false) ]; values; inside = [] } in
-  let scan = Scan.open_ txn ~records:index (how Never) ~at_once:0 [ { backwards; runs = [ run ]; certain = true } ] in
+  let scan = Scan.open_ txn ~records:index (how Never) ~at_once:0 [ { backwards; runs = [ run ]; certain = true; key = None } ] in
   let found = Scan.try_ scan ~steps in
   Scan.close scan;
   found

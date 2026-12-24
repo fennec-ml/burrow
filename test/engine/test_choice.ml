@@ -40,12 +40,16 @@ let rec query () =
   in
   ((if Random.int 4 = 0 then either () else d (List.map (fun field -> (field, condition field)) fields)), sort, pick [ None; Some 10; Some 100 ])
 
-(* What it takes, in documents that are looked up. Those that are read as they lie are a quarter of the work, an entry is a fifth, and to sort one is
-   half of it. *)
-let work effort =
+(* What it takes, in documents that are looked up. Those that are read as they lie are a quarter of the work, and an entry is a fifth. To sort one is half of it, but
+   if only the first ones are wanted, most of the others are only compared with the last of these. *)
+let work ?(limit = max_int) effort =
+  let sorted n =
+    let all = float_of_int n and first = float_of_int limit in
+    (0.15 *. all) +. (0.35 *. if limit < n then first *. (1. +. log (all /. first)) else all)
+  in
   let of_look (look : Effort.look) =
     let lying = List.exists (fun (scan : _ Query.Plan.scan) -> scan.source = Records) look.plan.scans in
-    (float_of_int look.documents *. if lying then 0.25 else 1.) +. (float_of_int (Effort.keys_of look) /. 5.) +. if look.plan.sorted then 0. else 0.5 *. float_of_int look.matched
+    (float_of_int look.documents *. if lying then 0.25 else 1.) +. (float_of_int (Effort.keys_of look) /. 5.) +. if look.plan.sorted then 0. else sorted look.matched
   in
   List.fold_left (fun n look -> n +. of_look look) 0. (Effort.looks effort)
 
@@ -81,14 +85,15 @@ let%test_unit "the way that is chosen, and the best one" =
       let effort = Effort.make () in
       let found = Engine.find db ~effort ?hint ?sort ?limit c q in
       check (Printf.sprintf "%s by %s" (shown asked) (Option.value hint ~default:"what is chosen")) (is_right found);
-      work effort
+      (List.length found, work ?limit effort)
     in
-    let ours = through None in
-    let best = List.fold_left (fun best keys -> Float.min best (through (Some (name_of keys)))) (through (Some "_id_")) indexes in
+    let given, ours = through None in
+    let best = List.fold_left (fun best keys -> Float.min best (snd (through (Some (name_of keys))))) (snd (through (Some "_id_"))) indexes in
     in_all := !in_all +. ours;
     best_in_all := !best_in_all +. best;
-    (* to begin takes as long as some documents *)
-    let far = (ours +. 60.) /. (best +. 60.) in
+    (* to begin takes as long as some documents, and to make OCaml's values of one as long as to look it up *)
+    let always = 60. +. float_of_int given in
+    let far = (ours +. always) /. (best +. always) in
     check (Printf.sprintf "%.1f times as much as the best way: %s" far (shown asked)) (far < 3.)
   in
   List.iter (fun seed -> Random.init seed; with_orders (fun db c docs -> for _ = 1 to 45 do ask db c docs done)) [ 17; 18; 19 ];
