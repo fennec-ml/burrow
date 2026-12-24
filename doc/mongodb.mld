@@ -40,6 +40,7 @@ collations, and none of the functions below. Commands, change streams, views, ca
 {- [serverStatus] and its like tell what there is to tell, and that is nothing of WiredTiger.}
 {- A [collation] can name all languages that MongoDB has. Four rare orders are refused: Chinese by [big5han], [gb2312han] and [zhuyin], and Korean by [searchjl].}
 {- An [$in] in an [$expr] keeps to the collation. A [mongod] 8.3 forgets it there, unless it finds an index that has it.}
+{- A field that a document does not have is not in the answer, with an index and without. A [mongod] shows it as [null] where it answers from an index alone.}
 {- Equal values have the same [$rank], whatever is sorted behind [$setWindowFields]. A [mongod] 8.3 makes one sort of both, and if that is a finer one, each
    of them gets a rank of its own.}
 {- Of the options of commands these are refused (72): [authenticationRestrictions], and [partialOk] of [filemd5].}
