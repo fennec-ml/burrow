@@ -191,7 +191,7 @@ let wait_for_disk t (place : Oplog.place) =
 
 let observe t ~newest = locked t (fun () -> t.observers <- t.observers + 1); catch_up t ~newest
 
-(* Whoever begins now has seen what is there, or does not ask for it. So what comes then is another piece: of the one that others are still to hear he
+(* Those who begin now have seen what is there, or do not ask for it. So what comes then is another piece: of the one that others are still to hear they
    would be told twice, or not at all. *)
 let divide t c = match (rest_of t c, t.base) with Some rest, Some now -> rest.until <- Some (Snapshot.share now) | _ -> ()
 

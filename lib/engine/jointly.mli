@@ -1,7 +1,7 @@
 (** What is to be done in several places, and in each of them by one after the other.
 
-    Whoever finds somebody at work in one of his places waits. Then all who have waited go together, whatever places they need, and the first of them does it
-    for all. That pays where the work costs about the same for many as for one, like a trip to the disk. Nobody goes past one who came before him and needs one
+    Those who find somebody at work in one of their places wait. Then all who have waited go together, whatever places they need, and the first of them does it
+    for all. That pays where the work costs about the same for many as for one, like a trip to the disk. Nobody goes past others who came before and need one
     of the same places, so nobody waits for ever.
 
     {[
@@ -22,4 +22,4 @@ val go : ('place, 'part, 'result) t -> 'place list -> 'part -> ('part list -> le
     order in which they came. Until it calls [leave], or returns, nobody else is in any of their places.
 
     It may raise before that if nothing is done yet, as when the fiber that it runs in is cancelled while it waits: then only this one has failed, and
-    the others go again. Who is cancelled while he waits is not in it. *)
+    the others go again. Those who are cancelled while they wait are not in it. *)

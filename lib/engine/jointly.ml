@@ -12,7 +12,7 @@ let places members = List.concat_map (fun m -> m.places) members
 let without some all = List.filter (fun it -> not (List.memq it some)) all
 let enter t members = t.busy <- places members @ t.busy
 
-(* Nobody goes past one who came [before] him and needs the same. Otherwise one who needs several places could wait for ever. *)
+(* Nobody goes past others who came [before] and need the same. Otherwise one who needs several places could wait for ever. *)
 let has_to_wait t ~before m =
   let is_in places = List.exists (fun place -> List.memq place places) m.places in
   is_in t.busy || List.exists (fun other -> is_in other.places) before

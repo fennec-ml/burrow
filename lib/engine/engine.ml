@@ -348,7 +348,7 @@ let writing t ?tx ?pace ?effort ?hint (c : collection) body =
 (* what changes the catalog has a transaction to itself, or is part of an open one *)
 let change t ?tx body = match tx with Some tx -> written_in tx body | None -> submit t ~alone:true body
 
-(* What an open draft has changed stops who writes for himself, if he heeds it. *)
+(* What an open draft has changed stops those who write for themselves, if they heed it. *)
 let heeding t (w : Write.work) f =
   if Claims.is_empty t.claims || Option.is_some t.draft then f w
   else begin
@@ -528,7 +528,7 @@ let forget = Snapshot.release
 (* In a copy what is still to come may have been written long ago. *)
 let is_settled t now = Store.settle t.store now && not (Oplog.follows t.log)
 
-(* Who is just ending his transaction may have an earlier time for it. *)
+(* A transaction that is just being ended may have an earlier time. *)
 let whole_until time (t, state) =
   match is_settled t time && Store.newest t.store = Snapshot.id state with
   | true -> time
@@ -1163,7 +1163,7 @@ let watch_expiry t =
 
 let is_at_work t = t.expiring || List.exists (fun (c : collection) -> unfinished c.indexes <> []) (Catalog.all t.catalog)
 
-(* What one of those who commit at the same time writes into these, and the states of others that he has read. *)
+(* What one of those who commit at the same time writes into these, and the states of others that it has read. *)
 type part = { into : t list; read : (t * int) list; by : Bson.t option; put : (t -> session) -> unit; seen : unit -> unit }
 
 (* What is refused before anything of it is written takes nothing else with it, as in {!run_together}. If not, each is done by itself. Nothing comes back
@@ -1379,8 +1379,8 @@ let oplog_sizes t =
   let documents, bytes = in_state t (fun w -> Oplog.size t.log w.txn) in
   { documents; weight = bytes; exact = true; bytes; index_bytes = [] }
 
-(* Who is just ending his transaction has its time already, which is over in a moment. The next one gets a later time, and may take long: he is not
-   waited for. *)
+(* A transaction that is just being ended has its time already, and is over in a moment. The next one gets a later time, and may take long: nobody waits
+   for that. *)
 let settle t time =
   let store = store t in
   let rec wait before = if Store.newest store = before && not (Store.settle store time) then begin Waiting.a_moment (); wait before end in

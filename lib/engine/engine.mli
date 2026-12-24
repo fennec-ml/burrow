@@ -104,8 +104,8 @@ val part : session -> (session -> 'a) -> 'a
 (** What the function writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 
 val is_heeding : session -> bool
-(** Whether {!Held} can be raised in it: a draft has changed something. Who wants to keep what he has written before that does the rest as a
-    {!part}. *)
+(** Whether {!Held} can be raised in it: a draft has changed something. Those who want to keep what they have written before that do the rest as
+    a {!part}. *)
 
 val clash : session -> (Query.Key.spec * Bson.t list) option
 (** What the last refusal of a duplicate (11000) in it was about: the index, and the key that is taken. *)
