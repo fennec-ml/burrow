@@ -134,6 +134,20 @@ let%test_unit "what a query holds outside of OCaml's heap counts, too" =
           ("a distinct", [ ("distinct", s "many"); ("key", s "text") ]) ];
       is "what holds little" "cursor.firstBatch.0.n" (i 100_000) (run (first [ group Null ])))
 
+(* The clock is looked at after some steps only, and several threads can collect very much in them. *)
+let%test_unit "what is held outside of the heap is noticed at the next step" =
+  with_server (fun server ->
+      let e = Burrow.Databases.get server.databases "t" in
+      let c = Burrow.Engine.collection e "many" in
+      ignore (Burrow.Engine.insert_many e c (List.init 20_000 (fun n -> d [ ("_id", i n); ("text", s (Printf.sprintf "%0100d" (n * 7919 mod 20_011))) ])));
+      for k = 1 to 20 do
+        let most = 100_000 * k in
+        let running = Running.start ~memory:most () and before = Burrow.Store.held () and steps = ref 0 in
+        let pace () = if Burrow.Store.held () - before > most then incr steps; Running.step running in
+        refused 146 (fun () -> Burrow.Engine.find e ~pace ~sort:(d [ ("text", i 1) ]) c (d []));
+        check_eq (Printf.sprintf "steps with more than %d bytes" most) ~show:string_of_int ~expected:1 ~got:!steps
+      done)
+
 (* One sorts, and stops in the middle of it. Two others go on then: one has waited for that, and one has not, so that all of it seems to be its own. *)
 let%test_unit "and what others hold while one waits is theirs" =
   with_server (fun server ->

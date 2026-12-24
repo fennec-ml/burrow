@@ -83,14 +83,15 @@ let make_room t =
 let rec fewer turns took = if turns > 1 && took > 0.0004 then fewer (turns / 2) (took /. 2.) else turns
 let adapt took = Pace.turns := if took < 0.0001 then min 256 (2 * !Pace.turns) else fewer !Pace.turns took
 
+let holds_too_much t = t.grown + Burrow.Store.held () - t.held > t.memory
+
 let look t =
   let now = Unix.gettimeofday () in
   adapt (now -. t.looked);
   t.looked <- now;
   check_at t now;
   if not t.over then t.also ();
-  (* several threads can collect very much in one turn *)
-  if now -. t.rested > turn || t.grown + Burrow.Store.held () - t.held > t.memory then make_room t
+  if now -. t.rested > turn || holds_too_much t then make_room t
 
 let look_and_adapt t =
   let before = t.looked in
@@ -100,9 +101,10 @@ let look_and_adapt t =
   t.steps <- t.stride;
   look t
 
+(* The clock can wait for some steps, but several threads can collect very much in one of them. *)
 let step t =
   t.steps <- t.steps - 1;
-  if t.steps <= 0 then look_and_adapt t
+  if t.steps <= 0 || holds_too_much t then look_and_adapt t
 
 (* What others collect in C while this one waits is theirs. The function that this gives is to be called when it goes on. *)
 let let_others t =

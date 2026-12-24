@@ -138,6 +138,17 @@ let%test_unit "groups by what is computed, with sums of it" =
     (!groups > 5000 && !odd > 10_000 && !failed > 100 && !same_failure > !failed * 9 / 10)
 
 (* What is computed once has one column for all that ask for it, and then the next ones have other numbers. *)
+let%test_unit "whoever watches it sees all that it holds" =
+  with_table (fun txn table ->
+      fill txn table (List.init 1000 (fun n -> d [ ("a", Bson.String (Printf.sprintf "%0100d" n)) ]));
+      let _, by = surely (compiled [ d [ ("$group", d [ ("_id", Bson.str "$a") ]) ] ]) in
+      let before = Raw.held () and seen = ref 0 in
+      let t = Calculate.begin_ ~pace:(fun () -> seen := Int.max !seen (Raw.held () - before)) ~matches:(fun _ -> true) (of_group by) in
+      scanned txn table t;
+      let holds = Raw.held () - before in
+      Calculate.close t;
+      check (Printf.sprintf "%d of %d bytes" !seen holds) (holds > 100_000 && !seen >= holds))
+
 let%test_unit "the same twice, and then something that C does not know everywhere" =
   let docs = List.init 300 (fun n -> d [ ("g", Bson.Int (n mod 7)); ("a", Int n); ("b", Int (n mod 5)); ("l", Bson.Array [ Int n; Int 1 ]) ]) in
   let last = d [ ("$last", d [ ("$sortArray", d [ ("input", Bson.str "$l"); ("sortBy", Int 1) ]) ]) ] in

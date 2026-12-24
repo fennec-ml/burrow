@@ -114,10 +114,11 @@ let answer t = function
     sort t.handle (List.map t.key all)
   | Too_much_for_one -> Refused.refuse 13548 "a document has more than 125 MB in the fields that it is grouped by"
 
+(* Whoever keeps an eye on it does so once more when it holds all that it will. *)
 let rec go t =
   t.pace ();
   match (go_on t.handle t.collation, t.wrong) with
-  | At_end, _ -> ()
+  | At_end, _ -> t.pace ()
   | Wrong, Some (e, trace) -> Printexc.raise_with_backtrace e trace
   | next, _ -> answer t next; go t
 

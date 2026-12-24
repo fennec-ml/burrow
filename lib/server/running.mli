@@ -31,7 +31,7 @@ val deadline : t -> float
 (** [infinity] without one. *)
 
 val step : t -> unit
-(** To be called for every document or as often. Costs nothing but a subtraction most of the time.
+(** To be called for every document or as often. Costs next to nothing most of the time.
     @raise Query.Refused.Refused if the command is to end: 50 if its time is over, or what {!end_} was given *)
 
 val look : t -> unit
