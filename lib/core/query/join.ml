@@ -191,7 +191,7 @@ let lookup context spec =
   (* all that an answer depends on *)
   let question keys =
     let value (name, v) = if !v == Fold.missing then None else Some (name, !v) in
-    Bson.Document (("", Array (Option.value ~default:[] keys)) :: List.filter_map value named)
+    Answers.question (Document (("", Array (Option.value ~default:[] keys)) :: List.filter_map value named))
   in
   fun ~asked host ->
     let run = run host and view = Option.fold ~none:[] ~some:host.view from and are_steady = Pipeline.are_steady host in
