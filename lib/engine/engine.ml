@@ -1070,6 +1070,9 @@ let is_like (index : Catalog.index) (i : Catalog.index) = Bson.same (described i
 let still (c : collection) (index : Catalog.index) = List.find_opt (fun (i : Catalog.index) -> i.ready = index.ready && is_like index i) c.indexes
 let unfinished = List.filter (fun (i : Catalog.index) -> not i.ready)
 
+(* what ends whoever makes them, and says nothing of the indexes *)
+let is_end = function Eio.Cancel.Cancelled _ | Closed | Query.Refused.Refused ((50 | 11600 | 11601), _) -> true | _ -> false
+
 (* What is left of them goes, and if that cannot be written, as on a full disk, as soon as it can. *)
 let rec clear_away ?(wait = 0.05) t c indexes =
   let left () = List.filter_map (still c) indexes in
@@ -1081,8 +1084,9 @@ let rec clear_away ?(wait = 0.05) t c indexes =
   | () | (exception (Closed | Store.Disk_failed _)) -> ()
   | exception _ -> if Domain.self () = t.domain && Waiting.in_fiber () then in_background ~sw:t.sw again
 
-(* All of them or none. They are in the log once they can be used. *)
-let finish t (c : collection) indexes ~is_logged =
+(* All of them or none. They are in the log once they can be used. Those that were [begun] by another process stay if this one is to end: that one may be
+   at them still, and if it is not, whoever opens the database next goes on. *)
+let finish ?(begun = false) t (c : collection) indexes ~is_logged =
   let check (index : Catalog.index) =
     if not (List.exists (is_like index) c.indexes) then Query.Refused.refuse 276 "the index %s was dropped while it was built" index.shown.name
   in
@@ -1101,14 +1105,18 @@ let finish t (c : collection) indexes ~is_logged =
     in
     match submit t ~alone:true use with [] -> () | left -> go (fill_all left)
   in
-  try go (fill_all (unfinished indexes)) with e -> undisturbed (fun () -> clear_away t c indexes); raise e
+  let give_up e =
+    if begun && is_end e then List.iter (fun (i : Catalog.index) -> i.building <- None) (List.filter_map (still c) indexes)
+    else undisturbed (fun () -> clear_away t c indexes)
+  in
+  try go (fill_all (unfinished indexes)) with e -> give_up e; raise e
 
 (* Those with these names that another process builds, or had begun when it ended. Who is about to make one in a transaction is waited for. *)
 let finish_begun t (c : collection) names ~is_logged =
   let begun () = List.filter (fun (i : Catalog.index) -> List.mem i.shown.name names) (unfinished c.indexes) in
   match if begun () = [] then [] else submit t ~alone:true (fun _ -> begun ()) with
   | [] -> ()
-  | indexes -> finish t c indexes ~is_logged
+  | indexes -> finish ~begun:true t c indexes ~is_logged
 
 (* the fields whose dates say when a document is over, after how many seconds, and of which documents *)
 let expiring (c : collection) =
@@ -1285,7 +1293,9 @@ let build t ?tx ?pace c wanted ~logged =
   else if at_once then make ()
   else begin
     let names = List.map (fun (s : Query.Key.spec) -> s.name) wanted in
-    building t c names (fun () -> finish_begun t c names ~is_logged; make ())
+    let finish_begun () = finish_begun t c names ~is_logged in
+    (* one that another process has just begun is first seen when this one wants to begin it *)
+    building t c names (fun () -> finish_begun (); make (); finish_begun ())
   end
 
 let create_indexes t ?tx ?pace c specs = build t ?tx ?pace c specs ~logged:true

@@ -119,6 +119,23 @@ let come_second place name ~writes ~stops engine c =
   if Engine.index_names c <> [ name ] then failwith "it is said to be there, and is not";
   tell place "my turn is over"
 
+(* It opens the database, which goes on with what is not finished there, and its switch is over after so many turns. *)
+let look dir ~turns =
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  ignore (Engine.open_ ~sw ~durability:No_sync dir);
+  for _ = 1 to turns do Eio.Fiber.yield () done
+
+(* It wants one that another process has begun since it opened the database, and its time is over after so many steps. *)
+let give_up place name ~turns engine c =
+  tell place "open";
+  hear place "begun";
+  let left = ref turns in
+  let step () = decr left; if !left < 0 then Query.Refused.refuse 50 "operation exceeded time limit" else Eio.Fiber.yield () in
+  match Burrow.Turns.taking step (fun () -> Engine.create_indexes engine c [ named name ]) with
+  | () -> if Engine.index_names c <> [ name ] then failwith "it is said to be there, and is not"
+  | exception Query.Refused.Refused (50, _) -> ()
+
 let () =
   match Option.map (String.split_on_char ':') (Sys.getenv_opt "BURROW_BUILDS") with
   | Some (dir :: what) ->
@@ -127,6 +144,8 @@ let () =
     (match what with
      | [ "make"; seed ] -> Random.init (int_of_string seed); opened one make_and_change
      | [ "second"; name; writes; stops ] -> opened one (come_second place name ~writes:(writes = "writes") ~stops:(int_of_string stops))
+     | [ "look"; turns ] -> look one ~turns:(int_of_string turns)
+     | [ "give up"; name; turns ] -> opened one (give_up place name ~turns:(int_of_string turns))
      | _ -> exit 1);
     exit 0
   | _ -> ()
@@ -185,3 +204,24 @@ let%test_unit "several processes make all of them while they write, and some are
     List.iter ends_well others;
     opened (place "one") (fun engine c -> Engine.create_indexes engine c kinds; right (Printf.sprintf "seed %d" seed) engine c)
   done
+
+(* Whoever opens the database goes on with what is not finished, for the one that has begun it may be gone. It may be at it as well. *)
+let%test_unit "one that another process makes does not go with whoever only looks, or has no more time" =
+  let made_beside name what ~before ~begun =
+    in_directory @@ fun place ->
+    filled (place "one");
+    opened (place "one") @@ fun engine c ->
+    let other = before place and was_there = ref false in
+    let step () = if is_begun c && not !was_there then begin was_there := true; begun place other end in
+    Burrow.Turns.taking step (fun () -> Engine.create_indexes engine c [ named name ]);
+    check (what ^ ": it was there in the middle") !was_there;
+    check (what ^ ": it is made") (Engine.index_names c = [ name ]);
+    right what engine c
+  in
+  let one turns (spec : Query.Key.spec) =
+    let look = Printf.sprintf "look:%d" turns and give_up = Printf.sprintf "give up:%s:%d" spec.name turns in
+    made_beside spec.name (look ^ ", " ^ spec.name) ~before:ignore ~begun:(fun place () -> ends_well (spawn place look));
+    made_beside spec.name give_up ~before:(fun place -> let other = spawn place give_up in hear place "open"; other)
+      ~begun:(fun place other -> tell place "begun"; ends_well other)
+  in
+  List.iter (fun turns -> List.iter (one turns) kinds) [ 0; 1; 2; 4; 8 ]
