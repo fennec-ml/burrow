@@ -71,7 +71,8 @@ let known_since t turn txn =
   if Store.id txn = Atomic.get t.seen || Catalog.fresh t.catalog txn then turn
   else if not (Atomic.compare_and_set t.keeper `Nobody `Reader) then -1
   else
-    Fun.protect ~finally:(fun () -> Atomic.set t.keeper `Nobody) (fun () -> if is_still t turn then begin read_anew t txn; turn + 2 end else -1)
+    Fun.protect ~finally:(fun () -> Atomic.set t.keeper `Nobody) (fun () ->
+        if not (is_still t turn) then -1 else try read_anew t txn; turn + 2 with e -> Store.give_up_tables txn; raise e)
 
 let let_go t = if Atomic.get t.keeper = `Writer then Atomic.set t.keeper `Nobody
 let unlock t = let_go t; Eio.Mutex.unlock t.lock

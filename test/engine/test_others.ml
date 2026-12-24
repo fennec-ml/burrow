@@ -43,6 +43,8 @@ let write dir what =
          List.iter (Engine.drop_collection db) [ "t"; "u" ];
          ignore (Engine.insert db (Engine.collection db "u") (doc 21 []));
          ignore (Engine.insert db c (doc 11 []))
+       | "more" -> for n = 1 to 20 do ignore (Engine.insert db (Engine.collection db (Printf.sprintf "c%d" n)) (doc n [])) done
+       | "fewer" -> for n = 1 to 20 do Engine.drop_collection db (Printf.sprintf "c%d" n) done
        | "many" ->
          for n = 1 to 300 do
            ignore (Engine.insert db c (d [ ("_id", s (Printf.sprintf "%d-%d" (Unix.getpid ()) n)); ("n", i (n mod 3)) ]));
@@ -166,6 +168,23 @@ let%test_unit "whoever reads or writes comes to an end though the catalog never 
           make_file dir "enough");
       check_eq "all of it is there" ~show:string_of_int ~expected:100 ~got:(Engine.count db mine all);
       for n = 1 to 10 do check_ids "and there" [ string_of_int (10 * n) ] (Engine.find db (Engine.collection db (Printf.sprintf "mine%d" (10 * n))) all) done)
+
+(* Each of them opens what is there, one table after the other, until there is no room. What it has opened by then is nothing that the next one may lose. *)
+let%test_unit "several look for what another one has made, and there is no room for all of it" =
+  let dir = directory () in
+  eio (fun sw ->
+      let db = Engine.open_ ~sw ~durability:No_sync ~max_dbs:12 dir in
+      let c = Engine.collection db "t" in
+      ignore (Engine.insert db c (doc 1 []));
+      with_other dir "more" ignore;
+      let once () = match Engine.find db c all with _ -> fail "it cannot know them all" | exception Query.Refused.Refused (264, _) -> () in
+      let look () = for _ = 1 to 500 do once () done in
+      let others = List.init 3 (fun _ -> Domain.spawn look) in
+      Eio_unix.run_in_systhread (fun () -> List.iter Domain.join others);
+      look ();
+      with_other dir "fewer" ignore;
+      check_ids "it goes on when there is" [ "1" ] (Engine.find db c all);
+      Engine.close db)
 
 let%test_unit "two who are about to make it at the same moment have one in common" =
   let dir = directory () in

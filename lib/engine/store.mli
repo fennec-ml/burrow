@@ -209,6 +209,9 @@ val existing : _ txn -> string -> db option
 val share_tables : _ txn -> unit
 (** Every transaction that begins after this can use the tables that this one has found to exist. *)
 
+val give_up_tables : [ `R ] txn -> unit
+(** What it has found and not shared is given up at its end, or with this. It is before another one may ask for tables, and nothing more is read in it. *)
+
 val knows_tables : _ txn -> bool
 (** Whether it can use all that were ever opened here, for none was since it began. *)
 

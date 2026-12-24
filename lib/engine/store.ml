@@ -216,6 +216,8 @@ let recycle t txn =
   else if List.compare_length_with (Atomic.get t.idle) most_idle < 0 then begin L.reset txn.raw; push t.idle txn.raw end
   else begin L.abort txn.raw; leave t end
 
+let give_up_tables (txn : [ `R ] txn) = end_ txn; L.reset txn.raw
+
 let read t f =
   let txn = fresh t (with_a_place reading t) in
   match f txn with x -> recycle t txn; x | exception e -> recycle t txn; raise e
