@@ -67,15 +67,8 @@ certificate, and [--tlsCertificateKeyFile %d/server.pem] is where it finds it.
 {- {b Meteor}: [MONGO_URL], with [--replSet] for live queries. Those with a [limit] hear at once if [MONGO_OPLOG_URL] is there as well, for which the set has
    to be begun, see below.}}
 
-Burrow does not read the files of a [mongod]. The data comes over with MongoDB's own tools, with its time series, indexes, views and users, and goes back in the same way:
-
-{v
-mongodump    --uri mongodb://old --out dump
-mongorestore --uri mongodb://new dump
-v}
-
-From a replica set, [--oplog] and then [--oplogReplay] take along what others write meanwhile. If they write into a time series of a [mongod], the replay
-ends there, and what was written after it is missing. A new server that asks for a login needs its first user before.
+Burrow does not read the files of a [mongod]. {{!page-moving} MongoDB's own tools bring the data over}, with its indexes, views, time series and users, and back
+again.
 
 {1 Users and TLS}
 
@@ -119,7 +112,7 @@ does that, unless it says otherwise.
 begun. The files themselves can be copied while the server is not running.
 
 A new version takes the place of the old one, and goes on with its directory. If it has another format for the files, it says so and leaves them as they are, and
-[mongodump] and [mongorestore] bring the data over.
+[mongodump] and [mongorestore] bring the data over, {{!page-moving} as from a [mongod]}.
 
 {1 How large, how fast}
 

@@ -13,6 +13,7 @@ here begin with [open Burrow_core].
 - {{!page-mongodb} What it has of MongoDB}: every command, stage and operator, what is not here, and what is different.
 - {{!page-operation} Operation}: what to know before it holds data that matters.
 - {{!page-server} The server}: the program [burrow], in the place of a [mongod].
+- {{!page-moving} From MongoDB and back}: how a database that is there comes here, and out again.
 
 {1 What to link}
 

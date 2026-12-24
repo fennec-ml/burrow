@@ -1,0 +1,66 @@
+{0 From MongoDB and back}
+
+Burrow does not read the files of a [mongod], nor a [mongod] those of Burrow. What moves the data are MongoDB's own tools, [mongodump] and [mongorestore] of the
+{{:https://www.mongodb.com/docs/database-tools/} Database Tools}, and they do it in both directions alike.
+
+{1 A whole server}
+
+The [mongod] is on port 27017 here, and all that it has goes into the directory [data]:
+
+{v
+mkdir data
+burrow --dbpath data --port 27018 &
+mongodump --uri mongodb://localhost:27017 --archive | mongorestore --uri mongodb://localhost:27018 --archive
+v}
+
+Everything comes along: documents of all types, GridFS, time series, views, indexes of every kind, validators, collations, capped and clustered collections, and
+the users with their roles and the passwords that they have. The way back is the same line with the two addresses exchanged.
+
+This Burrow asks nobody for a login, and only programs on the same machine reach it. Started again with [--auth] it lets in the users of the old server.
+
+If a server is what you want, {{!page-server} it} can take the place of the old one now. An OCaml program needs none: each database is a directory in [data], and
+its address leads there:
+
+{[
+  let db = Burrow_db.connect ~sw "burrow:///var/lib/app/data/shop"
+]}
+
+{1 Some of it}
+
+- [--db shop] at [mongodump] takes one database. Its users are elsewhere, and come along with [--dumpDbUsersAndRoles] there and
+  [--restoreDbUsersAndRoles --db shop] at [mongorestore].
+- [--nsFrom 'shop.*' --nsTo 'main.*'] at [mongorestore] gives it another name.
+- [--nsExclude 'shop.log'] there leaves something out.
+
+{1 While others write}
+
+Of what is written during the dump some is in it. From a replica set, [--oplog] at [mongodump] and [--oplogReplay] at [mongorestore] bring all of the server to
+the moment when the dump ended. Nobody may write into a time series of a [mongod] meanwhile: the replay ends there, and what was written after it is missing.
+
+{1 By a program}
+
+A program can choose, or change the documents on their way. With {{:https://ocaml.org/p/burrow-mongoc/latest/doc} [burrow-mongoc]} it opens both, one by
+["mongodb://localhost:27017/shop"] and the other one by ["burrow:///var/lib/app/shop"], and copies each collection that it wants:
+
+{[
+  let copy source target =
+    let some = Queue.create () in
+    let put () = ignore (Burrow_db.insert_many target (List.of_seq (Queue.to_seq some))); Queue.clear some in
+    Burrow_db.iter source (Backend.query ()) (fun doc -> Queue.add doc some; if Queue.length some = 1000 then put ());
+    put ()
+]}
+
+Only the documents go that way. Indexes and validators are made by the program when it starts, or were made before. GridFS is two collections, [fs.files] and
+[fs.chunks]. Of a view and a time series one gets the documents that they show.
+
+{1 What stays behind}
+
+{ul
+{- {b What has happened}: the log and the images of documents before they changed. Who follows a change stream begins anew, for its tokens are those of the server
+   that gave them.}
+{- {b Collections with encrypted fields}. [mongorestore] ends there, so leave them out with [--nsExclude].}
+{- {b Indexes of the search of Atlas}. Those with [$text] come along, but for those that a MongoDB before 3.2 has made: make them anew before the dump.}
+{- {b Logins without a password}, as those by certificates and LDAP. The users come along, and cannot log in here.}
+{- {b The order of the inserts}, where a query has no sort: here documents come in the order of their [_id].}}
+
+What else is different is on {{!page-mongodb} a page of its own}.

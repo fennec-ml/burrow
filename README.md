@@ -111,6 +111,7 @@ Or `docker run -d -p 127.0.0.1:27017:27017 -v data:/data/db ghcr.io/fennec-ml/bu
 The program `burrow` takes the place of a `mongod`. It has the options, the configuration file, the users, the log and the exit codes of one, so `mongosh`,
 drivers, `mongodump`, Docker Compose, Testcontainers, `mongodb-memory-server` and Meteor stay as they are. A page of the
 [documentation](https://ocaml.org/p/burrow/latest/doc/server.html) says how to change over, and what to know of users, TLS and copies.
+[Another one](https://ocaml.org/p/burrow/latest/doc/moving.html) brings the data of a `mongod` here, and back again.
 
 ## How fast
 

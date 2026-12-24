@@ -15,7 +15,7 @@
 
 (rule
  (deps
-  (:pages ../../README.md ../../doc/index.mld ../../doc/server.mld ../../mongoc/index.mld)
+  (:pages ../../README.md ../../doc/index.mld ../../doc/moving.mld ../../doc/server.mld ../../mongoc/index.mld)
   (:public
    ../../lib/server/burrow_server.mli
    ../../lib/server/role.mli
