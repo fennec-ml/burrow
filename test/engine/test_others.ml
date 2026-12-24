@@ -307,6 +307,14 @@ let%test_unit "who waits is woken, and does not look before" =
           check_eq "looked" ~show:string_of_int ~expected:3 ~got:(min 3 !looked);
           ignore (Engine.insert_many db ready [ doc 2 []; doc 3 [] ])))
 
+let%test_unit "the store can be closed when somebody is just about to listen" =
+  let store = store (directory ()) in
+  eio (fun sw ->
+      let others = Others.make ~sw store ~heard:ignore in
+      Others.listen others;
+      Others.stop others;
+      Store.close store)
+
 let%test_unit "that a time is being given is over with who gives it, and with nobody else" =
   let dir = directory () in
   let store = store dir in

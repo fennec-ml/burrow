@@ -25,6 +25,8 @@ let make ~sw store ~heard =
     | bell -> Fun.protect ~finally:(fun () -> Unix.close bell) (fun () -> hear t bell ~heard)
     | exception Burrow_lmdb.Error _ -> heard (); Eio_unix.sleep now_and_then; listening ()
   in
+  (* woken together with the one who has closed it, and after that one *)
+  let listening () = try listening () with Store.Closed -> () in
   Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw (fun () -> Eio.Fiber.first (fun () -> Eio.Promise.await stopped) listening; `Stop_daemon));
   t
 
