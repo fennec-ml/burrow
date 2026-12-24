@@ -27,10 +27,11 @@ let changes_of (zone : Query.Calendar.zone) =
   in
   go [] from
 
+(* where clocks go back by an hour, the first two of these show the same one after the other, but not how far they are ahead *)
 let some_dates zone =
   let near at =
     let some = [ Random.int64 hour; Int64.neg (Random.int64 day); Random.int64 (Int64.mul 40L day) ] in
-    List.map (Int64.add at) ([ 0L; -1L; -500L; 999L; -1000L; Int64.neg day ] @ some)
+    List.map (Int64.add at) ([ 0L; Int64.neg hour; -1L; -500L; 999L; -1000L; Int64.neg day ] @ some)
   in
   let some = List.filter (fun _ -> Random.int 4 = 0) (changes_of zone) in
   List.concat_map near some @ List.init 200 (fun _ -> Int64.add from (Random.int64 (Int64.sub until from)))
@@ -57,7 +58,7 @@ let texts zone = List.map (fun format -> zoned "$dateToString" zone [ ("date", a
 
 let all_of zone =
   let parts = List.map (fun op -> zoned op zone [ ("date", at) ]) Random_expressions.parts_of_date in
-  let texts = zoned "$dateToString" zone [ ("date", at) ] :: texts zone [ "%Y-%m-%d"; "%d. %B %G, %V"; "%b%%%j-%w%u%U"; "%H:%M"; "%S"; "" ] in
+  let texts = zoned "$dateToString" zone [ ("date", at) ] :: texts zone [ "%Y-%m-%d"; "%d. %B %G, %V"; "%b%%%j-%w%u%U"; "%Y-%m-%d %H h"; "%H:%M"; "%S"; "" ] in
   parts @ starts zone @ between zone @ texts
 
 (* How far clocks are ahead is asked for a whole second, and before 1970 C leaves it at that. *)

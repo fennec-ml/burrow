@@ -187,7 +187,11 @@ let%test_unit "long lists of constants" =
   let counts = counted () in
   let docs = List.init 300 (fun n -> d [ ("n", Bson.Int n); ("s", Bson.str (Printf.sprintf "%c%d" (if n land 1 = 0 then 'K' else 'k') n)); ("l", Bson.array [ Int n ]) ]) in
   let is_in name v count = d [ ("$in", Bson.array [ Bson.str name; Bson.array (List.init count (fun n -> v (3 * n))) ]) ] in
-  let of_ count = [ is_in "$n" Bson.int count; is_in "$s" (fun n -> Bson.str (Printf.sprintf "k%d" n)) count; is_in "$l" (fun n -> Bson.array [ Int n ]) count ] in
+  (* the first two are as long as each other *)
+  let of_ count =
+    [ is_in "$n" Bson.int count; is_in "$n" (fun n -> Bson.int (n + 1)) count; is_in "$s" (fun n -> Bson.str (Printf.sprintf "k%d" n)) count;
+      is_in "$l" (fun n -> Bson.array [ Int n ]) count ]
+  in
   with_table (fun txn table ->
       List.iter
         (fun collation -> List.iter (fun count -> same_values counts table txn ?collation (of_ count) docs) [ 1; 6; 7; 32; 33; 90 ])
