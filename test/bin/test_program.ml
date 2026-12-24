@@ -55,6 +55,19 @@ let%test_unit "in memory" =
       ignore (code t));
   check_eq "also if it is told twice" ~expected:0 ~got:(there ())
 
+let%test_unit "what the first client asks for, before there is a database" =
+  serving [ "--memory" ] @@ fun _ port ->
+  with_client port @@ fun ask ->
+  let date = {|{"$dateToString": {"date": {"$toDate": {"$numberLong": "0"}}, "timezone": "Europe/Berlin", "format": "%H"}}|} in
+  let hour = d [ ("$project", d [ ("_id", Ejson.of_string date) ]) ] in
+  let documents = d [ ("$documents", Bson.array [ d [] ]) ] in
+  is "a time zone" (s "01")
+    (match get "cursor.firstBatch" (ask "new" [ ("aggregate", i 1); ("pipeline", Bson.array [ documents; hour ]); ("cursor", d []) ]) with
+     | Array [ doc ] -> get "_id" doc
+     | v -> v);
+  is "letters" (i 0) (get "n" (ask "new" [ ("count", s "c"); ("query", d [ ("a", d [ ("$regex", s "\\p{L}") ]) ]) ]));
+  is "a collation" (Bson.Float 1.) (get "ok" (ask "new" [ ("create", s "c"); ("collation", d [ ("locale", s "de") ]) ]))
+
 let%test_unit "the command shutdown" =
   serving [ "--memory" ] (fun t port ->
       with_client port (fun ask -> try ignore (ask "admin" [ ("shutdown", i 1) ]) with End_of_file | Eio.Io _ -> ());

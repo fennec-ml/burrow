@@ -40,6 +40,8 @@ let for_connections () = 4 * Machine.open_files () / 5
 let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica_set ?log ?(max_message_bytes = 48_000_000) ?(max_connections = 10_000)
     ?max_command_memory ?(test_commands = false) ?(on_event = ignore) ?slow_ms ?(profiling = profiling `Nothing) ?program databases =
   Lazy.force seeded;
+  (* the first database does it as well, but there may be none yet *)
+  Burrow_system.install ();
   let usual = Tuning.usual ?slow_ms ?command_memory:max_command_memory ~memory:Machine.limit () in
   let tuning = { usual with sample_rate = profiling.sample_rate } in
   let accounts = Accounts.make databases ~given:(List.map (account tuning) users) ~required:login_needed in
