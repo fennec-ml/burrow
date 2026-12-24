@@ -8,6 +8,8 @@
 #define edges_around burrow_edges_around
 #define area_has burrow_area_has
 #define place_in burrow_place_in
+/* among.h */
+#define among_of burrow_among_of
 /* apart.h */
 #define centre_of burrow_centre_of
 #define distance_to burrow_distance_to

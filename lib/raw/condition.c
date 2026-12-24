@@ -3,7 +3,7 @@
 #include <float.h>
 #include <math.h>
 
-#include "alike.h"
+#include "among.h"
 #include "decimal.h"
 #include "order.h"
 
@@ -28,8 +28,7 @@ struct condition {
   int of_dates;
   double least, most; /* the doubles in there, */
   int64_t from, to;   /* and the whole numbers, or dates; there are none if [to] comes before [from] */
-  const slot *keys; /* ONE_OF: as alike.h makes them */
-  uint32_t n_keys, *places, mask; /* by the hash of a key its number and one, if they are many */
+  among among;        /* ONE_OF */
 };
 
 /* ---- constants ------------------------------------------------------------------------------------------------------- */
@@ -163,37 +162,12 @@ static inline int is_decimal_in(const condition *c, const slot *s) {
 
 /* ---- one of these ----------------------------------------------------------------------------------------------------------- */
 
-enum { FEW = 6 };
-
 static int is_one_of(condition *c, value first, const value *others, mlsize_t n, arena **all) {
   if (n >= 1u << 30) return 0;
   slot *keys = allot(all, n * sizeof(slot) + 1);
   if (!keys) return 0;
   for (mlsize_t i = 0; i < n; i++) if (!constant(others ? others[i] : first, &keys[i], all) || !as_key(&keys[i], 0)) return 0;
-  c->keys = keys;
-  c->n_keys = (uint32_t)n;
-  if (n <= FEW) return 1;
-  uint32_t room = 16;
-  while (room < 2 * n) room *= 2;
-  if (!(c->places = allot(all, room * sizeof(uint32_t)))) return 0;
-  memset(c->places, 0, room * sizeof(uint32_t));
-  c->mask = room - 1;
-  for (uint32_t i = 0; i < n; i++) {
-    uint32_t at = (uint32_t)hash_of(&keys[i]) & c->mask;
-    while (c->places[at]) at = (at + 1) & c->mask;
-    c->places[at] = i + 1;
-  }
-  return 1;
-}
-
-static inline int is_among(const condition *c, const slot *key) {
-  if (!c->places) {
-    for (uint32_t i = 0; i < c->n_keys; i++) if (is_same_key(&c->keys[i], key)) return 1;
-    return 0;
-  }
-  for (uint32_t at = (uint32_t)hash_of(key) & c->mask; c->places[at]; at = (at + 1) & c->mask)
-    if (is_same_key(&c->keys[c->places[at] - 1], key)) return 1;
-  return 0;
+  return among_of(&c->among, keys, (uint32_t)n, all);
 }
 
 /* ---- what is asked --------------------------------------------------------------------------------------------------------------- */
@@ -254,7 +228,7 @@ static inline enum answer answer_of(const condition *c, const slot *s, size_t *w
     default: return NO;
   }
   slot key = *s;
-  return as_key(&key, 0) && is_among(c, &key) ? YES : NO;
+  return as_key(&key, 0) && is_among(&c->among, &key) ? YES : NO;
 }
 
 static inline void put_answer(enum answer a, uint32_t row, uint64_t *passed, uint64_t *maybe) {
