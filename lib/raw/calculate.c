@@ -406,19 +406,19 @@ value burrow_calculate_count(value v) {
 }
 
 /* the next of the documents that are its rows, which lie in the collection */
-static value next_rows_of(calculation *c, int only_keys) {
+static value next_rows_of(calculation *c, int only_keys, long most) {
   bytes kept[GIVEN];
   item found[GIVEN];
   uint32_t n = 0;
-  while (n < GIVEN && (kept[n] = next_kept(c->ordered))) n++;
+  while (n < GIVEN && n < most && (kept[n] = next_kept(c->ordered))) n++;
   raise_if(stored_documents(c->portion.from, kept, n, only_keys, found));
   return raw_list(found, n);
 }
 
 /* The next ones that the groups become, or those; none at the end. */
-value burrow_calculate_documents(value v, value only_keys) {
+value burrow_calculate_documents(value v, value only_keys, value most) {
   calculation *c = Calculation_val(v);
-  if (c->ordered && !c->are_groups) return next_rows_of(c, Bool_val(only_keys));
+  if (c->ordered && !c->are_groups) return next_rows_of(c, Bool_val(only_keys), Long_val(most));
   grouped *of = c->found ? c->found : found_by(c, 0, 0);
   item found[GIVEN];
   uint32_t n;

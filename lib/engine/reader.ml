@@ -114,17 +114,19 @@ let source w records selector ~wanted ?behind ?begun (way : Way.t) =
 
 let rec drop skip = function _ :: rest when skip > 0 -> drop (skip - 1) rest | batch -> (batch, skip)
 
-(* So many of a source but for the first [skip], in batches of no more than [at_once]. *)
-let rec some_of (w : _ Catalog.work) s ~skip ~limit ~at_once () =
+(* So many of a source but for the first [skip], which are passed over in large steps: no more than [at_once] of them first, and then twice as many
+   each time, as far as that goes. *)
+let rec some_of (w : _ Catalog.work) s ~skip ~limit ~at_once:some () =
   Catalog.keep_pace w;
   if limit = 0 || s.at_end () then (s.close (); Seq.Nil)
   else
     match s.pass with
-    | Some pass when skip > 0 -> some_of w s ~skip:(skip - pass skip) ~limit ~at_once ()
+    | Some pass when skip > 0 -> some_of w s ~skip:(skip - pass skip) ~limit ~at_once:some ()
     | _ -> (
-      match drop skip (s.next (if limit > at_once - skip then at_once else skip + limit)) with
-      | [], skip -> some_of w s ~skip ~limit ~at_once ()
-      | batch, _ -> Seq.Cons (batch, some_of w s ~skip:0 ~limit:(limit - List.length batch) ~at_once))
+      let wanted = Int.min limit some in
+      match drop skip (s.next (if skip > at_once - wanted then at_once else skip + wanted)) with
+      | [], skip -> some_of w s ~skip ~limit ~at_once:some ()
+      | batch, _ -> Seq.Cons (batch, some_of w s ~skip:0 ~limit:(limit - List.length batch) ~at_once:(Int.min at_once (2 * some))))
 
 (* The documents that match, [limit] of them but for the first [skip]. *)
 let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int) ?(at_once = at_once) (way : Way.t) : Raw.t list Seq.t =
@@ -229,15 +231,12 @@ let rec by_columns (w : _ Catalog.work) (c : Catalog.collection) records (q : Ob
     | Some columns -> (columns.plan, { weight with takes = Lazy.from_val columns.takes })
     | None -> (usual, weight))
 
-let has_columns (c : Catalog.collection) (q : Observer.query) (usual : Way.plan) =
-  match Sorter.fields q.order with
-  | [] -> false
-  | by -> Column_way.are_there c && Matcher.near q.selector = None && Option.is_none usual.text && not (List.mem_assoc Scored.field by)
+let has_columns (c : Catalog.collection) (q : Observer.query) = Sorter.fields q.order <> [] && Column_way.are_there c
 
 let planned ?(now = max_int) w c records (q : Observer.query) =
   let wanted = Int.min now (Observer.wanted q) in
   let usual = Way.plan w c records q.selector q.order ~reading:true ~wanted in
-  if has_columns c q usual then fst (by_columns w c records q ~wanted usual) else usual
+  if has_columns c q then fst (by_columns w c records q ~wanted usual) else usual
 
 (* the plan for a query, and what that takes *)
 type weighed = { asked : Observer.query; usual : Way.plan; weight : Way.weight }
@@ -245,13 +244,13 @@ type weighed = { asked : Observer.query; usual : Way.plan; weight : Way.weight }
 let weighed w c records (asked : Observer.query) =
   let wanted = Observer.wanted asked in
   let usual = Way.plan w c records asked.selector asked.order ~reading:true ~wanted in
-  let usual, weight = if has_columns c asked usual then by_columns w c records asked ~wanted usual else (usual, Way.weight ~wanted w c records usual) in
+  let usual, weight = if has_columns c asked then by_columns w c records asked ~wanted usual else (usual, Way.weight ~wanted w c records usual) in
   { asked; usual; weight }
 
 let way ?now w c records (q : Observer.query) = Way.followed w c q.selector (planned ?now w c records q)
 
 (* The first ones, as the columns of an index have told them, which are read once somebody asks for these. *)
-let told_by_columns ?(only_keys = ref false) (w : _ Catalog.work) c records (q : Observer.query) (way : Way.t) ~limit () =
+let told_by_columns ?(only_keys = ref false) (w : _ Catalog.work) c records (q : Observer.query) (way : Way.t) ~limit ~at_once () =
   let asked = Option.get (first_ones w c ?test:(if Matcher.is_all q.selector then None else Some (Raw.test q.selector)) q ~most:limit) in
   let t, close = begun w ?collation:q.collation ~matches:(matches w q.selector) asked in
   Column_way.read w records way asked t;
@@ -261,7 +260,7 @@ let told_by_columns ?(only_keys = ref false) (w : _ Catalog.work) c records (q :
     | Seq.Nil -> if not !only_keys then close (); Seq.Nil
     | Cons (batch, rest) -> if not !only_keys then Way.fetched way (List.length batch); Seq.Cons (batch, go rest)
   in
-  go (Calculate.documents ~only_keys t) ()
+  go (Calculate.documents ~only_keys ~at_once t) ()
 
 (* from near to far, where no index gives them so *)
 let by_distance ?most w records (q : Observer.query) near way =
@@ -292,7 +291,7 @@ let table (w : _ Catalog.work) (c : Catalog.collection) q =
 let texts w c records q way = Text_reader.find w records way q ~others:(fun selector plan -> matching w records selector (Way.again w c plan))
 let one_by_one found = Seq.map (fun it -> [ it ]) found
 
-let rec follow ?most ?only_keys w c records (q : Observer.query) (way : Way.t) =
+let rec follow ?most ?only_keys ?(at_once = at_once) w c records (q : Observer.query) (way : Way.t) =
   let limit = limit_of q and any_order = Sorter.fields q.order = [] in
   limited_to most
     (match Matcher.near q.selector with
@@ -306,15 +305,15 @@ let rec follow ?most ?only_keys w c records (q : Observer.query) (way : Way.t) =
        let wanted = Num.sum skip limit in
        let sorting ?most () = sorting w records q.selector q.order ~wanted ?most ?only_keys way in
        match way.plan.instead with
-       | None when Option.is_some (Column_way.index way.plan) -> told_by_columns ?only_keys w c records q way ~limit
-       | None when in_order -> matching w records q.selector way ~skip ~limit
+       | None when Option.is_some (Column_way.index way.plan) -> told_by_columns ?only_keys w c records q way ~limit ~at_once
+       | None when in_order -> matching w records q.selector way ~skip ~limit ~at_once
        | None -> fun () -> some_of w (Option.get (sorting ())) ~skip ~limit ~at_once ()
        | Some (enough, other) -> (
          let found =
            if in_order then Option.map Seq.return (only_soon w (source w records q.selector ~wanted way) ~skip ~limit ~most:enough)
            else Option.map (fun source -> some_of w source ~skip ~limit ~at_once) (sorting ~most:enough ())
          in
-         match found with Some found -> found | None -> follow ?most ?only_keys w c records q (Way.instead w way (Lazy.force other)))))
+         match found with Some found -> found | None -> follow ?most ?only_keys ~at_once w c records q (Way.instead w way (Lazy.force other)))))
 
 let found ?most w c q = match table w c q with None -> Seq.empty | Some records -> follow ?most w c records q (way w c records q)
 let given batches give = List.concat (List.of_seq (Seq.map (List.map give) batches))
@@ -531,10 +530,10 @@ let next_into ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q
   | Some records, None -> (
     let left = limit_of q in
     let way = way w c records q ~now:(if Matcher.near q.selector = None then max_int else Num.sum q.skip docs) in
-    (* of the others only the keys are kept *)
+    (* of the others only the keys are kept, and so no more are looked up at first than are asked for *)
     let all way =
       let only_keys = ref false in
-      let { more; _ } = take (follow ?most ~only_keys w c records q way) in
+      let { more; _ } = take (follow ?most ~only_keys ~at_once:(Int.min docs at_once) w c records q way) in
       only_keys := true;
       keys (match more with None -> [] | Some more -> List.concat_map (List.map Raw.key) (List.of_seq more))
     in

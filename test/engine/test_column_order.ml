@@ -98,7 +98,8 @@ let%test_unit "only the first ones are read" =
       check_read "by what the columns do not have" lie (find ~sort:[ ("x", up) ] ~limit:10 ());
       check_read "of those that something else says" lie (find ~q:[ ("c", i 1) ] ~limit:10 ());
       check_read "that as well, if it is named" [ ("columns", 5000, 5010) ] (find ~hint:"columns" ~q:[ ("c", i 1) ] ~limit:10 ());
-      check_read "in the order of the ids" [ ("", 0, 10) ] (fun effort -> Engine.find db ~effort ~sort:(d [ ("_id", up) ]) ~limit:10 c all);
+      check_read "in the order of the ids" [ ("", 0, 10) ] (find ~sort:[ ("_id", up) ] ~limit:10 ());
+      check_read "in that as well, if it is named" [ ("columns", 5000, 10) ] (find ~hint:"columns" ~sort:[ ("_id", up) ] ~limit:10 ());
       let some_of = Engine.aggregate db c [ stage "$match" (d some); stage "$sort" (d [ ("a", down) ]); stage "$limit" (i 3) ] in
       check_docs "as the first stages" some_of (Engine.find db ~sort:(d [ ("a", down) ]) ~limit:3 c (d some));
       (* whoever changes the first one *)
@@ -114,30 +115,32 @@ let%test_unit "only the first ones are read" =
       check_eq "the greatest of them" ~show:show_docs ~expected:(List.init 10 (fun k -> i (39 - k)) |> List.map (fun a -> d [ ("a", a) ])) ~got:(List.map (fun doc -> d [ ("a", Option.get (Bson.get doc "a")) ]) found);
       check_eq "found by the columns" ~show:Fun.id ~expected:"columns" ~got:(String.concat ", " (List.map is_told_by (Effort.looks effort)));
       let keys = Effort.keys effort - 5000 and documents = Effort.documents effort - 10 in
-      check (Printf.sprintf "after %d entries and %d documents by the index" keys documents) (keys > 100 && keys < 1000 && documents <= keys))
+      check (Printf.sprintf "after %d entries and %d documents by the index" keys documents) (keys > 300 && keys < 400 && documents <= keys))
 
 (* Where documents lie in the order of their ids nobody has to ask for these. Elsewhere each document says its own, for it is not in the columns. *)
 let%test_unit "the ids say which one of two comes first, however they lie" =
-  let ask what ?collation ?kind ?vars ~looked_up id =
+  let ask what ?collation ?kind ?vars ?(by = fun n -> i (n mod 4)) ~looked_up ?(by_ids = looked_up) id =
     with_db (fun db ->
         let c = Engine.collection db "t" in
         Engine.create_collection db c ?collation ?kind ();
-        let docs = List.init 2000 (fun n -> d [ ("_id", id (n * 7919 mod 2000)); ("b", i (n mod 4)) ]) in
+        let docs = List.init 2000 (fun n -> d [ ("_id", id (n * 7919 mod 2000)); ("b", by n) ]) in
         ignore (Engine.insert_many db c docs);
         columns db c [ "b" ];
-        let is_right sort =
-          let sort = d sort and effort = Effort.make () in
+        let is_right by =
+          let sort = d by and effort = Effort.make () in
           let in_order = Query.Sorter.sort_by (Query.Sorter.compile ?vars sort) Fun.id (List.to_seq docs) in
           check_docs (what ^ ", by " ^ Bson.to_string sort) (take 7 (drop 3 in_order)) (Engine.find db ~effort ~hint:"columns" ?vars ~sort ~skip:3 ~limit:7 c all);
-          check_eq (what ^ ", looked up") ~show:string_of_int ~expected:looked_up ~got:(Effort.documents effort)
+          check_eq (what ^ ", looked up") ~show:string_of_int ~expected:(if List.mem_assoc "b" by then looked_up else by_ids) ~got:(Effort.documents effort)
         in
         List.iter is_right [ [ ("b", up); ("_id", up) ]; [ ("b", down); ("_id", down) ]; [ ("_id", down) ]; [ ("_id", up) ] ])
   in
   let vars = any_case () in
-  let text n = s (Printf.sprintf "%c%d" "aAbB".[n mod 4] n) in
+  let text n = s (Printf.sprintf "%c%d" "aAbB".[n mod 4] n) and by n = s (List.nth [ "\u{30000}a"; "\u{30000}A"; "\u{30000}b"; "\u{30000}B" ] (n mod 4)) in
   ask "numbers" ~looked_up:7 (fun n -> i n);
   ask "texts" ~looked_up:7 text;
   ask "in the order of a language" ?collation:vars.collation ~vars ~looked_up:7 text;
+  (* C knows no letter behind U+2FFFF, and OCaml asks the documents *)
+  ask "by texts that OCaml has to put in the order of a language" ?collation:vars.collation ~vars ~by ~looked_up:2007 ~by_ids:7 text;
   ask "in another order than that of the language" ~vars ~looked_up:2007 text;
   ask "as they came" ~kind:(Kind.capped 1_000_000) ~looked_up:2007 (fun n -> i n);
   ask "too long to lie in their order" ~looked_up:2007 (fun n -> s (String.make 1500 'm' ^ string_of_int n))
@@ -152,13 +155,51 @@ let%test_unit "little by little" =
       let expected = Engine.find db ~hint:"columns" ~sort c q in
       check_eq "all of them" ~show:string_of_int ~expected:1112 ~got:(List.length expected);
       let cursor = Engine.cursor db ~hint:"columns" ~sort c q in
-      let first = Engine.next cursor 100 in
+      let next n =
+        let effort = Effort.make () in
+        let some = Engine.next ~effort cursor n in
+        check_eq "read as they are asked for" ~show:string_of_int ~expected:n ~got:(Effort.documents effort);
+        some
+      in
+      let first = List.concat_map next [ 100; 50 ] in
       (* who is gone does not come, and who comes later is not there *)
       let gone = List.nth expected 500 in
       ignore (Engine.remove db c (d [ ("_id", Option.get (Bson.get gone "_id")) ]));
       ignore (Engine.insert db c (d [ ("_id", i 9999); ("a", i 2500); ("b", i 0) ]));
       let rest = to_its_end cursor 257 in
       check_docs "in parts" (List.filter (fun doc -> not (Bson.same doc gone)) expected) (first @ rest))
+
+(* Of the first ones few are looked up at once, and then more and more, but however many there are, all of them come. *)
+let%test_unit "as many as there are" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" and many = 20_000 in
+      ignore (Engine.insert_many db c (List.init many (fun n -> d [ ("_id", i n); ("a", i (n * 7919 mod many)) ])));
+      columns db c [ "a" ];
+      let sort = d [ ("a", up) ] in
+      let are_all what found =
+        check_eq what ~show:string_of_int ~expected:many ~got:(List.length found);
+        check (what ^ ", in their order") (List.for_all2 (fun a doc -> Bson.get doc "a" = Some (i a)) (List.init many Fun.id) found)
+      in
+      are_all "at once" (Engine.find db ~hint:"columns" ~sort c all);
+      are_all "little by little" (to_its_end ~most:many (Engine.cursor db ~hint:"columns" ~sort c all) 3000))
+
+(* Nobody but an index of places knows how near something is, whatever the columns have of it. *)
+let%test_unit "what is near, in an order that the columns have" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" and plain = Engine.collection db "plain" in
+      let docs = List.init 3000 (fun n -> d [ ("_id", i n); ("a", i (n * 7919 mod 97)); ("p", l [ Bson.float (float_of_int (n mod 60) /. 10.); Bson.float (float_of_int (n / 60) /. 10.) ]) ]) in
+      List.iter (fun c -> ignore (Engine.insert_many db c docs); index db c [ ("p", s "2dsphere") ]) [ c; plain ];
+      columns db c [ "a"; "p" ];
+      let near meters = d [ ("p", d [ ("$nearSphere", l [ i 3; i 2 ]); ("$maxDistance", Bson.float (meters /. 6378100.)) ]) ] in
+      let is_same q sort =
+        let find c = Engine.find db ~sort:(d sort) ~limit:9 c (d q) in
+        check_docs (Bson.to_string (d q)) (find plain) (find c)
+      in
+      List.iter
+        (fun sort ->
+          is_same (Bson.fields (near 30_000.)) sort;
+          is_same (("a", d [ ("$lt", i 50) ]) :: Bson.fields (near 400_000.)) sort)
+        [ [ ("a", up); ("_id", up) ]; [ ("a", down); ("_id", up) ]; [ ("_id", down) ] ])
 
 let%test_unit "what is refused" =
   let arrays = [ d [ ("_id", i 1); ("a", l [ i 1; i 2 ]); ("b", l [ i 3 ]) ]; d [ ("_id", i 2); ("a", i 5); ("b", i 1) ] ] in

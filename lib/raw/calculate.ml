@@ -45,7 +45,7 @@ external sort : nativeint -> string list -> unit = "burrow_calculate_sort"
 external ends_before : nativeint -> int -> bool = "burrow_calculate_ends_before" [@@noalloc]
 external arrived : nativeint -> int -> int = "burrow_calculate_arrived" [@@noalloc]
 external count : nativeint -> int = "burrow_calculate_count" [@@noalloc]
-external documents_of : nativeint -> only_keys:bool -> Raw.t list = "burrow_calculate_documents"
+external documents_of : nativeint -> only_keys:bool -> int -> Raw.t list = "burrow_calculate_documents"
 
 let begin_ ?collation ?(pace = Pace.now) ~matches (asked : Calculation.t) =
   let computed = Option.fold ~none:0 ~some:(fun ((f : Formula.t), _) -> Array.length f.results) asked.computed in
@@ -155,5 +155,7 @@ let sift t raws =
 
 let count t = count t.handle
 let are_few t most = count t <= most && gathered t / 10 <= most
-let rec documents ?(only_keys = ref false) t () =
-  match documents_of t.handle ~only_keys:!only_keys with [] -> Seq.Nil | raws -> Seq.Cons (raws, documents ~only_keys t)
+let rec documents ?(only_keys = ref false) ?(at_once = 256) t () =
+  match documents_of t.handle ~only_keys:!only_keys at_once with
+  | [] -> Seq.Nil
+  | raws -> Seq.Cons (raws, documents ~only_keys ~at_once:(Int.min 256 (2 * at_once)) t)

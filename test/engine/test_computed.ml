@@ -57,6 +57,14 @@ let%test_unit "the same documents as one after the other, and nothing more is re
       done);
   check (Printf.sprintf "%d found" !found) (!found > 30_000)
 
+let%test_unit "what is skipped is passed over in large steps" =
+  with_docs (List.init 3000 document) (fun db c ->
+      let sort = d [ ("count", up); ("_id", up) ] and q = d [ expr "$ne" (of_two "$ifNull" (s "$price") (i 7)) (s "$cost") ] and steps = ref 0 in
+      let cursor = Engine.cursor db ~sort ~skip:2000 ~limit:3 c q in
+      let found = Engine.next ~pace:(fun () -> incr steps) cursor 1 in
+      check_docs "the first behind them" (Engine.find db ~sort ~skip:2000 ~limit:1 c q) found;
+      check (Printf.sprintf "%d steps" !steps) (!steps < 100))
+
 (* A document that comes behind the last one that is wanted is looked at by nobody. *)
 let%test_unit "a mistake behind the last one that is wanted" =
   let docs = List.init 1000 (fun k -> d [ ("_id", i k); ("a", i (1000 - k)); ("by", i (if k = 700 then 0 else 2)) ]) in

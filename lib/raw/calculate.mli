@@ -62,7 +62,8 @@ val count : t -> int
 val are_few : t -> int -> bool
 (** Whether they are so many at most, and have gathered no more than ten times as many values in arrays. *)
 
-val documents : ?only_keys:bool ref -> t -> Raw.t list Seq.t
+val documents : ?only_keys:bool ref -> ?at_once:int -> t -> Raw.t list Seq.t
 (** Those that the groups become, in the order in which these were found, or that of the [Rows]: so many of them as can be read at once, which are gone when the
     next ones come. But [Rows] out of {!columns} are documents of the collection, and stay.
-    @param only_keys of these nobody needs more than the {!Raw.val-key} from when on this is true, so they are not looked up. They are there until {!close}. *)
+    @param only_keys of these nobody needs more than the {!Raw.val-key} from when on this is true, so they are not looked up. They are there until {!close}.
+    @param at_once so many of these come first, and then twice as many each time, as far as that goes *)

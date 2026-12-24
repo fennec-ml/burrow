@@ -128,6 +128,9 @@ let%test_unit "beside an index of columns" =
       index c ~name:"columns" ~options:{|{"wildcardProjection": {"n": 1, "a": 1}}|} {|{"$**": "columnstore"}|};
       let asked = {|{"$text": {"$search": "green"}, "n": 1}|} in
       check_eq "counted" ~expected:200 ~got:(count c (of_json asked));
+      let first sort = found c ~sort ~limit:3 {|{"$text": {"$search": "green"}}|} in
+      check_eq "in an order that they have" ~expected:[ 2; 8; 14 ] ~got:(first {|{"n": -1, "_id": 1}|});
+      check_eq "in one that only the words know" ~expected:[ 1200; 1198; 1196 ] ~got:(first {|{"s": {"$meta": "textScore"}, "_id": -1}|});
       gives "in groups" {|[{"_id": 1, "all": 200}]|}
         (aggregate c [ of_json (Printf.sprintf {|{"$match": %s}|} asked); of_json {|{"$group": {"_id": "$n", "all": {"$sum": 1}}}|} ]))
 
