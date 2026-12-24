@@ -101,16 +101,37 @@ exception Too_large
 
 (* ---- what grows ------------------------------------------------------------------------------------------ *)
 
+(* What a row has at a path. It gets a number when all is known, for only then it is certain who needs it. *)
+type it = At of Path.t | Is of node
+
+(* A node with its number, the level that it belongs to, and which walk over each of the levels that have to be gone through before. *)
+type made = { number : int; it : it; level : int; walks : (int * int) list; fails : bool  (* or can, for some rows *); hash : int }
+
 (* The elements of one array can be gone through for several reasons, all at once if they are wanted for the same rows. Of two parts of which one is not always
    needed that is not said: those have different numbers here. *)
-type growing = { above : int; rows : rows; reason : int; paths : Path.t Dynarray.t }
+type growing = { above : int; rows : rows; input : made option  (* of Elements_of *); reason : int }
+
+(* Most have few parts, and an array for these is there at once: for any number of them somebody else has to be called. *)
+let numbers_of number : made list -> int array = function
+  | [] -> [||]
+  | [ a ] -> [| number a |]
+  | [ a; b ] -> let a = number a in [| a; number b |]
+  | [ a; b; c ] -> let a = number a in let b = number b in [| a; b; number c |]
+  | l -> Array.of_list (List.map number l)
+
+let renumbered numbers = function
+  | [||] -> [||]
+  | [| a |] -> [| numbers.(a) |]
+  | [| a; b |] -> [| numbers.(a); numbers.(b) |]
+  | [| a; b; c |] -> [| numbers.(a); numbers.(b); numbers.(c) |]
+  | l -> Array.map (fun n -> numbers.(n)) l
 
 type building = {
-  nodes : node Dynarray.t;
-  places : int Dynarray.t;  (* the level of each *)
-  walks : (int * int) list Dynarray.t;  (* and of a level that has to be gone through before, which walk *)
-  numbers : (node, int) Hashtbl.t;
-  levels : growing Dynarray.t;
+  mutable nodes : made list;  (* the last one first *)
+  mutable count : int;
+  known : made list array;  (* the same by their hashes *)
+  mutable levels : growing array;  (* so many of them are there: *)
+  mutable n_levels : int;
   mutable reasons : int;
   mutable looks : int;
 }
@@ -118,111 +139,129 @@ type building = {
 (* What is constant is so for the rows of all levels. *)
 let anywhere = -1
 
+let add_level b level =
+  if b.n_levels = Array.length b.levels then b.levels <- Array.append b.levels (Array.make (b.n_levels + 3) level);
+  b.levels.(b.n_levels) <- level;
+  b.n_levels <- b.n_levels + 1
+
 let look b =
   b.looks <- b.looks + 1;
   if b.looks > most_looks then raise_notrace Too_large
 
-let level_of b n = Dynarray.get b.places n
-let walks_of b n = Dynarray.get b.walks n
-let is_unknown b n = Dynarray.get b.nodes n = Unknown
-let path_at b level k = Dynarray.get (Dynarray.get b.levels level).paths k
+let is_unknown made = match made.it with Is Unknown -> true | _ -> false
+let mix hash n = (31 * hash) + n
 
-let add b ?(walks = []) level node =
+(* Names are short, and nobody else is to be called for them. *)
+let rec hash_of_path hash (path : Path.t) =
+  let hash = ref (mix hash 0) in
+  for i = 0 to String.length path.name - 1 do hash := mix !hash (Char.code path.name.[i]) done;
+  match path.rest with None -> !hash | Some rest -> hash_of_path !hash rest
+
+let hash_of level = function
+  | At path -> hash_of_path level path
+  | Is (Call (_, parts) | Object (_, parts)) -> Array.fold_left mix level parts
+  | Is node -> Hashtbl.hash node
+
+let is_same a b = match (a, b) with At a, At b -> Path.compare a b = 0 | Is a, Is b -> a = b | At _, Is _ | Is _, At _ -> false
+
+let add b ?(walks = []) ?(fails = false) level it =
   look b;
-  match Hashtbl.find_opt b.numbers node with
-  | Some n -> n
-  | None ->
-    let n = Dynarray.length b.nodes in
-    if n = most_nodes then raise_notrace Too_large;
-    Hashtbl.add b.numbers node n;
-    Dynarray.add_last b.nodes node;
-    Dynarray.add_last b.places level;
-    Dynarray.add_last b.walks walks;
-    n
+  let hash = hash_of level it in
+  let place = hash land (Array.length b.known - 1) in
+  let rec find = function
+    | made :: others -> if made.hash = hash && made.level = level && is_same made.it it then made else find others
+    | [] ->
+      if b.count = most_nodes then raise_notrace Too_large;
+      let made = { number = b.count; it; level; walks; fails; hash } in
+      b.count <- b.count + 1;
+      b.nodes <- made :: b.nodes;
+      b.known.(place) <- made :: b.known.(place);
+      made
+  in
+  find b.known.(place)
 
-let unknown b = add b anywhere Unknown
+let unknown b = add b anywhere (Is Unknown) ~fails:true
+let field b level path = add b level (At path)
 
 let constant b v =
-  if v == missing then add b anywhere (Constant "")
-  else
-    match Codec.encode (Document [ ("", v) ]) with
-    (* behind the size there are the type, the name, which is a zero, and the value, and then the zero of the document *)
-    | s -> add b anywhere (Constant (String.sub s 4 1 ^ String.sub s 6 (String.length s - 7)))
-    | exception Refused.Refused _ -> unknown b
-
-let field b level path =
-  let paths = (Dynarray.get b.levels level).paths in
-  let rec number k =
-    look b;
-    if k = Dynarray.length paths then Dynarray.add_last paths path;
-    if Dynarray.get paths k = path then k else number (k + 1)
-  in
-  add b level (Field (level, number 0))
+  if v == missing then add b anywhere (Is (Constant ""))
+  else match Codec.encode (Document [ ("", v) ]) with s -> add b anywhere (Is (Constant s)) | exception Refused.Refused _ -> unknown b
 
 (* What a row of this level has of a node: that which the row has where it belongs to. *)
-let rec raised b level n =
-  let own = level_of b n in
-  if own = level || own = anywhere then n
+let rec raised b level made =
+  if made.level = level || made.level = anywhere then made
   else
-    let { above; rows; _ } = Dynarray.get b.levels level in
-    let n = if rows = Turns_over own then n else raised b above n in
-    add b level ~walks:(walks_of b n) (Outer (level, n))
+    let { above; rows; _ } = b.levels.(level) in
+    let made = match rows with Turns_over l when l = made.level -> made | _ -> raised b above made in
+    add b level ~walks:made.walks ~fails:made.fails (Is (Outer (level, made.number)))
 
 let later all others =
   let add all (level, walk) = if walk > Option.value ~default:0 (List.assoc_opt level all) then (level, walk) :: List.remove_assoc level all else all in
   List.fold_left add all others
 
-let walks_of_all b = List.fold_left (fun all n -> later all (walks_of b n)) []
+let walks_of parts = List.fold_left (fun all made -> later all made.walks) [] parts
 
 (* Each level is inside of those before it, as far as it has to do with them. *)
-let innermost b = List.fold_left (fun level n -> Int.max level (level_of b n)) 0
+let innermost parts = List.fold_left (fun level made -> Int.max level made.level) 0 parts
 
 (* Whether what every row needs is unknown. *)
-let is_hopeless b operator parts =
-  let last = List.length parts - 1 in
+let is_hopeless operator parts =
   match (operator, parts) with
-  | (Both | Either | First_there), first :: _ -> is_unknown b first
-  | Choose, first :: _ -> is_unknown b first || List.for_all (is_unknown b) (List.filteri (fun i _ -> i land 1 = 1 || i = last) parts)
-  | _ -> List.exists (is_unknown b) parts
+  | (Both | Either | First_there), first :: _ -> is_unknown first
+  | Choose, first :: _ ->
+    let last = List.length parts - 1 in
+    is_unknown first || List.for_all is_unknown (List.filteri (fun i _ -> i land 1 = 1 || i = last) parts)
+  | _ -> List.exists is_unknown parts
 
-let made b parts make =
-  let level = innermost b parts in
-  add b level ~walks:(walks_of_all b parts) (make (List.map (raised b level) parts))
+(* These take whatever there is. All others refuse something. *)
+let takes_all = function
+  | Equal | Different | Less | At_most | More | At_least | Compare | Both | Either | Not | Choose | First_there | After | Type_of | Is_number | Is_array | Array_of -> true
+  | _ -> false
 
-let call b operator parts = if is_hopeless b operator parts then unknown b else made b parts (fun parts -> Call (operator, Array.of_list parts))
+let of_parts b ?(fails = false) parts make =
+  let level = innermost parts in
+  let numbers = numbers_of (fun part -> (raised b level part).number) parts in
+  add b level ~walks:(walks_of parts) ~fails:(fails || List.exists (fun part -> part.fails) parts) (Is (make numbers))
+
+let call b operator parts =
+  if is_hopeless operator parts then unknown b else of_parts b ~fails:(not (takes_all operator)) parts (fun parts -> Call (operator, parts))
 
 (* ---- lists -------------------------------------------------------------------------------------------------- *)
 
 (* An array that nobody has made: the elements of another one that pass some tests, or what is computed for each. [bare] is the same as the value, but there can be
    nothing where that is null. *)
-type list_ = { level : int; steps : step list; value : int; bare : int }
+type each = If of made | As of made
+type list_ = { level : int; steps : each list; value : made; bare : made }
 
-let node_of = function Passes n | Becomes n -> n
+let made_by = function If made | As made -> made
+let step = function If made -> Passes made.number | As made -> Becomes made.number
 
 let elements b ~above ~reason ?(loose = false) input =
-  let rows = Elements_of { input = raised b above input; loose } in
+  let input = raised b above input in
   let rec find level =
     look b;
-    if level = Dynarray.length b.levels then Dynarray.add_last b.levels { above; rows; reason; paths = Dynarray.create () };
-    let l = Dynarray.get b.levels level in
-    if l.above = above && l.rows = rows && l.reason = reason then level else find (level + 1)
+    if level = b.n_levels then add_level b { above; rows = Elements_of { input = input.number; loose }; input = Some input; reason };
+    let l = b.levels.(level) in
+    let is_it = match l.rows with Elements_of its -> its.input = input.number && its.loose = loose && l.above = above && l.reason = reason | _ -> false in
+    if is_it then level else find (level + 1)
   in
   let level = find 0 in
-  let value = add b level (Field (level, -1)) in
+  let value = add b level (Is (Field (level, -1))) in
   { level; steps = []; value; bare = value }
 
 (* What it needs that is found out by going over the same level has to be known before. *)
 let over b l others make =
   let at = raised b l.level in
-  let steps = List.map (function Passes n -> Passes (at n) | Becomes n -> Becomes (at n)) l.steps and value = at l.value in
-  let { above; rows; _ } = Dynarray.get b.levels l.level in
-  let input = match rows with Elements_of { input; _ } -> [ input ] | _ -> [] in
-  let parts = input @ (value :: List.map node_of steps) @ others in
-  if List.exists (is_unknown b) parts then unknown b
+  let steps = List.map (function If made -> If (at made) | As made -> As (at made)) l.steps in
+  let value = at l.value in
+  let { above; input; _ } = b.levels.(l.level) in
+  let parts = Option.to_list input @ (value :: List.map made_by steps) @ others in
+  if List.exists is_unknown parts then unknown b
   else
-    let walks = walks_of_all b parts in
+    let walks = walks_of parts in
     let walk = 1 + Option.value ~default:0 (List.assoc_opt l.level walks) in
-    add b above ~walks:(later walks [ (l.level, walk) ]) (make { level = l.level; walk; steps = Array.of_list steps; value })
+    let over = { level = l.level; walk; steps = Array.of_list (List.map step steps); value = value.number } in
+    add b above ~walks:(later walks [ (l.level, walk) ]) ~fails:true (Is (make over))
 
 (* Who gives one of them as it is has to say null, and to all others both are the same. *)
 let gathered b operator l =
@@ -231,25 +270,77 @@ let gathered b operator l =
 
 (* ---- terms ------------------------------------------------------------------------------------------------------ *)
 
-type env = { slots : (int * int) list; reason : int; depth : int }
+type env = { slots : (int * made) list; reason : int; depth : int }
 
 let apart b env =
   b.reasons <- b.reasons + 1;
   { env with reason = b.reasons }
 
-let operators =
-  Hashtbl.of_seq
-    (List.to_seq
-       [ ("$add", Add); ("$subtract", Subtract); ("$multiply", Multiply); ("$divide", Divide); ("$mod", Mod); ("$abs", Abs); ("$ceil", Ceil);
-         ("$floor", Floor); ("$round", Round); ("$trunc", Trunc); ("$sqrt", Sqrt); ("$exp", Exp); ("$ln", Ln); ("$log10", Log10); ("$log", Log);
-         ("$pow", Pow); ("$sigmoid", Sigmoid); ("$sin", Sin); ("$cos", Cos); ("$tan", Tan); ("$asin", Asin); ("$acos", Acos); ("$atan", Atan);
-         ("$atan2", Atan2); ("$sinh", Sinh); ("$cosh", Cosh); ("$tanh", Tanh); ("$asinh", Asinh); ("$acosh", Acosh); ("$atanh", Atanh);
-         ("$degreesToRadians", To_radians); ("$radiansToDegrees", To_degrees); ("$eq", Equal); ("$ne", Different); ("$lt", Less); ("$lte", At_most);
-         ("$gt", More); ("$gte", At_least); ("$cmp", Compare); ("$and", Both); ("$or", Either); ("$not", Not); ("$cond", Choose); ("$switch", Choose);
-         ("$ifNull", First_there); ("$type", Type_of); ("$isNumber", Is_number); ("$isArray", Is_array); ("$bsonSize", Size_in_bytes);
-         ("$getField", Field_of); ("$size", Size); ("$arrayElemAt", Element_at); ("$first", First); ("$last", Last); ("$in", Is_among);
-         ("$anyElementTrue", Any); ("$allElementsTrue", Every); ("$sum", Sum); ("$avg", Average); ("$min", Least); ("$max", Greatest);
-         ("$stdDevPop", Deviation_of_all); ("$stdDevSamp", Deviation_of_some) ])
+let operator_of : string -> operator option = function
+  | "$add" -> Some Add
+  | "$subtract" -> Some Subtract
+  | "$multiply" -> Some Multiply
+  | "$divide" -> Some Divide
+  | "$mod" -> Some Mod
+  | "$abs" -> Some Abs
+  | "$ceil" -> Some Ceil
+  | "$floor" -> Some Floor
+  | "$round" -> Some Round
+  | "$trunc" -> Some Trunc
+  | "$sqrt" -> Some Sqrt
+  | "$exp" -> Some Exp
+  | "$ln" -> Some Ln
+  | "$log10" -> Some Log10
+  | "$log" -> Some Log
+  | "$pow" -> Some Pow
+  | "$sigmoid" -> Some Sigmoid
+  | "$sin" -> Some Sin
+  | "$cos" -> Some Cos
+  | "$tan" -> Some Tan
+  | "$asin" -> Some Asin
+  | "$acos" -> Some Acos
+  | "$atan" -> Some Atan
+  | "$atan2" -> Some Atan2
+  | "$sinh" -> Some Sinh
+  | "$cosh" -> Some Cosh
+  | "$tanh" -> Some Tanh
+  | "$asinh" -> Some Asinh
+  | "$acosh" -> Some Acosh
+  | "$atanh" -> Some Atanh
+  | "$degreesToRadians" -> Some To_radians
+  | "$radiansToDegrees" -> Some To_degrees
+  | "$eq" -> Some Equal
+  | "$ne" -> Some Different
+  | "$lt" -> Some Less
+  | "$lte" -> Some At_most
+  | "$gt" -> Some More
+  | "$gte" -> Some At_least
+  | "$cmp" -> Some Compare
+  | "$and" -> Some Both
+  | "$or" -> Some Either
+  | "$not" -> Some Not
+  | "$cond" -> Some Choose
+  | "$switch" -> Some Choose
+  | "$ifNull" -> Some First_there
+  | "$type" -> Some Type_of
+  | "$isNumber" -> Some Is_number
+  | "$isArray" -> Some Is_array
+  | "$bsonSize" -> Some Size_in_bytes
+  | "$getField" -> Some Field_of
+  | "$size" -> Some Size
+  | "$arrayElemAt" -> Some Element_at
+  | "$first" -> Some First
+  | "$last" -> Some Last
+  | "$in" -> Some Is_among
+  | "$anyElementTrue" -> Some Any
+  | "$allElementsTrue" -> Some Every
+  | "$sum" -> Some Sum
+  | "$avg" -> Some Average
+  | "$min" -> Some Least
+  | "$max" -> Some Greatest
+  | "$stdDevPop" -> Some Deviation_of_all
+  | "$stdDevSamp" -> Some Deviation_of_some
+  | _ -> None
 
 let path_of names = if List.compare_length_with names longest > 0 then raise_notrace Too_large else Path.of_names names
 let rec names_in (path : Path.t) = path.name :: Option.fold ~none:[] ~some:names_in path.rest
@@ -266,7 +357,7 @@ let rec level_in b env (t : Term.t) =
   look b;
   match t with
   | Constant _ -> 0
-  | Computed { form = Slot n; _ } -> Option.fold ~none:0 ~some:(fun n -> Int.max 0 (level_of b n)) (List.assoc_opt n env.slots)
+  | Computed { form = Slot n; _ } -> Option.fold ~none:0 ~some:(fun (made : made) -> Int.max 0 made.level) (List.assoc_opt n env.slots)
   | Computed { form; _ } -> List.fold_left (fun level t -> Int.max level (level_in b env t)) 0 (parts_of form)
 
 let rec names_slot b slot (t : Term.t) =
@@ -279,14 +370,11 @@ let rec is_fixed b (t : Term.t) =
   match t with
   | Constant _ | Computed { form = Always _ | Cell _; _ } -> true
   | Computed { form = Other | Root | Slot _ | Let _ | Loop _; _ } -> false
+  | Computed { form = Along (_, t); _ } -> is_fixed b t
   | Computed { form; _ } -> List.for_all (is_fixed b) (parts_of form)
 
-let rec can_fail b n =
-  look b;
-  match Dynarray.get b.nodes n with
-  | Constant _ | Field _ | Place _ | So_far _ -> false
-  | Outer (_, n) -> can_fail b n
-  | _ -> true
+(* behind the size there are the type, the name, which is a zero, and the size of the text, and behind it two zeros *)
+let text_in constant = String.sub constant 10 (String.length constant - 12)
 
 let rec node b env (t : Term.t) =
   look b;
@@ -294,35 +382,35 @@ let rec node b env (t : Term.t) =
   let env = { env with depth = env.depth + 1 } in
   match t with
   | Constant v | Computed { form = Always v; _ } -> constant b v
+  | Computed { form = Along (names, Computed { form = Root; _ }); _ } -> field b 0 (path_of names)
   | t when is_fixed b t -> ( match value nowhere t with v -> constant b v | exception Refused.Refused _ -> unknown b)
   | Computed { form; _ } -> (
     match form with
-    | Root -> add b 0 (Field (0, -1))
+    | Root -> add b 0 (Is (Field (0, -1)))
     | Slot n -> List.assoc n env.slots
     | Along (names, t) -> along b names (node b env t)
     | Object fields ->
       let parts = List.map (fun (_, t) -> node b env t) fields in
-      if List.exists (is_unknown b) parts then unknown b
-      else made b parts (fun parts -> Object (Array.of_list (List.map fst fields), Array.of_list parts))
+      if List.exists is_unknown parts then unknown b else of_parts b parts (fun parts -> Object (Array.of_list (List.map fst fields), parts))
     | Elements l -> call b Array_of (List.map (node b env) l)
     | Let (vars, body) -> let_ b env vars body
     | Loop _ -> ( match list b env ~above:(level_in b env t) t with Some l -> gathered b Array_of l | None -> reduce b env t)
-    | Operator (op, l) -> ( match Hashtbl.find_opt operators op with Some op -> operator b env op l | None -> unknown b)
+    | Operator (op, l) -> ( match operator_of op with Some op -> operator b env op l | None -> unknown b)
     | Other | Always _ | Cell _ | Named _ -> unknown b)
 
 (* A path in a field is another field. But with two names behind it there can be an array between them, and what comes then depends on where one begins. *)
-and along b names n =
-  match Dynarray.get b.nodes n with
-  | Unknown -> n
-  | Field (level, -1) -> field b level (path_of names)
-  | Field (level, k) when (path_at b level k).rest = None -> field b level (path_of ((path_at b level k).name :: names))
-  | _ -> made b [ n ] (fun parts -> Along (path_of names, List.hd parts))
+and along b names made =
+  match made.it with
+  | Is Unknown -> made
+  | Is (Field (level, _)) -> field b level (path_of names)
+  | At { name; rest = None; _ } -> field b made.level (path_of (name :: names))
+  | _ -> of_parts b [ made ] (fun parts -> Along (path_of names, parts.(0)))
 
 (* All variables are computed, whether the rest needs them or not. *)
 and let_ b env vars body =
   let vars = List.map (fun (slot, t) -> (slot, node b env t)) vars in
   let body = node b { env with slots = List.rev_append vars env.slots } body in
-  match List.filter (can_fail b) (List.map snd vars) with [] -> body | vars -> call b After (vars @ [ body ])
+  match List.filter (fun made -> made.fails) (List.map snd vars) with [] -> body | vars -> call b After (vars @ [ body ])
 
 and operator b env (op : operator) (l : Term.t list) =
   let lazily = List.map (fun t -> node b (apart b env) t) in
@@ -333,20 +421,21 @@ and operator b env (op : operator) (l : Term.t list) =
     let others = lazily others in
     (* it fails if no test holds and there is nothing for that *)
     call b op ((first :: others) @ if List.length l land 1 = 0 then [ unknown b ] else [])
-  | Field_of, [ name; input ] -> field_of b (node b env name) (node b env input)
+  | Field_of, [ name; input ] ->
+    let input = node b env input in
+    field_of b (node b env name) input
   | Element_at, [ t; Constant (Int ((0 | -1) as i)) ] -> operator b env (if i = 0 then First else Last) [ t ]
   | (Sum | Average | Least | Greatest | Deviation_of_all | Deviation_of_some), [ t ] -> fold b env op t
   | (Size | First | Last), [ t ] -> ( match list b env ~above:(level_in b env t) t with Some l -> gathered b op l | None -> call b op [ node b env t ])
   | (Any | Every), [ t ] -> (
     match list b env ~above:(level_in b env t) t with
     | Some l -> gathered b op l
-    | None -> let n = node b env t in gathered b op (elements b ~above:(innermost b [ n ]) ~reason:env.reason n))
+    | None -> let made = node b env t in gathered b op (elements b ~above:(innermost [ made ]) ~reason:env.reason made))
   | _ -> call b op (List.map (node b env) l)
 
 and field_of b name input =
-  match (Dynarray.get b.nodes name, Dynarray.get b.nodes input) with
-  | Constant s, Field (level, -1) when level = 0 && String.length s > 5 && s.[0] = '\002' && not (String.contains (String.sub s 5 (String.length s - 6)) '\000') ->
-    field b level (Path.of_names [ String.sub s 5 (String.length s - 6) ])
+  match (name.it, input.it) with
+  | Is (Constant s), Is (Field (0, _)) when s <> "" && s.[4] = '\002' && not (String.contains (text_in s) '\000') -> field b 0 (Path.of_names [ text_in s ])
   | _ -> call b Field_of [ name; input ]
 
 (* A single argument is an array with all that is wanted, or the only one that is. A path can go through an array of documents: then those are gone through,
@@ -355,10 +444,10 @@ and fold b env op t =
   match list b env ~above:(level_in b env t) t with
   | Some l -> gathered b op l
   | None -> (
-    let n = node b env t in
-    let above = innermost b [ n ] in
+    let made = node b env t in
+    let above = innermost [ made ] in
     let elements = elements b ~above ~reason:env.reason in
-    let whole = gathered b op (elements ~loose:true n) in
+    let whole = gathered b op (elements ~loose:true made) in
     let rec ways before = function
       | name :: (_ :: _ as behind) ->
         let before = before @ [ name ] in
@@ -368,9 +457,9 @@ and fold b env op t =
         call b Is_array [ there ] :: each :: ways before behind
       | _ -> [ whole ]
     in
-    match Dynarray.get b.nodes n with
-    | Field (_, k) when k >= 0 -> ( match ways [] (names_in (path_at b above k)) with [ n ] -> n | parts -> call b Choose parts)
-    | _ -> whole)
+    match made.it with
+    | At path -> ( match ways [] (names_in path) with [ made ] -> made | parts -> call b Choose parts)
+    | Is _ -> whole)
 
 (* ---- loops ---- *)
 
@@ -379,10 +468,10 @@ and list b env ~above (t : Term.t) =
   | Computed { form = Loop ("$map", slot, [ input; body ]); _ } ->
     let l, env = within b env ~above slot ~place:(slot + 1) input body in
     let bare = node b env body in
-    Some { l with steps = l.steps @ [ Becomes bare ]; value = call b First_there [ bare; constant b Null ]; bare }
+    Some { l with steps = l.steps @ [ As bare ]; value = call b First_there [ bare; constant b Null ]; bare }
   | Computed { form = Loop ("$filter", slot, [ input; test; Constant Null ]); _ } ->
     let l, env = within b env ~above slot ~place:(slot + 1) input test in
-    Some { l with steps = l.steps @ [ Passes (node b env test) ] }
+    Some { l with steps = l.steps @ [ If (node b env test) ] }
   | _ -> None
 
 (* A loop over what another one gives goes over the same elements. But where that one has left some out, the others have other places. *)
@@ -394,9 +483,9 @@ and within b env ~above slot ~place input body =
   let l =
     match list b env ~above input with
     | None -> elements (node b env input)
-    | Some l -> if List.exists (function Passes _ -> true | Becomes _ -> false) l.steps && names_slot b place body then elements (gathered b Array_of l) else l
+    | Some l -> if List.exists (function If _ -> true | As _ -> false) l.steps && names_slot b place body then elements (gathered b Array_of l) else l
   in
-  (l, { env with slots = (slot, l.value) :: (place, add b l.level (Place l.level)) :: env.slots })
+  (l, { env with slots = (slot, l.value) :: (place, add b l.level (Is (Place l.level))) :: env.slots })
 
 and reduce b env (t : Term.t) =
   match t with
@@ -404,107 +493,109 @@ and reduce b env (t : Term.t) =
     let above = level_in b env t in
     let l, inner = within b env ~above slot ~place:(slot + 2) input body in
     let first = raised b above (node b env first) in
-    let turns = Dynarray.length b.levels in
-    Dynarray.add_last b.levels { above; rows = Turns_over l.level; reason = 0; paths = Dynarray.create () };
-    let next = raised b turns (node b { inner with slots = (slot + 1, add b turns (So_far turns)) :: inner.slots } body) in
-    over b l [ first; next ] (fun over -> Reduce { over; turns; first; next })
+    let turns = b.n_levels in
+    add_level b { above; rows = Turns_over l.level; input = None; reason = 0 };
+    let so_far = add b turns (Is (So_far turns)) in
+    let next = raised b turns (node b { inner with slots = (slot + 1, so_far) :: inner.slots } body) in
+    over b l [ first; next ] (fun over -> Reduce { over; turns; first = first.number; next = next.number })
   | _ -> unknown b
 
 (* ---- the whole ---------------------------------------------------------------------------------------------------- *)
 
-let parts_of_node b =
-  let of_over (o : over) =
-    let input = match (Dynarray.get b.levels o.level).rows with Elements_of { input; _ } -> [ input ] | Documents | Turns_over _ -> [] in
-    (o.value :: input) @ List.map node_of (Array.to_list o.steps)
+(* the nodes and levels that one says something of *)
+let look_at b ~node ~level =
+  let over (o : over) =
+    level o.level;
+    Option.iter (fun made -> node made.number) (b.levels.(o.level)).input;
+    Array.iter (function Passes n | Becomes n -> node n) o.steps;
+    node o.value
   in
   function
-  | Unknown | Constant _ | Field _ | Place _ | So_far _ -> []
-  | Outer (_, n) | Along (_, n) -> [ n ]
-  | Object (_, parts) | Call (_, parts) -> Array.to_list parts
-  | Over (_, o) -> of_over o
-  | Reduce { over; first; next; _ } -> first :: next :: of_over over
+  | Unknown | Constant _ | Field _ | Place _ | So_far _ -> ()
+  | Outer (_, n) | Along (_, n) -> node n
+  | Object (_, parts) | Call (_, parts) -> Array.iter node parts
+  | Over (_, o) -> over o
+  | Reduce { over = o; turns; first; next } -> over o; level turns; node first; node next
 
-(* the numbers that those have who stay *)
-let numbered stays =
-  let next = ref (-1) in
-  Array.map (fun stays -> if stays then (incr next; !next) else -1) stays
-
-let only stays l = List.filteri (fun i _ -> stays.(i)) (Dynarray.to_list l)
-
-(* Many nodes were only on the way to others, and their fields and levels are not needed either. *)
+(* Many nodes were only on the way to others, and their fields and levels are not needed either. Those that are get the numbers that they have then. *)
 let finish b ~field results : t =
-  let needed = Array.make (Dynarray.length b.nodes) false and in_use = Array.make (Dynarray.length b.levels) false in
-  in_use.(0) <- true;
-  List.iter (fun n -> if n >= 0 then needed.(n) <- true) results;
-  for n = Array.length needed - 1 downto 0 do
-    if needed.(n) then begin
-      let node = Dynarray.get b.nodes n in
-      List.iter (fun n -> needed.(n) <- true) (parts_of_node b node);
-      if level_of b n >= 0 then in_use.(level_of b n) <- true;
-      match node with
-      | Over (_, o) -> in_use.(o.level) <- true
-      | Reduce { over; turns; _ } -> in_use.(over.level) <- true; in_use.(turns) <- true
-      | _ -> ()
+  let nodes = Array.make b.count (-1) and levels = Array.make b.n_levels (-1) in
+  let need_node n = nodes.(n) <- 0 and need_level n = if n >= 0 then levels.(n) <- 0 in
+  need_level 0;
+  List.iter (Option.iter (fun made -> need_node made.number)) results;
+  let look_at = look_at b ~node:need_node ~level:need_level in
+  let needed all made =
+    if nodes.(made.number) < 0 then all
+    else begin
+      need_level made.level;
+      (match made.it with At _ -> () | Is node -> look_at node);
+      made :: all
     end
-  done;
-  let nodes = numbered needed and levels = numbered in_use in
-  let paths = Array.map (fun _ -> Dynarray.create ()) in_use in
-  let field_of level k =
-    if k < 0 then k
-    else
-      let path = path_at b level k in
-      if level = 0 then field path else (Dynarray.add_last paths.(level) path; Dynarray.length paths.(level) - 1)
+  in
+  let needed = List.fold_left needed [] b.nodes in
+  List.iteri (fun i made -> nodes.(made.number) <- i) needed;
+  let n_levels = Array.fold_left (fun next n -> if n < 0 then next else next + 1) 0 levels in
+  ignore (Array.fold_left (fun (i, next) n -> if n < 0 then (i + 1, next) else (levels.(i) <- next; (i + 1, next + 1))) (0, 0) levels);
+  let paths = Array.make n_levels [] and fields = Array.make n_levels 0 in
+  let field_of level path =
+    if level = 0 then field path
+    else begin
+      let k = fields.(level) in
+      paths.(level) <- path :: paths.(level);
+      fields.(level) <- k + 1;
+      k
+    end
   in
   let over (o : over) =
     let step = function Passes n -> Passes nodes.(n) | Becomes n -> Becomes nodes.(n) in
     { o with level = levels.(o.level); steps = Array.map step o.steps; value = nodes.(o.value) }
   in
-  let all = Array.map (fun n -> nodes.(n)) in
-  let node = function
-    | (Unknown | Constant _) as node -> node
-    | Field (level, k) -> Field (levels.(level), field_of level k)
-    | Place level -> Place levels.(level)
-    | So_far level -> So_far levels.(level)
-    | Outer (level, n) -> Outer (levels.(level), nodes.(n))
-    | Along (path, n) -> Along (path, nodes.(n))
-    | Object (names, parts) -> Object (names, all parts)
-    | Call (op, parts) -> Call (op, all parts)
-    | Over (op, o) -> Over (op, over o)
-    | Reduce { over = o; turns; first; next } -> Reduce { over = over o; turns = levels.(turns); first = nodes.(first); next = nodes.(next) }
+  let all = renumbered nodes in
+  let node made =
+    match made.it with
+    | At path -> let level = levels.(made.level) in Field (level, field_of level path)
+    | Is ((Unknown | Constant _) as node) -> node
+    | Is (Field (level, k)) -> Field (levels.(level), k)
+    | Is (Place level) -> Place levels.(level)
+    | Is (So_far level) -> So_far levels.(level)
+    | Is (Outer (level, n)) -> Outer (levels.(level), nodes.(n))
+    | Is (Along (path, n)) -> Along (path, nodes.(n))
+    | Is (Object (names, parts)) -> Object (names, all parts)
+    | Is (Call (op, parts)) -> Call (op, all parts)
+    | Is (Over (op, o)) -> Over (op, over o)
+    | Is (Reduce { over = o; turns; first; next }) -> Reduce { over = over o; turns = levels.(turns); first = nodes.(first); next = nodes.(next) }
   in
-  let made = Array.of_list (List.map node (only needed b.nodes)) in
-  let level i ({ above; rows; _ } : growing) : level option =
+  let made = Array.of_list (List.map node needed) in
+  let level i : level =
+    let { above; rows; _ } = b.levels.(i) in
     let rows =
       match rows with
       | Documents -> Documents
       | Elements_of { input; loose } -> Elements_of { input = nodes.(input); loose }
       | Turns_over level -> Turns_over levels.(level)
     in
-    if in_use.(i) then Some { above = (if i = 0 then -1 else levels.(above)); rows; paths = Dynarray.to_array paths.(i) } else None
+    { above = (if i = 0 then -1 else levels.(above)); rows; paths = Array.of_list (List.rev paths.(levels.(i))) }
   in
   { nodes = made;
-    levels = Array.of_list (List.filter_map Fun.id (List.mapi level (Dynarray.to_list b.levels)));
-    results = Array.of_list (List.map (fun n -> if n < 0 then n else nodes.(n)) results) }
+    levels = Array.of_list (List.filter_map (fun i -> if levels.(i) < 0 then None else Some (level i)) (List.init b.n_levels Fun.id));
+    results = Array.of_list (List.map (Option.fold ~none:(-1) ~some:(fun made -> nodes.(made.number))) results) }
 
 let begin_ () =
-  let levels = Dynarray.create () in
-  Dynarray.add_last levels { above = -1; rows = Documents; reason = 0; paths = Dynarray.create () };
-  { nodes = Dynarray.create (); places = Dynarray.create (); walks = Dynarray.create (); numbers = Hashtbl.create 32; levels; reasons = 0; looks = 0 }
+  let documents = { above = -1; rows = Documents; input = None; reason = 0 } in
+  { nodes = []; count = 0; known = Array.make 32 []; levels = [| documents |]; n_levels = 1; reasons = 0; looks = 0 }
 
 (* Of an expression that is too large nothing stays, and the others are what they would be without it. *)
 let one b e =
-  let nodes = Dynarray.length b.nodes and levels = Dynarray.length b.levels in
+  let { nodes; count; levels; n_levels; _ } = b in
   b.looks <- 0;
   match node b { slots = []; reason = 0; depth = 0 } (Expr.term e) with
-  | n -> if is_unknown b n then -1 else n
+  | made -> if is_unknown made then None else Some made
   | exception Too_large ->
-    for n = nodes to Dynarray.length b.nodes - 1 do
-      Hashtbl.remove b.numbers (Dynarray.get b.nodes n)
-    done;
-    Dynarray.truncate b.nodes nodes;
-    Dynarray.truncate b.places nodes;
-    Dynarray.truncate b.walks nodes;
-    Dynarray.truncate b.levels levels;
-    -1
+    b.nodes <- nodes;
+    b.count <- count;
+    Array.iteri (fun i l -> b.known.(i) <- List.filter (fun made -> made.number < count) l) b.known;
+    b.levels <- levels;
+    b.n_levels <- n_levels;
+    None
 
 let compile ~field exprs = let b = begin_ () in let results = List.map (one b) exprs in finish b ~field results

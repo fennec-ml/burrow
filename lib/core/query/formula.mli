@@ -94,7 +94,7 @@ type over = { level : int; walk : int; steps : step array; value : int }
 
 type node =
   | Unknown  (** nobody but {!Expr.run} knows *)
-  | Constant of string  (** the type, and the bytes of the value as they are in a document; nothing for {!Term.missing} *)
+  | Constant of string  (** a document that has only this, and its name is empty; nothing for {!Term.missing} *)
   | Field of int * int  (** of this level, what is at its path with this number, as an expression finds it. -1 is the whole row. *)
   | Place of int  (** the number of the element in its array *)
   | So_far of int  (** what the turn before has left *)

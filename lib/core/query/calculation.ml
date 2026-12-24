@@ -41,8 +41,8 @@ module Numbered (Of : Map.OrderedType) = struct
       n
 end
 
-module Fields = Numbered (struct type t = Path.t let compare = compare end)
-module Folds = Numbered (struct type t = fold let compare = compare end)
+module Fields = Numbered (Path)
+module Folds = Numbered (struct type t = fold let compare a b = match Int.compare a.field b.field with 0 -> compare a.kind b.kind | c -> c end)
 module Results = Numbered (Int)
 
 (* ---- the test --------------------------------------------------------------------------------------- *)

@@ -21,7 +21,7 @@ let is exprs ~fields ?levels ~results nodes =
   Option.iter (fun levels -> check "levels" (formula.levels = Array.of_list ({ above = -1; rows = Documents; paths = [||] } :: levels))) levels;
   check "results" (formula.results = Array.of_list results)
 
-let int n = Constant (Printf.sprintf "\016%c\000\000\000" (Char.chr n))
+let int n = Constant (Codec.encode (Bson.doc [ ("", Bson.int n) ]))
 let elements_of ?(loose = false) input paths = { above = 0; rows = Elements_of { input; loose }; paths = Array.of_list (List.map path paths) }
 
 let%test_unit "what occurs twice is one node" =

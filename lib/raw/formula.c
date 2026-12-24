@@ -14,11 +14,10 @@ static const name *names_of_parts(value l, arena **all) {
   return to;
 }
 
-/* the type, and the bytes of the value */
+/* All that a document has, whose name is empty. OCaml has just written it. */
 static slot constant_of(value s) {
-  const size_t size = string_size(s);
-  if (size == 0) return (slot){ .type = ABSENT, .at = (bytes) "" };
-  return as_slot((raw){ (bytes)String_val(s) + 1, (uint32_t)size - 1, *(bytes)String_val(s) });
+  bytes at = (bytes)String_val(s);
+  return string_size(s) == 0 ? (slot){ .type = ABSENT, .at = at } : as_slot((raw){ at + 6, (uint32_t)string_size(s) - 7, at[4] });
 }
 
 /* Formula.over */

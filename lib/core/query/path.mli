@@ -18,6 +18,9 @@ val of_names : string list -> t
 
 val to_string : t -> string
 
+val compare : t -> t -> int
+(** Some order, for whoever has many of them. *)
+
 val unnumbered : t -> t
 (** The same path, where a number is nothing but the name of a field, as in an expression. *)
 

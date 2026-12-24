@@ -45,6 +45,14 @@ let rec of_names = function
   | [ name ] -> { name; index = -1; rest = None }
   | name :: rest -> { name; index = -1; rest = Some (of_names rest) }
 
+let rec compare a b =
+  match (String.compare a.name b.name, a.rest, b.rest) with
+  | 0, None, None -> Int.compare a.index b.index
+  | 0, Some a, Some b -> compare a b
+  | 0, None, Some _ -> -1
+  | 0, Some _, None -> 1
+  | c, _, _ -> c
+
 let rec to_string path = match path.rest with None -> path.name | Some rest -> path.name ^ "." ^ to_string rest
 let rec unnumbered path = { path with index = -1; rest = Option.map unnumbered path.rest }
 let rec has_number path = path.index >= 0 || Option.fold ~none:false ~some:has_number path.rest
