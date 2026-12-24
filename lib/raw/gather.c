@@ -1,7 +1,6 @@
 #include "gather.h"
 
 #include "hash.h"
-#include "held.h"
 
 /* The names on the paths are a tree, and each level of it is for the documents at one place: first those of a batch, then what is at the first names in
    them, and so on.
@@ -37,14 +36,16 @@ typedef struct { level top; uint32_t *under; int planted; } tree;
 enum { DECIDING, OTHERS, ALL, PASSES };
 
 struct gathering {
+  arena **all;
   tree trees[PASSES];
   value paths;
   uint32_t fields, first; /* so many of them decide */
   int lazily;             /* the others come when that is done */
   uint64_t batches, many;
-  double steps[PASSES], chosen; /* for each document, and how many of them count: as it was the last time */
+  double costs[PASSES], chosen; /* of a document, and how many of them count: as it was the last time */
   vector *vectors;
-  slot *slots; /* GATHERED for each field, and for each name that others are inside of */
+  uint32_t room; /* for so many rows in the next one, and in all that the trees have */
+  slot *slots;   /* one after the other for each field */
 };
 
 static const slot nothing = { .type = ABSENT, .at = (bytes) "" };
@@ -67,37 +68,42 @@ static void put_in_place(level *l, uint32_t n, uint64_t many) {
   *place = n;
 }
 
-static int make_room(level *l, uint64_t many) {
+static int make_room(gathering *g, level *l) {
   const uint32_t bits = l->places ? 64 - l->shift + 1 : FEWEST_PLACES;
-  uint32_t *places = calloc((size_t)1 << bits, sizeof(uint32_t));
-  wanted *more = places ? realloc(l->wanted, (((size_t)1 << bits) / PLACES + 1) * sizeof(wanted)) : NULL;
-  if (!more) { free(places); return 0; }
-  free(l->places);
+  const size_t room = (size_t)1 << bits;
+  uint32_t *places = allot(g->all, room * sizeof(uint32_t));
+  wanted *more = allot(g->all, (room / PLACES + 1) * sizeof(wanted));
+  if (!places || !more) return 0;
+  memset(places, 0, room * sizeof(uint32_t));
+  if (l->count > 0) memcpy(more, l->wanted, (l->count + 1) * sizeof(wanted));
   l->places = places;
   l->wanted = more;
   l->shift = 64 - bits;
-  for (uint32_t n = 1; n <= l->count; n++) put_in_place(l, n, many);
-  return l->documents || (l->documents = malloc(GATHERED * sizeof(document_in)));
+  for (uint32_t n = 1; n <= l->count; n++) put_in_place(l, n, g->many);
+  return l->documents || (l->documents = allot(g->all, g->room * sizeof(document_in)));
 }
 
-static wanted *want(level *l, value of, uint64_t many) {
+static wanted *want(gathering *g, level *l, value of) {
   const bytes name = (bytes)String_val(of);
   const uint64_t eight = load64(name), start = start_of(eight, zeros(eight));
   const uint32_t size = (uint32_t)string_size(of);
-  if (l->places) for (uint32_t n = *place_of(l, start, many); n; n = l->wanted[n].next) if (is_name(&l->wanted[n], start, name, size)) return &l->wanted[n];
-  if ((!l->places || (l->count + 1) * PLACES > 1ull << (64 - l->shift)) && !make_room(l, many)) return NULL;
+  if (l->places) for (uint32_t n = *place_of(l, start, g->many); n; n = l->wanted[n].next) if (is_name(&l->wanted[n], start, name, size)) return &l->wanted[n];
+  if ((!l->places || (l->count + 1) * PLACES > 1ull << (64 - l->shift)) && !make_room(g, l)) return NULL;
   l->wanted[++l->count] = (wanted){ .start = start, .last = size < 8 ? 0 : load64(name + size - 8), .name = name, .size = size, .field = -1 };
-  put_in_place(l, l->count, many);
+  put_in_place(l, l->count, g->many);
   return &l->wanted[l->count];
 }
 
-static int want_path(level *l, value path, int field, uint64_t many) {
+static int want_path(gathering *g, level *l, value path, int field) {
   for (;;) {
-    wanted *w = want(l, name_in(path), many);
+    wanted *w = want(g, l, name_in(path));
     if (!w) return 0;
     path = rest_of(path);
     if (!path) { w->field = field; return 1; }
-    if (!w->inside && !(w->inside = calloc(1, sizeof(level)))) return 0;
+    if (!w->inside) {
+      if (!(w->inside = allot(g->all, sizeof(level)))) return 0;
+      *w->inside = (level){ 0 };
+    }
     l = w->inside;
   }
 }
@@ -109,7 +115,7 @@ static int number_fields(gathering *g, tree *t, level *l, uint32_t *n) {
     if (w->inside && !number_fields(g, t, w->inside, n)) return 0;
     w->end = *n;
     if (w->field >= 0) t->under[(*n)++] = (uint32_t)w->field;
-    w->found = w->field >= 0 ? g->slots + (size_t)w->field * GATHERED : malloc(GATHERED * sizeof(slot));
+    w->found = w->field >= 0 ? g->slots + (size_t)w->field * g->room : allot(g->all, g->room * sizeof(slot));
     if (!w->found) return 0;
   }
   return 1;
@@ -120,44 +126,31 @@ static tree *plant(gathering *g, int which) {
   const uint32_t from = which == OTHERS ? g->first : 0, to = which == DECIDING ? g->first : g->fields;
   uint32_t n = 0;
   if (t->planted) return t;
-  if (!(t->under = malloc((size_t)(to - from) * sizeof(uint32_t) + 1))) return NULL;
-  for (uint32_t i = from; i < to; i++) if (!want_path(&t->top, Field(g->paths, i), (int)i, g->many)) return NULL;
+  if (!(t->under = allot(g->all, (size_t)(to - from) * sizeof(uint32_t)))) return NULL;
+  for (uint32_t i = from; i < to; i++) if (!want_path(g, &t->top, Field(g->paths, i), (int)i)) return NULL;
   if (!number_fields(g, t, &t->top, &n)) return NULL;
   t->planted = 1;
   return t;
 }
 
-static void forget_level(level *l) {
-  for (uint32_t i = 1; i <= l->count; i++) {
-    wanted *w = &l->wanted[i];
-    if (w->inside) { forget_level(w->inside); free(w->inside); }
-    if (w->field < 0) free(w->found);
-  }
-  free(l->wanted);
-  free(l->places);
-  free(l->documents);
+/* Most questions are about few documents, and what is only for many costs them more than the documents do. So there is little room at first, and if that is not
+   enough, room for the largest batch, and new trees with it. */
+enum { FEW = 16 };
+
+static int make_room_for(gathering *g, uint32_t rows) {
+  g->room = rows <= FEW ? FEW : GATHERED;
+  if (!(g->slots = allot(g->all, (size_t)g->fields * g->room * sizeof(slot)))) return 0;
+  for (uint32_t i = 0; i < g->fields; i++) g->vectors[i] = (vector){ .form = SLOTS, .slots = g->slots + (size_t)i * g->room };
+  memset(g->trees, 0, sizeof g->trees);
+  return 1;
 }
 
-void forget_gathering(gathering *g) {
-  if (!g) return;
-  for (tree *t = g->trees; t < g->trees + PASSES; t++) { forget_level(&t->top); free(t->under); }
-  free(g->vectors);
-  free(g->slots);
-  free(g);
-}
-
-gathering *gathering_of(value paths, uint32_t deciding) {
-  gathering *g = calloc(1, sizeof(gathering));
+gathering *gathering_of(value paths, uint32_t deciding, arena **all) {
+  const uint32_t fields = (uint32_t)Wosize_val(paths);
+  gathering *g = allot(all, sizeof(gathering));
   if (!g) return NULL;
-  g->paths = paths;
-  g->fields = (uint32_t)Wosize_val(paths);
-  g->first = deciding;
-  g->many = burrow_seed | 1;
-  g->vectors = calloc(g->fields + 1, sizeof(vector));
-  g->slots = malloc((size_t)g->fields * GATHERED * sizeof(slot) + 1);
-  if (!g->vectors || !g->slots) { forget_gathering(g); return NULL; }
-  for (uint32_t i = 0; i < g->fields; i++) g->vectors[i] = (vector){ .form = SLOTS, .slots = g->slots + (size_t)i * GATHERED };
-  return g;
+  *g = (gathering){ .all = all, .paths = paths, .fields = fields, .first = deciding, .many = burrow_seed | 1, .vectors = allot(all, fields * sizeof(vector)) };
+  return g->vectors ? g : NULL;
 }
 
 /* ---- one level --------------------------------------------------------------------------------------------------- */
@@ -287,7 +280,7 @@ static void clear(const level *l, const document_in *documents, uint32_t n) {
 }
 
 static inline void put_under(gathering *g, const tree *t, const wanted *w, uint32_t row, slot s) {
-  for (uint32_t i = w->under; i < w->end; i++) g->slots[(size_t)t->under[i] * GATHERED + row] = s;
+  for (uint32_t i = w->under; i < w->end; i++) g->slots[(size_t)t->under[i] * g->room + row] = s;
 }
 
 /* a document that is as long as it says */
@@ -316,42 +309,43 @@ static uint64_t gather_level(gathering *g, tree *t, level *l, uint32_t n, uint8_
 
 /* ---- all of them ------------------------------------------------------------------------------------------------------- */
 
-/* Those of the rows, or of all if there are none. */
+/* What a document costs, beside the steps through it: about as much as so many. A value that is taken costs one more. */
+enum { TO_BEGIN = 3 };
+
+/* Those of the rows. */
 static int gather(gathering *g, int which, const item *documents, const uint64_t *rows, uint32_t n) {
   tree *t = plant(g, which);
   if (!t) return 0;
-  if (t->top.count == 0 || n == 0) return 1;
+  if (t->top.count == 0) return 1;
   document_in *in = t->top.documents;
-  uint32_t all = 0, whole = 0;
-  uint16_t broken[GATHERED];
-  for (uint32_t row = 0; row < n; row++)
-    if (!rows || has_bit(rows, row)) {
-      const raw doc = document(&documents[row]);
-      in[all++] = (document_in){ doc.at + 4, doc.at + doc.size - 1, row };
-    }
-  clear(&t->top, in, all);
-  for (uint32_t i = 0; i < all; i++) {
-    const document_in d = in[i];
-    if (is_whole_document(d.at - 4, (uint32_t)(d.end - d.at) + 5)) in[whole++] = d; else broken[i - whole] = (uint16_t)d.row;
+  uint32_t whole = 0;
+  for_each_row(row, rows, n) {
+    const raw doc = document(&documents[row]);
+    if (is_whole_document(doc.at, doc.size)) in[whole++] = (document_in){ doc.at + 4, doc.at + doc.size - 1, row };
+    else for (uint32_t f = 0; f < g->fields; f++) g->slots[(size_t)f * g->room + row] = (slot){ .type = ODD, .at = nothing.at };
   }
-  if (all > 0) g->steps[which] = (double)gather_level(g, t, &t->top, whole, 1) / all;
-  for (uint32_t i = 0; i < all - whole; i++)
-    for (uint32_t f = 0; f < g->fields; f++) g->slots[(size_t)f * GATHERED + broken[i]] = (slot){ .type = ODD, .at = nothing.at };
+  if (whole == 0) return 1;
+  clear(&t->top, in, whole);
+  g->costs[which] = (double)gather_level(g, t, &t->top, whole, 1) / whole + (which == DECIDING ? g->first : which == OTHERS ? g->fields - g->first : g->fields) + TO_BEGIN;
   return 1;
 }
 
-/* To go through a document twice pays if few of them count, or if it is short what decides it. How many steps either takes is counted now and then. */
+/* To go through a document twice pays if few of them count, or if it is short what decides it. What either costs is counted now and then. */
 enum { NOW_AND_THEN = 64 };
 
 int gather_rows(gathering *g, const item *documents, uint32_t rows, batch *b) {
-  const uint64_t turn = g->batches++ % NOW_AND_THEN;
-  g->lazily = g->first > 0 && g->first < g->fields && turn != 1 && (turn == 0 || g->steps[DECIDING] + g->chosen * g->steps[OTHERS] < g->steps[ALL]);
+  uint64_t all[WORDS], turn;
   b->rows = rows;
   b->size = 0;
   for (uint32_t i = 0; i < rows; i++) b->size += documents[i].document.mv_size;
   b->fields = g->vectors;
   b->documents = documents;
-  return gather(g, g->lazily ? DECIDING : ALL, documents, NULL, rows);
+  g->lazily = 0;
+  if (rows == 0) return 1;
+  turn = g->batches++ % NOW_AND_THEN;
+  g->lazily = g->first > 0 && g->first < g->fields && turn != 1 && (turn == 0 || g->costs[DECIDING] + g->chosen * g->costs[OTHERS] < g->costs[ALL]);
+  set_all(all, rows);
+  return (rows <= g->room || make_room_for(g, rows)) && gather(g, g->lazily ? DECIDING : ALL, documents, all, rows);
 }
 
 int gather_others(gathering *g, batch *b) {

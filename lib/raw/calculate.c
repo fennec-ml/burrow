@@ -234,7 +234,6 @@ static int go_on(calculation *c, int *rc) {
 /* ---- for OCaml ----------------------------------------------------------------------------------------------- */
 
 static void forget_calculation(calculation *c) {
-  forget_gathering(c->own.gathering);
   free(c->own.given);
   free(c->found);
   forget_groups(c->groups);
@@ -268,7 +267,7 @@ static int begin(calculation *c, value asked, value collation) {
   if (Is_some(Field(asked, ELEMENTS))) { c->elements = Some_val(Field(asked, ELEMENTS)); c->of_elements = by_fields[0]; }
   if (Is_some(Field(asked, TEST)) && !(c->condition = condition_of(Some_val(Field(asked, TEST)), &c->asked))) return 0;
   c->own.source = (source){ next_batch, fill_batch, NULL };
-  c->own.gathering = gathering_of(fields, Int_val(Field(asked, DECIDING)));
+  c->own.gathering = gathering_of(fields, Int_val(Field(asked, DECIDING)), &c->asked);
   c->groups = groups_of(by_fields, n_by, all, n_folds);
   return c->own.gathering && c->groups;
 }

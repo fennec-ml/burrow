@@ -155,7 +155,7 @@ value burrow_test_recode(value paths, value deciding, value raws, value flags, v
   r->source = (source){ next_rows, fill_rows, document_at };
   r->fields = (uint32_t)Wosize_val(paths);
   r->deciding = Int_val(deciding);
-  r->gathering = gathering_of(outside(paths, 0, 0, &r->kept), r->fields);
+  r->gathering = gathering_of(outside(paths, 0, 0, &r->kept), r->fields, &r->kept);
   r->seed = (uint64_t)Long_val(seed);
   r->count = length(raws);
   r->documents = malloc(r->count * sizeof(item) + 1);
@@ -184,7 +184,6 @@ value burrow_test_recode_close(value v) {
   recoded *r = Recoded_val(v);
   value counts = caml_alloc_tuple(LONGS + 1);
   for (int i = 0; i <= LONGS; i++) Field(counts, i) = Val_long(r->forms[i]);
-  forget_gathering(r->gathering);
   forget(r->kept);
   free(r->documents);
   free(r->flags);

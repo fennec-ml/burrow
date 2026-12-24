@@ -33,8 +33,9 @@ struct groups {
   arena *kept;
   buffer written; /* the keys of this batch that had to be */
   buffer compared;
-  slot *keys;     /* ROWS for each field */
+  uint32_t rows;    /* of so many there is room for the hashes, and behind them for the keys of one field after the other */
   uint64_t *hashes;
+  slot *keys;
   uint32_t given_chunk; /* what OCaml gets next */
   size_t given;
 };
@@ -56,10 +57,18 @@ groups *groups_of(const int *by, uint32_t n_by, const fold *folds, uint32_t n_fo
   g->n_folds = n_folds;
   g->states = sizeof(record) + n_by * sizeof(slot);
   g->size = g->states + n_folds * sizeof(state);
-  g->keys = malloc((size_t)(n_by ? n_by : 1) * ROWS * sizeof(slot));
-  g->hashes = malloc(ROWS * sizeof(uint64_t));
-  if (!g->keys || !g->hashes) { forget_groups(g); return NULL; }
   return g;
+}
+
+static int room_for_keys(groups *g, uint32_t rows) {
+  if (rows <= g->rows) return 1;
+  free(g->hashes);
+  g->rows = 0;
+  g->hashes = malloc(rows * (sizeof(uint64_t) + g->n_by * sizeof(slot)));
+  if (!g->hashes) return 0;
+  g->keys = (slot *)(g->hashes + rows);
+  g->rows = rows;
+  return 1;
 }
 
 void forget_groups(groups *g) {
@@ -70,7 +79,6 @@ void forget_groups(groups *g) {
   free(g->before);
   free(g->written.at);
   free(g->compared.at);
-  free(g->keys);
   free(g->hashes);
   forget(g->kept);
   free(g);
@@ -170,7 +178,7 @@ static enum outcome keys_of(groups *g, const batch *b, const uint64_t *rows, val
   for (uint32_t k = 0; k < g->n_by; k++) {
     const vector *v = &b->fields[g->by[k]];
     const int again = v->form == SAME || v->form == CODES; /* the same slots, of which each is made a key once */
-    slot *to = g->keys + (size_t)k * ROWS, made[256];
+    slot *to = g->keys + (size_t)k * g->rows, made[256];
     uint64_t made_hash[256], is_made[4] = { 0 };
     for_each_row(row, rows, b->rows) {
       uint64_t h;
@@ -194,7 +202,7 @@ static enum outcome keys_of(groups *g, const batch *b, const uint64_t *rows, val
   if (g->written.size > 0)
     for (uint32_t k = 0; k < g->n_by; k++)
       for_each_row(row, rows, b->rows) {
-        slot *s = &g->keys[(size_t)k * ROWS + row];
+        slot *s = &g->keys[(size_t)k * g->rows + row];
         if (s->type == WRITTEN) s->at = written_at(g, s);
       }
   return DONE;
@@ -272,13 +280,13 @@ static enum outcome find_groups(groups *g, const batch *b, const uint64_t *rows,
   int all_same = 1;
   for (uint32_t k = 0; k < g->n_by; k++) all_same &= b->fields[g->by[k]].form == SAME;
   *one = NULL;
-  if (!make_room(g, all_same ? 1 : count_bits(rows, b->rows))) return NO_MEMORY;
+  if (!room_for_keys(g, b->rows) || !make_room(g, all_same ? 1 : count_bits(rows, b->rows))) return NO_MEMORY;
   if (all_same) {
     uint64_t this_one[WORDS] = { 0 };
     set_bit(this_one, first);
     const enum outcome o = keys_of(g, b, this_one, letters);
     if (o != DONE) return o;
-    *one = group_with(g, g->n_by ? g->hashes[first] : 1, g->keys + first, ROWS, b->passing);
+    *one = group_with(g, g->n_by ? g->hashes[first] : 1, g->keys + first, g->rows, b->passing);
     return *one ? DONE : NO_MEMORY;
   }
   const enum outcome o = keys_of(g, b, rows, letters);
@@ -288,7 +296,7 @@ static enum outcome find_groups(groups *g, const batch *b, const uint64_t *rows,
     record *of_code[256] = { NULL };
     for_each_row(row, rows, b->rows) {
       record **r = &of_code[codes[row]];
-      if (!*r && !(*r = group_with(g, g->hashes[row], g->keys + row, ROWS, b->passing))) return NO_MEMORY;
+      if (!*r && !(*r = group_with(g, g->hashes[row], g->keys + row, g->rows, b->passing))) return NO_MEMORY;
       of[row] = *r;
     }
     return DONE;
@@ -301,7 +309,7 @@ static enum outcome find_groups(groups *g, const batch *b, const uint64_t *rows,
     }
   }
   for_each_row(row, rows, b->rows)
-    if (!(of[row] = group_with(g, g->hashes[row], g->keys + row, ROWS, b->passing))) return NO_MEMORY;
+    if (!(of[row] = group_with(g, g->hashes[row], g->keys + row, g->rows, b->passing))) return NO_MEMORY;
   return DONE;
 }
 
@@ -417,12 +425,12 @@ enum outcome group_rows(groups *g, const batch *b, const uint64_t *rows, int64_t
 
 enum outcome group_value(groups *g, raw v, int passing, value letters) {
   uint64_t h;
-  if (!make_room(g, 1)) return NO_MEMORY;
+  if (!room_for_keys(g, 1) || !make_room(g, 1)) return NO_MEMORY;
   g->written.size = 0;
   g->keys[0] = as_slot(v);
   if (!key_of(g, &g->keys[0], &h, letters)) return NOT_KNOWN;
   if (g->keys[0].type == WRITTEN) g->keys[0].at = written_at(g, &g->keys[0]);
-  record *r = group_with(g, h, g->keys, ROWS, passing);
+  record *r = group_with(g, h, g->keys, g->rows, passing);
   if (!r) return NO_MEMORY;
   r->documents++;
   return DONE;

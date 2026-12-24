@@ -48,25 +48,26 @@ value burrow_test_at_the_end(value raws, value before) {
 }
 
 /* For each document in [raws] a list with what is at each of the paths: its type, how many names lead to it, and where it lies. The fields that do not decide are only
-   filled for every [each]th document, and the others get none. */
+   filled for every [each]th document, and the others get none. There are few documents in the first batch, and more in each that follows. */
 value burrow_test_gather(value paths, value deciding, value each, value raws) {
   CAMLparam1(raws);
   CAMLlocal4(all, of_one, cell, link);
   arena *kept = NULL;
   const uint32_t first = Int_val(deciding), fields = (uint32_t)Wosize_val(paths);
-  gathering *g = gathering_of(outside(paths, 0, 0, &kept), first);
+  gathering *g = gathering_of(outside(paths, 0, 0, &kept), first, &kept);
   if (!g) caml_raise_out_of_memory();
   static uint8_t room[GATHERED * 64][8];
-  uint32_t used = 0;
+  uint32_t used = 0, most = 3, before = 0;
   all = Val_emptylist;
   while (raws != Val_emptylist) {
     item documents[GATHERED];
     uint64_t chosen[WORDS] = { 0 };
     uint32_t n = 0;
     batch b = { 0 };
-    for (; n < GATHERED && raws != Val_emptylist; raws = Field(raws, 1)) documents[n++] = item_of(Field(raws, 0));
+    for (; n < most && raws != Val_emptylist; raws = Field(raws, 1)) documents[n++] = item_of(Field(raws, 0));
+    most = 3 * most < GATHERED ? 3 * most : GATHERED;
     if (!gather_rows(g, documents, n, &b)) caml_raise_out_of_memory();
-    for (uint32_t row = 0; row < n; row += Int_val(each)) set_bit(chosen, row);
+    for (uint32_t row = 0; row < n; row++, before++) if (before % Int_val(each) == 0) set_bit(chosen, row);
     b.chosen = chosen;
     /* before the others are there, for they can go over it */
     slot *decided = malloc((size_t)first * n * sizeof(slot) + 1);
@@ -95,7 +96,6 @@ value burrow_test_gather(value paths, value deciding, value each, value raws) {
     }
     free(decided);
   }
-  forget_gathering(g);
   forget(kept);
   CAMLreturn(all);
 }

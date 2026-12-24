@@ -3,13 +3,14 @@
 #ifndef BURROW_GATHER_H
 #define BURROW_GATHER_H
 
+#include "arena.h"
 #include "batch.h"
 
 typedef struct gathering gathering;
 
-/* An array of Path.t that nobody moves, see outside.h, and how many of them decide which documents count. NULL without memory. */
-gathering *gathering_of(value paths, uint32_t deciding);
-void forget_gathering(gathering *g);
+/* An array of Path.t that nobody moves, see outside.h, and how many of them decide which documents count. All of it is in this arena, which stays where it is.
+   NULL without memory. */
+gathering *gathering_of(value paths, uint32_t deciding, arena **all);
 
 /* no more documents than that in one go */
 enum { GATHERED = 256 };

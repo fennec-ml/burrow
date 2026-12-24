@@ -52,7 +52,6 @@
 /* found.h */
 #define raw_list burrow_raw_list
 /* gather.h */
-#define forget_gathering burrow_forget_gathering
 #define gather_rows burrow_gather_rows
 #define gather_others burrow_gather_others
 #define gathering_of burrow_gathering_of

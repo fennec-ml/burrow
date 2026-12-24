@@ -37,7 +37,7 @@ let compare_found what ?(each = 1) ~deciding paths raws expected =
   if List.length raws * List.length paths > 256 * 64 then fail "more than the test has room for";
   let found = List.rev (gather (Array.of_list (List.map Query.Path.parse paths)) deciding each raws) in
   let one n expected found =
-    let wanted = List.filteri (fun f _ -> f < deciding || n mod 256 mod each = 0) (List.combine paths expected) in
+    let wanted = List.filteri (fun f _ -> f < deciding || n mod each = 0) (List.combine paths expected) in
     List.iter2 (fun (path, expected) found -> check_eq (Printf.sprintf "%s: %s of document %d" what path n) ~show:show_found ~equal:same_found ~expected ~got:(read found)) wanted found
   in
   List.iteri (fun n (expected, found) -> one n expected found) (List.combine expected found)
