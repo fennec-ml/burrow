@@ -5,7 +5,7 @@ let unlinked code what call = raise (Refused (code, "no " ^ what ^ " here: call 
 let duplicate_key = 11000
 let failed_validation = 121
 
-let duplicate ~index key =
+let duplicate ~index ~keys:_ key =
   let field (name, v) = name ^ ": " ^ Bson.to_string v in
   refuse duplicate_key "E11000 duplicate key error index: %s dup key: { %s }" index (String.concat ", " (List.map field key))
 

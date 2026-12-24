@@ -53,8 +53,8 @@ there is none, and `explain()` of a cursor says which one was used.
 A document without an `_id` gets a string of 17 characters, as in Meteor. With `new Collection("people", { generateId: () => new ObjectId() })`
 it gets an ObjectId, as from the driver.
 
-What MongoDB refuses is thrown as a `MongoError` with MongoDB's number in `code`, `11000` for a duplicate. An option that this package
-does not have is refused too, and not passed over.
+What MongoDB refuses is thrown as a `MongoError` with MongoDB's number in `code`. That of a duplicate is `11000`, and `keyValue` says what
+is there already, as `{ email: "ada@example.com" }`. An option that this package does not have is refused too, and not passed over.
 
 ### Several collections
 

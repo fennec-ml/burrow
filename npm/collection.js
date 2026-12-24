@@ -1,13 +1,12 @@
 import { Cursor, Results } from "./cursor.js";
 import { Transaction } from "./transaction.js";
-import { engine, MongoError } from "./values.js";
+import { engine, MongoError, refuse } from "./values.js";
 
 // find() finds everything, and find(undefined) nothing: that is a mistake, and must not find somebody else's document.
 const asked = (args) => (args.length ? args : [{}]);
 
 const hasOperators = (change) => Array.isArray(change) || Object.keys(change ?? {})[0]?.startsWith("$");
 
-const refuse = (why, code = 9) => { throw new MongoError(why, code); };
 const withOperators = (change) => (hasOperators(change) ? change : refuse("an update has operators such as $set: replaceOne is for a whole document"));
 const whole = (doc) => (hasOperators(doc) ? refuse("this is for a whole document: updateOne is for operators such as $set") : doc);
 
@@ -109,7 +108,7 @@ export class Collection {
     engine.only([], options);
     if (!Array.isArray(docs)) refuse("insertMany is for an array of documents, and insertOne for one", 14);
     const insertedIds = {}, writeErrors = [];
-    let insertedCount = 0;
+    let insertedCount = 0, first;
     // the live queries hear of all at once, also of those before one that is refused
     const together = new Transaction([this.#data]);
     try {
@@ -119,6 +118,7 @@ export class Collection {
           insertedCount++;
         } catch (error) {
           if (!(error instanceof MongoError)) throw error;
+          first ??= error;
           writeErrors.push({ index, code: error.code, errmsg: error.message });
           if (ordered) break;
         }
@@ -126,9 +126,8 @@ export class Collection {
     } finally {
       together.commit();
     }
-    if (!writeErrors.length) return { acknowledged: true, insertedCount, insertedIds };
-    const [{ errmsg, code }] = writeErrors;
-    throw Object.assign(new MongoError(errmsg, code), { writeErrors, insertedCount, insertedIds });
+    if (!first) return { acknowledged: true, insertedCount, insertedIds };
+    throw Object.assign(first, { writeErrors, insertedCount, insertedIds });
   }
 
   updateOne(selector, change, options) { return outcome(this.#modify(selector, withOperators(change), { ...options, limit: 1 })); }

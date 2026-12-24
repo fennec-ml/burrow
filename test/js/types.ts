@@ -152,6 +152,6 @@ const price: Decimal128 = EJSON.parse('{"$numberDecimal":"1.50"}');
 try {
   people.insert({ _id: "ada", ...ada });
 } catch (error) {
-  if (!(error instanceof MongoError && error.code === 11000 && String(price) === "1.50")) throw error;
+  if (!(error instanceof MongoError && error.code === 11000 && error.keyValue?.["_id"] === "ada" && String(price) === "1.50")) throw error;
 }
 const _whole: WithId<Person> = people.findOne("ada")!;

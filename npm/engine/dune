@@ -16,6 +16,14 @@
 (copy_files#
  (files stdlib/*.ml))
 
+; refused.ml here has more to say than this one
+
+(rule
+ (copy# ../../lib/core/query/refused.ml refusal.ml))
+
+(rule
+ (copy# ../../lib/core/query/refused.mli refusal.mli))
+
 ; What is left out is for a network, or has nothing to do in a browser.
 
 (executable

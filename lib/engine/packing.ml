@@ -140,7 +140,7 @@ let insert_raw t w c series doc =
   let { Raw_bucket.id; meta; measurements } = Raw_bucket.read series doc in
   let measurements = List.stable_sort by_time (List.map (Bucket.measurement series) measurements) in
   List.iter (check_arrays (indexed series c)) measurements;
-  if there w c (Index.id id) <> None then Refused.duplicate ~index:"_id_" [ ("_id", Option.get (Bson.get doc "_id")) ];
+  if there w c (Index.id id) <> None then Key.duplicate Key.id [ Option.get (Bson.get doc "_id") ];
   put_all t w c series meta (fill t w c series (Bucket.begun ~id meta) measurements)
 
 (* only these are left *)

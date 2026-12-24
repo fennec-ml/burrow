@@ -87,16 +87,19 @@ export class MaxKey {
 /** What MongoDB refuses is refused here too, with its number: 11000 for a second document with the same key. */
 export class MongoError extends Error {
   name = "MongoError";
-  constructor(message, code) {
+  constructor(message, code, more) {
     super(message);
-    this.code = code;
+    Object.assign(this, { code }, more);
   }
 }
+
+/** Whoever sees this line in a console has not caught an error, whose message comes next. */
+export const refuse = (why, code = 9, more) => { throw new MongoError(why, code, more); };
 
 const classes = { ObjectId, Decimal128, Binary, Timestamp, BSONRegExp, Code, MinKey, MaxKey };
 
 const withClasses = () => {
-  Object.assign(burrow.classes, classes, { MongoError });
+  Object.assign(burrow.classes, classes, { refuse });
   return burrow;
 };
 

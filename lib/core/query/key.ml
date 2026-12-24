@@ -386,7 +386,7 @@ let rec minus a b =
 
 let values spec doc ~of_key = List.find (fun values -> of_key (key spec values)) (tuples spec doc)
 let named (spec : spec) values = List.map2 (fun (name, _) v -> (name, v)) (Bson.fields spec.keys) values
-let duplicate (spec : spec) values = Refused.duplicate ~index:spec.name (named spec values)
+let duplicate (spec : spec) values = Refused.duplicate ~index:spec.name ~keys:spec.keys (named spec values)
 
 (* the fields that have a place of their own, which [$**] has not *)
 let own_fields (spec : spec) =

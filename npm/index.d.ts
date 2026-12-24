@@ -470,4 +470,11 @@ export class MaxKey { readonly _bsontype: "MaxKey" }
 export class MongoError extends Error {
   constructor(message: string, code?: number);
   readonly code: number;
+  /** With 11000 the keys of the index, `{ email: 1 }`, and what is there already, `{ email: "ada@example.com" }`. */
+  readonly keyPattern?: Document;
+  readonly keyValue?: Document;
+  /** From `insertMany`: what was refused, how many went in, and their ids. */
+  readonly writeErrors?: { index: number; code: number; errmsg: string }[];
+  readonly insertedCount?: number;
+  readonly insertedIds?: { [index: number]: any };
 }

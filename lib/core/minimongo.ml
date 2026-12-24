@@ -203,7 +203,7 @@ let placing s doc =
   let id = id_of doc and at = Docs.next s.docs in
   match Entries.add ~alone:true (key_of s id) at s.ids with
   | ids -> { s with docs = Docs.add doc s.docs; ids; indexes = move s at ~after:doc () }
-  | exception Entries.Taken -> Refused.duplicate ~index:"_id_" [ ("_id", id) ]
+  | exception Entries.Taken -> Key.duplicate Key.id [ id ]
 
 let adding way s doc =
   Limits.check way doc;

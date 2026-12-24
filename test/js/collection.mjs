@@ -35,7 +35,8 @@ await test("insertMany where one is refused", () => {
   const twice = [{ _id: 1 }, { _id: 1 }, { _id: 2 }];
   const ordered = new Collection(), all = new Collection();
   const { message, stack, ...first } = thrown(() => ordered.insertMany(twice));
-  same(first, { name: "MongoError", code: 11000, writeErrors: [{ index: 1, code: 11000, errmsg: message }], insertedCount: 1, insertedIds: { 0: 1 } });
+  const taken = { keyPattern: { _id: 1 }, keyValue: { _id: 1 } };
+  same(first, { name: "MongoError", code: 11000, ...taken, writeErrors: [{ index: 1, code: 11000, errmsg: message }], insertedCount: 1, insertedIds: { 0: 1 } });
   equal(ordered.countDocuments(), 1);
   same(thrown(() => all.insertMany(twice, { ordered: false })).insertedIds, { 0: 1, 2: 2 });
   equal(all.countDocuments(), 2);
@@ -207,6 +208,15 @@ await test("indexes", () => {
   c.insert({ name: "Ada" });
   refused(11000, () => c.createIndex("name", { unique: true }));
   refused(72, () => c.dropIndex("_id_"));
+});
+
+await test("which key is taken", () => {
+  const c = new Collection(), id = new ObjectId();
+  c.createIndex({ shop: 1, "tags.name": -1 }, { unique: true });
+  c.insert({ _id: 1, shop: id, tags: [{ name: "a" }, { name: "b" }] });
+  const { keyPattern, keyValue } = thrown(() => c.insert({ shop: id, tags: [{ name: "c" }, { name: "b" }] }));
+  same([keyPattern, keyValue], [{ shop: 1, "tags.name": -1 }, { shop: id, "tags.name": "b" }]);
+  ok(!("keyPattern" in thrown(() => c.find({ $nope: 1 }))));
 });
 
 await test("what an index is used for", () => {

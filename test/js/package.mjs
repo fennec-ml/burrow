@@ -1,13 +1,13 @@
 // What `npm pack` makes, installed into an empty project and used from there. With the word "registry" the project also gets
 // TypeScript, a bundler, React, Svelte, Vue and the `bson` package, for which it needs the network.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { equal, fail, ok, same, test } from "./check.mjs";
+import { equal, fail, match, ok, same, test } from "./check.mjs";
 
 const beside = (path) => fileURLToPath(new URL(path, import.meta.url));
 const project = mkdtempSync(join(tmpdir(), "burrow-npm-"));
@@ -41,6 +41,13 @@ await test("a page may forbid what would run text as a program", () => {
 
 file("package.json", '{ "type": "module", "private": true }');
 install("--offline", packed.filename);
+
+await test("what one sees of an error that nobody catches", () => {
+  file("uncaught.js", 'import { Collection } from "@fennec-ml/burrow";\nconst c = new Collection();\nc.insert({ _id: 1 });\nc.insert({ _id: 1 });\n');
+  const { status, stderr } = spawnSync("node", ["uncaught.js"], { cwd: project, encoding: "utf8" });
+  equal(status, 1);
+  match(stderr, /^file:\S+values\.js:\d+\n.*throw new MongoError.*\n *\^\s+MongoError: E11000 [^]*uncaught\.js:4:3/);
+});
 
 // An example of the README, by something that is in it.
 const readme = readFileSync(beside("../../npm/README.md"), "utf8");
