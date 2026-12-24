@@ -333,7 +333,7 @@ let paths t =
   let exception Whole in
   let rec go found = function
     | Field (_, (Never | Not [ Never ])) -> found
-    | Field (name, Size _) -> Path.kind_of name :: found
+    | Field (name, (Size _ | Exists | Not [ Exists ])) -> Path.kind_of name :: found
     | Field (name, _) -> name :: found
     | And l | Or l | Nor l -> List.fold_left go found l
     | Doc { reads = Some names; _ } -> List.rev_append names found

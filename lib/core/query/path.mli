@@ -51,8 +51,12 @@ val top : string -> string
 val tops : string list -> string list
 (** The same of several, each once. *)
 
+val kind : string
+(** No field has this name. Where it is said what is read it stands behind a path for what is there without anything that is in it: whether it is a document, how
+    many elements an array has, and a value that has nothing in it as it is. *)
+
 val kind_of : string -> string
-(** Stands for what kind of value there is at this path, and how many elements if it is an array, where it is said what is read: nothing that is in them. *)
+(** This behind a path. *)
 
 (** Paths side by side, as C goes through them. Of what lies at a name either all is wanted, or some of what is inside, or nothing but the {!kind_of} it. An
     element of an array that has no fields is not wanted, only its place.

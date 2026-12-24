@@ -132,30 +132,5 @@ let constant { term; _ } = match term with Constant v -> Some v | Computed _ -> 
 let missing = missing
 let truthy = truthy
 
-(* It is enough to look at the text of an expression: what is no path is a constant, or the name of something. *)
-let paths e =
-  let exception Whole in
-  let path s =
-    let from i = [ String.sub s i (String.length s - i) ] in
-    match (Path.top s, String.index_opt s '.') with
-    | ("$$ROOT" | "$$CURRENT"), Some dot -> from (dot + 1)
-    (* [$redact] descends into all of it *)
-    | ("$$ROOT" | "$$CURRENT" | "$$DESCEND"), _ -> raise Whole
-    | _ -> if Bson.is_operator_key s && not (String.starts_with ~prefix:"$$" s) then from 1 else []
-  in
-  let rec go found (e : Bson.t) =
-    match e with
-    | String s -> path s @ found
-    | Array l -> List.fold_left go found l
-    | Document d -> List.fold_left part found d
-    | _ -> found
-  and part found : string * Bson.t -> _ = function
-    | ("$literal" | "$const"), _ -> found
-    | "$getField", _ -> raise Whole
-    | ("$size" | "$type" | "$isArray" | "$isNumber"), (String s | Array [ String s ]) -> List.map Path.kind_of (path s) @ found
-    | "sortBy", Document order -> List.map fst order @ found
-    | _, e -> go found e
-  in
-  match go [] e with found -> Some (List.sort_uniq String.compare found) | exception Whole -> None
-
+let paths = Reads.paths
 let fields e = Option.map Path.tops (paths e)

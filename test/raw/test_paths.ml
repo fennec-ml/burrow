@@ -90,11 +90,12 @@ let%test_unit "each value is what Codec makes of it, and C makes nearly all" =
 
 let s x = Bson.String x
 let field () = s ("$" ^ path ())
+let one () = Bson.Int (pick [ 1; -1 ])
 
 let rec expression ?(vars = []) depth : Bson.t =
   let e () = expression ~vars (depth - 1) and below names = expression ~vars:(names @ vars) (depth - 1) in
   let var () = if vars = [] then field () else s ("$$" ^ pick vars ^ if Random.bool () then "." ^ path () else "") in
-  match if depth = 0 then Random.int 6 else Random.int 30 with
+  match if depth = 0 then Random.int 6 else Random.int 38 with
   | 0 | 1 | 2 -> field ()
   | 3 | 4 -> var ()
   | 5 -> pick [ Bson.Int 1; Float 2.5; Null; d [ ("$literal", s "$a") ]; s "$$ROOT"; s ("$$CURRENT." ^ path ()); s "$$REMOVE" ]
@@ -105,6 +106,14 @@ let rec expression ?(vars = []) depth : Bson.t =
   | 14 | 15 -> d [ ("$filter", d [ ("input", e ()); ("as", s "w"); ("cond", below [ "w" ]) ]) ]
   | 16 -> d [ ("$reduce", d [ ("input", e ()); ("initialValue", e ()); ("in", below [ "this"; "value" ]) ]) ]
   | 17 | 18 -> d [ ("$let", d [ ("vars", d [ ("u", e ()); ("v", e ()) ]); ("in", below [ "u"; "v" ]) ]) ]
+  | 30 -> d [ ("$map", d [ ("input", e ()); ("as", s "CURRENT"); ("in", e ()) ]) ]
+  | 31 -> d [ ("$let", d [ ("vars", d [ ("CURRENT", e ()) ]); ("in", e ()) ]) ]
+  | 32 -> d [ ("$reduce", d [ ("input", e ()); ("as", s "v"); ("valueAs", s "u"); ("initialValue", e ()); ("in", below [ "v"; "u" ]) ]) ]
+  | 33 -> d [ (pick [ "$top"; "$bottom" ], d [ ("input", e ()); ("sortBy", d [ (path (), one ()) ]) ]) ]
+  | 34 -> d [ (pick [ "$topN"; "$bottomN"; "$firstN"; "$lastN" ], d ([ ("input", e ()); ("n", Bson.Int (1 + Random.int 2)) ] @ if Random.bool () then [ ("sortBy", d [ (path (), one ()) ]) ] else [])) ]
+  | 35 -> d [ (pick [ "$eq"; "$ne"; "$gt"; "$lte"; "$cmp" ], Array (pick [ Fun.id; List.rev ] [ e (); pick [ Bson.Null; Array [] ] ])) ]
+  | 36 -> d [ (pick [ "$and"; "$or"; "$not" ], Array [ e () ]) ]
+  | 37 -> d [ ("$getField", pick [ s (pick names); d [ ("$literal", s "a.b") ]; e () ]) ]
   | 19 -> d [ ("$arrayElemAt", Array [ e (); Int (Random.int 3 - 1) ]) ]
   | 20 -> d [ ("$slice", Array [ e (); Int (1 + Random.int 2) ]) ]
   | 21 -> d [ ("$ifNull", Array [ e (); e () ]) ]
@@ -200,6 +209,14 @@ let%test_unit "for the entries of an index" =
       let spec = Key.spec ~name:"i" ?partial keys in
       let one doc = Bson.Array (List.map (fun values -> Bson.Array values) (Key.rows spec doc)) in
       (keys, Key.reads spec, List.map one))
+
+let%test_unit "for an expression" =
+  Random.init 28;
+  enough ~times:40_000 ~at_once:4 ~of_:4 ~docs:(any 200) (fun () ->
+      let e = e () in
+      let compiled = Expr.compile e in
+      let value doc = match Expr.run compiled doc with v when v == Expr.missing -> s "missing" | v -> v in
+      (e, Expr.paths e, List.map value))
 
 let%test_unit "for a projection" =
   Random.init 26;
