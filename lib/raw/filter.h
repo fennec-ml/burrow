@@ -16,4 +16,8 @@ enum answer { NO, YES, MAYBE };
 enum { TOO_MUCH = 1 << 18 };
 enum answer passes(value test, raw doc, size_t *work);
 
+/* The same for a test of one field, an At or a Value, if what the document has there was found before. */
+struct slot;
+enum answer passes_with(value test, const struct slot *found, size_t *work);
+
 #endif

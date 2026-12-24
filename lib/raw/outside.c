@@ -8,6 +8,8 @@ static int copy(value v, value known, value other, arena **all, value *to) {
     if (Is_long(v) || v == other) return 1;
     const int tag = Tag_val(v);
     const mlsize_t words = Wosize_val(v);
+    /* what was lazy and is computed: the GC puts the value in its place sooner or later */
+    if (tag == Forward_tag) { v = Forward_val(v); continue; }
     if (tag >= Forcing_tag && tag <= Abstract_tag) { *to = Val_unit; return 1; }
     header_t *made = allot(all, (words + 1) * sizeof(value));
     if (!made) return 0;

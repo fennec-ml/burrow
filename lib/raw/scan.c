@@ -28,7 +28,7 @@ typedef struct {
 /* The runs at..end merged. [certain]: what they lead to is let through, unless a key is in doubt about its place. */
 typedef struct { int index, certain; uint32_t at, end; } part;
 
-typedef struct {
+struct scan {
   MDB_txn *txn;
   MDB_dbi records; /* where the entries of an index lead */
   finder finder;
@@ -48,11 +48,12 @@ typedef struct {
   MDB_val group; /* the key of the last entry, if [each] */
   uint8_t ahead[LONGEST_KEY]; /* the key that a run goes on to */
   items *found;
-} scan;
+};
 
 #define Scan_val(v) ((scan *)Nativeint_val(v))
 
 items *items_of(value v) { return Scan_val(v)->found; }
+scan *scan_of(value v) { return Scan_val(v); }
 
 /* ---- the values in a key ------------------------------------------------------------------------ */
 
@@ -301,51 +302,63 @@ static int pass_over(scan *s, size_t most, size_t *n) {
 /* no more than so many steps at once, since others may have to wait meanwhile */
 static void begin_with(scan *s, size_t steps) { s->until = s->steps + (steps < STEPS ? steps : STEPS); }
 
-/* What is found goes to the items, [wanted] at most. Those it is sure about are only counted if [counting]. Nothing here
-   allocates, so what the selector is made of does not move. */
-static long go_on(scan *s, value test, uint32_t wanted, int counting) {
+/* What is found goes to the items, [wanted] at most. If somebody only wants to know of [sure] ones how many there are, they are not among them. Nothing here
+   allocates, so what the selector is made of does not move. A [test] can be NOT_ASKED. */
+#define NOT_ASKED Val_int(1)
+
+static int go_on(scan *s, value test, uint32_t wanted, size_t *sure) {
   entry next[TOGETHER];
-  size_t sure = 0, size = 0;
+  size_t size = 0;
   uint32_t n;
   items *b = s->found;
+  int rc = MDB_SUCCESS;
   b->count = 0;
-  while (s->steps < s->until && b->count < wanted && size < BYTES && !s->ended) {
-    if (counting && s->part->certain && by_the_leaf(s)) {
-      size_t passed;
-      check(pass_over(s, PASSED * STEPS, &passed));
-      sure += passed;
+  while (rc == MDB_SUCCESS && s->steps < s->until && b->count < wanted && size < BYTES && !s->ended) {
+    if (sure && s->part->certain && by_the_leaf(s)) {
+      size_t passed = 0;
+      rc = pass_over(s, PASSED * STEPS, &passed);
+      *sure += passed;
       continue;
     }
     uint32_t left = wanted - b->count, most = s->each ? 1 : left < s->together ? left : s->together;
     size_t work = 0;
-    check(advance(s, next, most, &n, 1, counting ? &sure : NULL));
-    for (uint32_t i = 0; i < n; i++) {
+    if ((rc = advance(s, next, most, &n, 1, sure)) != MDB_SUCCESS) break;
+    for (uint32_t i = 0; i < n && rc == MDB_SUCCESS; i++) {
       if (!next[i].data.mv_data) continue;
       item found = { next[i].key, next[i].data, 1 };
-      enum answer a = next[i].sure || Is_long(test) ? YES : passes(Field(test, 0), document(&found), &work);
+      enum answer a = next[i].sure || test == Val_none ? YES : test == NOT_ASKED ? MAYBE : passes(Some_val(test), document(&found), &work);
       if (a == NO) continue;
       found.sure = a == YES;
-      if (found.sure && s->each) check(leave_group(s));
-      if (counting && found.sure) { sure++; continue; }
+      if (found.sure && s->each) rc = leave_group(s);
+      if (sure && found.sure) { ++*sure; continue; }
       b->items[b->count++] = found;
       size += found.document.mv_size;
     }
     s->steps += work / A_STEP;
     s->together = so_many_after(s->together, work, size);
   }
-  return (long)sure;
+  return rc;
 }
 
 value burrow_scan_next(value v, value test, value most, value steps) {
   items *b = items_of(v);
   begin_with(Scan_val(v), Long_val(steps));
-  go_on(Scan_val(v), test, Long_val(most) < b->room ? (uint32_t)Long_val(most) : b->room, 0);
+  check(go_on(Scan_val(v), test, Long_val(most) < b->room ? (uint32_t)Long_val(most) : b->room, NULL));
   return Val_long(b->count);
 }
 
 value burrow_scan_count(value v, value test) {
+  size_t sure = 0;
   begin_with(Scan_val(v), STEPS);
-  return Val_long(go_on(Scan_val(v), test, items_of(v)->room, 1));
+  check(go_on(Scan_val(v), test, items_of(v)->room, &sure));
+  return Val_long(sure);
+}
+
+int next_documents(scan *s, uint32_t wanted, const items **found) {
+  *found = s->found;
+  if (s->ended) return MDB_NOTFOUND;
+  begin_with(s, STEPS);
+  return go_on(s, NOT_ASKED, wanted < s->found->room ? wanted : s->found->room, NULL);
 }
 
 value burrow_scan_skip(value v, value most) {

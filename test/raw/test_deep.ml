@@ -75,8 +75,12 @@ let%test_unit "orders, groups and entries of too many levels are left to OCaml" 
             let left = Filling.take filling scan (Query.Key.spec ~name:"i" spec) in
             check "entries, or given back" (Filling.count filling + List.length left >= List.length raws));
         let grouping, _ = Option.get (Query.Aggregate.grouping (Query.Aggregate.compile [ d [ ("$group", d [ ("_id", name); ("most", d [ ("$max", name) ]) ]) ] ])) in
-        let one_by_one by = let group = Group.create by in Fun.protect ~finally:(fun () -> Group.close group) (fun () -> List.map (fun raw -> Group.add group [ raw ]) raws) in
-        List.iter2 (fun (_, doc) grouped -> check "not what no one can read" (doc <> None || field <> "a" || not grouped)) docs (one_by_one (Fields grouping));
-        ignore (one_by_one (Values (Query.Path.parse field)))
+        let one_by_one asked =
+          let given raw = let t = Calculate.begin_ ~matches:(fun _ -> true) asked in Fun.protect ~finally:(fun () -> Calculate.close t) (fun () -> Calculate.give t [ raw ]) in
+          List.map given raws
+        in
+        let read grouped = List.iter2 (fun (_, doc) grouped -> check "not what no one can read" (doc <> None || field <> "a" || not grouped)) docs grouped in
+        Option.iter (fun (asked, _) -> read (one_by_one asked)) (Query.Calculation.of_grouping grouping);
+        Option.iter (fun asked -> ignore (one_by_one asked)) (Query.Calculation.of_values (Query.Path.parse field))
       in
       List.iter by [ "a"; path "a" 100; path "a" 199; path "0" 60 ])

@@ -42,9 +42,13 @@
 #define geojson_of burrow_geojson_of
 #define pair_of burrow_pair_of
 #define passes burrow_passes
+#define passes_with burrow_passes_with
 #define point_of burrow_point_of
 /* polygon.h */
 #define polygon_has burrow_polygon_has
+/* condition.h */
+#define ask_rows burrow_ask_rows
+#define condition_of burrow_condition_of
 /* found.h */
 #define raw_list burrow_raw_list
 /* gather.h */
@@ -52,6 +56,12 @@
 #define gather_rows burrow_gather_rows
 #define gather_others burrow_gather_others
 #define gathering_of burrow_gathering_of
+/* group.h */
+#define forget_groups burrow_forget_groups
+#define group_rows burrow_group_rows
+#define group_value burrow_group_value
+#define groups_of burrow_groups_of
+#define next_groups burrow_next_groups
 /* key.h */
 #define behind_any burrow_behind_any
 #define encode burrow_encode
@@ -67,5 +77,7 @@
 #define values_in_part burrow_values_in_part
 /* scan.h */
 #define items_of burrow_items_of
+#define next_documents burrow_next_documents
+#define scan_of burrow_scan_of
 
 #endif

@@ -1,6 +1,7 @@
 (* The fields of many documents, gathered in one go through each, against what a path has in them. *)
 open Support
 
+external at_the_end : Raw.t list -> int -> Raw.t list = "burrow_test_at_the_end"
 external gather : Query.Path.t array -> int -> int -> Raw.t list -> (int * int * int * int) list list = "burrow_test_gather"
 
 type found = Value of Bson.t | Absent | Inside of int * Bson.t | Odd
@@ -54,8 +55,22 @@ let%test_unit "random paths in random documents" =
         List.iter (fun each -> compare_found "found" ~each ~deciding:(Random.int (List.length paths + 1)) paths raws expected) [ 1; 2; 9 ]
       done)
 
-(* No more of them are remembered than there is room for, and long ones not at all. *)
-let%test_unit "names that every document has of its own, and long ones" =
+(* Some bytes behind a document are read with it, but only if they are there. *)
+let%test_unit "documents at the end of what there is" =
+  Random.init 12;
+  with_table (fun txn table ->
+      for before = 0 to 20 do
+        let ends : Bson.t list = [ Null; Bson.int 1; Bson.str ""; Bson.bool true; Bson.doc []; Regex { pattern = ""; options = "" }; Bson.str "some text" ] in
+        let docs = List.concat_map (fun last -> List.map (fun name -> d [ ("a", Bson.int before); (name, last) ]) [ ""; "b"; "seven77"; "eighty88"; "a name that is longer" ]) ends in
+        let docs = docs @ List.init 30 (fun _ -> Random_bson.document 2) in
+        let paths = [ "a"; "b"; "seven77"; "eighty88"; "a name that is longer"; "not there" ] in
+        let raws = List.rev (at_the_end (put_all txn table (List.map Codec.encode docs)) before) in
+        let expected = List.map (fun doc -> List.map (fun path -> at (Query.Path.parse path) doc) paths) docs in
+        List.iter (fun deciding -> compare_found "at the end" ~each:3 ~deciding paths raws expected) [ 0; 1; 6 ]
+      done)
+
+(* The first eight bytes of a name say who it can be, and many can have the same. *)
+let%test_unit "names that every document has of its own, long ones, and very many" =
   with_table (fun txn table ->
       let long = String.make 300 'x' in
       let doc n =
@@ -64,7 +79,11 @@ let%test_unit "names that every document has of its own, and long ones" =
       in
       let docs = List.init 600 doc and paths = [ "last"; "a"; long ^ ".eighty88"; "seven77"; "no"; long ^ "z" ] in
       let expected = List.map (fun doc -> List.map (fun path -> at (Query.Path.parse path) doc) paths) docs in
-      compare_found "own names" ~deciding:2 paths (put_all txn table (List.map Codec.encode docs)) expected)
+      compare_found "own names" ~deciding:2 paths (put_all txn table (List.map Codec.encode docs)) expected;
+      let names = List.init 700 (Printf.sprintf "itemPrice%d") in
+      let doc n = d (List.filteri (fun k _ -> (k + n) mod 3 > 0) (List.map (fun name -> (name, Bson.str (name ^ string_of_int n))) (if n mod 2 = 0 then names else List.rev names))) in
+      let docs = List.init 10 doc in
+      compare_found "alike" ~deciding:300 names (put_all txn table (List.map Codec.encode docs)) (List.map (fun doc -> List.map (fun path -> at (Query.Path.parse path) doc) names) docs))
 
 (* What was found before that is good, and the rest is for OCaml, which says what is wrong. *)
 let%test_unit "broken documents" =
@@ -80,11 +99,20 @@ let%test_unit "broken documents" =
     Buffer.add_string b "\016z\000"; Buffer.add_int32_le b 9l; Buffer.add_char b '\000';
     Buffer.contents b
   in
-  let wrong_size = changed 0 '\x50' in
+  let wrong_size = changed 0 '\x50' and no_end = changed (String.length whole - 1) '\x01' in
+  (* there are only two bytes for the size of the array, and behind the document there are zeros *)
+  let cut = "\x0b\000\000\000\004z\000\002\000\000\000" in
   with_table (fun txn table ->
-      let compare_one what bytes paths expected = compare_found what ~deciding:0 paths (put_all txn table [ bytes ]) [ expected ] in
+      (* the first one lies at the end of a page, where there is less room for it *)
+      let compare_one what bytes paths expected =
+        let times = List.init 7 ignore in
+        compare_found what ~deciding:0 paths (put_all txn table (List.map (fun () -> bytes) times)) (List.map (fun () -> expected) times)
+      in
       let seven = Value (Bson.int 7) in
       compare_one "a type that there is not" broken names (List.init 10 (fun n -> if n < 5 then seven else Odd));
       compare_one "it is not come upon" broken [ "f4"; "f0" ] [ seven; seven ];
       compare_one "inside of another one" (nested broken) [ "a.f1"; "a.f8"; "z"; "no" ] [ seven; Odd; Value (Bson.int 9); Absent ];
-      compare_one "a size that is wrong" wrong_size [ "f1"; "no" ] [ Odd; Odd ])
+      compare_one "a size that is wrong" wrong_size [ "f1"; "no" ] [ Odd; Odd ];
+      compare_one "it does not end with a zero" no_end [ "f1"; "no" ] [ seven; Odd ];
+      let zeros_behind = at_the_end (put_all txn table [ cut ]) 20 in
+      compare_found "an array without room for its size" ~deciding:0 [ "z"; "no" ] zeros_behind [ [ Odd; Odd ] ])

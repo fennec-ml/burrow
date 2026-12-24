@@ -3,6 +3,7 @@
 #include <math.h>
 
 #include "area.h"
+#include "batch.h"
 #include "collate.h"
 #include "compare.h"
 #include "path.h"
@@ -364,4 +365,23 @@ answer passes(value test, raw doc, size_t *work) {
     case Value: return of_value(doc, test, work);
     default: return MAYBE;
   }
+}
+
+answer passes_with(value test, const slot *found, size_t *work) {
+  uint8_t room[8];
+  const raw v = as_raw(found, room);
+  const int is_at = Tag_val(test) == At;
+  switch (found->type) {
+    case ABSENT: return yes(Bool_val(Field(test, is_at ? MISSING : WITHOUT)));
+    case ODD: return MAYBE;
+    case INSIDE: {
+      if (!is_at) return MAYBE;
+      value path = Field(test, PATH);
+      for (uint32_t names = found->names; names > 0; names--) path = rest_of(path);
+      return in_array((raw){ found->at, found->size, ARRAY }, path, test, 0, work);
+    }
+    case ARRAY: if (is_at) return array_at_end(v, test, work); break;
+    case POINTER: if (!is_at) return MAYBE;
+  }
+  return holds(v, Field(test, is_at ? CONDITION : OF_VALUE), work);
 }

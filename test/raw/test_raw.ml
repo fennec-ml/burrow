@@ -436,78 +436,6 @@ let%test_unit "sorting by long texts that begin alike, and are nearly in order" 
       Scan.close scan;
       Sort.close sort)
 
-let grouped ?collation raws by =
-  let group = Group.create ?collation by in
-  Fun.protect ~finally:(fun () -> Group.close group) (fun () -> if Group.add group raws then Some (List.of_seq (Group.result group)) else None)
-
-let%test_unit "groups of many fields, with many sums" =
-  with_table (fun txn table ->
-      let docs = List.init 700 (fun n -> d [ ("a", Bson.Int (n mod 300)); ("b", String (string_of_int (n mod 7))); ("c", Float (float_of_int n)) ]) in
-      List.iteri (fun n doc -> L.put txn table (key n) (Codec.encode doc)) docs;
-      let raws = all txn table () in
-      let some n from kind = List.init n (fun k -> (Printf.sprintf "%s%d" from k, kind (Bson.String [| "$a"; "$b"; "$c"; "$no" |].(k mod 4)))) in
-      let fold k v = d [ ([| "$sum"; "$avg"; "$max"; "$first" |].(k mod 4), v) ] in
-      List.iter
-        (fun (fields, sums) ->
-          let stage = d [ ("$group", d (("_id", if fields = 0 then Bson.Null else Bson.Document (some fields "x" Fun.id)) :: List.mapi (fun k (name, v) -> (name, fold (k / 4) v)) (some sums "y" Fun.id))) ] in
-          let pipeline = Query.Aggregate.compile [ stage ] in
-          let by, _ = Option.get (Query.Aggregate.grouping pipeline) in
-          let got = Option.get (grouped raws (Fields by)) in
-          Gc.compact ();
-          same (Printf.sprintf "%d fields, %d sums" fields sums) ~expected:(Array (Query.Aggregate.run pipeline (List.to_seq docs))) ~got:(Array got))
-        [ (0, 21); (1, 20); (1, 21); (1, 22); (1, 100); (36, 1); (37, 0); (40, 3); (150, 150) ])
-
-let%test_unit "grouping and distinct" =
-  Random.init 5;
-  let in_c = ref 0 and asked = ref 0 in
-  with_table (fun txn table ->
-      for _ = 1 to 800 do
-        let vars = vars (Random_bson.pick (None :: None :: collations)) in
-        let collation = vars.collation in
-        L.clear txn table;
-        List.iteri (fun n d -> L.put txn table (key n) (Codec.encode d)) (List.init (Random.int 10) (fun _ -> Random_bson.document 2));
-        let raws = all txn table () in
-        let docs = List.map Raw.decode raws in
-        let compare_with what by expected =
-          incr asked;
-          let compare got =
-            incr in_c;
-            let by_order a b = Bson.compare (Query.Collation.value collation a) (Query.Collation.value collation b) in
-            let got = match by with Group.Values _ -> List.sort by_order got | Fields _ -> got in
-            same (show what) ~expected:(Array (expected ())) ~got:(Array got)
-          in
-          Option.iter compare (grouped ?collation raws by)
-        in
-        for _ = 1 to 20 do
-          let field () = Bson.String ("$" ^ Random_bson.path ()) in
-          let id = match Random.int 5 with 0 -> Bson.Null | 1 -> Bson.doc [ ("x", field ()); ("y", field ()) ] | _ -> field () in
-          let fold n = (Printf.sprintf "f%d" n, Bson.doc [ (Random_bson.pick [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], field ()) ]) in
-          let stage = Bson.doc [ ("$group", Bson.doc (("_id", id) :: ("n", Bson.doc [ ("$sum", Int 2) ]) :: List.init (Random.int 4) fold)) ] in
-          (match Query.Aggregate.compile ~vars [ stage ] with
-           | exception Query.Refused.Refused _ -> ()
-           | pipeline ->
-             let in_place (by, _) = compare_with stage (Fields by) (fun () -> Query.Aggregate.run pipeline (List.to_seq docs)) in
-             Option.iter in_place (Query.Aggregate.grouping pipeline));
-          let path = Random_bson.path () in
-          compare_with (String path) (Values (Query.Path.parse path)) (fun () -> Query.Distinct.values ?collation (Query.Path.parse path) (List.to_seq docs))
-        done
-      done);
-  check (Printf.sprintf "C did %d of %d" !in_c !asked) (2 * !in_c > !asked)
-
-(* What it knows of them grows, a little with each call. *)
-let%test_unit "very many groups" =
-  with_table (fun txn table ->
-      let docs = List.init 30_000 (fun k -> d [ ("a", Bson.int (k * 7919 mod 20_011)); ("c", Bson.int k) ]) in
-      List.iteri (fun n doc -> L.put txn table (key n) (Codec.encode doc)) docs;
-      let raws = all txn table () in
-      let pipeline = Query.Aggregate.compile [ d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", d [ ("$sum", Bson.str "$c") ]); ("first", d [ ("$first", Bson.str "$c") ]) ]) ] ] in
-      let by, _ = Option.get (Query.Aggregate.grouping pipeline) in
-      let got = grouped raws (Fields by) in
-      Gc.compact ();
-      same "each once, in the order in which they came" ~expected:(Array (Query.Aggregate.run pipeline (List.to_seq docs))) ~got:(Array (Option.get got));
-      let values = List.init 20_011 (fun k -> Bson.int (k * 7919 mod 20_011)) in
-      same "their values" ~expected:(Array values) ~got:(Array (Option.get (grouped raws (Values (Query.Path.parse "a"))))))
-
 (* those of the documents that C takes, and how many it takes *)
 let compare_entries txn table spec docs =
   L.clear txn table;
@@ -554,15 +482,6 @@ let%test_unit "very many values in a document" =
   let paths = [ "l"; "docs.a"; "docs.b"; "texts"; "few"; "docs.no"; "one" ] in
   let small = d (List.map (fun name -> (name, Bson.int 7)) [ "l"; "texts"; "one" ]) in
   with_table (fun txn table ->
-      List.iteri (fun k doc -> L.put txn table (key k) (Codec.encode doc)) [ small; doc; small; doc ];
-      let raws = all txn table () in
-      let distinct path =
-        let path = Query.Path.parse path in
-        let by_order = List.sort Bson.compare in
-        let expected = by_order (Query.Distinct.values path (List.to_seq [ small; doc ])) and got = by_order (Option.get (grouped raws (Values path))) in
-        same "distinct" ~expected:(Array expected) ~got:(Array got)
-      in
-      List.iter distinct paths;
       let entries path =
         let taken = compare_entries txn table (Query.Key.spec ~name:"i" (d [ (path, Bson.int 1); ("one", Bson.int (-1)) ])) [ small; doc; small; doc ] in
         check_eq "all taken" ~show:string_of_int ~expected:4 ~got:taken

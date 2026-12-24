@@ -1,14 +1,51 @@
-/* What gather.h and key.h say, for a test to look at. */
+/* What outside.h copies, and what gather.h and key.h say, for a test to look at. */
 
 #include <caml/alloc.h>
 #include <caml/fail.h>
 #include <caml/memory.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #include "arena.h"
 #include "collate.h"
 #include "gather.h"
 #include "key.h"
 #include "outside.h"
+
+/* The copy, which is good until the next one. [other] is where [known] was. */
+value burrow_test_outside(value v, value known, value other) {
+  static arena *kept = NULL;
+  forget(kept);
+  kept = NULL;
+  return outside(v, known, other, &kept);
+}
+
+/* A copy of each document, so many bytes before memory that nobody may read, as if a file ended there. All of them stay. */
+value burrow_test_at_the_end(value raws, value before) {
+  CAMLparam1(raws);
+  CAMLlocal3(all, raw, link);
+  const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  all = Val_emptylist;
+  for (; raws != Val_emptylist; raws = Field(raws, 1)) {
+    const item i = item_of(Field(raws, 0));
+    const size_t size = i.document.mv_size, room = (size + (size_t)Long_val(before) + page - 1) / page * page;
+    uint8_t *at = mmap(NULL, room + page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (at == MAP_FAILED || mprotect(at + room, page, PROT_NONE)) caml_failwith("no memory");
+    at += room - (size_t)Long_val(before) - size;
+    memcpy(at, i.document.mv_data, size);
+    raw = caml_alloc_tuple(5);
+    Store_field(raw, 0, Val_long((intnat)at));
+    Store_field(raw, 1, Val_long(size));
+    Store_field(raw, 2, Val_long((intnat)at));
+    Store_field(raw, 3, Val_long(size));
+    Store_field(raw, 4, Val_false);
+    link = caml_alloc_small(2, 0);
+    Field(link, 0) = raw;
+    Field(link, 1) = all;
+    all = link;
+  }
+  CAMLreturn(all);
+}
 
 /* For each document in [raws] a list with what is at each of the paths: its type, how many names lead to it, and where it lies. The fields that do not decide are only
    filled for every [each]th document, and the others get none. */
@@ -28,13 +65,13 @@ value burrow_test_gather(value paths, value deciding, value each, value raws) {
     uint32_t n = 0;
     batch b = { 0 };
     for (; n < GATHERED && raws != Val_emptylist; raws = Field(raws, 1)) documents[n++] = item_of(Field(raws, 0));
-    gather_rows(g, documents, n, &b);
+    if (!gather_rows(g, documents, n, &b)) caml_raise_out_of_memory();
     for (uint32_t row = 0; row < n; row += Int_val(each)) set_bit(chosen, row);
     b.chosen = chosen;
     /* before the others are there, for they can go over it */
     slot *decided = malloc((size_t)first * n * sizeof(slot) + 1);
     for (uint32_t f = 0; f < first; f++) for (uint32_t row = 0; row < n; row++) decided[f * n + row] = slot_at(&b.fields[f], row);
-    gather_others(g, &b);
+    if (!gather_others(g, &b)) caml_raise_out_of_memory();
     for (uint32_t row = 0; row < n; row++) {
       of_one = Val_emptylist;
       for (uint32_t f = fields; f-- > 0;) {

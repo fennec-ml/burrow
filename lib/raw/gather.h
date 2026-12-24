@@ -15,10 +15,10 @@ void forget_gathering(gathering *g);
 enum { GATHERED = 256 };
 
 /* Makes a batch of these, but for what only its source knows: which rows count, and where the first one is among all. They stay where they are until it has the
-   others too, which can come at once. */
-void gather_rows(gathering *g, const item *documents, uint32_t rows, batch *b);
+   others too, which can come at once. False without memory. */
+int gather_rows(gathering *g, const item *documents, uint32_t rows, batch *b);
 
-/* The fields that do not decide, for the rows that are [chosen] by now. If few are, those of the next batch wait for this. */
-void gather_others(gathering *g, batch *b);
+/* the fields that do not decide, for the rows that are [chosen] by now */
+int gather_others(gathering *g, batch *b);
 
 #endif

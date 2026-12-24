@@ -58,6 +58,7 @@ module Date_text = Date_text
 module Num = Num
 module Total = Total
 module Fold = Fold
+module Calculation = Calculation
 module Element_order = Element_order
 module Facts = Facts
 module Placed = Placed

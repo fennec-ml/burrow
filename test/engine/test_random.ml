@@ -142,6 +142,12 @@ let rec without_arrays : Bson.t -> Bson.t = function
   | Document f -> Document (List.map (fun (k, v) -> (k, without_arrays v)) f)
   | v -> v
 
+let rec without_decimals : Bson.t -> Bson.t = function
+  | Decimal128 _ -> Float 2.5
+  | Array l -> Array (List.map without_decimals l)
+  | Document f -> Document (List.map (fun (k, v) -> (k, without_decimals v)) f)
+  | v -> v
+
 let rec without_long_ones : Bson.t -> Bson.t = function
   | String s when String.length s > 100 -> String (String.sub s 0 3)
   | Array l -> Array (List.map without_long_ones l)
@@ -355,9 +361,43 @@ let groups indexes ~arrays =
       in
       List.fold_left (fun n () -> n + asked ()) 0 (List.init 200 ignore))
 
+(* Sums and groups of the documents that a selector lets through, against the pipeline of lib/core, which goes from one decoded document to the next. An index has
+   an order of its own, so nothing is asked that depends on it. Of those that are added up where they lie none is decoded, and that is seen by what was
+   allocated: how often it was so is the result. In [plain] documents there is nothing that only OCaml knows. *)
+let sums indexes ~plain =
+  with_db (fun db ->
+      Random.init 3;
+      let c = Engine.collection db "t" in
+      indexes db c;
+      let one () = let doc = without_long_ones (document ()) in if plain then without_decimals (without_arrays doc) else doc in
+      let add _ = let doc = one () in if Result.is_ok (try_ (fun () -> Engine.insert db c doc)) then Some doc else None in
+      let docs = List.filter_map add (List.init 700 Fun.id) in
+      let path () = s ("$" ^ field ()) in
+      let fold n = (Printf.sprintf "%d" n, d [ (pick [ "$sum"; "$avg"; "$min"; "$max" ], path ()) ]) in
+      let asked () =
+        let q = if Random.int 3 = 0 then all else selector 1 and id = match Random.int 4 with 0 -> Bson.Null | 1 -> d [ ("x", path ()); ("y", path ()) ] | _ -> path () in
+        let stages = [ d [ ("$match", q) ]; d [ ("$group", d (("_id", id) :: ("n", d [ ("$sum", i 1) ]) :: List.init (Random.int 4) fold)) ] ] in
+        match try_ (fun () -> Query.Aggregate.(run (compile stages)) (List.to_seq docs)) with
+        | Error _ -> 0
+        | Ok expected ->
+          let before = Gc.minor_words () in
+          let got = Engine.aggregate db c stages in
+          let allocated = Gc.minor_words () -. before in
+          (* which of equal numbers it is depends on the index *)
+          let same a b = List.equal (fun a b -> Bson.compare a b = 0) (by_id a) (by_id b) in
+          if not (same expected got) then
+            fail (Printf.sprintf "%s\nengine:\n%s\none after the other:\n%s\n" (Bson.to_string (l stages)) (show_docs (by_id got)) (show_docs (by_id expected)));
+          let counted = List.fold_left (fun n doc -> match Bson.get doc "n" with Some (Bson.Int k) -> n + k | _ -> n) 0 got in
+          if counted > 200 && allocated < float_of_int (counted * 40) then 1 else 0
+      in
+      List.fold_left (fun n () -> n + asked ()) 0 (List.init 150 ignore))
+
 let () =
   List.iter
     (fun (name, indexes) ->
+      test_unit ("sums of what matches, " ^ name) (fun () ->
+          let there = sums indexes ~plain:true and others = sums indexes ~plain:false in
+          check (Printf.sprintf "%d and %d where they lie" there others) (there >= 40 && others > 0));
       (* a path is looked for only if something is asked of it *)
       let enough = if String.ends_with ~suffix:"path" name || String.ends_with ~suffix:"paths" name then 2 else 10 in
       test_unit ("one of each group, " ^ name) (fun () ->
