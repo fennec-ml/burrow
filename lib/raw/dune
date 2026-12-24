@@ -11,7 +11,7 @@
   (language c)
   (names among apart area arithmetic asked beside between blocks calculate column columns compare condition decimal decode desk filling filter formula
    found gather gathered group grouped held helpers key keys lines logic many meets near order ordered outside packed packing path pieces piles place
-   polygon portion scan sent shown sort stored total unwritten)
+   polygon portion room scan sent shown sort stored total unwritten)
   (include_dirs ../lmdb)
   ; products are rounded before they are added to something: see unfused.mli
   (flags

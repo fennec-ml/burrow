@@ -296,6 +296,64 @@ let%test_unit "a few at a time, in steps of any length" =
       done);
   check (Printf.sprintf "%d of %d found something without a look" !kept !asked) (!kept > 40)
 
+(* What a scan has is its own as long as it is open, whatever is opened and closed meanwhile, here or in other domains. *)
+let%test_unit "several scans at a time" =
+  let in_turns seed =
+    let random = Random.State.make [| seed |] in
+    let some n = Random.State.int random n and n = 300 and before = Raw.held () in
+    with_table (fun txn table ->
+        for k = 0 to n - 1 do L.put txn table (key k) (Codec.encode (d [ ("k", Bson.int k) ])) done;
+        (* very many single ones need more room than is usual *)
+        let begin_ () =
+          let single = List.sort compare (List.init (some 5000) (fun _ -> key (some n))) and from = some n in
+          let wanted, ranges =
+            if some 3 = 0 then (single, List.map (fun k -> { Scan.lo = k; hi = Some (k ^ "\000") }) single)
+            else (List.init (n - from) (fun k -> key (from + k)), [ { Scan.lo = key from; hi = None } ])
+          in
+          (Scan.open_ txn ~records:table (how Never) ~at_once:(1 + some 64) [ records table ranges ], ref wanted)
+        in
+        let rec go turns those =
+          let which = some (Int.max 1 (List.length those)) in
+          let others = List.filteri (fun i _ -> i <> which) those in
+          match List.nth_opt those which with
+          | None when turns = 0 -> ()
+          | Some (scan, _) when turns = 0 || some 6 = 0 -> Scan.close scan; go (Int.max 0 (turns - 1)) others
+          | Some (scan, left) when List.compare_length_with those 6 > 0 || some 3 > 0 ->
+            let found = List.map Raw.key (Scan.next scan None ~most:(1 + some 100)) in
+            check "its own" (found = List.filteri (fun i _ -> i < List.length found) !left);
+            left := List.filteri (fun i _ -> i >= List.length found) !left;
+            check "all of them" (!left = [] || not (Scan.at_end scan));
+            go (turns - 1) those
+          | _ -> go (turns - 1) (begin_ () :: those)
+        in
+        go 1000 [];
+        let kept = Raw.held () in
+        check "one of them is kept, and no large one" (kept - before < 70_000);
+        let scan = Scan.open_ txn ~records:table (how Never) ~at_once:64 [ records table [ everything ] ] in
+        check "for the next one" (Raw.held () = kept);
+        Scan.close scan)
+  in
+  in_turns 0;
+  List.iter Domain.join (List.init 3 (fun seed -> Domain.spawn (fun () -> in_turns (seed + 1))))
+
+(* Each thread keeps some room for its next scan, until it ends. *)
+let%test_unit "a thread that is over leaves nothing" =
+  let resident () =
+    let ps = Unix.open_process_in (Printf.sprintf "ps -o rss= -p %d" (Unix.getpid ())) in
+    let kilobytes = String.trim (In_channel.input_all ps) in
+    ignore (Unix.close_process_in ps);
+    int_of_string_opt kilobytes
+  in
+  with_table (fun txn table ->
+      L.put txn table (key 1) (Codec.encode (d []));
+      let some_threads n = for _ = 1 to n do Domain.join (Domain.spawn (fun () -> check "one" (List.length (all txn table ()) = 1))) done in
+      some_threads 100;
+      let before = resident () in
+      some_threads 1000;
+      match (before, resident ()) with
+      | Some before, Some now -> check (Printf.sprintf "%d kB before, %d now" before now) (now - before < 4_000)
+      | _ -> ())
+
 (* entries of several values, some of them turned around, of which some have to be in ranges, and sometimes the id as well *)
 let%test_unit "values in keys" =
   Random.init 6;

@@ -205,6 +205,9 @@
 #define list_odd burrow_list_odd
 #define read_from burrow_read_from
 #define take_known burrow_take_known
+/* room.h */
+#define leave_room burrow_leave_room
+#define take_room burrow_take_room
 /* scan.h */
 #define begin_cuts burrow_begin_cuts
 #define begin_slice burrow_begin_slice

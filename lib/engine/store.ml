@@ -330,10 +330,10 @@ let hold txn release =
   let held = { release } in
   txn.held <- held :: txn.held;
   fun () ->
-    if List.memq held txn.held then begin
-      txn.held <- List.filter (fun h -> h != held) txn.held;
-      release ()
-    end
+    match txn.held with
+    | last :: others when last == held -> txn.held <- others; release ()
+    | those when List.memq held those -> txn.held <- List.filter (fun h -> h != held) those; release ()
+    | _ -> ()
 
 let briefly txn f =
   let before = txn.held in

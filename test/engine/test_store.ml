@@ -162,6 +162,28 @@ let%test_unit "a scan that is left early, or by an exception, leaves nothing ope
       done)
 
 (* Tables have numbers in the order in which they are opened. One that does not know the last of them would give its number to another. *)
+let%test_unit "what a transaction holds is let go once, in any order" =
+  with_store (fun store ->
+      for seed = 1 to 200 do
+        Random.init seed;
+        let gone = Array.make 12 0 in
+        let hold txn k = Store.hold txn (fun () -> gone.(k) <- gone.(k) + 1) in
+        let let_go some = for _ = 1 to Random.int 8 do let k, release = List.nth some (Random.int 6) in release (); check "at once" (gone.(k) = 1) done in
+        let mine, its =
+          Store.read store (fun txn ->
+              let mine = List.init 6 (fun k -> (k, hold txn k)) in
+              let_go mine;
+              let before = Array.copy gone in
+              let its = Store.briefly txn (fun () -> let its = List.init 6 (fun k -> (6 + k, hold txn (6 + k))) in let_go its; its) in
+              check "those of a part of it at the end of that, and no others" (gone = Array.mapi (fun k n -> if k < 6 then n else 1) before);
+              let_go mine;
+              (mine, its))
+        in
+        check "all of them at its end" (Array.for_all (( = ) 1) gone);
+        List.iter (fun (_, release) -> release ()) (mine @ its);
+        check "and none again" (Array.for_all (( = ) 1) gone)
+      done)
+
 let%test_unit "who does not know all tables opens none" =
   let dir = directory () in
   let within f = let store = Store.open_ ~durability:No_sync dir in Fun.protect ~finally:(fun () -> Store.close store) (fun () -> f store) in

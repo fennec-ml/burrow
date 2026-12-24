@@ -28,6 +28,7 @@ static inline void *held(void *at, int64_t before) {
 }
 
 static inline void give_back(void *at) {
+  if (!at) return;
   burrow_held -= bytes_of(at);
   free(at);
 }

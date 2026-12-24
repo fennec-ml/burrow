@@ -10,6 +10,7 @@
 #include "held.h"
 #include "key.h"
 #include "queue.h"
+#include "room.h"
 #include "seen.h"
 
 /* Its [ranges] at..end one after the other. The first [ask] is of the values in their keys, and the second one of those in a range that is inside of the
@@ -64,6 +65,7 @@ struct scan {
   int ended;
   size_t steps, documents; /* what was looked at */
   size_t until;            /* so many steps, and what is asked now comes to an end */
+  size_t size;             /* of all this, in one piece */
   set seen;
   MDB_val group; /* the key of the last entry, if [each] */
   uint8_t ahead[LONGEST_KEY]; /* the key that a run goes on to */
@@ -858,7 +860,7 @@ value burrow_scan_close(value v) {
   scan *s = Scan_val(v);
   let_go(&s->asked);
   forget_keys(&s->seen);
-  free(s);
+  leave_room(s, s->size);
   return Val_unit;
 }
 
@@ -956,9 +958,10 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
   if (room > 64) room = 64;
   size_t size = sizeof(scan) + sizeof(items) + most * sizeof(item) + n_runs * (sizeof(run) + room * sizeof(entry)) + n_parts * sizeof(part)
     + n_runs * sizeof(run *) + n_groups * sizeof(groups) + size_of(&asked);
-  scan *s = malloc(size);
+  scan *s = take_room(size);
   if (!s) caml_raise_out_of_memory();
   memset(s, 0, offsetof(scan, ahead));
+  s->size = size;
   s->txn = (MDB_txn *)Nativeint_val(txn);
   s->records = Int_val(records);
   s->once = Int_val(Field(how, 0));

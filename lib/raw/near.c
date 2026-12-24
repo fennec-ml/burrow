@@ -16,6 +16,7 @@
 #include "held.h"
 #include "path.h"
 #include "queue.h"
+#include "room.h"
 #include "seen.h"
 
 typedef enum answer answer;
@@ -50,6 +51,7 @@ typedef struct {
   size_t steps, keys, documents; /* what was looked at */
   size_t counted; /* of the documents */
   uint32_t together; /* so many documents are looked up at once */
+  size_t size; /* of all this, in one piece */
   items *found, *doubts;
   waiting behind; /* the last document that was given before this search began, if it has a key */
   uint8_t lo[LONGEST_KEY], hi[LONGEST_KEY];
@@ -283,7 +285,7 @@ value burrow_near_close(value v) {
   let_go(&s->asked);
   forget_keys(&s->seen);
   free(s->next);
-  free(s);
+  leave_room(s, s->size);
   return Val_unit;
 }
 
@@ -322,9 +324,11 @@ value burrow_near_open(value txn, value records, value way, value from, value at
   uint32_t runs = (uint32_t)asked.ranges, room = (uint32_t)Long_val(at_once);
   count_values(&asked, values);
   size_t key = Is_some(behind) ? string_size(Field(Some_val(behind), 1)) : 0;
-  near *s = malloc(sizeof(near) + 2 * sizeof(items) + ((size_t)room + MOST_TOGETHER) * sizeof(item) + size_of(&asked) + key);
+  const size_t size = sizeof(near) + 2 * sizeof(items) + ((size_t)room + MOST_TOGETHER) * sizeof(item) + size_of(&asked) + key;
+  near *s = take_room(size);
   if (!s) caml_raise_out_of_memory();
   memset(s, 0, offsetof(near, lo));
+  s->size = size;
   s->txn = (MDB_txn *)Nativeint_val(txn);
   s->records = Int_val(records);
   s->index = Int_val(Field(way, 0));
