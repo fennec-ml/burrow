@@ -46,7 +46,14 @@ let make dir =
   index "a" [ ("a", i 1) ];
   index "tags" [ ("tags", i 1); ("a", i (-1)) ];
   index "words" [ ("words", s "text") ];
-  for k = 0 to 7 do ignore (Engine.insert_many db c (List.init 60 (fun n -> document ((60 * k) + n)))) done;
+  let fields = d [ ("a", i 1); ("in.b", i 1); ("text", i 1) ] in
+  Engine.ensure_index db c ~name:"columns" ~keys:(d [ ("$**", s "columnstore") ]) ~unique:false ~sparse:false ~options:[ ("wildcardProjection", fields) ];
+  let some = !Catalog.some_notes in
+  for k = 0 to 7 do
+    (* the first half lies in blocks, and there are only notes of the others *)
+    Catalog.some_notes := if k < 4 then 0 else some;
+    ignore (Engine.insert_many db c (List.init 60 (fun n -> document ((60 * k) + n))))
+  done;
   for n = 0 to 40 do ignore (Engine.remove db c (d [ ("_id", id (n * 11)) ])) done;
   Engine.close db
 
@@ -63,6 +70,7 @@ let may_raise = function
 let doing dir = dir ^ "-doing"
 
 let use ~may_raise dir =
+  Catalog.some_notes := 100;
   let attempt what f =
     write (doing dir) what;
     match f () with _ -> () | exception e when may_raise e -> () | exception e -> fail (Printf.sprintf "%s: %s" what (Printexc.to_string e))
@@ -89,7 +97,14 @@ let use ~may_raise dir =
   attempt "some of it" (find ~skip:300 ~limit:3 []);
   attempt "a sort" (find ~sort:(d [ ("text", i 1); ("in", i (-1)) ]) []);
   attempt "a number" (fun () -> Engine.count db c (d [ ("a", between (i 5) (i 90)) ]));
-  attempt "a group" (fun () -> Engine.aggregate db c [ d [ ("$group", d [ ("_id", s "$a"); ("n", d [ ("$sum", s "$in.b") ]) ]) ] ]);
+  let group ?hint ?(those = all) by () =
+    Engine.aggregate db c ?hint [ d [ ("$match", those) ]; d [ ("$group", d [ ("_id", by); ("n", d [ ("$sum", s "$in.b") ]) ]) ] ]
+  in
+  attempt "a group" (group (s "$a"));
+  attempt "a group, by columns" (group ~hint:"columns" (s "$a"));
+  attempt "a sum of some, by columns" (group ~hint:"columns" ~those:(d [ ("a", between (i 5) (i 90)) ]) Bson.Null);
+  (* what is longer than a thousand bytes is not in a block, and the documents are asked *)
+  attempt "a group by columns and documents" (group ~hint:"columns" (s "$text"));
   attempt "different values" (fun () -> Engine.distinct db c "a" all);
   attempt "the log" (fun () -> Engine.oplog_read db ~after:(Engine.oplog_first db - 1) max_int);
   attempt "a check" (fun () -> Engine.check db c);
@@ -311,7 +326,7 @@ let%test_unit "a file with something wrong in it" =
   let file = Lazy.force whole in
   let damaged t (name, damage) = (name, fun () -> let b = Bytes.of_string file in damage t b; Bytes.unsafe_to_string b) in
   let in_tree table = let t = parts file table in List.map (fun (name, damage) -> damaged t (Printf.sprintf "in %s, %s" table name, damage)) of_trees in
-  check_all (List.map (damaged (parts file "documents")) of_files @ List.concat_map in_tree [ "documents"; "entries:2"; "entries:3"; "_oplog" ])
+  check_all (List.map (damaged (parts file "documents")) of_files @ List.concat_map in_tree [ "documents"; "entries:2"; "entries:3"; "entries:4"; "_oplog" ])
 
 let%test_unit "a file that ends too early" =
   let file = Lazy.force whole in
@@ -349,14 +364,19 @@ let%test_unit "something wrong beside the file" =
 
 (* the first two pages, those that lead to all others, and those that say what they are *)
 let first_pages file =
-  let t = parts file "meta" in
-  0 :: 1 :: t.tables :: t.free :: List.concat_map (fun table -> let t = parts file table in t.root :: t.branches) [ "meta"; "_oplog"; "documents"; "entries:2"; "entries:3" ]
+  let t = parts file "meta" and above table = let t = parts file table in t.root :: t.branches in
+  0 :: 1 :: t.tables :: t.free :: List.concat_map above [ "meta"; "_oplog"; "documents"; "entries:2"; "entries:3"; "entries:4" ]
+
+(* those of one table that have entries, and what is too large for them *)
+let pages_with_entries file table =
+  let t = parts file table in
+  let of_large at = let first = u64 file (data file at) in List.init (u64 file (data file at + 16)) (( + ) first) in
+  t.leaves @ List.concat_map of_large t.large
 
 (* What a disk does: a bit is another one, a sector was lost or never written, a page went to the place of another one. *)
-let at_random seed file () =
+let at_random ~first seed file () =
   let rand = Random.State.make [| seed |] and b = Bytes.of_string file in
   let below n = Random.State.int rand n in
-  let first = first_pages file in
   let any_page () = if below 2 = 0 then List.nth first (below (List.length first)) else 2 + below ((String.length file / page) - 2) in
   let flip at = Bytes.set b at (Char.chr (Char.code (Bytes.get b at) lxor (1 lsl below 8))) in
   let sector () = (any_page () * page) + (512 * below 8) in
@@ -394,12 +414,13 @@ let with_a db = Engine.count db (Engine.collection db "t") (d [ ("a", i 7) ])
 let with_words db = Engine.count db (Engine.collection db "t") (d [ ("$text", d [ ("$search", s "houses") ]) ])
 
 let%test_unit "damaged indexes are told, and made anew" =
-  opened_without [ "entries:1"; "entries:3" ] @@ fun db ->
+  opened_without [ "entries:1"; "entries:3"; "entries:4" ] @@ fun db ->
   let c = Engine.collection db "t" in
   let found = Engine.check db c in
   let is_wrong (spec : Query.Key.spec) = List.exists (fun (i : Check.index) -> i.spec.name = spec.name && i.wrong <> []) found.indexes in
   check "all documents are read" (found.documents = Engine.count db c all && found.unreadable = 0);
-  check "two are wrong" (List.map (fun (i : Check.index) -> (i.spec.name, i.wrong <> [])) found.indexes = [ ("a", true); ("tags", false); ("words", true) ]);
+  let which = List.map (fun (i : Check.index) -> (i.spec.name, i.wrong <> [])) found.indexes in
+  check "three are wrong" (which = [ ("a", true); ("columns", true); ("tags", false); ("words", true) ]);
   check_raises "and cannot be used" (( = ) Store.Damaged) (fun () -> List.init 100 (fun n -> Engine.find db c (d [ ("a", i n) ])));
   Engine.rebuild_indexes db c is_wrong;
   let expected = List.length (List.filter (fun n -> n * 7 mod 100 = 7 && not (n mod 11 = 0 && n <= 440)) (List.init 480 Fun.id)) in
@@ -441,10 +462,16 @@ let%test_unit "who observes a damaged collection hears that it is gone" =
 
 let number name usual = Option.fold ~none:usual ~some:int_of_string (Sys.getenv_opt name)
 
-let%test_unit "random damage" =
+let random_damage pages =
   let file = Lazy.force whole and seed = number "BURROW_SEED" 1 in
-  let case k = let seed = seed + k in (Printf.sprintf "BURROW_SEED=%d BURROW_ROUNDS=1" seed, at_random seed file) in
+  let first = pages file in
+  let case k = let seed = seed + k in (Printf.sprintf "BURROW_SEED=%d BURROW_ROUNDS=1" seed, at_random ~first seed file) in
   check_all (List.init (number "BURROW_ROUNDS" 50) case)
+
+let%test_unit "random damage" = random_damage first_pages
+
+(* its blocks are read by C that trusts none of their numbers *)
+let%test_unit "random damage in an index of columns" = random_damage (fun file -> pages_with_entries file "entries:4")
 
 (* longer than the slowest machine takes *)
 let patience = 120
