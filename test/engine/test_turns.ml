@@ -9,6 +9,11 @@ let long = d [ ("$reduce", d [ ("input", d [ ("$range", l [ i 0; i 5000 ]) ]); (
 let slow = d [ ("$expr", d [ ("$gt", l [ long; i 0 ]) ]) ]
 let over () = raise Over
 
+(* It is asked at one step in so many, whoever has taken those before it. From here on there are as many as can be until then, and a small write has far fewer. *)
+let after_a_turn () =
+  let asked = ref false in
+  Turns.taking (fun () -> asked := true) (fun () -> while not !asked do Query.Pace.step () done)
+
 let%test_unit "what takes long in one document is asked whether it is to go on" =
   with_docs [ d [ ("_id", i 1) ] ] (fun db c ->
       let n = ref 0 in
@@ -25,6 +30,7 @@ let%test_unit "an observer hears of a write, however little time is left to who 
       let heard = ref [] in
       let note id _ = heard := id :: !heard in
       let stop = Engine.observe db c (Backend.query ~selector:slow ()) (Observer.by_fields ~added:note ~changed:(fun _ _ _ -> ()) ~removed:ignore) in
+      after_a_turn ();
       Turns.taking over (fun () ->
           ignore (Engine.insert db c (d [ ("_id", i 2) ]));
           let tx = Engine.begin_txn db in
