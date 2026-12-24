@@ -9,12 +9,27 @@ let both file =
   let read what decode = read ~hint:". The certificate and its private key belong into this one file" what decode file in
   (read "certificate" X509.Certificate.decode_pem_multiple, read "private key" X509.Private_key.decode_pem)
 
+(* Where a certificate names no hosts, [mongosh] goes by its common name. Not every version of X509 does, so it is read here: behind the number of this field
+   there are the kind of text, how long it is, and the text. *)
+let common_name certificate =
+  let subject = X509.Distinguished_name.encode_der (X509.Certificate.subject certificate) and field = "\x06\x03\x55\x04\x03" in
+  let is_there k = String.sub subject k (String.length field) = field in
+  let in_a_host = function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '.' -> true | _ -> false in
+  match List.find_opt is_there (List.init (max 0 (String.length subject - String.length field - 1)) Fun.id) with
+  | None -> None
+  | Some k ->
+    let text = k + String.length field + 2 in
+    let size = min (Char.code subject.[text - 1]) (String.length subject - text) in
+    let name = String.sub subject text size in
+    if size > 0 && String.for_all in_a_host name then Some name else None
+
 (* a name that the certificate has, and this itself if nobody else vouches for it *)
 let address (settings : Settings.tls) ~host =
   match fst (both settings.certificate) with
   | [] -> (host, "")
   | own :: _ ->
     let names = List.map (Format.asprintf "%a" X509.Host.pp) (X509.Host.Set.elements (X509.Certificate.hostnames own)) in
+    let names = if names = [] then Option.to_list (common_name own) else names in
     let names = List.filter (fun name -> not (String.starts_with ~prefix:"*" name)) names in
     let host = if List.mem "localhost" names then "localhost" else match names with name :: _ -> name | [] -> host in
     let is_alone = X509.Distinguished_name.equal (X509.Certificate.subject own) (X509.Certificate.issuer own) in

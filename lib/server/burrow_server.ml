@@ -138,6 +138,15 @@ let client t ?tls ~plain_too flow address =
 (* A process that has as many files open as it may is no reason to end: some of them will be closed. *)
 let moment = 0.1
 
+(* Some versions of Eio pass on what the system says about a port as it is, and others wrap it. *)
+let with_address addr e =
+  let named e what = Unix.Unix_error (e, what, shown addr) in
+  match e with
+  | Unix.Unix_error (e, what, _) -> named e what
+  | Eio.Io ((Eio.Exn.X from | Eio.Fs.E (Already_exists from | Not_found from | Permission_denied from)), _) -> (
+    match from with Eio_unix.Unix_error (e, what, _) -> named e what | _ -> e)
+  | e -> e
+
 let listen t ~net ?tls ?(plain_too = false) addr =
   let broken e = t.hear { at = Unix.gettimeofday (); connection = 0; peer = ""; user = None; what = Broken e } in
   let reached, reach = Eio.Promise.create () and closed, close = Eio.Promise.create () in
@@ -152,8 +161,7 @@ let listen t ~net ?tls ?(plain_too = false) addr =
   let listening clients =
     Eio.Switch.run ~name:"listening" @@ fun sw ->
     match Eio.Net.listen ~sw ~backlog:1024 ~reuse_addr:true net addr with
-    | exception Unix.Unix_error (e, what, "") -> Eio.Promise.resolve_error reach (Unix.Unix_error (e, what, shown addr))
-    | exception e -> Eio.Promise.resolve_error reach e
+    | exception e -> Eio.Promise.resolve_error reach (with_address addr e)
     | socket ->
       Eio.Promise.resolve_ok reach (Eio.Net.listening_addr socket);
       Eio.Fiber.first (fun () -> accept clients socket) (fun () -> Eio.Promise.await t.server.ending)
