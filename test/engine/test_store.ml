@@ -227,6 +227,18 @@ let%test_unit "several domains read in one state, and it is given back once" =
         ignore (Store.write store (fun txn -> Store.put txn t "z" (string_of_int round)))
       done)
 
+(* A process removes it, and another one makes it again: it is there, and was not a moment ago. *)
+let%test_unit "it is opened while others remove the directory and make it again" =
+  let dir = Filename.concat (directory ()) "db" and is_over = Atomic.make false in
+  let rec change () =
+    (try Unix.rmdir dir with Unix.Unix_error _ -> ());
+    (try Unix.mkdir dir 0o700 with Unix.Unix_error _ -> ());
+    if not (Atomic.get is_over) then change ()
+  in
+  let others = List.init 2 (fun _ -> Domain.spawn change) in
+  let there_and_gone () = let store = Store.open_ ~durability:No_sync dir in check "gone" (Store.destroy store ~next:(Store.newest store + 1)) in
+  Fun.protect (fun () -> eio (fun _ -> for _ = 1 to 60 do there_and_gone () done)) ~finally:(fun () -> Atomic.set is_over true; List.iter Domain.join others)
+
 let%test_unit "a full map refuses the write and nothing else" =
   eio (fun _ ->
       let dir = directory () in
