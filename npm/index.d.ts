@@ -199,6 +199,8 @@ export interface IndexOptions {
   partialFilterExpression?: Document;
   /** Remembered, and that is all: nothing expires here. */
   expireAfterSeconds?: number;
+  /** Of an index on `$**`: the paths that it has, or those that it does not have. */
+  wildcardProjection?: { [path: string]: 0 | 1 | boolean };
   /** Of a `"2d"` index: from where to where its plane goes, -180 and 180 if nothing is said. */
   min?: number;
   max?: number;

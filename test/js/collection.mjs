@@ -220,6 +220,17 @@ await test("what an index is used for", () => {
   same(c.find({ n: { $gte: 5, $lt: 8 } }, { sort: { n: 1 }, projection: { _id: 0, n: 1 } }).fetch(), [{ n: 5 }, { n: 6 }, { n: 7 }]);
 });
 
+await test("an index on every path", () => {
+  const c = new Collection();
+  for (let i = 0; i < 100; i++) c.insert({ _id: i, kind: i % 3, has: { ["size" + (i % 7)]: i, tags: ["t" + (i % 5)] } });
+  const stage = (selector) => c.find(selector).explain().queryPlanner.winningPlan.stage;
+  equal(c.createIndex({ "$**": 1 }, { wildcardProjection: { has: 1 } }), "$**_1");
+  same([{ "has.size3": { $gt: 80 } }, { "has.tags": "t4" }, { kind: 1 }].map(stage), ["IXSCAN", "IXSCAN", "COLLSCAN"]);
+  same([c.find({ "has.size3": { $gt: 80 } }).fetch().map((d) => d._id), c.find({ "has.tags": "t4" }).count()], [[87, 94], 20]);
+  same(c.indexes()[1].wildcardProjection, { has: 1 });
+  refused(67, () => c.createIndex({ "$**": 1 }, { unique: true, name: "u" }));
+});
+
 // ---- several collections
 
 await test("a database", () => {

@@ -2,7 +2,7 @@ open Js
 
 (* the last one means nothing any more, in MongoDB either *)
 let known =
-  [ "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds"; "2dsphereIndexVersion"; "bits"; "min"; "max"; "background" ]
+  [ "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds"; "wildcardProjection"; "2dsphereIndexVersion"; "bits"; "min"; "max"; "background" ]
 
 let create c keys options =
   Choices.only known options;

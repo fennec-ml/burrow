@@ -47,8 +47,8 @@ with these collections, unless it calls `then` or `catch` instead.
 `forEach`, `map` and `count`. Each time that you read it, it says what is there now.
 
 An index serves what it serves in MongoDB: equality, ranges, `$in`, `$or`, the beginning of a string, and sorting. It can be `unique`,
-`sparse`, partial, `2dsphere`, `2d` or `hashed`. Up to some thousand documents you will hardly notice that there is none, and
-`explain()` of a cursor says which one was used.
+`sparse`, partial, `2dsphere`, `2d` or `hashed`, or be on every path with `$**`. Up to some thousand documents you will hardly notice that
+there is none, and `explain()` of a cursor says which one was used.
 
 A document without an `_id` gets a string of 17 characters, as in Meteor. With `new Collection("people", { generateId: () => new ObjectId() })`
 it gets an ObjectId, as from the driver.
