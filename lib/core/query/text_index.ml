@@ -73,7 +73,7 @@ let is_one keys = List.exists (fun (_, v) -> v = Bson.String "text") keys
 let library = ref None
 let option_names = [ "weights"; "default_language"; "language_override"; "textIndexVersion" ]
 let no_library = 67
-let missing _ = unlinked no_library "text indexes" "Burrow_text.install ()"
+let missing _ = unlinked no_library "text indexes" "text"
 
 (* It is known what it is, and that nobody can write into it. *)
 let unusable keys options =

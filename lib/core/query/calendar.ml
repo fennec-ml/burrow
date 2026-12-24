@@ -28,9 +28,8 @@ let civil days =
 
 let fixed ahead = { ahead = (fun _ -> ahead); is_summer = (fun _ -> false) }
 let utc = fixed 0
-let unlinked code what hook = Refused.unlinked code what ("Burrow_system.install (), or set Query.Calendar." ^ hook)
-let zones : (string -> zone option) ref = ref (fun _ -> unlinked 40485 "time zones" "zones")
-let now = ref (fun () -> unlinked 2 "clock" "now")
+let zones : (string -> zone option) ref = ref (fun _ -> Refused.unlinked 40485 "time zones (Query.Calendar.zones)" "system")
+let now = ref (fun () -> Refused.unlinked 2 "clock (Query.Calendar.now)" "system")
 
 (* those of one second count up *)
 let last = Atomic.make (0, 0)

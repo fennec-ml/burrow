@@ -1,7 +1,9 @@
 exception Refused of int * string
 
 let refuse code format = Printf.ksprintf (fun why -> raise (Refused (code, why))) format
-let unlinked code what call = raise (Refused (code, "no " ^ what ^ " here: call " ^ call))
+let unlinked code what library =
+  raise (Refused (code, "no " ^ what ^ " here: link burrow." ^ library ^ " and call Burrow_" ^ library ^ ".install () first"))
+
 let duplicate_key = 11000
 let failed_validation = 121
 

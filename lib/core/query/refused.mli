@@ -13,7 +13,7 @@ exception Refused of int * string
 val refuse : int -> ('a, unit, string, 'b) format4 -> 'a
 
 val unlinked : int -> string -> string -> 'a
-(** What is in another library, which the program has not asked for: what that is, and what to call for it. *)
+(** What is in another library, which the program has not asked for: what that is, and the library, as ["text"] for [burrow.text]. *)
 
 val duplicate : index:string -> keys:Bson.t -> (string * Bson.t) list -> 'a
 (** 11000: another document has this key already, which is these fields. The [keys] are those of the index, as [{email: 1}]. *)
