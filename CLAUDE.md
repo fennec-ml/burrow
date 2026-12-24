@@ -4,7 +4,7 @@ MongoDB's documents, queries and live queries inside an OCaml program. [doc/desi
 before changing the engine. [doc/release.md](doc/release.md) says how a version is published.
 
 ```sh
-dune build @default @runtest             # everything, about 20 seconds; green before every commit
+dune build @default @runtest             # everything, a minute or two; green before every commit
 dune build @test/engine/runtest          # one part of it
 dune exec test/engine/main.exe -- --only-file test_plans --grep "a page"
 dune build @doc                          # the documentation, in _build/default/_doc/_html, where a reference to nothing is an error

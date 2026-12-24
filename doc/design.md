@@ -252,7 +252,7 @@ All that a transaction has written has one time, later than all before it. This 
 tokens sort like what they stand for, are good after a restart as well, and the server has to remember nothing of who has one.
 
 - **Everybody reads for himself.** `Logs` goes through the log from where a stream was, and `Changes` makes the events of it that the stream asks for. So one
-  who is slow holds up nobody and takes no memory. If the log does not reach back to him any more, he hears that.
+  who is slow holds up nobody and takes no memory, and hears it if the log does not reach back that far any more.
 - **Nobody looks for nothing.** Of hundreds of streams one or two want to hear of a write. So `Listeners` reads each entry once for all who wait, finds those
   that it can concern by the values that their conditions ask for, as `Live` does it for live queries, and wakes them. This is no more than a hint: what a
   stream tells, `Changes` alone decides. One that nobody has asked for a minute is not told any more until somebody asks again, and then it looks by itself:
@@ -260,9 +260,9 @@ tokens sort like what they stand for, are good after a restart as well, and the 
 - **What is told is on the disk**, for who has heard of it must not find it gone after a power failure. To save a state writes the same few pages again
   each time. So on behalf of the streams that happens fifty times a second at most, and they hear earlier if a write waits for the disk anyway.
 - **Several logs are read in the order of their times**, for a stream of the whole deployment. Before an event is told, nothing earlier may still come from
-  another database. So who commits says in the memory that all processes share when he takes his time, and `Store.settle` makes sure that whatever is written
+  another database. So each commit says in the memory that all processes share when it takes its time, and `Store.settle` makes sure that whatever is written
   from now on is later than some time. What is earlier and has it already, or is on its way to the disk, is waited for, and nothing else. An answer without
-  an event says by its token until when that was so: who waits for his own write knows then that there was nothing.
+  an event says by its token until when that was so: who waits for a write of their own knows then that there was nothing.
 - **Other processes** that wait are told through the lock file, which the system watches for them (`bell.c`). Nothing is looked at again and again.
 - **Ids** are made by chance, from a state of each process and domain. One that was forked would go on with that of the other and make the same, so it
   begins with a new one (`Id.forks`).
@@ -336,10 +336,14 @@ That makes it a quarter smaller than a page of OCaml with the same.
 |---|---|
 | `test/conformance` | The `*.txt` files have questions, and below each what a real `mongod` said. Memory has to give the same answers, with and without indexes; so do the engine, with five kinds of index, and JavaScript. `record.sh` asks again. |
 | `test/contract` | What every kind of database can do, as one program that runs on all of them: memory, disk, `mongod`, and the driver against our own server. |
+| `test/core`, `test/places`, `test/text` | The parts of `lib/core` and `lib/text`, one by one. |
 | `test/raw` | C against OCaml. |
 | `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. And processes are killed while they write. |
 | `test/engine` | The rest of the engine: it is killed while it writes, read while its indexes change, given random queries, and compared to the memory. |
+| `test/db` | An address, and transactions among fibers and threads. |
 | `test/server`, `test/mongoc` | The protocol, with `mongosh` and with the driver. |
+| `test/bin` | The program `burrow`: its options and its configuration file, its log, how it begins and how it ends. |
 | `test/js` | The browser: a page of OCaml, and the npm package with its types. `driver.mjs` is a program for MongoDB's driver, and `driver.txt` what that answered it. `@test/js/registry` installs it beside TypeScript, a bundler and `bson`, for which it needs the network, and `@test/js/speed` compares it with mingo. |
+| `test/doc` | The examples of the README, of these pages and of each interface, which the compiler has to understand. |
 
 What needs a `mongod`, `mongosh` or Node.js is skipped where there is none.

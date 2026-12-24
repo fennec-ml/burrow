@@ -31,6 +31,26 @@ here begin with [open Burrow_core].
 What is linked and not used costs nothing but this room. Three of them are asked for when the program starts, with [Burrow_mongoc.install ()],
 [Burrow_text.install ()], and [Burrow_system.install ()] if it has nothing but [burrow.core].
 
+{1 Types of your own}
+
+What goes into a collection and comes out of it is a {!Burrow_core.Bson.t}. Two functions take a type of yours there and back:
+
+{[
+  type order = { item : string; total : float; paid : bool }
+
+  let to_doc { item; total; paid } = Bson.(doc [ ("item", str item); ("total", float total); ("paid", bool paid) ])
+
+  let of_doc d =
+    match Bson.(get_string d "item", get_float d "total", get_bool d "paid") with
+    | Some item, Some total, Some paid -> Some { item; total; paid }
+    | _ -> None
+
+  let place order = Burrow_db.insert orders (to_doc order)
+  let unpaid () = List.filter_map of_doc (Burrow_db.find orders (Backend.query ~selector:(Ejson.of_string {|{"paid": false}|}) ()))
+]}
+
+{!Burrow_core.Ejson} reads documents from text and writes them, so a query can also stand there as MongoDB's manual has it.
+
 {1 Texts as people compare them}
 
 To MongoDB ["Zoe"] comes before ["ada"], and ["Ada@example.com"] is not ["ada@example.com"], for it compares their bytes. A [collation] compares them in the order
