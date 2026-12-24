@@ -80,13 +80,23 @@ v}
 
 All commands about users and roles are there, with MongoDB's built-in roles. Of a password only what SCRAM-SHA-256 and SCRAM-SHA-1 need is kept.
 
+For TLS the certificate and its private key are together in one file. Who has none yet can make one for the name by which clients call the server:
+
+{v
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+  -addext extendedKeyUsage=serverAuth -keyout server.pem -out server.crt && cat server.crt >> server.pem
+burrow --dbpath data --tlsMode requireTLS --tlsCertificateKeyFile server.pem
+mongosh "mongodb://localhost/?tls=true&tlsCAFile=server.crt"
+v}
+
 {1 Transactions and change streams}
 
-They need a replica set, as with a [mongod]: [--replSet main], and once [rs.initiate()] in [mongosh]. It has one member. [local.oplog.rs] is there for programs that
-follow it.
+They work as it is, where a [mongod] asks for a replica set. But many libraries use them only if they see one: that takes [--replSet main], and once
+[rs.initiate()] in [mongosh]. It has one member, and [local.oplog.rs] for programs that follow it.
 
-How far back a change stream can begin is said by [--oplogSize] and [--oplogMinRetentionHours], or later by the command [replSetResizeOplog], for each database
-by itself. Without them it is three days, and no more than a gigabyte. Pre- and post-images are kept as long as that, and have no time of their own.
+For a change stream a database keeps a log of its own: in a replica set from the beginning, and else from the first change stream on. How far back one can begin is
+said by [--oplogSize] and [--oplogMinRetentionHours], or later by the command [replSetResizeOplog], for each database by itself. Without them it is three days, and
+no more than a gigabyte. Pre- and post-images are kept as long as that, and have no time of their own.
 
 {1 What is different}
 
@@ -98,7 +108,7 @@ by itself. Without them it is three days, and no more than a gigabyte. Pre- and 
    else writes to its database until it is there.}
 {- A transaction stays within one database: what it asks of a second one is refused (263).}
 {- What a transaction writes is in memory until it commits. One may have a gigabyte for that, in which each new document counts twice, and all together a
-   quarter of the memory that the server may have, which in a container is what that has been given. Who goes beyond it is refused (388).}
+   quarter of the memory that the server may have, which in a container is what that has been given. A write that goes beyond it is refused (388).}
 {- A command may take a gigabyte of memory, or half of what there is if that is less, and is refused then (146). A single stage has no limit of its own, and
    [allowDiskUse] makes no difference, for nothing is sorted or grouped in files.}
 {- A database has at most 4096 collections and indexes.}

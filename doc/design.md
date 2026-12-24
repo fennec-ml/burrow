@@ -119,19 +119,19 @@ or by its thread where there is no scheduler.
 
 ## Many who write at the same time
 
-A client that thinks between two statements of a transaction must not keep all others from writing. So it has a draft (`Engine.draft`): a writer for
-itself, which goes on from the state in which it began. The pages that it writes stay in memory, with numbers behind those of the file, and never go there
-(`lib/lmdb/draft.c`). To the statements it is a database like any other, with a catalog and a log of its own. It sees one moment and what it has written,
-it waits for nobody, and nobody waits for it.
+A client that thinks between two statements of a transaction must not keep all others from writing. So it has a draft (`Engine.draft`): a writer of its own,
+which goes on from the state in which it began. The pages that it writes stay in memory, with numbers behind those of the file, and never go there
+(`lib/lmdb/draft.c`). To the statements it is a database like any other, with a catalog and a log of its own (`Draft`). It sees one moment and what it has
+written itself, it waits for nobody, and nobody waits for it.
 
-Who changes a document in a draft claims it, or the key of an index that has each only once (`Claims`), and looks then whether it is still as it was. So the
-second of two is told at his write. Who writes into the database itself can heed the claims, and wait until the other one is over, or not: then what he
-writes is there, and the draft is refused at its end.
+A draft claims each document that it changes, and each key of an index that has every key only once (`Claims`), and looks then whether it is still as it was. So
+the second of two is refused at that write (112), and not at its end. A write into the database itself can heed the claims, and wait until the draft is over
+(`Engine.together ~heeds`), or not: then it is done, and the draft is refused when it is to be committed.
 
 A commit brings what has changed, and not what was asked. The state in which the draft began and the one that it has come to are trees with most of their
-pages in common, so that what differs is found without reading the rest (`between.c`). That is written into the newest state. Where others have written
-in the same table, each of these documents is compared with what it was. So a commit takes as long as there are changes, however much there is, however long
-the client has thought, and whatever others have done meanwhile.
+pages in common, so what differs is found without reading the rest (`Between`). That is written into the newest state. Where others have written in the same
+table, each of these documents is compared with what it was. So a commit takes as long as there are changes, however large the table is, however long the
+client has thought, and whatever others have done meanwhile.
 
 ## A read
 
@@ -256,8 +256,8 @@ called after what they are about. They only turn a question into one to the engi
   stage makes others of them. C copies those of an answer into the array that is sent (`Gathered`), and the socket reads them there. OCaml's collector knows
   nothing of that memory, so whoever has such an answer gives it back.
 - A transaction of a client has a draft, and its statements are the ordinary commands, done there (`Transaction`). A write outside of transactions waits
-  for those that have changed the same, and so does who changes a collection that they use (`Heed`). A client may never come back, so there is a most of
-  the memory for all drafts together, and of many that each keep an old state the one that was silent for the longest time ends.
+  for those that have changed the same, and so does a command that changes a collection which they use (`Heed`). A client may never come back, so there is a
+  most of the memory for all drafts together, and of many that each keep an old state the one that was silent for the longest time ends.
 - A write that has a number is written down with its answer in the commit that does it (`Retries`), so what is sent twice is done once, also after a crash.
 - MongoDB's tools copy a time series as it lies in a mongod, by asking for its buckets with `rawData`. Ours are other ones, so theirs are made for that
   (`Raw_bucket`), as a mongod checks them, and what comes in as one is taken apart. It keeps its id, so that nothing is there twice. A mongod compresses
