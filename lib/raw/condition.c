@@ -145,7 +145,7 @@ static void begin_quickly(condition *c, arena **all) {
     /* with no patterns beside them */
     if (Field(asked, 1) == Val_emptylist && is_one_of(c, 0, Op_val(x), Wosize_val(x), all)) c->quick = ONE_OF;
   } else if (constant(x, &bound, all)) {
-    if (is_range(c, Tag_val(asked), &bound)) c->quick = RANGE;
+    if (!c->without && is_range(c, Tag_val(asked), &bound)) c->quick = RANGE;
     else if (Tag_val(asked) == Is && is_one_of(c, x, NULL, 1, all)) c->quick = ONE_OF;
   }
 }
@@ -212,14 +212,13 @@ static uint64_t longs_between(const int64_t *x, uint32_t n, int64_t from, int64_
 /* The same with values of any types. [others]: whom to ask filter.c about. */
 static uint64_t slots_between(const condition *c, const slot *s, uint32_t n, uint64_t *others) {
   const uint64_t reals = c->of_dates ? 0 : ONE_TYPE(DOUBLE), wholes = c->of_dates ? ONE_TYPE(DATE) : ONE_TYPE(INT32) | ONE_TYPE(INT64);
-  const uint64_t always = c->without ? ONE_TYPE(ABSENT) : 0;
   const double least = c->least, most = c->most;
   const int64_t from = c->from, to = c->to;
   uint64_t bits = 0, left = 0;
   for (uint32_t i = 0; i < n; i++) {
     const int type = s[i].type & 63;
     const uint64_t real = (s[i].real >= least) & (s[i].real <= most), whole = (s[i].whole >= from) & (s[i].whole <= to);
-    bits |= ((real & reals >> type) | (whole & wholes >> type) | (always >> type & 1)) << i;
+    bits |= ((real & reals >> type) | (whole & wholes >> type)) << i;
     left |= (FOR_FILTER >> type & 1) << i;
   }
   *others = left;
