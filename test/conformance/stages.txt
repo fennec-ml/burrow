@@ -35,6 +35,11 @@
 => [{"_id":{"a":{"$numberInt":"1"}},"ids":[{"$numberInt":"2"},{"$numberInt":"3"}]},{"_id":{"a":null},"ids":[{"$numberInt":"5"}]},{"_id":{},"ids":[{"$numberInt":"6"}]},{"_id":{"a":{"x":{"$numberInt":"1"},"y":{"$numberInt":"2"}},"x":{"$numberInt":"1"}},"ids":[{"$numberInt":"12"}]}]
 {"from":"keys","ask":[{"$match":{"_id":99}},{"$group":{"_id":null,"n":{"$sum":1}}}]}
 => []
+# What a name means is up to the variables around it.
+{"from":"pairs","ask":[{"$limit":1},{"$lookup":{"from":"gaps","let":{"CURRENT":{"a":5,"d":7}},"pipeline":[{"$group":{"_id":"$a","n":{"$sum":1},"m":{"$sum":"$d"}}}],"as":"l"}}]}
+=> [{"_id":{"$numberInt":"1"},"a":{"$numberInt":"2"},"b":{"$numberInt":"1"},"l":[{"_id":{"$numberInt":"5"},"n":{"$numberInt":"3"},"m":{"$numberInt":"21"}}]}]
+{"from":"pairs","ask":[{"$limit":1},{"$lookup":{"from":"gaps","let":{"CURRENT":{"a":5,"d":7}},"pipeline":[{"$sortByCount":"$a"}],"as":"l"}}]}
+=> [{"_id":{"$numberInt":"1"},"a":{"$numberInt":"2"},"b":{"$numberInt":"1"},"l":[{"_id":{"$numberInt":"5"},"count":{"$numberInt":"3"}}]}]
 # $unwind: the index is a long, or null for what is no array.
 {"from":"branches","ask":[{"$unwind":{"path":"$a.b","includeArrayIndex":"a.i"}},{"$sort":{"_id":1,"a.i":1}}]}
 => [{"_id":{"$numberInt":"1"},"a":{"b":{"$numberInt":"7"},"c":{"$numberInt":"1"},"i":{"$numberLong":"0"}}},{"_id":{"$numberInt":"1"},"a":{"b":null,"c":{"$numberInt":"1"},"i":{"$numberLong":"1"}}},{"_id":{"$numberInt":"1"},"a":{"b":[{"$numberInt":"8"}],"c":{"$numberInt":"1"},"i":{"$numberLong":"2"}}},{"_id":{"$numberInt":"5"},"a":{"b":"x","i":null}}]
