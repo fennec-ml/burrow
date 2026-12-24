@@ -134,6 +134,27 @@ let%test_unit "what a query holds outside of OCaml's heap counts, too" =
           ("a distinct", [ ("distinct", s "many"); ("key", s "text") ]) ];
       is "what holds little" "cursor.firstBatch.0.n" (i 100_000) (run (first [ group Null ])))
 
+(* One sorts, and stops in the middle of it. Two others go on then: one has waited for that, and one has not, so that all of it seems to be its own. *)
+let%test_unit "and what others hold while one waits is theirs" =
+  with_server (fun server ->
+      let e = Burrow.Databases.get server.databases "t" and most = 1_000_000 in
+      let c = Burrow.Engine.collection e "many" in
+      ignore (Burrow.Engine.insert_many e c (List.init 20_000 (fun n -> d [ ("_id", i n); ("text", s (Printf.sprintf "%0100d" (n * 7919 mod 20_011))) ])));
+      let much, tell = Eio.Promise.create () and over, end_ = Eio.Promise.create () in
+      let sort () =
+        let before = Burrow.Store.held () in
+        let pace () = if Burrow.Store.held () - before > 2 * most && Eio.Promise.try_resolve tell () then Eio.Promise.await over in
+        check "it has held so much" (List.length (Burrow.Engine.find e ~pace ~sort:(d [ ("text", i 1) ]) c (d [])) = 20_000 && Eio.Promise.is_resolved much)
+      in
+      let look () =
+        let waited = Running.start ~memory:most () and not_ = Running.start ~memory:most () in
+        Running.waiting waited (fun () -> Eio.Promise.await much);
+        Running.look waited;
+        refused 146 (fun () -> Running.look not_);
+        Eio.Promise.resolve end_ ()
+      in
+      Eio.Fiber.both look sort)
+
 let%test_unit "what is wide takes no longer for each of its fields" =
   with_client (fun _ run ->
       let n = 20_000 in

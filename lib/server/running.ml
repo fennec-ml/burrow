@@ -27,8 +27,8 @@ let numbers = Atomic.make 1
 let start ?(takes_long = ignore) ?(memory = max_int) () =
   Pace.turns := 16;
   let now = Unix.gettimeofday () and ended, end_it = Eio.Promise.create () in
-  { id = Atomic.fetch_and_add numbers 1; since = now; deadline = infinity; takes_long; long = false; ended; end_it; also = ignore; steps = 16; stride = 16;
-    looked = now; rested = now; waited = 0.; memory; heap = -1; allocated = 0; held = 0; grown = 0; over = false }
+  { id = Atomic.fetch_and_add numbers 1; since = now; deadline = infinity; takes_long; long = false; ended; end_it; also = ignore; steps = 4; stride = 4;
+    looked = now; rested = now; waited = 0.; memory; heap = -1; allocated = 0; held = Burrow.Store.held (); grown = 0; over = false }
 
 let limit t seconds = t.deadline <- Float.min t.deadline (t.since +. seconds)
 
@@ -62,7 +62,8 @@ let allocated () = let _, _, words = Gc.counters () in int_of_float words * word
 (* What its turns add to the heap and nobody takes away again is what it holds, more or less: others allocate in turns of their own. Those in other domains
    do so at the same time, but it cannot be more than was allocated here. What a sort or a group collects in C is not in the heap. *)
 let weigh t =
-  if t.heap >= 0 then t.grown <- max 0 (t.grown + min (heap () - t.heap) (allocated () - t.allocated) + Burrow.Store.held () - t.held);
+  let in_heap = if t.heap >= 0 then min (heap () - t.heap) (allocated () - t.allocated) else 0 in
+  t.grown <- max 0 (t.grown + in_heap + Burrow.Store.held () - t.held);
   if t.grown > t.memory then end_ t 146 (Printf.sprintf "the command would use more than %d MB of memory" (t.memory / 1024 / 1024))
 
 let make_room t =
@@ -88,7 +89,8 @@ let look t =
   t.looked <- now;
   check_at t now;
   if not t.over then t.also ();
-  if now -. t.rested > turn then make_room t
+  (* several threads can collect very much in one turn *)
+  if now -. t.rested > turn || t.grown + Burrow.Store.held () - t.held > t.memory then make_room t
 
 let look_and_adapt t =
   let before = t.looked in
@@ -102,13 +104,20 @@ let step t =
   t.steps <- t.steps - 1;
   if t.steps <= 0 then look_and_adapt t
 
+(* What others collect in C while this one waits is theirs. The function that this gives is to be called when it goes on. *)
+let let_others t =
+  let own = Burrow.Store.held () - t.held in
+  fun () -> t.held <- Burrow.Store.held () - own
+
 (* What is waited for and the reason to wait no longer can come in the same moment. If both raised there would be two errors at once. *)
 
 let in_turn t f =
-  if t.deadline = infinity then f (fun () -> check t)
+  let go_on = let_others t in
+  let begin_ () = go_on (); check t in
+  if t.deadline = infinity then f begin_
   else begin
     let turn = ref `Awaited in
-    let come () = if !turn = `Missed then late (); turn := `Come; check t in
+    let come () = if !turn = `Missed then late (); turn := `Come; begin_ () in
     let watch () =
       Eio_unix.sleep (Float.max 0. (t.deadline -. Unix.gettimeofday ()));
       if !turn = `Come then Eio.Fiber.await_cancel ();
@@ -120,7 +129,7 @@ let in_turn t f =
 
 let waiting t f =
   announce t;
-  let began = Unix.gettimeofday () in
+  let began = Unix.gettimeofday () and go_on = let_others t in
   Fun.protect
     (fun () -> match Eio.Fiber.first (fun () -> Ok (f ())) (fun () -> Error (Eio.Promise.await t.ended)) with Ok v -> v | Error why -> end_with why)
-    ~finally:(fun () -> t.waited <- t.waited +. Unix.gettimeofday () -. began)
+    ~finally:(fun () -> go_on (); t.waited <- t.waited +. Unix.gettimeofday () -. began)
