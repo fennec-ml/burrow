@@ -25,23 +25,13 @@ static int read_node(MDB_cursor *c, MDB_node *node, entry *e) {
 
 #define Cursor(w) ((MDB_cursor *)(w)->cursor)
 
-static uint32_t position(MDB_cursor *c, MDB_val *key) {
-  mdb_node_search(c, key, NULL);
-  return c->mc_ki[c->mc_top];
-}
+static inline MDB_page *leaf_of(const walk *w) { return Cursor(w)->mc_pg[Cursor(w)->mc_top]; }
 
-/* What of this leaf is in the range. The way begins in the first leaf, and can end in any. */
-static void enter(walk *w, int first) {
-  MDB_cursor *c = Cursor(w);
-  MDB_page *leaf = c->mc_pg[c->mc_top];
-  uint32_t n = NUMKEYS(leaf);
-  w->at = 0;
-  w->end = n;
-  if (n == 0) return;
-  if (w->lo.mv_size && (w->backwards || first) && compare(&w->lo, NODEPTR(leaf, 0)) > 0) w->at = position(c, &w->lo);
-  if (w->hi.mv_data && (!w->backwards || first) && compare(&w->hi, NODEPTR(leaf, n - 1)) <= 0) w->end = position(c, &w->hi);
-  w->more = w->backwards ? w->at == 0 : w->end == n;
-}
+/* the ends of the range as this way comes to them, and whether nothing that is there is before the one, or behind the other */
+static inline const sought *beginning(const walk *w) { return w->backwards ? &w->hi : &w->lo; }
+static inline const sought *ending(const walk *w) { return w->backwards ? &w->lo : &w->hi; }
+static inline int begins_with_all(const walk *w) { return w->backwards ? !w->hi.key.mv_data : !w->lo.key.mv_size; }
+static inline int ends_with_all(const walk *w) { return w->backwards ? !w->lo.key.mv_size : !w->hi.key.mv_data; }
 
 /* the page that a node of this level leads to */
 static int page_below(MDB_cursor *c, int level, uint32_t node, MDB_page **below) {
@@ -72,6 +62,89 @@ static void await(const void *p) {
 
 #include "ahead.c"
 
+/* A key on its way through a page, or down a tree. What comes between two others begins with what these have in common. So nobody looks again at what the key
+   has in common with the last one that was found to be before it, and with the first one that was not. */
+typedef struct {
+  const MDB_val *key;
+  uint64_t eight;                 /* of its bytes, behind those that are alike */
+  uint32_t alike, before, behind; /* multiples of eight: how many are in both neighbours, and in each of them */
+} seek;
+
+static inline seek seek_for(const sought *key) { return (seek){ &key->key, key->eight, 0, 0, 0 }; }
+
+static __attribute__((noinline)) int look_farther(seek *s, const MDB_node *node, int or_there) {
+  uint32_t alike = s->alike;
+  const int is_before = compare_from(s->key, node, &alike) + or_there > 0;
+  if (is_before) s->before = alike;
+  else s->behind = alike;
+  alike = least(s->before, s->behind);
+  if (alike > s->alike) s->eight = eight_behind(s->key->mv_data, (uint32_t)s->key->mv_size, alike);
+  s->alike = alike;
+  return is_before;
+}
+
+/* Whether the node is before the key, or also if it is there. It has to be between those that were looked at. */
+static inline int is_before(seek *s, const MDB_node *node, int or_there) {
+  const uint64_t other = eight_of(node, s->alike);
+  return s->eight != other ? s->eight > other : look_farther(s, node, or_there);
+}
+
+/* The last one of these nodes that is before the key. If there is none it is the first one, at which nobody looks. No branch here could be guessed wrong,
+   which it would be every other time. */
+static inline uint32_t last_before(seek *s, const MDB_page *p, uint32_t at, uint32_t n, int or_there) {
+  for (uint32_t half; (half = n / 2) > 0; n -= half) at += half & -(uint32_t)is_before(s, NODEPTR(p, at + half), or_there);
+  return at;
+}
+
+/* Whether the way is past the key when it comes to this node: there begins what begins with the key, and there ends what ends with it. */
+static inline int is_past(const walk *w, const sought *key, const MDB_node *node) { return w->backwards ? order(key, node) > 0 : order(key, node) <= 0; }
+
+/* The same for the one behind so many others of this leaf. */
+static inline int comes_past(const walk *w, const MDB_page *leaf, seek *key, uint32_t passed) {
+  return is_before(key, node_after(w, leaf, passed), 0) == w->backwards;
+}
+
+/* behind how many of them that is, [from] or more and [until] or fewer */
+static uint32_t first_past(const walk *w, const MDB_page *leaf, seek *key, uint32_t from, uint32_t until) {
+  for (uint32_t half, n = until - from + 1; (half = n / 2) > 0; n -= half) from += half & -(uint32_t)!comes_past(w, leaf, key, from + half - 1);
+  return from;
+}
+
+/* It is likely to be near, and then one look leaves only a few of them. */
+static inline void look_near(const walk *w, const MDB_page *leaf, seek *key, uint32_t *from, uint32_t *until) {
+  enum { NEAR = 3 };
+  const uint32_t at = *from + NEAR;
+  if (at >= *until) return;
+  if (comes_past(w, leaf, key, at)) *until = at;
+  else *from = at + 1;
+}
+
+static uint32_t soon_past(const walk *w, const MDB_page *leaf, const sought *key, uint32_t from, uint32_t until) {
+  seek s = seek_for(key);
+  look_near(w, leaf, &s, &from, &until);
+  return first_past(w, leaf, &s, from, until);
+}
+
+/* What of this leaf is in the range, which begins behind so many entries. Most ranges are short and end near to where they begin. Who comes to the next leaf
+   has a long one, which has as a rule all of that. */
+static void enter(walk *w, uint32_t begins, int is_first) {
+  const MDB_page *leaf = leaf_of(w);
+  const uint32_t n = NUMKEYS(leaf);
+  uint32_t from = begins, until = n;
+  if (!ends_with_all(w)) {
+    seek s = seek_for(ending(w));
+    if (is_first) look_near(w, leaf, &s, &from, &until);
+    if (from < n && until == n) {
+      if (comes_past(w, leaf, &s, n - 1)) until--;
+      else from = n;
+    }
+    until = first_past(w, leaf, &s, from, until);
+  }
+  w->at = w->backwards ? n - until : begins;
+  w->end = w->backwards ? n - begins : until;
+  w->more = until == n;
+}
+
 /* to the leaf beside this one */
 static int step(walk *w) {
   if (w->left == w->ahead.look) look_ahead(w);
@@ -83,7 +156,7 @@ static int step(walk *w) {
 static int go_on(walk *w) {
   while (w->at >= w->end && w->more) {
     int rc = step(w);
-    if (rc == MDB_SUCCESS) enter(w, 0);
+    if (rc == MDB_SUCCESS) enter(w, 0, 0);
     else {
       w->more = 0;
       if (rc != MDB_NOTFOUND) return rc;
@@ -92,33 +165,120 @@ static int go_on(walk *w) {
   return MDB_SUCCESS;
 }
 
-/* From the root. If all of the leaf there is before the range, the next one has to begin in it. Otherwise who goes on behind the last key that he has
-   would come there again and again. */
-static int begin(walk *w, MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards) {
+/* In the leaf where the range begins. If all of that is before the range, the next one has to begin in it. Otherwise who goes on behind the last key that he
+   has would come there again and again. */
+static int begin(walk *w, uint32_t passed) {
+  enter(w, passed, 1);
+  if (w->at < w->end || !w->more) return MDB_SUCCESS;
+  const int rc = go_on(w);
+  return rc != MDB_SUCCESS || w->at >= w->end || is_past(w, beginning(w), node_after(w, leaf_of(w), 0)) ? rc : MDB_CORRUPTED;
+}
+
+/* From the page of this level down to the leaf where the range begins, which so many entries there are before. The first node of a branch has no key, and
+   leads to what is before the key of the second one. */
+static int descend(walk *w, int level, uint32_t *passed) {
+  MDB_cursor *c = Cursor(w);
+  seek s = seek_for(beginning(w));
+  const int is_whole = begins_with_all(w), leaf = c->mc_db->md_depth - 1;
+  c->mc_flags &= ~C_INITIALIZED;
+  for (;; level++) {
+    const MDB_page *p = c->mc_pg[level];
+    const uint32_t n = NUMKEYS(p);
+    c->mc_top = level;
+    c->mc_snum = level + 1; /* what comes below it must be none of these */
+    if (level == leaf) {
+      const uint32_t before = is_whole ? 0 : last_before(&s, p, -1, n + 1, 0) + 1;
+      *passed = is_whole || !w->backwards ? before : n - before;
+      c->mc_flags |= C_INITIALIZED;
+      return MDB_SUCCESS;
+    }
+    MDB_page *below;
+    const uint32_t node = is_whole ? w->backwards ? n - 1 : 0 : last_before(&s, p, 0, n, !w->backwards);
+    const int rc = page_below(c, level, node, &below);
+    if (rc != MDB_SUCCESS) return rc;
+    c->mc_ki[level] = node;
+    c->mc_pg[level + 1] = below;
+  }
+}
+
+static int begin_below(walk *w, int level) {
+  uint32_t passed;
+  const int rc = descend(w, level, &passed);
+  return rc == MDB_SUCCESS ? begin(w, passed) : rc;
+}
+
+static inline sought sought_for(MDB_val key) { return (sought){ key, first_eight(key.mv_data, key.mv_size) }; }
+
+/* A way comes to a leaf by a step or from above, and each time to one that is farther on. */
+static void aim(walk *w, sought lo, sought hi, uint64_t left) {
+  w->lo = lo;
+  w->hi = hi;
+  w->left = left;
+  w->ahead = (coming){ .look = left - PATIENCE, .pace = PATIENCE, .leaf = left };
+}
+
+/* whether there can be nothing between them */
+static int is_nothing(const sought *lo, const sought *hi) {
+  if (!hi->key.mv_data || lo->eight < hi->eight) return 0;
+  return compare_text(lo->key.mv_data, lo->key.mv_size, hi->key.mv_data, hi->key.mv_size) >= 0;
+}
+
+static int start(walk *w, MDB_txn *txn, MDB_dbi table, sought lo, sought hi, int backwards) {
   MDB_cursor *c = Cursor(w);
   int rc = usable(txn, table);
   if (rc != MDB_SUCCESS) return rc;
-  w->lo = lo;
-  w->hi = hi;
   w->backwards = backwards;
   w->at = w->end = w->more = 0;
-  w->ahead = (coming){ .look = w->left - PATIENCE, .pace = PATIENCE, .leaf = w->left };
+  aim(w, lo, hi, 2 * txn->mt_next_pgno);
   mdb_cursor_init(c, txn, table, NULL);
-  if (backwards) rc = mdb_page_search(c, &w->hi, hi.mv_data ? 0 : MDB_PS_LAST);
-  else rc = mdb_page_search(c, &w->lo, lo.mv_size ? 0 : MDB_PS_FIRST);
-  if (rc != MDB_SUCCESS) return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
-  enter(w, 1);
-  if (w->at < w->end || !w->more) return MDB_SUCCESS;
-  if ((rc = go_on(w)) != MDB_SUCCESS || w->at >= w->end) return rc;
-  const MDB_page *leaf = c->mc_pg[c->mc_top];
-  const int is_in = backwards ? compare(&hi, NODEPTR(leaf, NUMKEYS(leaf) - 1)) > 0 : compare(&lo, NODEPTR(leaf, 0)) <= 0;
-  return is_in ? MDB_SUCCESS : MDB_CORRUPTED;
+  if (is_nothing(&lo, &hi)) return MDB_SUCCESS;
+  if ((rc = mdb_page_search(c, NULL, MDB_PS_ROOTONLY)) != MDB_SUCCESS) return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
+  if (IS_LEAF(c->mc_pg[0]) != (c->mc_db->md_depth == 1)) return MDB_CORRUPTED;
+  return begin_below(w, 0);
 }
 
-/* A way comes to a leaf by a step or from the root, and each time to one that is farther on. */
 int walk_start(walk *w, MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards) {
-  w->left = 2 * txn->mt_next_pgno;
-  return begin(w, txn, table, lo, hi, backwards);
+  return start(w, txn, table, sought_for(lo), sought_for(hi), backwards);
+}
+
+/* The leaf, or the first page above it that goes on up to this key. */
+static int level_of(const walk *w, const sought *key) {
+  const MDB_cursor *c = Cursor(w);
+  int level = c->mc_top;
+  for (int above = level - 1; above >= 0; above--) {
+    if (nodes_behind(w, c, above) == 0) continue;
+    const int d = order(key, NODEPTR(c->mc_pg[above], c->mc_ki[above] + !w->backwards));
+    if (w->backwards ? d > 0 : d < 0) return level;
+    level = above;
+  }
+  return level;
+}
+
+/* From the range where it is to one behind that: up as far as it has to be, and down from there. */
+static int go_over(walk *w) {
+  const MDB_page *leaf = leaf_of(w);
+  const uint32_t n = NUMKEYS(leaf), passed = w->backwards ? n - w->at : w->end;
+  const int level = level_of(w, beginning(w));
+  if (level == Cursor(w)->mc_top) return begin(w, soon_past(w, leaf, beginning(w), passed, n));
+  w->at = w->end = w->more = 0;
+  return begin_below(w, level);
+}
+
+/* What is left of the range does not count. The way stays where it is, for the next range is looked for from there. */
+static void end_here(walk *w) { w->at = w->end, w->more = 0; }
+
+/* whether all of the range comes before the key */
+static int is_behind_it(const walk *w, const sought *key) { return w->backwards ? is_nothing(&w->lo, key) : is_nothing(key, &w->hi); }
+
+int walk_on(walk *w, MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards) {
+  const sought from = sought_for(lo), to = sought_for(hi);
+  if (!(Cursor(w)->mc_flags & C_INITIALIZED) || !is_behind_it(w, backwards ? &to : &from)) return start(w, txn, table, from, to, backwards);
+  if (is_nothing(&from, &to)) {
+    end_here(w);
+    return MDB_SUCCESS;
+  }
+  aim(w, from, to, 2 * txn->mt_next_pgno);
+  return go_over(w);
 }
 
 /* so many of what is left of the leaf */
@@ -158,26 +318,26 @@ int walk_skip(walk *w, size_t most, size_t *passed) {
   return rc;
 }
 
-/* If it is not in this leaf, the way begins anew at the root, which is as short as any. */
+/* The way never goes beyond the end of its range, for the next one can begin there. */
 int walk_to(walk *w, MDB_val key, int *far) {
-  MDB_cursor *c = Cursor(w);
-  MDB_page *leaf = c->mc_pg[c->mc_top];
-  uint32_t left = w->end - w->at;
+  const MDB_page *leaf = leaf_of(w);
+  const uint32_t n = NUMKEYS(leaf), left = w->end > w->at ? w->end - w->at : 0, passed = w->backwards ? n - w->end : w->at;
+  const sought to = sought_for(key);
   *far = 1;
-  if (w->at < w->end) {
-    int here = w->backwards ? compare(&key, NODEPTR(leaf, w->at)) > 0 : compare(&key, NODEPTR(leaf, w->end - 1)) <= 0;
-    if (here) {
-      uint32_t to = position(c, &key);
-      if (w->backwards && to < w->end) w->end = to;
-      if (!w->backwards && to > w->at) w->at = to;
-      *far = left - (w->end - w->at) >= 8;
-      return MDB_SUCCESS;
-    }
+  if (left > 0 && is_past(w, &to, node_after(w, leaf, passed + left - 1))) {
+    const uint32_t more = soon_past(w, leaf, &to, passed, passed + left - 1) - passed;
+    if (w->backwards) w->end -= more;
+    else w->at += more;
+    *far = more >= 8;
+    return MDB_SUCCESS;
   }
-  w->at = w->end;
-  if (!w->more) return MDB_SUCCESS;
-  if (w->left-- == 0) return MDB_CORRUPTED;
-  return w->backwards ? begin(w, c->mc_txn, c->mc_dbi, w->lo, key, 1) : begin(w, c->mc_txn, c->mc_dbi, key, w->hi, 0);
+  if (!w->more || is_behind_it(w, &to)) {
+    end_here(w);
+    return MDB_SUCCESS;
+  }
+  if (w->left == 0) return MDB_CORRUPTED;
+  aim(w, w->backwards ? w->lo : to, w->backwards ? to : w->hi, w->left - 1);
+  return go_over(w);
 }
 
 int walk_around(const walk *w, entry *first, entry *last) {
@@ -185,15 +345,6 @@ int walk_around(const walk *w, entry *first, entry *last) {
   if (!(c->mc_flags & C_INITIALIZED) || NUMKEYS(c->mc_pg[c->mc_top]) == 0) return 0;
   MDB_page *leaf = c->mc_pg[c->mc_top];
   return read_node(c, NODEPTR(leaf, 0), first) == MDB_SUCCESS && read_node(c, NODEPTR(leaf, NUMKEYS(leaf) - 1), last) == MDB_SUCCESS;
-}
-
-/* To the first entry that is not before the key, or without a key to one of the ends of the table. */
-static int descend(MDB_cursor *c, MDB_val *key, int end) {
-  int rc = mdb_page_search(c, key, end);
-  if (rc != MDB_SUCCESS) return rc;
-  if (end == 0) position(c, key);
-  else c->mc_ki[c->mc_top] = end == MDB_PS_LAST ? NUMKEYS(c->mc_pg[c->mc_top]) : 0;
-  return MDB_SUCCESS;
 }
 
 /* Two ways down the tree, and on each level how far they are from one another. The pages between them are not looked at: they are
@@ -214,25 +365,31 @@ static size_t distance(const MDB_cursor *from, const MDB_cursor *to) {
   return (size_t)(far + 0.5);
 }
 
-/* The other end of a way that begins forwards. As a rule it is in the same leaf, and nobody has to go down once more. */
-static int end_of(walk *w, MDB_cursor *to) {
-  MDB_cursor *from = Cursor(w);
+/* The two places between which the entries of a way are that begins forwards. The end is where the range begins backwards. As a rule it is in the same leaf,
+   and nobody has to go down once more. */
+static int ends_of(const walk *w, MDB_cursor *from, MDB_cursor *to) {
+  walk back = *w;
+  MDB_cursor *c = Cursor(&back);
+  *from = *Cursor(w);
   from->mc_ki[from->mc_top] = w->at;
+  c->mc_ki[c->mc_top] = w->end;
   if (w->more) {
-    mdb_cursor_init(to, from->mc_txn, from->mc_dbi, NULL);
-    return descend(to, &w->hi, w->hi.mv_data ? 0 : MDB_PS_LAST);
+    back.backwards = 1;
+    uint32_t behind;
+    const int rc = descend(&back, w->hi.key.mv_data ? level_of(w, &w->hi) : 0, &behind);
+    if (rc != MDB_SUCCESS) return rc;
+    c->mc_ki[c->mc_top] = NUMKEYS(leaf_of(&back)) - behind;
   }
-  *to = *from;
-  to->mc_ki[to->mc_top] = w->end;
+  *to = *c;
   return MDB_SUCCESS;
 }
 
 int walk_estimate(walk *w, MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n) {
-  MDB_cursor to;
+  MDB_cursor from, to;
   int rc = walk_start(w, txn, table, lo, hi, 0);
   *n = w->at < w->end ? w->end - w->at : 0;
-  if (rc != MDB_SUCCESS || !w->more || (rc = end_of(w, &to)) != MDB_SUCCESS) return rc;
-  *n = distance(Cursor(w), &to);
+  if (rc != MDB_SUCCESS || !w->more || (rc = ends_of(w, &from, &to)) != MDB_SUCCESS) return rc;
+  *n = distance(&from, &to);
   return MDB_SUCCESS;
 }
 
@@ -277,8 +434,7 @@ int walk_spread(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwar
   MDB_cursor from, to;
   int rc = walk_start(&ways[0], txn, table, lo, hi, 0);
   *all = 0;
-  if (rc != MDB_SUCCESS || walk_is_over(&ways[0]) || (rc = end_of(&ways[0], &to)) != MDB_SUCCESS) return rc;
-  from = *Cursor(&ways[0]);
+  if (rc != MDB_SUCCESS || walk_is_over(&ways[0]) || (rc = ends_of(&ways[0], &from, &to)) != MDB_SUCCESS) return rc;
   if ((*all = distance(&from, &to)) == 0) return MDB_SUCCESS;
   if (backwards && (rc = walk_start(&ways[0], txn, table, lo, hi, 1)) != MDB_SUCCESS) return rc;
   for (uint32_t i = 1; i < n; i++) {
@@ -286,15 +442,15 @@ int walk_spread(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwar
     MDB_cursor *c = Cursor(w);
     w->more = 0;
     if ((rc = go_between(c, &from, &to, (double)(backwards ? n - i : i) / n)) != MDB_SUCCESS) return rc;
-    const uint32_t here = c->mc_ki[c->mc_top];
-    w->lo = lo;
-    w->hi = hi;
+    const uint32_t here = c->mc_ki[c->mc_top], passed = backwards ? NUMKEYS(leaf_of(w)) - 1 - here : here;
+    w->lo = ways[0].lo;
+    w->hi = ways[0].hi;
     w->backwards = backwards;
     w->left = ways[0].left;
     w->ahead = ways[0].ahead;
-    enter(w, 1);
-    if (backwards && here + 1 < w->end) w->end = here + 1;
-    if (!backwards && here > w->at) w->at = here;
+    seek s = seek_for(beginning(w));
+    const uint32_t begins = begins_with_all(w) ? 0 : first_past(w, leaf_of(w), &s, 0, NUMKEYS(leaf_of(w)));
+    enter(w, begins > passed ? begins : passed, 1);
   }
   return MDB_SUCCESS;
 }
@@ -308,7 +464,7 @@ static MDB_node *key_before(const MDB_cursor *c, int level) {
 }
 
 static int leapt(walk *w, const MDB_node *node, MDB_val *key) {
-  if (node && (w->backwards ? !w->lo.mv_size || compare(&w->lo, node) < 0 : !w->hi.mv_data || compare(&w->hi, node) > 0)) *key = key_of(node);
+  if (node && (ends_with_all(w) || (w->backwards ? order(&w->lo, node) < 0 : order(&w->hi, node) > 0))) *key = key_of(node);
   else w->at = w->end = w->more = 0;
   return MDB_SUCCESS;
 }
@@ -361,8 +517,6 @@ int walk_ready(MDB_txn *txn, MDB_dbi table, size_t entries, uint32_t *leaves) {
   *leaves = each < 1 ? 1 : each < UINT16_MAX ? (uint32_t)each : UINT16_MAX;
   return MDB_SUCCESS;
 }
-
-int walk_is_over(const walk *w) { return w->at >= w->end && !w->more; }
 
 size_t walk_between(const walk *start, const walk *w) {
   const MDB_cursor *c = Cursor(start), *d = Cursor(w);

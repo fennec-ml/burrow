@@ -96,7 +96,7 @@ static enum answer fits_in(const scan *s, const run *r, const entry *e, border *
   return fits(&s->asked, r->ask[r->inside].at, r->ask[r->inside].end, e->key, id_of(e).mv_size, r->backwards, to);
 }
 
-static void end_way(run *r) { r->walk.at = r->walk.end = r->walk.more = 0; }
+static void end_way(run *r) { r->walk.at = r->walk.end, r->walk.more = 0; }
 
 /* On from the key to what is behind [shared] bytes of it and the bound, or behind all that begins so. */
 static int go_to(scan *s, run *r, const MDB_val *key, size_t shared, const MDB_val *bound, int *far) {
@@ -163,7 +163,7 @@ static int next_range(scan *s, run *r) {
   const range *in = &r->ranges[r->at++];
   r->inside = in->inside;
   s->steps++;
-  return walk_start(&r->walk, s->txn, r->table, in->lo, in->hi, r->backwards);
+  return walk_on(&r->walk, s->txn, r->table, in->lo, in->hi, r->backwards);
 }
 
 /* a range with room for one key only: it goes to what is next behind that */
@@ -196,18 +196,19 @@ static int next_of_large(scan *s, run *r);
 static int read_on(scan *s, run *r, entry *into, uint32_t most, uint32_t *n) {
   *n = 0;
   while (*n < most && s->steps < s->until) {
-    uint32_t m = most - *n;
+    uint32_t m = 0, left = most - *n;
     entry *to = into + *n;
-    if (is_asked(r) && m > r->stride) m = r->stride;
-    int rc = walk_next(&r->walk, to, m, &m);
-    s->steps += m;
-    r->passed += m;
-    for (uint32_t i = 0; i < m; i++) to[i].sure = s->part->certain;
-    if (rc == MDB_SUCCESS) {
-      if (m > 0) rc = is_asked(r) ? fitting(s, r, to, &m) : MDB_SUCCESS;
-      else if (r->groups) rc = r->at < r->end ? next_of_large(s, r) : next_groups(s, r, to, most - *n, &m);
-      else if (r->at < r->end && is_one(&r->ranges[r->at])) rc = read_single(s, r, to, most - *n, &m);
+    int rc;
+    if (walk_is_over(&r->walk)) {
+      if (r->groups) rc = r->at < r->end ? next_of_large(s, r) : next_groups(s, r, to, left, &m);
+      else if (r->at < r->end && is_one(&r->ranges[r->at])) rc = read_single(s, r, to, left, &m);
       else rc = next_range(s, r);
+    } else {
+      rc = walk_next(&r->walk, to, is_asked(r) && left > r->stride ? r->stride : left, &m);
+      s->steps += m;
+      r->passed += m;
+      for (uint32_t i = 0; i < m; i++) to[i].sure = s->part->certain;
+      if (rc == MDB_SUCCESS && m > 0 && is_asked(r)) rc = fitting(s, r, to, &m);
     }
     if (rc == MDB_NOTFOUND && *n > 0) return MDB_SUCCESS;
     if (rc != MDB_SUCCESS) return rc;
@@ -524,14 +525,16 @@ enum { PASSED = 16 };
 
 static int pass_over(scan *s, size_t most, size_t *n) {
   run *r = &s->runs[s->part->at];
-  int rc = walk_skip(&r->walk, most, n);
+  int rc = walk_is_over(&r->walk) ? next_range(s, r) : MDB_SUCCESS;
+  *n = 0;
+  if (rc == MDB_NOTFOUND) {
+    next_part(s);
+    return MDB_SUCCESS;
+  }
+  if (rc == MDB_SUCCESS && !is_asked(r)) rc = walk_skip(&r->walk, most, n); /* of the next range something can be asked */
   s->steps += 1 + *n / PASSED;
   r->passed += *n;
-  if (rc != MDB_SUCCESS || *n > 0) return rc;
-  rc = next_range(s, r);
-  if (rc != MDB_NOTFOUND) return rc;
-  next_part(s);
-  return MDB_SUCCESS;
+  return rc;
 }
 
 /* no more than so many steps at once, since others may have to wait meanwhile */
@@ -774,8 +777,8 @@ value burrow_scan_go_on(value v, value way) {
   if (r->backwards && Way_val(way)->more) return Val_unit;
   const range *in = &r->ranges[r->at++];
   r->walk = *Way_val(way);
-  r->walk.lo = in->lo;
-  r->walk.hi = in->hi;
+  r->walk.lo.key = in->lo;
+  r->walk.hi.key = in->hi;
   r->walk.backwards = r->backwards;
   r->inside = in->inside;
   return Val_unit;

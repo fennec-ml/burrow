@@ -311,7 +311,7 @@ static int give_up(packer *p, slot *values) {
 
 /* the notes that are taken lie one behind the other */
 static int write_packed(const packer *p, MDB_cursor *c, uint64_t taken) {
-  MDB_val key = p->b.notes.lo, data;
+  MDB_val key = p->b.notes.lo.key, data;
   int rc = taken > 0 ? mdb_cursor_get(c, &key, &data, MDB_SET_RANGE) : MDB_SUCCESS;
   while (taken > 0 && rc == MDB_SUCCESS) {
     rc = mdb_cursor_del(c, 0);

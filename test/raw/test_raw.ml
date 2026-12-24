@@ -296,6 +296,85 @@ let%test_unit "a few at a time, in steps of any length" =
       done);
   check (Printf.sprintf "%d of %d found something without a look" !kept !asked) (!kept > 40)
 
+(* From one to the next it goes only so far up the tree as it has to: in small tables and in those of several levels, with ranges side by side and far apart, long
+   and short, and also with some that are not in the order of the scan. *)
+let%test_unit "ranges one after the other" =
+  Random.init 17;
+  (* [keys] are all that is in the table, in their order, and [ids] what they lead to; a bound is somewhere near one of them *)
+  let ask scan_of ~keys ~ids bound =
+    let n = Array.length keys and sometimes () = Random.int 20 = 0 in
+    let bound at = bound keys.(Int.max 0 (Int.min at (n - 1))) in
+    let place bound =
+      let rec go lo hi = if lo = hi then lo else let k = (lo + hi) / 2 in if keys.(k) < bound then go (k + 1) hi else go lo k in
+      go 0 n
+    in
+    let backwards = Random.bool () and step = Random_bson.pick [ 1; 10; 300; n ] in
+    let rec some at many : Scan.range list =
+      if many = 0 then []
+      else
+        let lo = at + Random.int step in
+        let hi = lo + Random.int (Random_bson.pick [ 2; 3; 100; 1 + step ]) - if sometimes () then Random.int step else 0 in
+        { lo = (if sometimes () then "" else bound lo); hi = (if sometimes () then None else Some (bound hi)) } :: some (if sometimes () then 0 else hi) (many - 1)
+    in
+    let ranges = some 0 (1 + Random.int 12) in
+    let ranges = if backwards then List.rev ranges else ranges in
+    let of_range (r : Scan.range) =
+      let first = place r.lo and behind = match r.hi with None -> n | Some hi -> place hi in
+      Array.init (Int.max 0 (behind - first)) (fun k -> ids.(if backwards then behind - 1 - k else first + k))
+    in
+    let expected = Array.concat (List.map of_range ranges) in
+    let scan = scan_of ~backwards ranges in
+    let wrong what =
+      let show (r : Scan.range) = Printf.sprintf "%S-%S" r.lo (Option.value ~default:"" r.hi) in
+      fail (Printf.sprintf "%s of %d, %s: %s" what n (if backwards then "backwards" else "forwards") (String.concat " " (List.map show ranges)))
+    in
+    let rec go at =
+      if Scan.at_end scan then at
+      else
+        match Random.int 20 with
+        | 0 -> go (at + fst (Scan.count scan None))
+        | k when k < 10 -> go (at + Scan.skip scan ~most:(1 + Random.int (Random_bson.pick [ 1; 40; n ])))
+        | _ ->
+          let found = Scan.next scan None ~most:(1 + Random.int (Random_bson.pick [ 1; 40; 200 ])) in
+          let is_right i raw = at + i < Array.length expected && Raw.key raw = expected.(at + i) in
+          List.iteri (fun i raw -> if not (is_right i raw) then wrong (Printf.sprintf "%S behind %d others" (Raw.key raw) (at + i))) found;
+          go (at + List.length found)
+    in
+    let got = go 0 in
+    Scan.close scan;
+    if got <> Array.length expected then wrong (Printf.sprintf "%d and not %d" got (Array.length expected))
+  in
+  let most = 9000 in
+  with_table (fun txn table ->
+      let index = Option.get (L.dbi_open txn "entries" ~create:true) and few = Option.get (L.dbi_open txn "few" ~create:true) in
+      let nothing = Codec.encode (d []) in
+      for k = 0 to most - 1 do L.put txn table (key k) nothing done;
+      let scan_of ~index table ~records ~backwards ranges =
+        let run : Scan.run = { table; index; prefix = 0; ranges = nowhere_inside ranges; values = []; inside = []; turns = [] } in
+        Scan.open_ txn ~records (how Never) ~at_once:256 [ { backwards; runs = [ run ]; certain = true; key = None } ]
+      in
+      (* entries of numbers with texts behind them *)
+      List.iter
+        (fun (n, filler) ->
+          L.clear txn index;
+          let ids = Array.init n key in
+          let values = Array.init n (fun k -> key (3 * k) ^ String.make (Random.int (filler + 1)) 'x') in
+          put_entries txn index (List.init n (fun k -> (values.(k), ids.(k))));
+          let bound k = key (int_of_string (String.sub k 0 6) + Random.int 3) in
+          for _ = 1 to 400 do ask (scan_of ~index:true index ~records:table) ~keys:(Array.map2 ( ^ ) values ids) ~ids bound done)
+        [ (1, 10); (40, 10); (3000, 10); (most, 300) ];
+      (* documents by keys of few different bytes, which begin and end alike in all ways *)
+      List.iter
+        (fun (n, longest) ->
+          L.clear txn few;
+          let byte () = Random_bson.pick [ '\000'; '\001'; 'a' ] in
+          let some_key _ = String.init (1 + Random.int longest) (fun k -> if k = 0 then 'a' else byte ()) in
+          let keys = Array.of_list (List.sort_uniq compare (List.init n some_key)) in
+          Array.iter (fun key -> L.put txn few key nothing) keys;
+          let bound k = match Random.int 4 with 0 -> k | 1 -> k ^ "\000" | 2 -> String.sub k 0 (1 + Random.int (String.length k)) | _ -> k ^ String.make 1 (byte ()) in
+          for _ = 1 to 400 do ask (scan_of ~index:false few ~records:few) ~keys ~ids:keys bound done)
+        [ (3, 3); (400, 9); (4000, 20); (4000, 60) ])
+
 (* What a scan has is its own as long as it is open, whatever is opened and closed meanwhile, here or in other domains. *)
 let%test_unit "several scans at a time" =
   let in_turns seed =

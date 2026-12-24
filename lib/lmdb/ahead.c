@@ -68,9 +68,9 @@ static int pages_below(const walk *w, MDB_page *branch, uint32_t left, stretch *
   for (; left > 0 && *n < most; left--) {
     const uint32_t i = w->backwards ? left - 1 : NUMKEYS(branch) - left; /* the first one has no key */
     const MDB_node *node = NODEPTR(branch, i);
-    if (!w->backwards && w->hi.mv_data && i > 0 && compare(&w->hi, node) <= 0) return 0;
+    if (!w->backwards && w->hi.key.mv_data && i > 0 && order(&w->hi, node) <= 0) return 0;
     into[(*n)++] = (stretch){ NODEPGNO(node), 1 };
-    if (w->backwards && w->lo.mv_size && i > 0 && compare(&w->lo, node) >= 0) return 0;
+    if (w->backwards && w->lo.key.mv_size && i > 0 && order(&w->lo, node) >= 0) return 0;
   }
   return 1;
 }
@@ -188,8 +188,8 @@ static MDB_node *node_after(const walk *w, const MDB_page *leaf, uint32_t passed
 }
 
 static int is_outside(const walk *w, const MDB_node *node) {
-  if (w->backwards) return w->lo.mv_size && compare(&w->lo, node) > 0;
-  return w->hi.mv_data && compare(&w->hi, node) <= 0;
+  if (w->backwards) return w->lo.key.mv_size && order(&w->lo, node) > 0;
+  return w->hi.key.mv_data && order(&w->hi, node) <= 0;
 }
 
 /* The leaf that comes so many behind this one, or NULL if none does. */

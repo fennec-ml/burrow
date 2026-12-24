@@ -14,6 +14,7 @@
 
 #include "bytes.h"
 #include "env.h"
+#include "leaves.h"
 #include "memory.h"
 
 static ssize_t write_pages(MDB_env *, const struct iovec *parts, int n, off_t at);
@@ -114,6 +115,39 @@ static inline int compare(const MDB_val *key, const MDB_node *node) {
     if (x != y || (n == m && n <= 16)) return (x > y) - (x < y);
   }
   return compare_text(a, n, b, m);
+}
+
+/* Eight bytes of a key, behind the first [passed] ones and with zeros behind its end. If it has fewer itself those before it are read as well: a node has as
+   many in front of its key. */
+static inline uint64_t eight_behind(bytes key, uint32_t size, uint32_t passed) {
+  if (size >= passed + 8) return load_big(key + passed);
+  return size > passed ? load_big(key + size - 8) << 8 * (passed + 8 - size) : 0;
+}
+
+static inline uint64_t eight_of(const MDB_node *node, uint32_t passed) { return eight_behind(NODEKEY(node), NODEKSZ(node), passed); }
+
+/* As [compare], for those that are alike in the eight bytes at this place and in all before it. Afterwards it is the place where they are not. */
+static inline int compare_from(const MDB_val *key, const MDB_node *node, uint32_t *at) {
+  const bytes a = key->mv_data, b = NODEKEY(node);
+  const uint32_t n = (uint32_t)key->mv_size, m = NODEKSZ(node), both = n < m ? n : m;
+  while (both >= *at + 40 && memcmp(a + *at + 8, b + *at + 8, 32) == 0) *at += 32;
+  while (both >= *at + 8) {
+    *at += 8;
+    const uint64_t x = eight_behind(a, n, *at), y = eight_behind(b, m, *at);
+    if (x != y) return x < y ? -1 : 1;
+  }
+  return (n > m) - (n < m);
+}
+
+static __attribute__((noinline)) int compare_alike(const MDB_val *key, const MDB_node *node) {
+  uint32_t at = 0;
+  return compare_from(key, node, &at);
+}
+
+/* as [compare] */
+static inline int order(const sought *s, const MDB_node *node) {
+  const uint64_t other = eight_of(node, 0);
+  return s->eight != other ? s->eight < other ? -1 : 1 : compare_alike(&s->key, node);
 }
 
 #include "sound.c"

@@ -17,9 +17,9 @@
 #define walk_around burrow_walk_around
 #define walk_estimate burrow_walk_estimate
 #define walk_between burrow_walk_between
-#define walk_is_over burrow_walk_is_over
 #define walk_leap burrow_walk_leap
 #define walk_next burrow_walk_next
+#define walk_on burrow_walk_on
 #define walk_ready burrow_walk_ready
 #define walk_skip burrow_walk_skip
 #define walk_spread burrow_walk_spread
@@ -43,11 +43,14 @@ typedef struct {
   uint32_t pace;        /* so many leaves from one look to the next */
 } coming;
 
+/* A key that is looked for, and its first eight bytes, with zeros behind a shorter one: these decide nearly always. */
+typedef struct { MDB_val key; uint64_t eight; } sought;
+
 /* A way through a table. LMDB does not know of it, so there is nothing to close. One with only zeros in it is at its end. */
 typedef struct {
   uint64_t cursor[52];
   uint64_t left; /* so many leaves it can still come to */
-  MDB_val lo, hi;
+  sought lo, hi;
   uint32_t at, end; /* what is left of the leaf */
   int backwards, more; /* more: the next leaf counts, too */
   coming ahead;
@@ -55,6 +58,10 @@ typedef struct {
 
 /* From lo to before hi, or that turned around. An empty lo is before everything, and no hi.mv_data behind it. */
 int walk_start(walk *w, MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards);
+
+/* The same for a way that has been in this table without a leap, or in none. If the range comes behind the last one of it, it goes there from where it is, and
+   not from the root. */
+int walk_on(walk *w, MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards);
 
 /* the next ones, all from one leaf; none at the end */
 int walk_next(walk *w, entry *into, uint32_t room, uint32_t *n);
@@ -94,7 +101,7 @@ int walk_ready(MDB_txn *txn, MDB_dbi table, size_t entries, uint32_t *leaves);
 
 /* About how many entries there are between two places of one way, with leaps or without. It must have begun somewhere, and not be over. */
 size_t walk_between(const walk *start, const walk *w);
-int walk_is_over(const walk *w);
+static inline int walk_is_over(const walk *w) { return w->at >= w->end && !w->more; }
 
 /* Looks up records of one table. It knows where the last one was, for an index often leads from one record to the one beside it.
    In a new one is nothing but zeros. */
