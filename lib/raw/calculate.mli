@@ -15,7 +15,9 @@ val close : t -> unit
     Each of these can come after the other, unless it {!was_shared}. *)
 
 val follow : ?helpers:int -> t -> Scan.t -> unit
-(** All documents that this scan leads to, and that pass the test if there is one. If they are many, so many threads help: {!Helpers.most} of them. *)
+(** All documents that this scan leads to, and that pass the test if there is one. If they are many, {!Helpers.most} threads help, unless most of the work
+    is what only OCaml can do.
+    @param helpers so many of them, whatever the work is *)
 
 val was_shared : t -> bool
 (** Whether they did. Then nothing else can come. *)

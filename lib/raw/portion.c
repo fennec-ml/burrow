@@ -433,8 +433,11 @@ void read_from(portion *p, source *from) {
 
 value list_doubted(portion *p) { return list_of_documents(p, p->doubted, SIZE_MAX); }
 
-void let_in(portion *p, intnat number) {
-  for_each_row(row, p->doubted, p->now.rows) if (number-- == 0) { set_bit(p->chosen, row); return; }
+void let_in(portion *p, value counts) {
+  for_each_row(row, p->doubted, p->now.rows) {
+    if (Bool_val(Field(counts, 0))) set_bit(p->chosen, row);
+    counts = Field(counts, 1);
+  }
 }
 
 value list_odd(portion *p) {

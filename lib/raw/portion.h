@@ -95,8 +95,9 @@ void forget_portion(portion *p);
 void read_from(portion *p, source *from);
 
 /* For whoever drives it: all is done, there is more to do, or OCaml is to say which of the doubted documents count, what the odd rows have, or what the keys of some
-   values are. The keys of one row can be larger than any document. Or it is to be grouped, and then go on. */
-enum next { AT_END, MORE, IN_DOUBT, ODD_VALUES, UNWRITTEN, TOO_MUCH_FOR_ONE, TO_GROUP };
+   values are. The keys of one row can be larger than any document. A mistake that OCaml has come to before counts now, see many.h. Or it is to be grouped, and
+   then go on. */
+enum next { AT_END, MORE, IN_DOUBT, ODD_VALUES, UNWRITTEN, TOO_MUCH_FOR_ONE, WRONG, TO_GROUP };
 
 /* It goes on until somebody has to do something, or [*steps] are STEPS. What went wrong is in [rc]. */
 enum next bring_on(portion *p, value letters, size_t *steps, int *rc);
@@ -104,9 +105,9 @@ void rows_are_grouped(portion *p);
 
 /* ---- what only OCaml says ------------------------------------------------------------------------------------- */
 
-/* the documents that are in doubt, and that the one with this number among them counts */
+/* the documents that are in doubt, and whether each of them counts */
 value list_doubted(portion *p);
-void let_in(portion *p, intnat number);
+void let_in(portion *p, value counts);
 
 /* The documents of which only OCaml knows something, as many as can be read at once, and of each the numbers of the columns where that is: the same list if
    those are the same as in the next one. What they have there comes back one after the other, as the fields of these documents. One that has a name is no value. */

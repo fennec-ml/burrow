@@ -8,12 +8,16 @@
 #include <errno.h>
 
 #include "collate.h"
+#include "disk.h"
 #include "many.h"
 #include "outside.h"
 
 /* the parts of a Calculation.t, and of a Collation.t */
 enum { FIELDS, DECIDING, TEST, BY, FOLDS, ELEMENTS, COMPUTED };
 enum { LETTERS = 2, COLLATION = 3 };
+
+/* so many nanoseconds say what most of the work is */
+enum { A_MOMENT = 200 * 1000 };
 
 typedef struct {
   arena *all;
@@ -23,8 +27,10 @@ typedef struct {
   fold *folds;
   uint32_t n_folds;
   int is_used;          /* something has come to it, */
-  uint32_t helpers;     /* and so many can help with that */
-  size_t steps;         /* what was done alone */
+  uint32_t helpers;     /* and so many can help with that, until they are called, */
+  int is_worth_it;      /* whatever OCaml has to do */
+  size_t steps;         /* what was done alone, */
+  uint64_t asked_at, here, there; /* and how long it took here lately, and OCaml to say what only it knows */
   portion portion;
   groups *groups;
   many *many;           /* these have done it instead, or NULL */
@@ -110,7 +116,7 @@ static value begin_with(calculation *c, source *from, int64_t times) {
 }
 
 /* What comes next: all documents that a scan leads to, or the rows of somebody else, or the documents of a list. */
-value burrow_calculate_follow(value v, value scan, value helpers) {
+value burrow_calculate_follow(value v, value scan, value helpers, value always) {
   calculation *c = Calculation_val(v);
   documents *d = &c->portion.own;
   const int is_first = !c->is_used;
@@ -118,6 +124,7 @@ value burrow_calculate_follow(value v, value scan, value helpers) {
   d->passing = 0;
   begin_with(c, &d->source, 1);
   if (is_first && !c->letters) c->helpers = (uint32_t)Long_val(helpers);
+  c->is_worth_it = Bool_val(always);
   return Val_unit;
 }
 
@@ -155,11 +162,23 @@ static enum next take_and_go_on(calculation *c, value letters, size_t *steps, in
   }
 }
 
-/* So much is done that the others are called if there is much more. They begin anew: what one alone has found by now is little. */
+/* When so much is done that others can help if there is much more, it begins anew for them: what one alone has found by now is little. But they cannot do what
+   is OCaml's, and where that is most of the work they would only wait for who can. So they are called as soon as it is not. */
 static void share(calculation *c) {
-  c->many = many_of(&c->asked, c->folds, c->n_folds, c->portion.own.scan, c->helpers);
-  c->helpers = 0;
+  const int is_worth_it = c->is_worth_it || c->there / 2 <= c->here;
+  if (!c->many) c->many = many_of(&c->asked, c->folds, c->n_folds, c->portion.own.scan, c->helpers);
+  if (c->many && is_worth_it) call_others(c->many);
+  if (!c->many || is_worth_it) c->helpers = 0;
+  c->here = c->there = 0;
 }
+
+static int is_time_to_share(const calculation *c) {
+  return c->helpers > 0 && !c->is_at_end && (c->many ? c->here + c->there >= A_MOMENT : c->steps >= STEPS);
+}
+
+/* Until they are called a clock runs, but not where there is little to do: that says 0. */
+static uint64_t now(const calculation *c) { return c->helpers > 0 && c->steps > STEPS / 2 ? burrow_disk_clock() : 0; }
+static void is_answered(calculation *c) { if (c->asked_at) c->there += burrow_disk_clock() - c->asked_at; }
 
 /* Nobody else is at it any more. */
 value burrow_calculate_rest(value v) {
@@ -180,7 +199,6 @@ static enum next go_on(calculation *c, value collation, int *rc) {
   enum next todo;
   if (c->is_at_end) return AT_END;
   if (c->letters) *c->letters = letters;
-  if (c->helpers > 0 && c->steps >= STEPS) share(c);
   if (!c->many) {
     size_t steps = 0;
     todo = take_and_go_on(c, letters, &steps, rc);
@@ -198,7 +216,11 @@ value burrow_calculate_go_on(value v, value collation) {
   calculation *c = Calculation_val(v);
   int rc = MDB_SUCCESS;
   uint32_t n;
+  if (is_time_to_share(c)) share(c);
+  const uint64_t came = now(c);
   enum next todo = go_on(c, collation, &rc);
+  c->asked_at = came ? now(c) : 0;
+  c->here += c->asked_at - came;
   if (rc == ENOMEM) caml_raise_out_of_memory();
   check(rc);
   if ((c->is_at_end = todo == AT_END)) { groups *const *all = groups_of_all(c, &n); if (are_waiting(all, n)) todo = ODD_VALUES; }
@@ -212,7 +234,13 @@ static portion *portion_of(value v) {
 }
 
 value burrow_calculate_doubted(value v) { return list_doubted(portion_of(v)); }
-value burrow_calculate_let_in(value v, value number) { let_in(portion_of(v), Long_val(number)); return Val_unit; }
+
+value burrow_calculate_let_in(value v, value counts) {
+  calculation *c = Calculation_val(v);
+  let_in(portion_of(v), counts);
+  is_answered(c);
+  return Val_unit;
+}
 
 value burrow_calculate_odd(value v) {
   const calculation *c = Calculation_val(v);
@@ -223,17 +251,26 @@ value burrow_calculate_odd(value v) {
 }
 
 value burrow_calculate_known(value v, value written) {
-  const calculation *c = Calculation_val(v);
+  calculation *c = Calculation_val(v);
   uint32_t n;
   if (!(c->is_at_end ? take_firsts(groups_of_all(c, &n)[0], written) : take_known(portion_of(v), written))) caml_raise_out_of_memory();
+  is_answered(c);
   return Val_unit;
 }
 
 value burrow_calculate_unwritten(value v) { return list_unwritten(Calculation_val(v)->unwritten); }
 
 value burrow_calculate_write(value v, value keys) {
-  if (!write_them(Calculation_val(v)->unwritten, keys)) caml_raise_out_of_memory();
+  calculation *c = Calculation_val(v);
+  if (!write_them(c->unwritten, keys)) caml_raise_out_of_memory();
+  is_answered(c);
   return Val_unit;
+}
+
+/* OCaml keeps a mistake if this says so, until it is told WRONG. */
+value burrow_calculate_comes_later(value v) {
+  const calculation *c = Calculation_val(v);
+  return Val_bool(c->many && !c->is_at_end && answer_is_mistake(c->many));
 }
 
 value burrow_calculate_arrived(value v) {

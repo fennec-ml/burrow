@@ -7,6 +7,7 @@ type t = {
   matches : Raw.t -> bool;
   columns : Calculation.column Lazy.t array;
   mutable odd : int;
+  mutable wrong : (exn * Printexc.raw_backtrace) option;
 }
 
 (* which only C makes: a value, and a sum *)
@@ -20,29 +21,30 @@ type group = { documents : int; by : state list; states : state list }
 (* What only OCaml knows, as C takes it at once: a number, a text and the like as they are, and all others as the only field of a document. *)
 type told = Nothing | Simple of Bson.t | Written of string
 
-type stage = At_end | More | In_doubt | Odd_values | Unwritten | Too_much_for_one [@@warning "-unused-constructor"]
+type stage = At_end | More | In_doubt | Odd_values | Unwritten | Too_much_for_one | Wrong [@@warning "-unused-constructor"]
 
 external begin_ : Calculation.t -> Collation.t option -> nativeint = "burrow_calculate_begin"
 external close : nativeint -> unit = "burrow_calculate_close" [@@noalloc]
-external follow : nativeint -> Scan.t -> int -> unit = "burrow_calculate_follow" [@@noalloc]
+external follow : nativeint -> Scan.t -> int -> bool -> unit = "burrow_calculate_follow" [@@noalloc]
 external read : nativeint -> Source.t -> unit = "burrow_calculate_read" [@@noalloc]
 external give : nativeint -> int -> bool -> Raw.t list -> unit = "burrow_calculate_give"
 external rest : nativeint -> unit = "burrow_calculate_rest"
 external was_shared : nativeint -> bool = "burrow_calculate_was_shared" [@@noalloc]
 external go_on : nativeint -> Collation.t option -> stage = "burrow_calculate_go_on"
 external doubted : nativeint -> Raw.t list = "burrow_calculate_doubted"
-external let_in : nativeint -> int -> unit = "burrow_calculate_let_in" [@@noalloc]
+external let_in : nativeint -> bool list -> unit = "burrow_calculate_let_in" [@@noalloc]
 external odd : nativeint -> Raw.t list * int list list = "burrow_calculate_odd"
 external known : nativeint -> told list -> unit = "burrow_calculate_known"
 external unwritten : nativeint -> state list = "burrow_calculate_unwritten"
 external write : nativeint -> string list -> unit = "burrow_calculate_write"
+external comes_later : nativeint -> bool = "burrow_calculate_comes_later" [@@noalloc]
 external arrived : nativeint -> int = "burrow_calculate_arrived" [@@noalloc]
 external next : nativeint -> group list = "burrow_calculate_next"
 
 let begin_ ?collation ?(pace = Pace.now) ~matches (asked : Calculation.t) =
   let computed = Option.fold ~none:0 ~some:(fun ((f : Formula.t), _) -> Array.length f.results) asked.computed in
   let columns = Array.init (Array.length asked.fields + computed) (fun n -> lazy (Calculation.column asked n)) in
-  { handle = begin_ asked collation; collation; pace; matches; columns; odd = 0 }
+  { handle = begin_ asked collation; collation; pace; matches; columns; odd = 0; wrong = None }
 
 let close t = close t.handle
 let arrived t = arrived t.handle
@@ -81,8 +83,8 @@ let of_odd t (raws, columns) =
   List.rev (List.fold_left2 of_one [] raws columns)
 
 let answer t = function
-  | At_end | More -> ()
-  | In_doubt -> List.iteri (fun n raw -> if t.matches raw then let_in t.handle n) (doubted t.handle)
+  | At_end | More | Wrong -> ()
+  | In_doubt -> let_in t.handle (List.map t.matches (doubted t.handle))
   | Odd_values -> known t.handle (of_odd t (odd_values t.handle))
   | Unwritten ->
     let all = unwritten t.handle in
@@ -90,12 +92,18 @@ let answer t = function
     write t.handle (List.map (fun v -> Key_codec.encode (Collation.value t.collation (value v))) all)
   | Too_much_for_one -> Refused.refuse 13548 "a document has more than 125 MB in the fields that it is grouped by"
 
+(* Where several help, the documents that OCaml is asked about do not come in their order. The first mistake is that which one alone would have come to. *)
 let rec go t =
   t.pace ();
-  match go_on t.handle t.collation with At_end -> () | next -> answer t next; go t
+  match (go_on t.handle t.collation, t.wrong) with
+  | At_end, _ -> ()
+  | Wrong, Some (e, trace) -> Printexc.raise_with_backtrace e trace
+  | next, _ ->
+    (try answer t next with e when comes_later t.handle -> t.wrong <- Some (e, Printexc.get_raw_backtrace ()));
+    go t
 
 let follow ?helpers t scan =
-  follow t.handle scan (match helpers with Some n -> n | None -> Helpers.most ());
+  follow t.handle scan (match helpers with Some n -> n | None -> Helpers.most ()) (Option.is_some helpers);
   Fun.protect ~finally:(fun () -> rest t.handle) (fun () -> go t)
 
 let read t source = read t.handle source; go t

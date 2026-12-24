@@ -120,8 +120,10 @@
 #define go_on_with_many burrow_go_on_with_many
 #define groups_in burrow_groups_in
 #define many_of burrow_many_of
+#define call_others burrow_call_others
 #define portion_in_question burrow_portion_in_question
 #define unwritten_in_question burrow_unwritten_in_question
+#define answer_is_mistake burrow_answer_is_mistake
 /* outside.h */
 #define outside burrow_outside
 /* path.h */

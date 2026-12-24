@@ -55,6 +55,9 @@ typedef struct {
   int is_begun, is_busy, asks;
 } part;
 
+/* what OCaml is asked or told, and about which of the two */
+typedef struct { enum next todo; int rc; piece *piece; part *part; } question;
+
 struct many {
   work work;
   const inquiry *asked;
@@ -70,19 +73,20 @@ struct many {
   _Atomic int is_over;
   pthread_mutex_t mutex;   /* over all that follows */
   pthread_cond_t is_more, is_for_caller; /* who has nothing to do waits for one of them */
-  uint32_t asleep;         /* so many of those that help, */
-  int is_caller_asleep;    /* and who has called */
+  uint32_t asleep, woken;  /* so many of those that help wait, and so many are woken and not there yet */
+  int is_caller_asleep;
   cuts cuts;
   reader *readers;         /* that are free */
   piece *pieces;           /* a piece is at its number, and again at that place when the one before it there is done with */
   uint64_t cut, begun, ready, last; /* so many are cut, begun, and ready without a gap; and there are so many, once that is known */
   uint64_t expected;       /* the leaves of so many are on their way, if they are far */
-  uint32_t left;           /* so many are LEFT */
+  uint32_t left, asking;   /* so many are LEFT, and ASKING */
+  int is_wrong;            /* OCaml has come to a mistake in the piece after the last one, which counts when all before it are read */
   part parts[PARTS];
   int rc;
   int64_t held;            /* bytes that others have taken, see held.h */
-  piece *piece_asks;       /* what OCaml is asked about */
-  part *part_asks;
+  question question;
+  int is_mistake;          /* that is the answer */
 };
 
 static piece *piece_at(const many *m, uint64_t number) { return &m->pieces[number % m->n_pieces]; }
@@ -244,19 +248,74 @@ static uint32_t fullest(const many *m, uint64_t *most) {
   return found;
 }
 
-/* whether do_something would find something */
-static int is_more_to_do(const many *m) {
-  uint64_t most;
-  fullest(m, &most);
-  if (most > 0 || m->left > 0) return 1;
-  return m->begun < m->cut ? piece_at(m, m->begun)->state == NEW : m->cut != m->last && piece_at(m, m->cut)->state == VACANT;
+static void set_state(many *m, piece *p, enum state to) {
+  m->left += (uint32_t)(to == LEFT) - (uint32_t)(p->state == LEFT);
+  m->asking += (uint32_t)(to == ASKING) - (uint32_t)(p->state == ASKING);
+  p->state = to;
 }
 
-/* Whoever begins something, or leaves, wakes one more if there is more to do, and that one the next. To wake all of them each time would be much work for
-   nothing where there is little to do, as while OCaml is asked about most rows. */
-static void wake_one_more(many *m) {
-  if ((m->asleep == 0 && !m->is_caller_asleep) || !is_more_to_do(m)) return;
-  pthread_cond_signal(m->asleep > 0 ? &m->is_more : &m->is_for_caller);
+static int is_done(const many *m) {
+  if (m->cut < m->last || m->ready != m->last) return 0;
+  for (int i = 0; i < PARTS; i++) if (m->parts[i].next != m->last) return 0;
+  return 1;
+}
+
+/* The first one that asks. A mistake is told only when all before it is read, for one thread alone would have come to that first. */
+static piece *asking_piece(const many *m) {
+  if (m->asking == 0) return NULL;
+  for (uint64_t n = m->ready; n < m->cut; n++) {
+    piece *p = piece_at(m, n);
+    if (p->state == ASKING && (n == m->ready || (p->rc == MDB_SUCCESS && p->todo != TOO_MUCH_FOR_ONE))) return p;
+  }
+  return NULL;
+}
+
+static part *asking_part(many *m) {
+  for (int i = 0; i < PARTS; i++) if (m->parts[i].asks) return &m->parts[i];
+  return NULL;
+}
+
+/* MORE if there is none */
+static question question_for_ocaml(many *m) {
+  if (m->rc) return (question){ .todo = MORE, .rc = m->rc };
+  if (m->is_wrong && m->ready == m->last) return (question){ .todo = WRONG };
+  if (is_done(m)) return (question){ .todo = AT_END };
+  piece *p = asking_piece(m);
+  if (p) return (question){ .todo = p->todo, .rc = p->rc, .piece = p };
+  part *q = asking_part(m);
+  return (question){ .todo = q ? UNWRITTEN : MORE, .part = q };
+}
+
+/* As long as many wait for OCaml, one more would only wait as well. */
+static int is_one_to_begin(const many *m) {
+  return m->asking < m->n_threads && m->begun < m->last && piece_at(m, m->begun)->state == (m->begun < m->cut ? NEW : VACANT);
+}
+
+/* A batch or two are not worth it. So while OCaml has others to answer for, those that it has answered for wait until they are some, and the few rows that
+   there are for a part until who has read them takes them, unless there is nothing else to come. */
+static int is_worth_waking_one(const many *m) {
+  const uint32_t some = m->n_threads / 2;
+  uint64_t most;
+  if (m->left > (m->asking > 0 ? some : 0) || is_one_to_begin(m)) return 1;
+  fullest(m, &most);
+  return most > (m->ready == m->last ? 0 : some);
+}
+
+static int is_caller_wanted(many *m) {
+  if (!m->is_caller_asleep) return 0;
+  const question q = question_for_ocaml(m);
+  return q.todo != MORE || q.rc || (m->asleep == 0 && is_worth_waking_one(m));
+}
+
+/* Whoever begins something, or leaves, gives the mutex back, and wakes one more if there is more to do, who does the same then. To wake all of them would be
+   much work for nothing where there is little to do, as while OCaml is asked about most rows. They are woken last, since they want the mutex at once. */
+static void leave_the_table(many *m) {
+  const int calls = is_caller_wanted(m), wakes = m->asleep > 0 && m->woken == 0 && is_worth_waking_one(m);
+  if (calls) m->is_caller_asleep = 0;
+  if (wakes) { m->asleep--; m->woken++; }
+  pthread_mutex_unlock(&m->mutex);
+  if (calls) pthread_cond_signal(&m->is_for_caller);
+  if (wakes) pthread_cond_signal(&m->is_more);
 }
 
 static void take_rows(many *m, uint32_t number, uint64_t until) {
@@ -265,13 +324,12 @@ static void take_rows(many *m, uint32_t number, uint64_t until) {
   uint64_t next = q->next;
   enum outcome o = DONE;
   q->is_busy = 1;
-  wake_one_more(m);
-  pthread_mutex_unlock(&m->mutex);
+  leave_the_table(m);
   while (next < end && (o == DONE || o == PAUSE) && is_time(m, until)) if ((o = take_piece(m, number, q, piece_at(m, next))) == DONE) next++;
   pthread_mutex_lock(&m->mutex);
   for (; q->next < next; q->next++) {
     piece *p = piece_at(m, q->next);
-    if (--p->wanted == 0) p->state = VACANT;
+    if (--p->wanted == 0) set_state(m, p, VACANT);
   }
   q->is_busy = 0;
   q->asks = o == ASKS;
@@ -310,34 +368,34 @@ static void go_on_reading(many *m, piece *p, uint64_t until) {
   const int is_new = p->state == NEW;
   twig soon[2 * (AHEAD + 1)];
   const uint32_t n = is_new ? pages_to_expect(m, p, soon) : 0;
-  m->left -= p->state == LEFT;
-  p->state = READING;
-  wake_one_more(m);
-  pthread_mutex_unlock(&m->mutex);
+  set_state(m, p, READING);
+  leave_the_table(m);
   if (n > 0) expect_twigs(m->txn, soon, n);
   read_piece(m, p, is_new, until);
   pthread_mutex_lock(&m->mutex);
-  p->state = p->rc != MDB_SUCCESS ? ASKING : p->todo == AT_END ? READY : p->todo == MORE ? LEFT : ASKING;
-  m->left += p->state == LEFT;
+  if (p->number >= m->last) set_state(m, p, VACANT);
+  else if (p->rc != MDB_SUCCESS) set_state(m, p, ASKING);
+  else set_state(m, p, p->todo == AT_END ? READY : p->todo == MORE ? LEFT : ASKING);
   if (p->state == READY) put_back(m, p);
   while (m->ready < m->cut && piece_at(m, m->ready)->state == READY) m->ready++;
 }
 
 /* Some more, if there is room. What goes wrong comes in its place, like all that one thread alone would have come to. */
 static void cut_some(many *m) {
-  for (piece *p; m->cut <= m->begun + AHEAD && m->cut != m->last && (p = piece_at(m, m->cut))->state == VACANT;) {
+  for (piece *p; m->cut <= m->begun + AHEAD && m->cut < m->last && (p = piece_at(m, m->cut))->state == VACANT;) {
     p->rc = next_slice(&m->cuts, &p->slice);
     if (p->rc != MDB_SUCCESS) m->last = m->cut + (p->rc != MDB_NOTFOUND);
     if (p->rc == MDB_NOTFOUND) return;
     p->number = m->cut++;
     p->wanted = PARTS;
-    p->state = p->rc == MDB_SUCCESS ? NEW : ASKING;
+    set_state(m, p, p->rc == MDB_SUCCESS ? NEW : ASKING);
   }
 }
 
 /* One that somebody has left, or the next one. NULL if there is none now. */
 static piece *piece_to_read(many *m) {
   if (m->left > 0) for (uint64_t n = m->ready; n < m->begun; n++) if (piece_at(m, n)->state == LEFT) return piece_at(m, n);
+  if (!is_one_to_begin(m)) return NULL;
   cut_some(m);
   piece *p = piece_at(m, m->begun);
   if (m->begun == m->cut || p->state != NEW) return NULL;
@@ -358,43 +416,27 @@ static int do_something(many *m, uint64_t until) {
   return 1;
 }
 
-static int is_done(const many *m) {
-  if (m->cut != m->last || m->ready != m->last) return 0;
-  for (int i = 0; i < PARTS; i++) if (m->parts[i].next != m->last) return 0;
-  return 1;
-}
-
 /* ---- the threads ----------------------------------------------------------------------------------------------------- */
-
-/* What one thread alone would have come to next, if that is a mistake or a question: it counts only when all before it is read. Or NULL. */
-static piece *asking_piece(const many *m) {
-  piece *p = m->ready < m->cut ? piece_at(m, m->ready) : NULL;
-  return p && p->state == ASKING ? p : NULL;
-}
-
-static part *asking_part(many *m) {
-  for (int i = 0; i < PARTS; i++) if (m->parts[i].asks) return &m->parts[i];
-  return NULL;
-}
 
 static int help(work *w) {
   many *m = (many *)w;
-  int is_over = 0;
   pthread_mutex_lock(&m->mutex);
-  while (!is_over && !are_too_many(w)) {
+  while (!m->is_over && !is_done(m) && !are_too_many(w)) {
     const int did = do_something(m, UINT64_MAX);
     m->held += burrow_held;
     burrow_held = 0;
-    is_over = m->is_over || is_done(m);
-    if (m->is_caller_asleep && (is_over || m->rc || asking_piece(m) || asking_part(m))) pthread_cond_signal(&m->is_for_caller);
-    if (did || is_over) continue;
+    if (did) continue;
+    if (is_caller_wanted(m)) {
+      m->is_caller_asleep = 0;
+      pthread_cond_signal(&m->is_for_caller);
+    }
     m->asleep++;
     pthread_cond_wait(&m->is_more, &m->mutex);
-    m->asleep--;
+    if (m->woken > 0) m->woken--; else m->asleep--;
   }
+  const int is_over = m->is_over || is_done(m);
   if (is_over) pthread_cond_broadcast(&m->is_more);
-  else wake_one_more(m);
-  pthread_mutex_unlock(&m->mutex);
+  leave_the_table(m);
   return !is_over;
 }
 
@@ -411,44 +453,41 @@ static void wait_until(many *m, uint64_t until) {
   m->is_caller_asleep = 0;
 }
 
-static int is_for_ocaml(many *m, enum next *todo, int *rc) {
-  if ((*rc = m->rc)) return 1;
-  if ((m->piece_asks = asking_piece(m))) {
-    *rc = m->piece_asks->rc;
-    *todo = m->piece_asks->todo;
-  } else if ((m->part_asks = asking_part(m))) *todo = UNWRITTEN;
-  return m->piece_asks || m->part_asks;
+/* Nobody looks any more at what comes after a mistake, and so there is one at most, the first of all that OCaml has come to. */
+static void is_answered(many *m) {
+  piece *p = m->question.piece;
+  if (p && m->is_mistake) {
+    m->is_wrong = 1;
+    m->last = p->number;
+    for (uint64_t n = m->last; n < m->begun; n++) if (piece_at(m, n)->state != READING) set_state(m, piece_at(m, n), VACANT);
+  } else if (p) set_state(m, p, LEFT);
+  if (m->question.part) m->question.part->asks = 0;
+  m->is_mistake = 0;
 }
 
-static void is_answered(many *m) {
-  if (m->piece_asks) { m->piece_asks->state = LEFT; m->left++; }
-  if (m->part_asks) m->part_asks->asks = 0;
-  m->piece_asks = NULL;
-  m->part_asks = NULL;
-}
+int answer_is_mistake(many *m) { return m->question.piece ? (m->is_mistake = 1) : 0; }
 
 enum next go_on_with_many(many *m, int *rc) {
   const uint64_t until = burrow_disk_clock() + A_WHILE;
-  enum next todo = MORE;
   if (are_lost(&m->work)) { *rc = MDB_BAD_TXN; return MORE; }
   pthread_mutex_lock(&m->mutex);
   is_answered(m);
-  while (!is_for_ocaml(m, &todo, rc)) {
-    if (is_done(m)) { todo = AT_END; break; }
-    if (burrow_disk_clock() >= until) break;
+  for (;;) {
+    m->question = question_for_ocaml(m);
+    if (m->question.todo != MORE || m->question.rc || burrow_disk_clock() >= until) break;
     if (!do_something(m, until)) wait_until(m, until);
   }
+  *rc = m->question.rc;
   burrow_held += m->held;
   m->held = 0;
-  wake_one_more(m);
-  pthread_mutex_unlock(&m->mutex);
-  if (todo == AT_END) end_reading(m);
-  return todo;
+  leave_the_table(m);
+  if (m->question.todo == AT_END) end_reading(m);
+  return m->question.todo;
 }
 
-portion *portion_in_question(many *m) { return &m->piece_asks->reader->portion; }
+portion *portion_in_question(many *m) { return &m->question.piece->reader->portion; }
 unwritten *unwritten_in_question(many *m) {
-  return m->part_asks ? unwritten_in(m->groups[m->part_asks - m->parts]) : &m->piece_asks->reader->portion.keys.unwritten;
+  return m->question.part ? unwritten_in(m->groups[m->question.part - m->parts]) : &portion_in_question(m)->keys.unwritten;
 }
 
 /* ---- the whole ----------------------------------------------------------------------------------------------------------- */
@@ -495,9 +534,10 @@ many *many_of(const inquiry *asked, const fold *folds, uint32_t n_folds, scan *o
   pthread_cond_init(&m->is_more, NULL);
   pthread_cond_init(&m->is_for_caller, NULL);
   if (!prepare(m, folds, n_folds)) { forget_many(m); return NULL; }
-  call_helpers(&m->work);
   return m;
 }
+
+void call_others(many *m) { call_helpers(&m->work); }
 
 static void forget_reader(many *m, reader *r) {
   m->arrived += r->portion.arrived;

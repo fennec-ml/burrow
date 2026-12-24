@@ -3,6 +3,7 @@ open Support
 open By_hand
 
 let helpers = 5
+let if_worth_it = -1
 
 (* What was written before stays while it is read. *)
 let with_tables fill f =
@@ -26,12 +27,12 @@ type outcome = Groups of string | Raised of exn
 
 (* what comes of it, whether others helped, and how many documents were let through *)
 let calculated ?test ?matches ?pace ?(once = how Never) txn records parts by ~helpers =
-  let asked, outputs = Query.Calculation.of_grouping ?test by in
+  let asked, outputs = Query.Calculation.of_grouping ?test by and helpers = if helpers = if_worth_it then None else Some helpers in
   let t = Calculate.begin_ ?pace ~matches:(Option.value matches ~default:(fun _ -> true)) asked in
   Fun.protect ~finally:(fun () -> Calculate.close t) (fun () ->
       let scan = Scan.open_ txn ~records once ~at_once:256 parts in
       let found =
-        match Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> Calculate.follow ~helpers t scan; Scan.documents scan) with
+        match Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> Calculate.follow ?helpers t scan; Scan.documents scan) with
         | read -> Groups (Codec.encode (d [ ("all", Array (List.of_seq (Calculate.groups t by outputs))); ("arrived", Bson.int (Calculate.arrived t)); ("read", Bson.int read) ]))
         | exception ((Codec.Malformed _ | Query.Refused.Refused _ | L.Error _ | Exit) as e) -> Raised e
       in
@@ -156,6 +157,25 @@ let%test_unit "a few of very many groups wait for OCaml" =
   counted @@ fun () ->
   with_tables (fill (List.map Codec.encode (Test_calculate.with_few_that_wait 60_000))) (fun txn records _ ->
       for _ = 1 to 3 do same_group txn records [ Support.records records [ everything ] ] Test_calculate.few_wait done)
+
+(* The others are called when most of the work is no longer OCaml's, and that can be so from the beginning, later, or never. At the end a few groups wait. *)
+let%test_unit "much for OCaml first, or last" =
+  let set = Helpers.most () in
+  Helpers.use helpers;
+  Fun.protect ~finally:(fun () -> Helpers.use set) @@ fun () ->
+  let a_date n = Bson.Date (Int64.of_int (n * 86_400_000)) in
+  let sum name e = (name, d [ ("$sum", e) ]) in
+  let cond test yes no = d [ ("$cond", Bson.array [ test; yes; no ]) ] in
+  let sums = List.init 20 (fun k -> sum (Printf.sprintf "s%d" k) (Bson.str "$b")) in
+  let first = ("first", d [ ("$first", cond (d [ ("$lt", Bson.array [ Bson.str "$a"; Bson.int 5 ]) ]) (d [ ("$year", Bson.str "$at") ]) Bson.Null) ]) in
+  let by = Option.get (compiled (d [ ("$group", d (("_id", Bson.str "$a") :: sum "sum" (cond (d [ ("$isNumber", Bson.str "$b") ]) (Bson.str "$b") (d [ ("$year", Bson.str "$b") ])) :: first :: sums)) ])) in
+  List.iter (fun is_odd ->
+      let one n = Codec.encode (d [ ("a", Bson.int (n mod 9000)); ("b", if is_odd n then a_date n else Bson.Float (float_of_int n /. 7.)); ("at", a_date n) ]) in
+      with_tables (fill (List.init 60_000 one)) (fun txn records _ ->
+          let calculated = calculated txn records [ Support.records records [ everything ] ] by in
+          let alone, _ = calculated ~helpers:0 in
+          for _ = 1 to 3 do check "the same" (fst (calculated ~helpers:if_worth_it) = alone) done))
+    [ (fun n -> n < 20_000); (fun n -> n >= 40_000); (fun n -> n / 10_000 mod 2 = 0); (fun _ -> true) ]
 
 let%test_unit "documents that only OCaml can tell of" =
   Random.init 14;
