@@ -1,6 +1,4 @@
 name: test
-# Only by hand for as long as the repository is private: a run takes about fifty of the minutes that GitHub gives for free then, since those
-# on macOS count tenfold.
 on:
   push:
     branches: [main]
@@ -12,7 +10,6 @@ permissions:
 
 jobs:
   test:
-    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     strategy:
       fail-fast: false
       # a release is made with 5.4, and somebody who comes today gets 5.5
@@ -50,7 +47,6 @@ jobs:
         if: runner.os == 'Linux'
 
   lower-bounds:
-    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

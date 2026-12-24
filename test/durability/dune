@@ -53,6 +53,9 @@
  (name test_forks)
  (modules test_forks)
  (package burrow)
+ (foreign_stubs
+  (language c)
+  (names nobody_waits))
  (flags
   (:standard -open Burrow_core -open Burrow_raw -open Burrow__))
  (libraries burrow burrow_lmdb burrow_raw burrow.system eio_main hunt.unit threads.posix unix)
