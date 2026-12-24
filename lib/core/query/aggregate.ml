@@ -3,8 +3,11 @@ open Pipeline
 
 type stage = Pipeline.stage
 
+type by_value = Pipeline.by_value = { at_once : unit -> int; find : Bson.t list list -> Bson.t list option list }
+
 type host = Pipeline.host = {
   run : vars:Vars.t -> string -> ?asked:string list -> Bson.t list -> Pipeline.t -> Flow.sink -> unit;
+  by_value : vars:Vars.t -> string -> at:string -> ?asked:string list -> Bson.t list -> by_value;
   indexes : string -> Key.spec list;
   view : string -> Bson.t list;
   pace : (unit -> unit) option;

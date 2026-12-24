@@ -55,20 +55,25 @@ let gather make out =
   let g = make () in
   { push = (fun doc -> g.add doc; true); finish = (fun () -> feed (g.result ()) out) }
 
-let batches ~most f out =
-  let size = ref 128 and docs = ref [] and n = ref 0 in
+let growing ~most () =
+  let next = ref 128 in
+  fun () -> let size = !next in next := Int.min most (2 * size); size
+
+let batches ~size f out =
+  let most = ref (size ()) and docs = ref [] and n = ref 0 in
   let flush () =
     let batch = List.rev !docs in
     docs := [];
     n := 0;
-    size := Int.min most (2 * !size);
-    batch = [] || List.for_all out.push (f batch)
+    let wants = batch = [] || List.for_all out.push (f batch) in
+    most := size ();
+    wants
   in
   let wants = ref true in
   let push doc =
     docs := doc :: !docs;
     incr n;
-    if !n = !size then wants := flush ();
+    if !n >= !most then wants := flush ();
     !wants
   in
   { push; finish = (fun () -> if !wants then ignore (flush ()); out.finish ()) }

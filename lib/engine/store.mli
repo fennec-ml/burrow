@@ -288,6 +288,9 @@ val estimate : _ txn -> db -> range -> int
 val scan : _ txn -> records:db -> ?how:Scan.how -> ?at_once:int -> ?ending:(Scan.t -> unit) -> Scan.part list -> Scan.t * (unit -> unit)
 (** See [Scan.open_]. It is closed with the transaction, or before that with the function; [ending] may look at it once more then. *)
 
+val keyed : _ txn -> records:db -> ?entries:db -> pace:(unit -> unit) -> most:int -> goes_on:(int -> bool) -> string array -> Raw.t list array
+(** See [Keyed.find]. *)
+
 val nearest :
   _ txn -> records:db -> at_once:int -> ?ending:(Near.t -> unit) -> Near.way -> Query.Geo.centre -> Near.t * (unit -> unit)
 (** See [Near.open_], and [scan] for the end of it. *)

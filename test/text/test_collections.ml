@@ -160,6 +160,21 @@ let%test_unit "pipelines" =
         (run [ {|{"$match": {"$text": {"$search": "tea"}}}|}; {|{"$sort": {"s": {"$meta": "textScore"}}}|}; {|{"$project": {"s": 1, "t": {"$meta": "textScore"}}}|};
                {|{"$project": {"s": "$t"}}|} ]))
 
+let%test_unit "each finds others by their words" =
+  everywhere (fun db ->
+      let c = filled db in
+      index c {|{"subject": "text", "body": "text"}|};
+      index ~name:"box" c {|{"box": 1}|};
+      let join = {|{"$lookup": {"from": "mails", "let": {"box": "$box"}, "as": "found", "pipeline": [
+        {"$match": {"$text": {"$search": "tea"}, "$expr": {"$eq": ["$box", "$$box"]}}}, {"$sort": {"_id": 1}}, {"$project": {"_id": 1}}]}}|} in
+      let unsorted = {|{"$lookup": {"from": "mails", "let": {"box": "$box"}, "as": "found", "pipeline": [
+        {"$match": {"$text": {"$search": "rechnung"}, "$expr": {"$eq": ["$box", "$$box"]}}}, {"$project": {"_id": 1}}]}}|} in
+      let show = {|{"$project": {"found": 1}}|} in
+      gives "in their box" {|[{"_id": 1, "found": [{"_id": 1}, {"_id": 2}]}, {"_id": 2, "found": [{"_id": 1}, {"_id": 2}]}, {"_id": 3, "found": [{"_id": 3}]}, {"_id": 4, "found": [{"_id": 3}]}]|}
+        (aggregate c (List.map of_json [ join; show ]));
+      gives "one of them" {|[{"_id": 1, "found": [{"_id": 1}]}, {"_id": 2, "found": [{"_id": 1}]}, {"_id": 3, "found": []}, {"_id": 4, "found": []}]|}
+        (aggregate c (List.map of_json [ unsorted; show ])))
+
 let%test_unit "no group has a score, but one can be asked for" =
   everywhere (fun db ->
       let c = collection db "words" in

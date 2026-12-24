@@ -73,6 +73,8 @@ let instead t given_up plan =
   t.in_vain <- given_up :: t.in_vain;
   look t ~uuid:given_up.uuid given_up.collection plan
 
+let again look n = look.times <- look.times + n
+
 let read look passed ~documents =
   Array.iteri (fun i n -> look.passed.(i) <- look.passed.(i) + n) passed;
   look.documents <- look.documents + documents

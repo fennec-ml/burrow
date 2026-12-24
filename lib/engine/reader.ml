@@ -944,7 +944,7 @@ and host w =
     | Some (c, []) -> if Catalog.series w c = None then Key.id_in c.collation :: indexes w c else indexes w c
     | _ -> []
   in
-  { run = other w; indexes = indexes_of; view = (fun name -> Option.fold ~none:[] ~some:snd (below name)); pace = w.pace }
+  { run = other w; by_value = by_value w; indexes = indexes_of; view = (fun name -> Option.fold ~none:[] ~some:snd (below name)); pace = w.pace }
 
 (* One collation is for all that is read, whatever the other collections have. And each says of its own documents what is asked of any. *)
 and other w ~(vars : Vars.t) name =
@@ -963,6 +963,29 @@ and other w ~(vars : Vars.t) name =
       if Aggregate.is_near own then Nearby.not_first ();
       if Aggregate.is_by_text own || List.exists Text_index.is_asked_in conditions then Text_index.not_first ();
       ignore (aggregate ~is_part:true ~vars ~into w c (Aggregate.part ?asked ~after:(view, conditions) ~vars stages))
+
+(* Each asks a view or a time series alone. So it does if an index can know something of the other conditions, for that can be better for some of the values. *)
+and by_value w ~(vars : Vars.t) name ~at ?asked conditions =
+  let query conditions =
+    let selector = match conditions with [ one ] -> one | several -> Bson.Document [ ("$and", Array several) ] in
+    first ~vars { selector; sort = Document []; skip = 0; limit = None }
+  in
+  let own = if conditions = [] then None else Some (query conditions).selector in
+  let knows paths (spec : Key.spec) =
+    match List.map (fun (f : Key.field) -> f.name) spec.fields with
+    | first :: others when spec.wildcard = None -> List.mem first paths || (first = at && List.exists (fun name -> List.mem name paths) others)
+    | _ -> true
+  in
+  let is_known (c : Catalog.collection) own =
+    at <> "_id" && Option.fold ~none:true ~some:(fun paths -> List.exists (knows paths) (Key.id_in c.collation :: indexes w c)) (Matcher.paths own)
+  in
+  let found = Option.map (Views.below w) (Catalog.find w name) in
+  match (found, Option.bind found (fun (c, _) -> Catalog.table w c)) with
+  | Some (c, []), Some records when Option.is_none (Catalog.series w c) && not (Option.fold ~none:false ~some:(is_known c) own) ->
+    let plan v = planned Way.plan w c records (query (Document [ (at, Document [ ("$eq", v) ]) ] :: conditions)) in
+    let t = By_value.make w c records ?collation:vars.collation ?only:asked ?meets:(Option.map (meets w) own) ~plan () in
+    { at_once = (fun () -> By_value.at_once t); find = By_value.find t }
+  | _ -> Aggregate.nobody.by_value ~vars name ~at conditions
 
 (* What one reads for all of these parts, and what each has found of it. *)
 and in_one_pass (w : _ Catalog.work) ~(vars : Vars.t) ~passing batches parts ~others =

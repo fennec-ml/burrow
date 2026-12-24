@@ -27,12 +27,21 @@ val compile : ?vars:Vars.t -> ?indexes:Key.spec list -> ?from:string -> ?view:Bs
 type stage = Pipeline.stage
 (** One that has been read, see {!part}. *)
 
+(** Who finds others for many at once. *)
+type by_value = Pipeline.by_value = {
+  at_once : unit -> int;  (** how many may ask the next time *)
+  find : Bson.t list list -> Bson.t list option list;
+      (** what each of them finds that looks for these values, as if it had asked alone; or [None], and then it has to *)
+}
+
 (** What a pipeline needs of who runs it. *)
 type host = Pipeline.host = {
   run : vars:Vars.t -> string -> ?asked:string list -> Bson.t list -> stage list -> Output.writing -> unit;
       (** What [$lookup] and its like do with another collection: all documents of it that meet these conditions go through these stages, which are
           a {!part} of the pipeline, and into the sink. The variables have the values of now. If only some fields of what comes out are [asked]
           for, others need not be there. *)
+  by_value : vars:Vars.t -> string -> at:string -> ?asked:string list -> Bson.t list -> by_value;
+      (** The same for many that each look for the documents that have some value there, and meet these conditions. *)
   indexes : string -> Key.spec list;  (** those of another collection *)
   view : string -> Bson.t list;  (** the stages by which another one is a view, down to a collection that is none *)
   pace : (unit -> unit) option;  (** called for each document that a stage gives, by who wants to end what takes too long, or let others go on *)

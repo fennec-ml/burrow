@@ -79,5 +79,8 @@ val by_key : t -> found:bool -> unit
 val fetched : t -> int -> unit
 (** So many more documents were looked up behind the scan, by whoever has sorted its entries. *)
 
+val asked_again : t -> int -> unit
+(** It was followed so many more times. *)
+
 val matched : t -> int -> unit
 (** So many more were what is looked for. *)

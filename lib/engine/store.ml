@@ -371,6 +371,8 @@ let scan txn ~records ?(how = { Scan.once = Never; each = 0; nulls = 0; whole = 
   go_on_from_there txn scan parts;
   (scan, hold txn (fun () -> ending scan; Scan.close scan))
 
+let keyed txn ~records ?entries = Keyed.find txn.raw { records; entries }
+
 let nearest txn ~records ~at_once ?(ending = ignore) way centre =
   let near = Near.open_ txn.raw ~records way centre ~at_once in
   (near, hold txn (fun () -> ending near; Near.close near))

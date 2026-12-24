@@ -61,6 +61,9 @@ val look : t -> uuid:string -> string -> Query.Plan.about Query.Plan.t -> look
 val instead : t -> look -> Query.Plan.about Query.Plan.t -> look
 (** This one is given up, and another way has to do. What it took still counts. *)
 
+val again : look -> int -> unit
+(** So many more times. *)
+
 val read : look -> int array -> documents:int -> unit
 (** So many more were [passed], and so many documents were looked at. *)
 

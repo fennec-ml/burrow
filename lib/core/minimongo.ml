@@ -410,6 +410,7 @@ let aggregate ?others ?collation t stages =
           match named name with
           | Some coll -> fun ?asked conditions stages out -> ignore (over host ~conditions ~into:out ~vars coll (Aggregate.part ?asked ~vars stages))
           | None -> Aggregate.nobody.run ~vars name);
+      by_value = Aggregate.nobody.by_value;
       indexes = (fun name -> Option.fold ~none:[] ~some:(fun coll -> Key.id_in (Atomic.get coll.state).collation :: indexes coll) (named name));
       view = Fun.const [];
       pace = None }

@@ -107,9 +107,9 @@ let%test_unit "what a pipeline takes" =
       let joined = d [ ("$lookup", d [ ("from", s "t"); ("localField", s "c"); ("foreignField", s "_id"); ("as", s "x") ]) ] in
       ignore (Engine.aggregate db ~effort other [ match_ [ ("c", gt 6) ]; joined; d [ ("$unwind", s "$x") ]; d [ ("$limit", i 2) ] ]);
       check_eq "every collection by itself" ~show:(fun l -> String.concat ", " (List.map (fun (name, times, documents) -> Printf.sprintf "%s %d %d" name times documents) l))
-        ~expected:[ ("other", 1, 10); ("t", 2, 2) ]
+        ~expected:[ ("other", 1, 10); ("t", 3, 3) ] (* the second and the third look together *)
         ~got:(List.map (fun (look : Effort.look) -> (look.collection, look.times, look.documents)) (Effort.looks effort));
-      check_eq "what comes to each stage" ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected:[ 2; 2; 2 ] ~got:(List.map snd (Effort.stages effort));
+      check_eq "what comes to each stage" ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected:[ 3; 2; 2 ] ~got:(List.map snd (Effort.stages effort));
       let effort = Effort.make ~stages:true () in
       ignore (Engine.aggregate db ~effort c [ match_ [ ("a", i 1) ]; d [ ("$group", d [ ("_id", Null); ("n", d [ ("$sum", i 1) ]) ]) ] ]);
       check "also if they are counted where they lie" (List.map snd (Effort.stages effort) = [ 100 ]))

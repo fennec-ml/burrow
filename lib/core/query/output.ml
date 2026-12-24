@@ -165,6 +165,6 @@ let merge_into target { on; matched; unmatched; collation } : writing =
   let finish () =
     if not !all_found then refuse 13113 "$merge could not find a matching document in the target collection for at least one document in the source collection"
   in
-  Flow.batches ~most:128 some { push = Fun.const true; finish }
+  Flow.batches ~size:(Fun.const 128) some { push = Fun.const true; finish }
 
 let write writing docs = Flow.feed (List.to_seq docs) writing

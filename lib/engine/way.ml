@@ -267,4 +267,5 @@ let test { plan; _ } selector =
 let passed { look; _ } n ~documents = Option.iter (fun look -> Effort.read look [| n |] ~documents) look
 let by_key way ~found = if found then passed way 1 ~documents:1
 let fetched { look; _ } n = Option.iter (fun look -> Effort.read look [||] ~documents:n) look
+let asked_again { look; _ } n = Option.iter (fun look -> Effort.again look n) look
 let matched { look; _ } n = Option.iter (fun look -> Effort.matched look n) look

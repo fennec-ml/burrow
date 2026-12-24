@@ -143,6 +143,139 @@ let%test_unit "what is another one each time" =
       each "of the pipeline itself" {|{"$lookup": {"from": "others", "pipeline": [{"$limit": 1}, {"$set": {"r": {"$rand": {}}}}], "as": "@"}}|};
       check "and what is not" (different {|{"$lookup": {"from": "others", "pipeline": [{"$limit": 1}], "as": "@"}}|} = 1))
 
+(* ---- many together --------------------------------------------------------------------------------------- *)
+
+(* Those that look for a value through an index are asked together. With this stage, which changes nothing, each is asked by itself. *)
+let by_itself = d [ ("$redact", s "$$KEEP") ]
+
+(* What nobody can say from the entries once a single one of them is too long for its key, so there are such values only in some rounds; and texts that a collation
+   takes for the same. *)
+let documents n =
+  let is_long doc = String.length (Codec.encode doc) > 1000 in
+  let rec in_any_case : Bson.t -> Bson.t = function
+    | String text when Random.int 3 = 0 -> String (String.uppercase_ascii text)
+    | String "z" when Random.bool () -> Regex { pattern = "x"; options = "" }
+    | Array l -> Array (List.map in_any_case l)
+    | Document fields -> Document (List.map (fun (name, v) -> (name, if name = "_id" then v else in_any_case v)) fields)
+    | v -> v
+  in
+  let rec document () = match in_any_case (Test_random.document ()) with doc when n mod 4 > 0 && is_long doc -> document () | doc -> doc in
+  let rec value () = match in_any_case (Test_random.value ()) with v when n mod 4 > 0 && is_long (d [ ("v", v) ]) -> value () | v -> v in
+  (document, value)
+
+let ignoring_case = d [ ("locale", s "en"); ("strength", i 2) ]
+
+let%test_unit "what many find together is what each of them finds" =
+  let open Test_random in
+  let ways = [ ("a", [ ("a", up) ]); ("a", [ ("a", down); ("b", up) ]); ("a", [ ("a", s "hashed") ]); ("a.k", [ ("a.k", up); ("c", down) ]); ("_id", [ ("b", up) ]); ("_id", []) ] in
+  let round n =
+    with_db (fun db ->
+        Random.init n;
+        next := 0;
+        let document, value = documents n in
+        let ours = Engine.collection db "ours" and its = Engine.collection db "its" in
+        (match n mod 5 with
+         | 1 -> Engine.create_collection db its ~kind:(Kind.capped 10_000_000) ()
+         | 2 -> Engine.ensure_collation db its ignoring_case
+         | 3 -> List.iter (fun c -> Engine.ensure_collation db c ignoring_case) [ ours; its ]
+         | _ -> ());
+        let foreign, keys = pick ways in
+        if keys <> [] then index ~sparse:(n mod 7 = 3) db its keys;
+        Engine.create_collection db (Engine.collection db "view") ~kind:(Kind.view ~on:"its" [ d [ ("$match", d [ ("b", d [ ("$exists", Bson.bool true) ]) ]) ] ]) ();
+        let fill ?tx n = for _ = 1 to n do ignore (try_ (fun () -> Engine.insert db ?tx its (document ()))) done in
+        fill (20 * Random.int 6);
+        let ids = Array.of_list (Bson.Null :: List.filter_map (fun doc -> Bson.get doc "_id") (Engine.find db its (d []))) in
+        let one () = if Random.bool () then ids.(Random.int (Array.length ids)) else value () in
+        let some () = match Random.int 6 with 0 -> [] | 1 -> [ ("x", l (List.init (Random.int 4) (fun _ -> one ()))) ] | _ -> [ ("x", one ()) ] in
+        for n = 1 to 100 do ignore (Engine.insert db ours (d (("_id", i n) :: some ()))) done;
+        let ask tx =
+          let own = if Random.int 3 = 0 then [ (pick [ "b"; "c" ], condition ()) ] else [] in
+          let show = if Random.int 3 = 0 then [ d [ ("$project", d [ (pick [ "b"; "c.k"; "a" ], i 1) ]) ] ] else [] in
+          let by_field = [ ("localField", s "x"); ("foreignField", s foreign) ] in
+          let compared = d [ ("$expr", d [ (pick [ "$eq"; "$eq"; "$in" ], l [ s ("$" ^ foreign); s "$$x" ]) ]) ] in
+          let its_own = if own = [] then [] else [ d [ ("$match", d own) ] ] in
+          let more, pipeline =
+            if Random.bool () then (by_field, its_own @ show) else ([ ("let", d [ ("x", s "$x") ]) ], (d [ ("$match", compared) ] :: its_own) @ show) in
+          let from = pick [ "its"; "its"; "its"; "view" ] in
+          let join pipeline = d [ ("$lookup", d ([ ("from", s from); ("as", s "found") ] @ more @ [ ("pipeline", l pipeline) ])) ] in
+          let behind = pick [ []; []; [ d [ ("$unwind", s "$found") ] ]; [ d [ ("$project", d [ ("found._id", i 1) ]) ] ]; [ d [ ("$limit", i (1 + Random.int 40)) ] ] ] in
+          let answer pipeline = answered (fun () -> Engine.aggregate db ?tx ours (join pipeline :: behind)) in
+          let expected = answer (pipeline @ [ by_itself ]) and got = answer pipeline in
+          if not (is_same expected got) then
+            fail (Printf.sprintf "round %d: %s\nexpected: %s\ngot:      %s" n (Bson.to_string (join pipeline)) (shown expected) (shown got))
+        in
+        for _ = 1 to 6 do ask None done;
+        let tx = Engine.begin_txn db in
+        fill ~tx 10;
+        for _ = 1 to 3 do ask (Some tx) done;
+        Engine.abort_txn db tx)
+  in
+  for n = 1 to 70 do round n done
+
+(* What many ask together costs no more than what each asks alone would, also where there is much for some of them or another index is better. *)
+let%test_unit "who asks together, and who alone" =
+  let look ~often ~name =
+    with_db (fun db ->
+        let ours = Engine.collection db "ours" and its = Engine.collection db "its" in
+        let kind n = if n < often then name else if n < often + 3 then "rare" else string_of_int (n mod 100) in
+        ignore (Engine.insert_many db its (List.init 4000 (fun n -> d [ ("_id", i n); ("kind", s (kind n)); ("state", i (n mod 500)); ("text", s (String.make 200 'x')) ])));
+        ignore (Engine.insert_many db ours (List.mapi (fun n kind -> d [ ("_id", i n); ("kind", s kind) ]) ("rare" :: name :: List.init 50 string_of_int @ [ name; "rare" ])));
+        index db its [ ("kind", up) ];
+        let looked pipeline =
+          let join = d [ ("$lookup", d [ ("from", s "its"); ("localField", s "kind"); ("foreignField", s "kind"); ("as", s "found"); ("pipeline", l pipeline) ]) ] in
+          let effort = Effort.make () in
+          let docs = Engine.aggregate db ~effort ours [ join; d [ ("$project", d [ ("n", d [ ("$size", s "$found") ]) ]) ] ] in
+          let looks = List.filter (fun (look : Effort.look) -> look.collection = "its") (Effort.looks effort) in
+          let way (look : Effort.look) = match look.plan.scans with [ { source = Entries about; _ } ] -> about.spec.name | _ -> "all of them" in
+          (docs, List.fold_left (fun n (look : Effort.look) -> n + look.documents + Effort.keys_of look) 0 looks, List.sort_uniq compare (List.map way looks))
+        in
+        let check_looked what pipeline =
+          let docs, read, ways = looked pipeline and expected, alone, their_ways = looked (pipeline @ [ by_itself ]) in
+          let show ways = String.concat " and " ways in
+          check_docs what expected docs;
+          (* no more than a hundred kilobytes were found in vain *)
+          check (Printf.sprintf "%d of %s, %s: %d read by %s and not %d by %s" often name what read (show ways) alone (show their_ways)) (ways = their_ways && read <= alone + 1000)
+        in
+        let of_state = [ d [ ("$match", d [ ("state", i 7) ]) ] ] in
+        check_looked "all of its kind" [];
+        check_looked "those of a state" of_state;
+        index db its [ ("state", up) ];
+        check_looked "those of a state, by that" of_state)
+  in
+  List.iter (fun often -> List.iter (fun name -> look ~often ~name) [ "often"; "#" ]) [ 100; 1000; 3000 ]
+
+let%test_unit "where an index can do more for one" =
+  with_db (fun db ->
+      let ours = Engine.collection db "ours" and its = Engine.collection db "its" in
+      ignore (Engine.insert_many db its (List.init 5000 (fun n -> d [ ("_id", i n); ("kind", i (n mod 10)); ("state", i (n mod 500)) ])));
+      ignore (Engine.insert_many db ours (List.init 50 (fun n -> d [ ("_id", i n); ("kind", i (n mod 10)); ("state", i n) ])));
+      index db its [ ("kind", up); ("state", up) ];
+      let looked what ~read:most ~found:expected more =
+        let effort = Effort.make () in
+        let docs = Engine.aggregate db ~effort ours [ d [ ("$lookup", d (("from", s "its") :: ("as", s "found") :: more)) ] ] in
+        let found = List.fold_left (fun n doc -> n + List.length (Option.get (Bson.get_list doc "found"))) 0 docs in
+        let read = List.fold_left (fun n (look : Effort.look) -> if look.collection = "its" then n + look.documents else n) 0 (Effort.looks effort) in
+        check (Printf.sprintf "%s: %d found, %d read" what found read) (found = expected && read <= most)
+      in
+      let by_kind = [ ("localField", s "kind"); ("foreignField", s "kind") ] and is name = d [ ("$eq", l [ s ("$" ^ name); s ("$$" ^ name) ]) ] in
+      looked "the first of them" ~read:50 ~found:50 (("pipeline", l [ d [ ("$limit", i 1) ] ]) :: by_kind);
+      looked "by both" ~read:500 ~found:500
+        [ ("let", d [ ("kind", s "$kind"); ("state", s "$state") ]); ("pipeline", l [ d [ ("$match", d [ ("$expr", d [ ("$and", l [ is "kind"; is "state" ]) ]) ]) ] ]) ])
+
+let%test_unit "what lies behind an index of a time series is no document" =
+  with_db (fun db ->
+      let ours = Engine.collection db "ours" and its = Engine.collection db "its" in
+      Engine.create_collection db its ~kind:(Kind.series ~meta:"m" "t") ();
+      ignore (Engine.insert_many db its (List.init 300 (fun n -> d [ ("t", Bson.Date (Int64.of_int (n * 60_000))); ("m", i (n mod 3)); ("a", i (n mod 10)) ])));
+      ignore (Engine.insert_many db ours (List.init 20 (fun n -> d [ ("_id", i n); ("x", i (n mod 4)) ])));
+      List.iter (index db its) [ [ ("m", up) ]; [ ("a", up) ] ];
+      let found foreign pipeline =
+        let join = d [ ("$lookup", d [ ("from", s "its"); ("localField", s "x"); ("foreignField", s foreign); ("pipeline", l pipeline); ("as", s "found") ]) ] in
+        Engine.aggregate db ours [ join ]
+      in
+      let same foreign = check_eq ("by " ^ foreign) ~show:show_docs ~expected:(found foreign [ by_itself ]) ~got:(found foreign []) in
+      List.iter same [ "m"; "a" ])
+
 (* what is read of the other collection, for each time *)
 let asked pipeline =
   let times = ref [] in

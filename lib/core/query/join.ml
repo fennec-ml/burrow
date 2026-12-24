@@ -227,6 +227,44 @@ let lookup context spec =
         in
         List.map answer looking
     in
+    (* or each value once, where an index leads to who has it *)
+    let by_value by =
+      let { Pipeline.at_once; find } = host.by_value ~vars:(now vars) (Option.get from) ~at:by.field ?asked:(Pipeline.paths ?asked behind) own in
+      let rest = through behind and alone = lazy (alone ?by:(if by.is_said then None else Some by) ()) in
+      (* the first one is often the only one, and what it has found is not kept before there is another *)
+      let first = ref None and answers = lazy (answers ()) in
+      let look doc =
+        bind doc;
+        let keys = by.keys doc in
+        let question = question keys in
+        (doc, keys, question, Answers.find (Lazy.force answers) question)
+      in
+      let asks = function _, Some keys, _, None -> keys | _ -> [] in
+      let answer (doc, _, question, known) found =
+        match (known, found) with
+        | Some found, _ -> put doc found
+        | None, Some found -> put doc (Answers.or_ask (Lazy.force answers) question (fun () -> bind doc; rest found))
+        | None, None -> Lazy.force alone doc
+      in
+      let all docs =
+        Option.iter (fun (question, found) -> ignore (Answers.or_ask (Lazy.force answers) (question ()) (Fun.const found))) !first;
+        first := None;
+        let looking = List.map look docs in
+        List.map2 answer looking (find (List.map asks looking))
+      in
+      let one doc =
+        bind doc;
+        let keys = by.keys doc in
+        match find [ Option.value ~default:[] keys ] with
+        | [ Some found ] ->
+          let found = rest found in
+          first := Some ((fun () -> bind doc; question keys), found);
+          put doc found
+        | _ -> Lazy.force alone doc
+      in
+      let begun = ref false in
+      Flow.batches ~size:at_once (function [ doc ] when not !begun -> begun := true; [ one doc ] | docs -> all docs)
+    in
     let indexes = Option.fold ~none:[] ~some:host.indexes from and is_the_same = are_steady view && not source_varies in
     let is_led by = List.exists (Key.leads_to ?collation:vars.collation by.field) indexes in
     let has_path by = (not by.is_said) && List.exists (Key.has_path ?collation:vars.collation by.field) indexes in
@@ -240,9 +278,14 @@ let lookup context spec =
         let next () = match !others with doc :: rest -> others := rest; doc | [] -> assert false in
         List.map (fun (doc, is_found) -> if is_found then alone doc else next ()) docs
     in
+    (* An index can do more for one alone: it counts, has them in an order, ends with the first ones, or knows more than one value of what is looked for. *)
+    let needs_all = List.for_all (fun (stage : Pipeline.stage) -> match stage.kind with Match _ | Change _ | Unwind _ | Join _ -> true | _ -> false) rest in
+    let is_all_there_is by = by.field = "_id" || List.compare_length_with compared (Bool.to_int by.is_said) = 0 in
     match joined with
     | by :: _ when is_the_same && not (List.exists is_led joined) ->
-      fun out -> Flow.batches ~most:4096 (if has_path by then by_path by else together by) out
+      fun out -> Flow.batches ~size:(Flow.growing ~most:4096 ()) (if has_path by then by_path by else together by) out
+    | _ :: _ when is_the_same && needs_all && List.exists (fun by -> is_led by && is_all_there_is by) joined ->
+      fun out -> by_value (List.find (fun by -> is_led by && is_all_there_is by) joined) out
     | [] when is_the_same && not (compared <> [] || (is_near && varies (Array pipeline))) -> fun out -> Flow.map (once ()) out
     | _ -> fun out -> Flow.map (alone ?by:(List.find_opt (fun by -> not by.is_said) joined) ()) out
 
@@ -322,4 +365,4 @@ let graph context spec =
     let finder () = { run; field = into; is_plain = is_value; values = ways_in (Path.parse into); collation; known = Table.create 64 } in
     let is_led index = Key.leads_to ?collation into index || Key.has_path ?collation into index in
     let most = if List.exists is_led (host.indexes from) then 256 else 4096 in
-    Flow.batches ~most (fun docs -> from_all (finder ()) docs)
+    Flow.batches ~size:(Flow.growing ~most ()) (fun docs -> from_all (finder ()) docs)

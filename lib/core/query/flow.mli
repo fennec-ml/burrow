@@ -45,5 +45,8 @@ type gathering = { add : Bson.t -> unit; result : unit -> Bson.t Seq.t }
 val gather : (unit -> gathering) -> stage
 (** What has nothing to give before it has seen everything. *)
 
-val batches : most:int -> (Bson.t list -> Bson.t list) -> stage
-(** For what is cheaper for many at once: the batches grow, from a hundred documents to so many. *)
+val batches : size:(unit -> int) -> (Bson.t list -> Bson.t list) -> stage
+(** For what is cheaper for many at once. Before each batch it is asked how many documents are to be in it. *)
+
+val growing : most:int -> unit -> unit -> int
+(** Such a size, from a hundred to so many. *)
