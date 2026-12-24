@@ -199,3 +199,207 @@ var t = new Uint8Array(8e7); while (true) t.sort()
 var l = new Array(2e6).fill(1); while (true) l.indexOf(2)
 var l = new Array(2e6).fill(1); while (true) l.slice()
 var l = new Array(2e6).fill(1); while (true) [...l]
+
+# deep ones, sets of characters, and what changes while it is read
+new RegExp('['.repeat(1e5) + 'a' + ']'.repeat(1e5), 'v')
+new RegExp('[a--'.repeat(1e5) + 'a' + ']'.repeat(1e5), 'v')
+new RegExp('(?:'.repeat(1e6) + 'a' + ')'.repeat(1e6))
+new RegExp('(?='.repeat(1e6) + 'a' + ')'.repeat(1e6))
+new RegExp('(?<='.repeat(1e6) + 'a' + ')'.repeat(1e6))
+new RegExp('('.repeat(250) + 'a' + ')*'.repeat(250)).test('a'.repeat(1000) + 'b')
+new RegExp('a?'.repeat(3e4) + 'a'.repeat(3e4)).test('a'.repeat(3e4))
+new RegExp('(?:a{0,1000}){0,1000}b').test('a'.repeat(1e5))
+new RegExp('(?:a{65535}){65535}').test('a'.repeat(1e6))
+new RegExp('(?:){99999999999}').test('a')
+new RegExp('(?:(?:(?:(?:a{1,99}){1,99}){1,99}){1,99}){1,99}b').test('a'.repeat(1e4))
+new RegExp('\\p{L}'.repeat(1e4), 'u').test('a')
+new RegExp('[' + '\\p{L}'.repeat(1e5) + ']', 'u').test('a')
+new RegExp('[' + '\\p{L}\\P{L}'.repeat(1e4) + ']', 'iu').test('a')
+new RegExp('[^' + Array.from({length: 1e5}, (_, i) => String.fromCodePoint(2 * i + 1)).join('') + ']', 'iu').test('a')
+new RegExp('(?<a>' .repeat(300) + 'x' + ')'.repeat(300))
+new RegExp(Array.from({length: 300}, (_, i) => '(?<a' + i + '>x)').join('')).exec('x'.repeat(300)).groups.a299
+/x/[Symbol.replace]('x'.repeat(1e6), '$&'.repeat(1e4))
+'x'.repeat(1e5).replace(/x/g, '$`$\'')
+'x'.repeat(1e4).replace(/(x)/g, '$1'.repeat(1e4))
+'x'.repeat(1e4).replaceAll('x', '$`'.repeat(100))
+[].concat.apply([], Array.from({length: 6e4}, () => [1]))
+var l = Array.from({length: 1e6}, (_, i) => i); l.sort(() => { throw 5 })
+var l = Array.from({length: 1e6}, (_, i) => i); try { l.sort(() => { throw 5 }) } catch (e) {} l.sort().length
+var l = Array.from({length: 3e5}, (_, i) => i); l.sort((a, b) => { l.length = 0; return a - b }).length
+var l = Array.from({length: 3e5}, (_, i) => i); l.sort((a, b) => { l.push(1); return a - b }).length
+var l = Array.from({length: 1e4}, (_, i) => i); l.map(x => { l.length = 0; return x }).length
+var l = Array.from({length: 1e4}, (_, i) => i); l.splice(0, 5, {valueOf() { l.length = 0 }}).length
+var l = [1, 2, 3]; l.length = {valueOf() { l.push(5); return 2 }}; l.length
+var l = [1, 2, 3]; l.fill({}, {valueOf() { l.length = 0; return 0 }}).length
+var l = [1, 2, 3]; l.indexOf(2, {valueOf() { l.length = 0; return 0 }})
+var l = [1, 2, 3]; l.includes(undefined, {valueOf() { l.length = 0; return 0 }})
+var l = [1, 2, 3]; l.slice(0, {valueOf() { l.length = 0; return 3 }}).length
+var l = [1, 2, 3]; l.copyWithin(0, {valueOf() { l.length = 0; return 1 }}).length
+var l = [1, 2, 3]; l.at({valueOf() { l.length = 0; return 1 }})
+var l = [1, 2, 3]; l.with({valueOf() { l.length = 0; return 1 }}, 5).length
+var l = [1, 2, 3]; l.join({toString() { l.length = 0; return 'x' }})
+var l = [1, {toString() { l.length = 0; return 'x' }}, 3]; l.join()
+var l = [1, 2, {toJSON() { l.length = 0; return 'x' }}, 4]; JSON.stringify(l)
+var t = new Uint8Array(100); t.fill({valueOf() { t.buffer.transfer(); return 1 }})
+var t = new Uint8Array(100); t.set({length: 50, get 0() { t.buffer.transfer(); return 1 }})
+var t = new Uint8Array(100); t.sort((a, b) => { t.buffer.transfer(); return 0 })
+var t = new Uint8Array(100); t.subarray(0, {valueOf() { t.buffer.transfer(); return 50 }}).length
+var t = new Uint8Array(100); t.slice({valueOf() { t.buffer.transfer(); return 5 }}).length
+var t = new Uint8Array(100); t.indexOf(0, {valueOf() { t.buffer.transfer(); return 5 }})
+var t = new Uint8Array(100); t.join({toString() { t.buffer.transfer(); return 'x' }}).length
+var t = new Uint8Array(100); t.copyWithin(0, {valueOf() { t.buffer.transfer(); return 5 }})
+var b = new ArrayBuffer(100, {maxByteLength: 1000}), t = new Uint8Array(b); t.fill({valueOf() { b.resize(1); return 1 }})
+var b = new ArrayBuffer(100, {maxByteLength: 1000}), t = new Uint32Array(b); t.map(x => { b.resize(0); return x }).length
+var b = new ArrayBuffer(100, {maxByteLength: 1000}), v = new DataView(b); v.setInt32({valueOf() { b.resize(0); return 5 }}, 5)
+var b = new ArrayBuffer(100, {maxByteLength: 1000}), v = new DataView(b); v.setInt32(50, {valueOf() { b.resize(0); return 5 }})
+var b = new ArrayBuffer(100, {maxByteLength: 1000}), t = new Float64Array(b, 8); t.with(0, {valueOf() { b.resize(0); return 5 }})
+var b = new ArrayBuffer(100, {maxByteLength: 1000}); b.slice(0, {valueOf() { b.resize(0); return 100 }}).byteLength
+var m = new Map([[1, 1], [2, 2]]); m.forEach((v, k) => { m.clear(); m.set(k + 1, 1); if (k > 1e4) throw 5 })
+var m = new Map(); for (var i = 0; i < 1e5; i++) m.set(i, i); for (var [k] of m) m.delete(k); m.size
+var s = new Set([1, 2, 3]); s.union({size: 5, has() { s.clear(); return true }, keys() { return [1][Symbol.iterator]() }}).size
+var s = new Set([1, 2, 3]); s.intersection({size: 1, has() { s.clear(); return true }, keys() { s.clear(); return [1, 2][Symbol.iterator]() }}).size
+var s = new Set([1, 2, 3]); s.isSubsetOf({size: 9, has() { s.clear(); s.add(7); return true }, keys() {}})
+var s = new Set([1, 2, 3]); s.difference({size: 9, has() { s.clear(); return true }, keys() {}}).size
+var it = [1, 2, 3][Symbol.iterator](); it.map(x => it.next()).toArray().length
+var g = (function*() { yield 1; yield* g })(); g.next(); g.next()
+var g = (function*() { g.next() })(); g.next()
+var g = (function*() { try { yield 1 } finally { yield 2 } })(); g.next(); g.return(5).value + g.next().value
+Array.from({length: 1e5}, function f() { return f }).length
+var p = new Proxy(function() {}, {apply() { return p() }}); p()
+var p = new Proxy({}, {has(t, k) { return k in p }}); 'x' in p
+var p = new Proxy({}, {getPrototypeOf() { return p }}); p instanceof Object
+var p = new Proxy({}, {getPrototypeOf() { return p }}); ({}).isPrototypeOf.call({}, p)
+var o = {}; o.__proto__ = new Proxy(o, {}); o.x
+var f = function() {}; for (var i = 0; i < 1e5; i++) f = f.bind(); ({}) instanceof f
+var e = new Error('x'); for (var i = 0; i < 1e5; i++) e = new Error('x', {cause: e}); String(e).length + JSON.stringify(e).length
+var e = 1; for (var i = 0; i < 1e5; i++) e = [e]; String(e).length
+var e = 1; for (var i = 0; i < 1e5; i++) e = [e]; e.flat(Infinity).length
+var e = 1; for (var i = 0; i < 1e5; i++) e = [e]; tojson(e).length
+var e = 1; for (var i = 0; i < 1e5; i++) e = {e}; tojson(e).length
+var e = 1; for (var i = 0; i < 1e5; i++) e = {e}; Object.bsonsize({e})
+var e = 1; for (var i = 0; i < 1e6; i++) e = {e}; e = null; true
+var e = null; for (var i = 0; i < 1e6; i++) e = () => e; e = null; true
+var s = 'x'; for (var i = 0; i < 1e6; i++) s = s + i; s.length
+var s = 'x'; for (var i = 0; i < 1e6; i++) s = i + s; s.length
+eval('a?b:'.repeat(1e6) + 'c')
+eval('a?'.repeat(1e6) + 'c')
+eval('!'.repeat(1e6) + 'c')
+eval('new '.repeat(1e6) + 'c')
+eval('async x=>'.repeat(1e6) + 'c')
+eval('`${'.repeat(1e6) + 'c')
+eval('a**'.repeat(1e6) + 'c')
+eval('[a=' .repeat(1e6) + 'c')
+eval('({a:'.repeat(1e6) + 'c')
+eval('class A extends '.repeat(1e6) + 'c')
+eval('try{'.repeat(1e6))
+eval('switch(0){case 0:'.repeat(1e6))
+eval('function f(){'.repeat(1e6))
+eval('(function(){'.repeat(2e3) + '})'.repeat(2e3))
+eval('(()=>{'.repeat(2e4) + '})'.repeat(2e4))
+eval('var [' + '['.repeat(1e6))
+eval('(a,'.repeat(1e5) + 'b' + ')'.repeat(1e5) + '=>1')
+eval('yield '.repeat(1e6))
+eval('a\n'.repeat(1e6))
+eval('a.b'.repeat(1) + '.b'.repeat(1e6))
+eval('a' + '()'.repeat(1e6))
+eval('a' + '[0]'.repeat(1e6))
+eval('a' + '?.b'.repeat(1e6))
+eval('"use strict";'.repeat(1e5) + '1')
+eval('/*'.repeat(1e6))
+eval('1' + '0'.repeat(1e6) + 'n')
+Number('1' + '0'.repeat(1e6))
+parseFloat('1'.repeat(1e6))
+Date.parse('Jan '.repeat(1e6))
+String.fromCodePoint.apply(null, new Array(6e4).fill(0x10ffff)).length
+'x'.repeat(1e7).split('').length
+'x'.localeCompare('y'.repeat(1e7))
+'\ud800'.isWellFormed() || '\ud800'.toWellFormed().length
+decodeURIComponent('%E2%82%AC'.repeat(1e6)).length
+JSON.parse('"' + '\\u0061'.repeat(1e6) + '"').length
+JSON.parse('[1, 2, 3]', function(k, v) { this.length = 0; return v })
+JSON.parse('{"a": 1, "b": 2}', function(k, v) { delete this.b; return v })
+JSON.stringify({a: [1, 2]}, ['a', 0, {toString() { throw 5 }}])
+Object.fromEntries({[Symbol.iterator]() { return {next() { return {value: [1, 2]} }} }})
+Object.defineProperties({}, new Proxy({}, {ownKeys() { return ['a'] }, getOwnPropertyDescriptor() { return {enumerable: true, configurable: true} }, get() { return {get get() { throw 5 }} }}))
+Function('a'.repeat(1e6), 'return 1')
+var a = Array(6e4).fill(1); (function(...r) { return r.length })(...a, ...a)
+var w = new WeakMap(); for (var i = 0; i < 1e5; i++) w.set({}, w); true
+(2n ** 100000n) / 3n > 0n
+(2n ** 1000000n) % 3n >= 0n
+NumberDecimal('1'.repeat(5000))
+BinData(0, 'A'.repeat(4e6)).length()
+hex_md5('x'.repeat(5e7))
+tojson(new Array(1e6).fill(0)).length
+Object.bsonsize(new Array(1e6).fill({a: 1}))
+var o = {}; o.x = this; Object.bsonsize(this)
+this.l.length = 2 ** 32 - 1; Object.bsonsize(this)
+this.l.length = 2 ** 32 - 1; this.l.sort()
+sleep(1e9)
+var t = Timestamp(1, 2); t.t = {valueOf() { throw 5 }}; Object.bsonsize({t})
+var t = Timestamp(1, 2); t.t = Symbol(); Object.bsonsize({t})
+var t = Timestamp(1, 2); Object.defineProperty(t, 'i', {get() { throw 5 }}); try { Object.bsonsize({t}) } catch (e) { return e === 5 }
+var l = []; while (true) l.push(new Uint8Array(5000))
+var m = new Map(); while (true) m.set(m.size, m.size)
+
+# what a mistake, a promise or a prototype can be
+var t = {}; t.then = Promise.resolve.bind(Promise, t); Promise.resolve(t); true
+var t = {then: (f) => f(t)}; Promise.resolve(t); true
+var t = new Proxy({}, {get() { return (f) => f(t) }}); Promise.resolve(t); true
+(async function f() { await null; return f() })(); true
+(async function f() { for (;;) await null })(); true
+(async function f() { for await (var x of (async function*() { for (;;) yield 1 })()) ; })(); true
+var p = Promise.resolve(); for (var i = 0; i < 1e6; i++) p = p.then(() => 1); true
+Promise.all(Array.from({length: 1e6}, () => Promise.resolve(1))); true
+var r = new FinalizationRegistry(() => { r.register({}, 1) }); r.register({}, 1); for (;;) ({})
+Error.prepareStackTrace = () => { while (true) {} }; new Error('x').stack
+Error.prepareStackTrace = () => { throw 5 }; null.x
+Error.prepareStackTrace = (e) => { e.stack; return new Error('y').stack }; null.x
+Error.prepareStackTrace = (e, s) => { s.length = 0; Object.freeze(e); return e }; null.x
+Error.prepareStackTrace = (e, s) => s; tojson(new Error('x').stack.map(String))
+Error.prepareStackTrace = (e, s) => { l.length = 0 }; var l = [1, 2, 3]; l.map(() => null.x)
+Error.stackTraceLimit = Infinity; (function f() { f() })()
+Error.stackTraceLimit = {valueOf() { while (true) {} }}; null.x
+Error.captureStackTrace(this); this.stack.length
+Object.defineProperty(Error.prototype, 'stack', {get() { while (true) {} }}); null.x
+Object.defineProperty(Error.prototype, 'message', {get() { while (true) {} }}); null.x
+Error.prototype.toString = () => { while (true) {} }; null.x
+throw {get stack() { while (true) {} }}
+throw {toString() { throw {toString() { while (true) {} }} }}
+throw new Proxy(new Error('x'), {get() { while (true) {} }})
+throw new Error('x'.repeat(2 ** 25))
+throw 'x'.repeat(2 ** 25)
+return {toString() { while (true) {} }, valueOf() { while (true) {} }}
+var e = new Error('x'); e.stack = 'x\n'.repeat(2 ** 24); throw e
+var e = new Error('x'); e.stack = '    at x (:1:1'.repeat(2 ** 20); throw e
+var e = new Error('x'); e.stack = '    at (:\n    at :\n    at (\n    at '; throw e
+Object.freeze(globalThis); x = 1
+Object.defineProperty(globalThis, 'obj', {get() { return 5 }, set() { while (true) {} }, configurable: false}); true
+delete globalThis.obj; obj === undefined
+globalThis.__proto__ = new Proxy({}, {has() { return true }, get() { while (true) {} }}); nothing
+Object.prototype.__proto__ = new Proxy({}, {})
+Object.setPrototypeOf(Object.prototype, new Proxy({}, {get(t, k, r) { return r[k] }})); ({}).x
+Array.prototype[0] = 5; Object.defineProperty(Array.prototype, 1, {get() { while (true) {} }}); [, , 1].join()
+Array.prototype.push = Array.prototype.map = Object.keys = JSON.stringify = Function.prototype.call = null; tojson({a: [1, NumberLong(5)]}).length
+String.prototype.replace = Object.prototype.toString = Array.isArray = null; tojson([1, 'x', {a: ISODate()}]).length
+ObjectId = NumberLong = BinData = ISODate = Timestamp = MinKey = DBRef = undefined; tojson(this).length
+NumberLong.prototype.toString = NumberLong.prototype.valueOf = () => { while (true) {} }; NumberLong(5) + 1
+NumberLong.prototype = null; NumberLong(5).toString()
+NumberLong.prototype.valueOf.call({}) + NumberLong.prototype.valueOf.call(ObjectId())
+ObjectId.prototype.getTimestamp.call(BinData(0, ''))
+BinData.prototype.hex.call(NumberLong(5))
+Reflect.construct(NumberLong, [5], Object).toString() + Reflect.construct(MinKey, [], Array)
+class L extends NumberLong { constructor() { super(5); while (true) {} } }; new L()
+new (class extends BinData {})(0, 'AAAA').hex()
+Object.assign(NumberLong(5), {a: 1}).a
+Object.setPrototypeOf(NumberLong(5), ObjectId.prototype).toString()
+Object.setPrototypeOf(ObjectId(), NumberLong.prototype).toString()
+Object.setPrototypeOf(this, BinData.prototype); this.hex()
+Object.setPrototypeOf(this, null); this.n > 5
+this.l.push(this.l); tojson(this).length
+this.l.length = 2 ** 32 - 1; tojson(this).length
+Object.freeze(this); this.n = 5; this.n > 5
+for (var i = 0; i < 1e6; i++) this['x' + i] = i; Object.keys(this).length
+for (var i = 0; i < 1e6; i++) this.l.push(this.n); this.l.length
+for (var i = 0; i < 1e6; i++) if (this['x' + i]) return true
+import('x'); import('/etc/hosts'); true
+import('x').catch((e) => { while (true) {} }); true

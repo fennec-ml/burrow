@@ -31,6 +31,12 @@ function changes_of(file) {
 
   if (file ~ /quickjs\.c$/) {
     change("", "#include \"quickjs.h\"", "#include \"quickjs.h\"\n#include \"inside.h\"")
+    # how deep it may go is found out little by little, see inside.c
+    DEEP = "static inline bool js_check_stack_overflow(JSRuntime *rt, size_t alloca_size)"
+    before(DEEP "\n", DEEP, "static bool burrow_is_too_deep(JSRuntime *rt, uintptr_t at);\n")
+    change("", "return unlikely(sp < rt->stack_limit);", "return unlikely(sp < rt->stack_limit) && burrow_is_too_deep(rt, sp);")
+    change("static void update_stack_limit(", "rt->stack_limit = rt->stack_top - rt->stack_size;", "rt->stack_limit = rt->stack_top;")
+
     before("static int string_buffer_concat(StringBuffer *s, JSString *p,\n", "if (to <= from)", "burrow_worked(16 + (to > from ? to - from : 0));")
     before("static int string_buffer_fill(", "if (string_buffer_putc16(", "burrow_worked(8);")
     before("const char *JS_ToCStringLen2(", "c = src[pos];", "burrow_passed((size_t)pos);")
@@ -39,6 +45,16 @@ function changes_of(file) {
            "if (unlikely(len > 256)) burrow_worked(len);")
 
     before("static int js_string_memcmp_pos(", "if (likely(!p1->is_wide_char)) {", "if (unlikely(len > 256)) burrow_worked(len);")
+
+    # millions of values that are given back, and the search for those that only know each other
+    before("static void js_array_finalizer(JSRuntime *rt, JSValueConst val)\n", "JS_FreeValueRT(", "burrow_passed(i);")
+    before("static void js_array_mark(JSRuntime *rt, JSValueConst val,\n", "JS_MarkValue(rt, p->u.array", "burrow_passed(i);")
+    before("static void free_zero_refcount(", "free_gc_object(rt, p);", "burrow_worked(64);")
+    before("static void gc_decref(JSRuntime *rt)\n", "mark_children(rt, p, gc_decref_child);", "burrow_worked(64);")
+    before("static void gc_scan(", "mark_children(rt, p, gc_scan_incref_child);", "burrow_worked(64);")
+    before("", "mark_children(rt, p, gc_scan_incref_child2);", "burrow_worked(64);")
+    before("static void gc_free_cycles(", "free_gc_object(rt, p);", "burrow_worked(64);")
+    before("", "js_free_rt(rt, p);", "burrow_worked(64);")
 
     # what is said about the mistakes that are made most, in the words of MongoDB's engine
     change("static JSValue JS_ThrowStackOverflow(JSContext *ctx)\n", "JS_ThrowRangeError(ctx, \"Maximum call stack size exceeded\")",
@@ -76,11 +92,14 @@ function changes_of(file) {
 
     # what was read of a document and is kept with it is no field of it yet
     change("        CASE(OP_put_field):", "if (!prs)", "if (!prs || unlikely(p->class_id == JS_CLASS_INIT_COUNT))")
+    # the way back out of very many calls
+    before(" exception:", "if (needs_backtrace(rt->current_exception)", "burrow_worked(1 << 9);")
 
     # code with very many names
     before("static __exception int next_token(JSParseState *s)\n", "free_token(", "js_poll_interrupts(s->ctx);")
     # which was right behind a space only
     change("", "s->token.col_num = max_int(1, s->mark - s->eol);", "s->token.col_num = (int)(s->token.ptr - s->token.line_start) + 1;")
+    before("static int json_parse_string(", "c = *p++;", "burrow_worked(16);")
     before("static int get_first_lexical_var(", "scope = ", "burrow_worked(16);")
     # The place of a mistake is that of its statement, or of the last function that was called in it: there it is the name of the function, or the [new] before
     # it, or the parenthesis if a name begins the statement and arguments follow.
@@ -107,8 +126,11 @@ function changes_of(file) {
     before("static __exception int js_parse_source_element(JSParseState *s)", "if (s->token.val == TOK_FUNCTION ||",
            "if (fd->parent && !fd->parent->parent) this_machine()->statement = (const char *)s->token.ptr;")
 
+    before("static void free_bytecode_atoms(JSRuntime *rt,\n", "op = bc_buf[pos];", "burrow_worked(8);")
     before("static __exception int resolve_variables(", "op = bc_buf[pos];", "js_poll_interrupts(ctx);")
+    before("static void compute_pc2line_info(", "uint32_t pc = ", "burrow_worked(8);")
     before("static __exception int resolve_labels(", "op = bc_buf[pos];", "js_poll_interrupts(ctx);")
+    before("static __exception int compute_stack_size(", "op = bc_buf[pos];", "burrow_worked(8);")
 
     before("    if (s->token.val == TOK_ARROW) {", "if (js_parse_assign_expr(s))", "emit_source_loc(s);")
 
@@ -123,10 +145,17 @@ function changes_of(file) {
     before("static JSValue js_string_isWellFormed(", "c = str16(p)[i];", "burrow_worked(8);")
     before("static JSValue js_string_toWellFormed(", "c = str16(p)[i];", "burrow_worked(8);")
     before("static JSValue js_string_split(", "e = string_indexof(", "js_poll_interrupts(ctx);")
+    before("static int to_utf32_buf(", "b[j++] = string_getc(p, &i);", "burrow_passed((size_t)i),")
+    before("static JSValue js_string_localeCompare(", "if (as[i] != bs[i])", "if (burrow_passed((size_t)i), as[i] == bs[i]) continue; else")
     before("static JSValue js_string_toLowerCase(", "c = string_getc(p, &i);", "burrow_worked(64);")
     before("int lre_check_timeout(", "return (", "burrow_look();")
     before("static JSValue json_parse_value(", "switch(s->token.val) {", "js_poll_interrupts(ctx);")
     before("static int js_json_to_str(", "indent1 = JS_UNDEFINED;", "js_poll_interrupts(ctx);")
+    before("static JSProxyData *get_proxy_method(", "if (js_check_stack_overflow(", "js_poll_interrupts(ctx);")
+    before("static JSValue js_map_clear(", "map_delete_record(", "burrow_worked(64);")
+    before("static void js_map_finalizer(JSRuntime *rt, JSValueConst val)\n", "if (!mr->empty)", "burrow_worked(64);")
+    before("", "if (!mr->empty) {", "burrow_worked(64);")
+    before("static void js_map_mark(JSRuntime *rt, JSValueConst val,\n", "JS_MarkValue(rt, mr->key", "burrow_worked(16);")
     before("static JSValue js_global_decodeURI(", "c = string_get(p, k);", "burrow_worked(64);")
     before("static JSValue js_global_encodeURI(", "c = string_get(p, k);", "burrow_worked(64);")
     before("static JSValue js_global_escape(", "c = string_get(p, i);", "burrow_worked(64);")
@@ -145,6 +174,8 @@ function changes_of(file) {
     before("static int re_string_list_canonicalize(", "if (", "burrow_worked(1 << 12);")
     before("static int re_parse_char_class(", "if (", "burrow_worked(1 << 12);")
     before("static bool re_need_check_adv_and_capture_init(", "need_check_adv = true;", "burrow_worked(2 * bc_buf_len);")
+    before("static int re_parse_term(REParseState *s, bool is_backward_dir)\n", "last_atom_start = -1;", "burrow_worked(1 << 10);")
+    before("static int re_parse_alternative(", "memmove(", "burrow_worked(end - start);")
     change("typedef struct {\n", "int interrupt_counter;", "int interrupt_counter, turns;")
     change("#define SAVE_CAPTURE_CHECK(", "break;", "{ s->interrupt_counter -= (int)((sp - sp1) >> 6); break; }")
     before("", "CHECK_STACK_SPACE(2);", "s->interrupt_counter -= (int)((sp - sp1) >> 6);")
@@ -154,9 +185,16 @@ function changes_of(file) {
   }
 
   if (file ~ /libunicode\.c$/) {
+    TABLE = "burrow_worked(1 << 14);"
+    # what is made of a table each time that a pattern names it
+    before("int cr_op(CharRange *cr, const uint32_t *a_pt, int a_len,\n", "a_idx = 0;", "burrow_worked(8 * (size_t)(a_len + b_len));")
     before("static void sort_cc(", "buf[k + 1] = ch1;", "burrow_worked(8 * (j - k));")
     before("static void to_nfd_rec(", "c = src[i];", "burrow_worked(64);")
     before("int unicode_normalize(", "last_cc = unicode_get_cc(buf[i]);", "burrow_worked(64);")
+    before("int unicode_script(", "p = unicode_script_table;", TABLE)
+    before("static int unicode_general_category1(", "p = unicode_gc_table;", TABLE)
+    before("static int unicode_prop1(", "p = unicode_prop_table[prop_idx];", TABLE)
+    before("static int unicode_case1(", "for(i = 0; i < 3; i++) {", TABLE)
   }
 }
 

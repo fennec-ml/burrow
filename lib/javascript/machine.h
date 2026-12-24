@@ -66,8 +66,8 @@ static inline void burrow_worked(size_t bytes) {
   if ((m->worked += bytes) > 1 << 19) m->worked = 0, burrow_look();
 }
 
-/* The same for a loop over the bytes of something, however long that is, before it comes to the one with this number. */
-static inline void burrow_passed(size_t i) { if ((i & 0x3fff) == 0 && i > 0) burrow_worked(1 << 17); }
+/* The same for a loop over the parts of something, however long that is, before it comes to the one with this number. It can take two of them at once. */
+static inline void burrow_passed(size_t i) { if ((i & 0x3ffe) == 0 && i > 1) burrow_worked(1 << 16); }
 
 _Noreturn void burrow_broken(void);
 

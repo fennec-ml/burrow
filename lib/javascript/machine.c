@@ -46,7 +46,7 @@ _Noreturn void burrow_broken(void) { leave_for_ever(this_machine(), FAULTY); }
 
 /* It is asked in each turn of its loops, and looks at the clock every tenth of a millisecond or so. A turn can also go once through a long list or text: the
    longer it has one, the fewer turns there are to the next look. */
-enum { OFTEN = 50000, SELDOM = 200000 /* nanoseconds */, MOST = 1 << 16 /* turns */, THROUGH = 1 << 25, LONG = 1 << 16 /* bytes */ };
+enum { OFTEN = 50000, SELDOM = 200000 /* nanoseconds */, MOST = 1 << 14 /* turns */, THROUGH = 1 << 25, LONG = 1 << 16 /* bytes */ };
 
 static void has_so_long(machine *m, size_t size) {
   if (size <= m->longest) return;

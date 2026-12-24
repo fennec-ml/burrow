@@ -6,6 +6,18 @@ const JSClassID burrow_first_class = JS_CLASS_INIT_COUNT;
 
 int *burrow_turns_left(JSContext *ctx) { return &ctx->interrupt_counter; }
 
+/* A stack that is deeper than ever before gets its memory just then, which takes longer than all else that a call does: there is a look for every [STEP] of it,
+   as QuickJS thinks that it is at the end of its stack. */
+enum { STEP = 1 << 16 };
+
+static bool burrow_is_too_deep(JSRuntime *rt, uintptr_t at) {
+  const uintptr_t end = rt->stack_top - rt->stack_size;
+  if (at < end) return true;
+  rt->stack_limit = at - end > STEP ? at - STEP : end;
+  burrow_look();
+  return false;
+}
+
 bool burrow_name(JSContext *ctx, JSAtom atom, field_name *n) {
   n->copy = NULL;
   if (__JS_AtomIsTaggedInt(atom)) {

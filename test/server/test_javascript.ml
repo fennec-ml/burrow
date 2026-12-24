@@ -213,7 +213,7 @@ let%test_unit "whatever it is, there is an answer in time, and the next one is r
         longest := 0.;
         (match run [ ("find", s "c"); ("filter", d [ ("$where", s text) ]); ("maxTimeMS", i 30); ("limit", i 1) ] with
          | _ -> ()
-         | exception Query.Refused.Refused ((50 | 139 | 8 | 2), _) -> ());
+         | exception Query.Refused.Refused ((50 | 139 | 8 | 2 | 17279), _) -> ());
         let took = Unix.gettimeofday () -. began in
         look ();
         if took > 2. then fail (Printf.sprintf "%.1f s: %s" took text);
