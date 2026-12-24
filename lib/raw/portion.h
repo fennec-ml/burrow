@@ -65,7 +65,8 @@ typedef struct {
   arena **kept;   /* unless it is to go there when the next one comes */
   documents own;
   source *from;   /* that, or one that somebody else has */
-  item *found;    /* the documents of a batch, ROWS of them, if somebody asks for them who has none */
+  item *found;    /* the documents of a batch that has none, ROWS of them, if somebody asks for them, */
+  item *listed;   /* and those that OCaml is asked about */
   enum stage stage;
   batch now;
   uint32_t done, at_once, together; /* so many rows are decided at once at most, and grouped */

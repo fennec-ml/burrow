@@ -7,6 +7,13 @@ external close : Burrow_raw.Source.t -> int array = "burrow_test_recode_close"
 let names = [| "one for all"; "slots"; "codes"; "doubles"; "whole numbers" |]
 let given = Array.make 5 0
 
+(* What comes of these documents, and how many of them count. [flags] says of each whether it does at all, and whether it is known that it passes the test. *)
+let recoded ?collation ~matches (compiled : Query.Calculation.t) raws flags seed result =
+  let source = recode compiled.fields compiled.deciding raws flags (Random.bool ()) seed in
+  let t = Calculate.begin_ ?collation ~matches compiled in
+  Fun.protect (fun () -> Calculate.read t source; (result t, Calculate.arrived t, Calculate.odd t))
+    ~finally:(fun () -> Calculate.close t; Array.iteri (fun form n -> given.(form) <- given.(form) + n) (close source))
+
 (* Often the documents came in the order of one field, so that many of a group follow each other. *)
 let documents n =
   let docs = Random_rows.documents n and by = Random_bson.pick [ "a"; "b"; "c" ] in
@@ -52,17 +59,13 @@ let%test_unit "every form of every field, for conditions and groups" =
           (* some do not count, whatever the test says, and some that pass it are known to *)
           let flags = List.map (fun doc -> if Random.int 9 = 0 then 0 else if Random.int 3 = 0 && Query.Matcher.matches m doc then 3 else 1) docs in
           let matching = List.concat (List.map2 (fun doc flags -> if flags land 1 = 1 && Query.Matcher.matches m doc then [ doc ] else []) docs flags) in
-          let ask what (compiled : Query.Calculation.t) ~expected result =
-            let source = recode compiled.fields compiled.deciding raws flags (Random.bool ()) round in
-            let t = Calculate.begin_ ?collation ~matches:(fun raw -> Query.Matcher.matches m (Raw.decode raw)) compiled in
+          let ask what compiled ~expected result =
+            let got, arrived, unknown = recoded ?collation ~matches:(fun raw -> Query.Matcher.matches m (Raw.decode raw)) compiled raws flags round result in
             incr asked;
-            Calculate.read t source;
-            passed := !passed + Calculate.arrived t;
-            odd := !odd + Calculate.odd t;
-            check_eq "they counted" ~show:string_of_int ~equal:( = ) ~expected:(List.length matching) ~got:(Calculate.arrived t);
-            same (show selector ^ " " ^ what) ~expected:(Array expected) ~got:(Array (result t));
-            Calculate.close t;
-            Array.iteri (fun form n -> given.(form) <- given.(form) + n) (close source)
+            passed := !passed + arrived;
+            odd := !odd + unknown;
+            check_eq "they counted" ~show:string_of_int ~equal:( = ) ~expected:(List.length matching) ~got:arrived;
+            same (show selector ^ " " ^ what) ~expected:(Array expected) ~got:(Array got)
           in
           let compiled, outputs = Query.Calculation.of_grouping ?collation ~test:(Raw.test m) by in
           ask (show stage) compiled ~expected:(Query.Aggregate.run pipeline (List.to_seq matching)) (fun t -> List.of_seq (Calculate.groups t by outputs));
@@ -75,3 +78,28 @@ let%test_unit "every form of every field, for conditions and groups" =
   let how_often = String.concat ", " (List.mapi (fun form name -> Printf.sprintf "%s %d" name given.(form)) (Array.to_list names)) in
   check (Printf.sprintf "%d questions, for %d documents, with %d values that C does not know, from %s" !asked !passed !odd how_often)
     (!passed > 50_000 && !odd > 1000 && Array.for_all (fun n -> n > 2000) given)
+
+let%test_unit "every form of every field, for what is computed" =
+  Random.init 18;
+  let groups = ref 0 and odd = ref 0 in
+  with_table (fun txn table ->
+      for round = 1 to 1500 do
+        let stage = Random_expressions.group () in
+        match Query.Aggregate.compile [ stage ] with
+        | exception Query.Refused.Refused _ -> ()
+        | pipeline ->
+          let run docs = Query.Aggregate.run pipeline (List.to_seq docs) in
+          let is_computed doc = match run [ doc ] with _ -> true | exception Query.Refused.Refused _ -> false in
+          let docs = List.filter is_computed (Random_expressions.documents (if round mod 100 = 0 then 1200 else 1 + Random.int 40)) in
+          L.clear txn table;
+          List.iteri (fun n doc -> L.put txn table (key n) (Codec.encode doc)) docs;
+          let flags = List.map (fun _ -> if Random.int 9 = 0 then 0 else 1) docs in
+          let by = fst (Option.get (Query.Aggregate.grouping pipeline)) in
+          let compiled, outputs = Query.Calculation.of_grouping by in
+          let result t = List.of_seq (Calculate.groups t by outputs) in
+          let got, _, unknown = recoded ~matches:(fun _ -> true) compiled (all txn table ()) flags round result in
+          groups := !groups + List.length got;
+          odd := !odd + unknown;
+          same (show stage) ~expected:(Array (run (List.concat (List.map2 (fun doc counts -> if counts = 1 then [ doc ] else []) docs flags)))) ~got:(Array got)
+      done);
+  check (Printf.sprintf "%d groups, %d values that C does not know" !groups !odd) (!groups > 5000 && !odd > 10_000)

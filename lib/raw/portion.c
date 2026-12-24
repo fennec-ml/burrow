@@ -38,30 +38,37 @@ static int fill_batch(source *s, batch *b) { return gather_others(((documents *)
 
 /* ---- one batch --------------------------------------------------------------------------------------------- */
 
-/* The documents of these rows, each in its place, from the batch or from its source. Once they have [most] bytes the others leave the rows. */
-static int find_documents(portion *p, uint64_t *rows, size_t most) {
-  size_t size = 0;
-  if (!p->found && !(p->found = malloc(ROWS * sizeof(item)))) return ENOMEM;
-  for_each_row(row, rows, p->now.rows) {
-    if (size >= most) { rows[row / 64] &= ~(1ull << row % 64); continue; }
-    if (p->now.documents) p->found[row] = p->now.documents[row];
-    else {
-      const int rc = p->from->document(p->from, row, &p->found[row]);
-      if (rc != MDB_SUCCESS) return rc;
-    }
-    size += p->found[row].document.mv_size;
-  }
+/* that of a row, from the batch or from its source */
+static int find_document(const portion *p, uint32_t row, item *to) {
+  if (!p->now.documents) return p->from->document(p->from, row, to);
+  *to = p->now.documents[row];
   return MDB_SUCCESS;
 }
 
-/* Those of the rows, one after the other. */
+/* Those of all rows that count, for somebody who asks the batch for them. */
+static int find_documents(portion *p) {
+  if (!p->found && !(p->found = malloc(ROWS * sizeof(item)))) return ENOMEM;
+  for_each_row(row, p->chosen, p->now.rows) {
+    const int rc = find_document(p, row, &p->found[row]);
+    if (rc != MDB_SUCCESS) return rc;
+  }
+  p->now.documents = p->found;
+  return MDB_SUCCESS;
+}
+
+/* Those of these rows, one after the other. Once they have [most] bytes the others leave the rows. */
 static value list_of_documents(portion *p, uint64_t *rows, size_t most) {
   uint32_t n = 0;
-  const int rc = find_documents(p, rows, most);
-  if (rc == ENOMEM) caml_raise_out_of_memory();
-  check(rc);
-  for_each_row(row, rows, p->now.rows) p->found[n++] = p->found[row];
-  return raw_list(p->found, n);
+  size_t size = 0;
+  if (!p->listed && !(p->listed = malloc(ROWS * sizeof(item)))) caml_raise_out_of_memory();
+  for_each_row(row, rows, p->now.rows) {
+    if (size >= most) { rows[row / 64] &= ~(1ull << row % 64); continue; }
+    const int rc = find_document(p, row, &p->listed[n]);
+    if (rc == ENOMEM) caml_raise_out_of_memory();
+    check(rc);
+    size += p->listed[n++].document.mv_size;
+  }
+  return raw_list(p->listed, n);
 }
 
 /* some of these [n] rows, from this one on, of those that have a bit */
@@ -192,10 +199,12 @@ static int leave_documents(portion *p, const uint64_t *rows) {
     uint64_t odd[WORDS];
     if (q->needs[i] != OF_FIRSTS || !find_odd(&p->vectors[i], rows, p->now.rows, odd)) continue;
     slot *own = own_slots(p, i);
-    const int rc = own ? find_documents(p, odd, SIZE_MAX) : ENOMEM;
-    if (rc != MDB_SUCCESS) return rc;
+    if (!own) return ENOMEM;
     for_each_row(row, odd, p->now.rows) {
-      const raw doc = document(&p->found[row]);
+      item found;
+      const int rc = find_document(p, row, &found);
+      if (rc != MDB_SUCCESS) return rc;
+      const raw doc = document(&found);
       own[row] = (slot){ .type = ODD, .size = doc.size, .at = doc.at };
     }
   }
@@ -335,10 +344,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
         case PAUSE: return MORE;
         default: break;
       }
-      if (p->asked->whole && !p->now.documents) {
-        if ((*rc = find_documents(p, p->chosen, SIZE_MAX)) != MDB_SUCCESS) return MORE;
-        p->now.documents = p->found;
-      }
+      if (p->asked->whole && !p->now.documents && (*rc = find_documents(p)) != MDB_SUCCESS) return MORE;
       if (p->each) begin_each(p);
       else p->done = p->now.rows;
       if (p->desk && !begin_computing(p)) { *rc = ENOMEM; return MORE; }
@@ -411,6 +417,7 @@ int begin_portion(portion *p, const inquiry *asked, arena **all) {
 void forget_portion(portion *p) {
   free(p->own.given);
   free(p->found);
+  free(p->listed);
   free(p->room.at);
   forget_made_keys(&p->keys);
   forget_desk(p->desk);
