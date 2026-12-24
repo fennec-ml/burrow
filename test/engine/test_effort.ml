@@ -162,6 +162,39 @@ let%test_unit "from one of its keys to another" =
       refuses 51175 ~hint:"c_1" ~min:[ ("c", i 1) ] ~max:[ ("c", i 1) ] ();
       refuses 72 ~hint:"c_1" ~min:[ ("c", s (String.make 2000 'x')) ] ())
 
+(* As a mongod has it: a document is there if one of its entries is, and it meets the filter by whatever it has. *)
+let%test_unit "from one key to another, where a document has several" =
+  Random.init 25;
+  let pick l = List.nth l (Random.int (List.length l)) in
+  let some () = List.init (1 + Random.int 3) (fun _ -> Random.int 10) in
+  let docs = List.init 60 (fun n -> (n, (if Random.bool () then some () else [ Random.int 10 ]), Random.int 3)) in
+  let encoded (n, a, b) = d [ ("_id", i n); ("a", match a with [ one ] -> i one | l' -> l (List.map i l')); ("b", i b) ] in
+  with_docs (List.map encoded docs) (fun db c ->
+      List.iter (index db c) [ [ ("a", up) ]; [ ("a", up); ("b", down) ] ];
+      let conditions = [ ("$gt", ( > )); ("$gte", ( >= )); ("$lt", ( < )); ("$lte", ( <= )); ("$eq", ( = )) ] in
+      let least (_, a, _) = List.fold_left Int.min 9 a and most (_, a, _) = List.fold_left Int.max 0 a in
+      let orders =
+        [ ([], Fun.const 0); ([ ("a", up); ("_id", up) ], least); ([ ("a", down); ("_id", up) ], fun doc -> -most doc); ([ ("b", up); ("a", up); ("_id", up) ], fun ((_, _, b) as doc) -> (10 * b) + least doc) ]
+      in
+      for _ = 1 to 600 do
+        let low = Random.int 9 and b = Random.int 3 and b' = Random.int 3 and value = Random.int 10 in
+        let high = low + 1 + Random.int (9 - low) and both = Random.bool () in
+        let is_there (_, a, own) = List.exists (fun v -> if both then (v, -own) >= (low, -b) && (v, -own) < (high, -b') else v >= low && v < high) a in
+        let op, holds = pick conditions and filtered = Random.int 4 > 0 and sort, key = pick orders in
+        let matches ((_, a, _) as doc) = is_there doc && ((not filtered) || List.exists (fun v -> holds v value) a) in
+        let expected = List.stable_sort (fun x y -> Int.compare (key x) (key y)) (List.filter matches docs) in
+        let limit = if sort = [] then 0 else Random.int 8 in
+        let bound v b = ("a", i v) :: (if both then [ ("b", i b) ] else []) in
+        let ids l = List.map (fun (n, _, _) -> string_of_int n) l in
+        let got =
+          Engine.next (Engine.cursor db ~hint:(if both then "a_1_b_-1" else "a_1") ~min:(d (bound low b)) ~max:(d (bound high b')) ~sort:(d sort) ~limit c
+                         (d (if filtered then [ ("a", d [ (op, i value) ]) ] else []))) 100
+        in
+        let got = if sort = [] then List.sort Bson.compare got else got in
+        check_ids (Printf.sprintf "from %d to %d%s, %s" low high (if both then ", with b" else "") (if filtered then op ^ " " ^ string_of_int value else "all"))
+          (ids (if limit = 0 then expected else take limit expected)) got
+      done)
+
 (* As a mongod 8.3 answers it: what such an index does not have is not found either. *)
 let%test_unit "an index that leaves some documents out" =
   let place x y = l [ i x; i y ] in

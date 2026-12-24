@@ -200,8 +200,12 @@ let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~r
     let index = named w c all index in
     if min = None && max = None then choose (insisting index all)
     else
-      let range = from_key_to_key c index hint in
-      { (Plan.within (fun _ -> [ range ]) (choose (insisting index all))) with whole = false }
+      let range = from_key_to_key c index hint and usual = choose (insisting index all) in
+      (match index with
+      (* The entry by which a document with an array is there does not say whether its others meet the filter, nor where it comes in an order. *)
+      | Some i when List.exists (( <> ) 0) i.arrays ->
+        { (Plan.of_scan { (Plan.scan (Plan.Entries i) [ Plan.run [ range ] ]) with once = true }) with sorted = Sorter.fields order = [] }
+      | _ -> { (Plan.within (fun _ -> [ range ]) usual) with whole = false })
   | _ -> choose all
 
 let one_of_each (w : _ Catalog.work) (c : Catalog.collection) records ?collation ?most selector one ~other =
