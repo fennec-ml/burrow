@@ -49,6 +49,18 @@ val collection : t -> string -> collection
 include Burrow_core.Backend.S with type collection := collection
 (** A document without an [_id] gets a string, whatever the database, that of an upsert too. *)
 
+(** {1 A list that stays right} *)
+
+val subscribe : collection -> Burrow_core.Backend.query -> (Burrow_core.Bson.t list -> unit) -> Burrow_core.Backend.handle
+(** Tells what {!find} gives, before it returns and again after each write that changes it: always the whole list, in its order.
+    {[
+      let newest = Backend.query ~selector:(Bson.doc [ ("room", Bson.str "kitchen") ]) ~sort:(Bson.doc [ ("at", Bson.int (-1)) ]) ~limit:50 () in
+      let shown = Burrow_db.subscribe messages newest (fun docs -> show docs) in
+      Fun.protect wait ~finally:shown.stop
+    ]}
+    The query is asked again each time, and once for all that a transaction has changed. So this is for what fits on a page. For more than that there are
+    {!observe_changes} and {!observe}, which say what has changed, but not where it is in the order. *)
+
 (** {1 What can go wrong}
 
     What a database refuses is {!Burrow_core.Query.Refused.Refused} with MongoDB's number, the same everywhere: 11000 for a key that

@@ -364,13 +364,13 @@ let watch t f =
 
 let on_drained t k = Fanout.on_drained (Live.fan t.live) k
 
-let follow cur tell =
+let follow cur ?settled tell =
   let read asked =
     let q = prepared (state cur) asked in
     fun () -> let s = state cur in (s.version, List.of_seq (placed s q))
   in
   let text () = Option.bind (state cur).indexes Indexes.text in
-  { stop = Live.observe cur.coll.live ~text ~read (Observer.said (state cur).collation cur.asked) tell }
+  { stop = Live.observe cur.coll.live ~text ?settled ~read (Observer.said (state cur).collation cur.asked) tell }
 
 let observe_changes cur ?(added = fun _ _ -> ()) ?(changed = fun _ _ _ -> ()) ?(removed = fun _ -> ()) () =
   follow cur (Observer.by_fields ~added ~changed ~removed)

@@ -101,8 +101,8 @@ val observe :
   cursor -> ?added:(doc -> unit) -> ?changed:(doc -> doc -> unit) -> ?removed:(doc -> unit) -> unit -> handle
 (** The same with whole documents, [changed now before]. *)
 
-val follow : cursor -> (Observer.move -> unit) -> handle
-(** What both of these are made of. *)
+val follow : cursor -> ?settled:(unit -> unit) -> (Observer.move -> unit) -> handle
+(** What both of these are made of. [settled] is called after all that was there, and after all that a write or a transaction has changed. *)
 
 type change_op = Insert | Update | Remove
 type change = { op : change_op; id : string; place : int  (** see {!rows} *); new_doc : doc option; old_doc : doc option }

@@ -261,12 +261,14 @@ let said feed ~collation (q : Backend.query) =
   | (None | Some (Document [])), None -> let its = collation () in feed.collation <- Some its; Observer.said its q
   | _, its -> Observer.said (Option.join its) q
 
-let observe t name ~collation ~command q tell =
+let observe t name ~collation ~command ?settled q tell =
   let feed = feed t name in
   let read asked = let command = command asked in fun () -> read t command in
   (* others who observe the same can tell a newcomer what is there, if they have heard of what this program wrote *)
   let known at = Fanout.is_quiet (Live.fan feed.live) && feed.written <= max at t.heard in
-  until_stopped t feed (Live.observe feed.live ~known ~read (said feed ~collation q) tell)
+  until_stopped t feed (Live.observe feed.live ~known ?settled ~read (said feed ~collation q) tell)
+
+let latest t command = List.map snd (snd (read t command))
 
 let watch t name tell =
   let feed = feed t name in

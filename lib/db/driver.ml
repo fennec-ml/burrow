@@ -18,7 +18,8 @@ type session = { raw : raw; commit : unit -> unit; abort : unit -> unit }
 type collection = {
   direct : ops;
   within : raw -> ops;
-  observe : Backend.query -> (Observer.move -> unit) -> unit -> unit;
+  observe : ?settled:(unit -> unit) -> Backend.query -> (Observer.move -> unit) -> unit -> unit;
+  latest : Backend.query -> Bson.t list;
   watch : (Backend.change -> unit) -> unit -> unit;
   fence : (unit -> unit) -> unit;
   ensure_index :

@@ -142,8 +142,7 @@ let find_and_remove ?(sort = none) ?(fields = none) ?collation t selector =
 
 (* ---- reading ------------------------------------------------------------------------------------------- *)
 
-let find t (q : Backend.query) =
-  within @@ fun tx ->
+let found tx t (q : Backend.query) =
   match t with
   | Mem m -> Memory.find (mem tx m.it) q
   | Rem (db, c, _) -> (rem tx db c).all (Find q)
@@ -151,6 +150,7 @@ let find t (q : Backend.query) =
     let tx = session tx e in
     Engine.find e ?tx ?pace:(On_disk.pace tx) c ~vars:(On_disk.collated q.collation) ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields q.selector
 
+let find t q = within (fun tx -> found tx t q)
 let find_one t (q : Backend.query) = match find t { q with limit = 1 } with [] -> None | d :: _ -> Some d
 
 let iter ?(size = 1000) t (q : Backend.query) f =
@@ -199,17 +199,30 @@ let distinct ?collation t key selector =
 
 (* ---- live queries ---------------------------------------------------------------------------------------- *)
 
-let follow t q tell =
+let follow t q ?settled tell =
   let stop =
     match t with
-    | Mem m -> Minimongo.((follow (of_query m.it q) tell).stop)
-    | Rem (_, c, _) -> c.observe q tell
-    | Emb (e, c) -> Engine.observe e c q tell
+    | Mem m -> Minimongo.((follow (of_query m.it q) ?settled tell).stop)
+    | Rem (_, c, _) -> c.observe ?settled q tell
+    | Emb (e, c) -> Engine.observe e c ?settled q tell
   in
   { Backend.stop }
 
 let observe_changes t q ~added ~changed ~removed = follow t q (Observer.by_fields ~added ~changed ~removed)
 let observe t q ~added ~changed ~removed = follow t q (Observer.by_document ~added ~changed ~removed)
+
+(* Only [find] knows the order, that of documents that the sort finds equal too. A document can move by a field that is not shown, so all of them are observed. *)
+let subscribe t (q : Backend.query) tell =
+  let latest = match t with Rem (_, c, _) -> c.latest | Mem _ | Emb _ -> found None t in
+  let shown = ref None and over = Atomic.make false in
+  let rec again () =
+    match latest q with
+    | exception Unreachable _ when Option.is_some !shown && not (Atomic.get over) -> again ()
+    | docs when Atomic.get over || Option.equal (List.equal Bson.same) !shown (Some docs) -> ()
+    | docs -> shown := Some docs; tell docs
+  in
+  let { Backend.stop } = follow t { q with fields = none } ~settled:again ignore in
+  { Backend.stop = (fun () -> Atomic.set over true; stop ()) }
 
 let watch t f =
   match t with Mem m -> Memory.watch m.it f | Rem (_, c, _) -> { Backend.stop = c.watch f } | Emb (e, c) -> { stop = Engine.watch e c f }

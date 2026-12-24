@@ -112,7 +112,11 @@ module type S = sig
 
   val distinct : ?collation:Bson.t -> collection -> string -> Bson.t -> Bson.t list
 
-  (** {2 Live queries} *)
+  (** {2 Live queries}
+
+      They hear of all writes, whoever writes: this program, another one that has the same database open, and on a server everybody. A function of yours hears
+      of one thing after the other, in no transaction and in whichever domain has written, and may read and write. What it raises before the call returns comes
+      to you, and what it raises later is dropped. *)
 
   val observe_changes :
     collection ->

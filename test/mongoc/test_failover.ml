@@ -24,6 +24,8 @@ let%test_unit "the primary steps down, is killed, and hangs" =
   let live = observe_changes log (Backend.query ()) ~added:(fun id _ -> Hashtbl.replace seen id ()) ~changed:(fun _ _ _ -> ()) ~removed:(Hashtbl.remove seen) in
   let counted = observe_changes counters (Backend.query ()) ~added:(fun _ _ -> ()) ~removed:ignore
       ~changed:(fun _ set _ -> Option.iter (fun n -> count_seen := n) (Bson.get_int set "n")) in
+  let richest = Backend.query ~sort:(d [ ("n", i (-1)); ("_id", i 1) ]) ~limit:3 () and shown = ref [] in
+  let list = subscribe accounts richest (fun docs -> shown := docs) in
   let each = watch log (function Inserted d -> told := d :: !told | Updated _ | Removed _ | Unknown -> fail "nothing but new documents") in
   (* those who work *)
   let over = ref false and logged = ref [] and increments = ref 0 and transfers = ref 0 and reads = ref 0 in
@@ -75,4 +77,7 @@ let%test_unit "the primary steps down, is killed, and hangs" =
   check_eq "the live query has them" ~expected:there_ids ~got:(List.sort String.compare (Hashtbl.fold (fun id () all -> id :: all) seen []));
   check_eq "each change was told once" ~expected:there_ids ~got:(ids !told);
   check_eq "and the last count" ~expected:!increments ~got:!count_seen;
-  List.iter (fun (h : Backend.handle) -> h.stop ()) [ live; counted; each ]
+  let now_richest = find accounts richest in
+  settle (fun () -> !shown = now_richest);
+  check_eq "a list is the one that there is" ~expected:now_richest ~got:!shown;
+  List.iter (fun (h : Backend.handle) -> h.stop ()) [ live; counted; each; list ]

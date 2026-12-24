@@ -757,7 +757,7 @@ let while_observed t (c : collection) begin_ =
   | stop -> fun () -> stop (); leave ()
   | exception e -> leave (); raise e
 
-let observe t (c : collection) q tell =
+let observe t (c : collection) ?settled q tell =
   let read asked =
     let q = Observer.query asked in
     let found w =
@@ -767,7 +767,7 @@ let observe t (c : collection) q tell =
     fun () -> within t ~using:(fun f -> catch_up t; Commits.read t.commits f) found
   in
   let text () = List.find_map (fun (i : Catalog.index) -> if i.ready then i.spec.text else None) c.indexes in
-  while_observed t c (fun () -> Live.observe c.live ~text ~read (Observer.said (vars t c Query.Vars.none).collation q) tell)
+  while_observed t c (fun () -> Live.observe c.live ~text ?settled ~read (Observer.said (vars t c Query.Vars.none).collation q) tell)
 
 let watch t (c : collection) f =
   reading t (fun w -> Views.refuse_to_observe w c);

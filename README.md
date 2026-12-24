@@ -29,26 +29,22 @@ let () =
   let db = Burrow_db.connect ~sw "burrow:///tmp/shop/main" in
   let orders = Burrow_db.collection db "orders" in
 
-  (* a live query: what is there now, and from then on what changes *)
-  let unpaid = Bson.(doc [ ("paid", bool false) ]) in
-  let _watching =
-    Burrow_db.observe_changes orders (Backend.query ~selector:unpaid ())
-      ~added:(fun id order -> Printf.printf "%s is new: %s\n" id (Bson.to_string order))
-      ~changed:(fun _ _ _ -> ())
-      ~removed:(fun id -> Printf.printf "%s is paid\n" id)
-  in
+  (* a live query: what it finds now, and again whenever that changes *)
+  let unpaid = Backend.query ~selector:Bson.(doc [ ("paid", bool false) ]) ~sort:Bson.(doc [ ("total", int (-1)) ]) ~limit:3 () in
+  let _handle = Burrow_db.subscribe orders unpaid (fun found -> Printf.printf "%d to be paid\n" (List.length found)) in
+
   let id = Burrow_db.insert orders Bson.(doc [ ("paid", bool false); ("total", int 40) ]) in
   let this = Bson.(doc [ ("_id", str id) ]) and pay = Bson.(doc [ ("$set", doc [ ("paid", bool true) ]) ]) in
   ignore (Burrow_db.update orders ~multi:false ~upsert:false this pay);
 
-  let largest = Backend.query ~sort:Bson.(doc [ ("total", int (-1)) ]) ~limit:3 () in
-  List.iter (fun order -> print_endline (Bson.to_string order)) (Burrow_db.find orders largest)
+  List.iter (fun order -> print_endline (Bson.to_string order)) (Burrow_db.find orders (Backend.query ()))
 ```
 
 ```
 $ dune exec ./shop.exe
-6tEsYckjzEQENQmd2 is new: {paid: false, total: 40}
-6tEsYckjzEQENQmd2 is paid
+0 to be paid
+1 to be paid
+0 to be paid
 {_id: "6tEsYckjzEQENQmd2", paid: true, total: 40}
 ```
 
@@ -87,8 +83,8 @@ starts. MongoDB's C driver is built in, so the machine where the program runs ne
   links `burrow.text`.
 - **The order of a language.** A `collation` of a query, an index or a whole collection compares texts as people do: without case or accents if you like,
   and `10` after `9`.
-- **Live queries** on every kind of database, also with `sort` and `limit`: what is there now, and then what changes. With 10 000 of them on
-  one collection, a write asks only those whose value it has.
+- **Live queries** on every kind of database, also with `sort` and `limit`: what is there now, and then the whole list anew or only what has changed, whoever has
+  written it. With 10 000 of them on one collection, a write asks only those whose value it has.
 - **Transactions** as a plain function: `Burrow_db.transaction (fun () -> …)`.
 - **Files** of any size, as GridFS, streamed in and out.
 - **`$jsonSchema`** validators.

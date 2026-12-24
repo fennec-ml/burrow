@@ -561,6 +561,40 @@ let live c ~settle =
   add "after" 70;
   equal "nothing after stop" [ "kid"; "last" ] (adults ())
 
+(* the list itself, in its order, as often as it is another one *)
+let lists c ~settle =
+  let told = ref [] in
+  let names = List.map (fun d -> Option.get (Bson.get_string d "_id")) in
+  let hear docs = told := names docs :: !told in
+  let sees what expected =
+    settle (fun () -> List.nth_opt !told 0 = Some expected);
+    equal what (Some expected) (List.nth_opt !told 0)
+  in
+  let put name n = ignore (update c ~multi:false ~upsert:true (id name) (set [ ("n", int n); ("of", str "all") ])) in
+  (* by what is not shown *)
+  let first_three = query ~sort:(doc [ ("n", int 1) ]) ~limit:3 ~fields:(doc [ ("of", int 1) ]) () in
+  let h = subscribe c first_three hear in
+  equal "that there is nothing is told as well, before it returns" [ [] ] !told;
+  transaction (fun () -> List.iter (fun (name, n) -> put name n) [ ("c", 3); ("a", 1); ("d", 4); ("b", 2) ]);
+  sees "in their order" [ "a"; "b"; "c" ];
+  put "a" 9;
+  sees "one that goes elsewhere" [ "b"; "c"; "d" ];
+  put "aa" 3;
+  sees "one that is equal to another" (names (find c first_three));
+  failing (fun () -> put "ghost" 0);
+  let so_far = List.length !told and heard = ref false in
+  put "z" 100;
+  fence c (fun () -> heard := true);
+  settle (fun () -> !heard);
+  equal "nothing when it is the same" so_far (List.length !told);
+  h.stop ();
+  let h = subscribe c (query ~selector:(doc [ ("room", int 1) ]) ()) (fun docs -> hear docs; if docs = [] then ignore (insert c (doc [ ("_id", str "own"); ("room", int 1) ]))) in
+  sees "what is written when it is told" [ "own" ];
+  h.stop ();
+  let so_far = List.length !told in
+  ignore (remove c (id "own"));
+  equal "nothing after stop" so_far (List.length !told)
+
 let each_change c ~settle =
   let told = ref [] in
   let name what d = (what, Option.value ~default:"" (Bson.get_string d "_id")) in
@@ -651,10 +685,13 @@ let any_queries c ~settle =
     let seen = Hashtbl.create 16 in
     let put d = Hashtbl.replace seen (Query.Diff.doc_id d) (Bson.to_string d) in
     let h = observe c q ~added:put ~changed:(fun now _ -> put now) ~removed:(fun d -> Hashtbl.remove seen (Query.Diff.doc_id d)) in
-    (q, seen, h)
+    let list = ref [] in
+    let all = subscribe c q (fun docs -> list := List.map Bson.to_string docs) in
+    (q, (seen, list), { Backend.stop = (fun () -> h.stop (); all.stop ()) })
   in
-  let shown seen = List.sort compare (List.of_seq (Hashtbl.to_seq_values seen)) in
-  let found q = List.sort compare (List.map Bson.to_string (find c q)) in
+  (* as a list, and as what the single changes have made *)
+  let shown (seen, list) = (!list, List.sort compare (List.of_seq (Hashtbl.to_seq_values seen))) in
+  let found q = let all = List.map Bson.to_string (find c q) in (all, List.sort compare all) in
   let views = Array.init 10 (fun _ -> view (any_query ())) in
   for round = 1 to 60 do
     for _ = 0 to any 4 do write () done;
@@ -727,6 +764,7 @@ let run ?(settle = fun _ -> ()) db =
   on "reading_on_in_transactions" reading_on_in_transactions;
   on "refused_inside" refused_inside;
   on "live" (live ~settle);
+  on "lists" (lists ~settle);
   on "own_collation" (own_collation ~settle);
   on "whole_documents" (whole_documents ~settle);
   on "any_queries" (any_queries ~settle);

@@ -49,9 +49,10 @@ type found = int * (int * Bson.t) list
 (** As of when, and the documents in the order of the query, each with its place. *)
 
 val observe :
-  t -> ?known:(int -> bool) -> ?text:(unit -> Query.Text_index.t option) -> read:(Backend.query -> unit -> found) -> Backend.query -> (Observer.move -> unit) ->
-  unit -> unit
-(** Tells what the query finds before it returns, and from then on what changes, until the function that it returns is called.
+  t -> ?known:(int -> bool) -> ?text:(unit -> Query.Text_index.t option) -> ?settled:(unit -> unit) -> read:(Backend.query -> unit -> found) ->
+  Backend.query -> (Observer.move -> unit) -> unit -> unit
+(** Tells what the query finds before it returns, and from then on what changes, until the function that it returns is called. After all that was found, and
+    after all that a commit has changed, it calls [settled].
 
     [read query ()] reads. It runs outside of all locks, and its first argument alone may prepare it.
 

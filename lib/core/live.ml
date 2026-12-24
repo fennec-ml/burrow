@@ -289,8 +289,13 @@ let find t g l ~known =
       Observer.rows g.query shown
     end
 
-let observe t ?(known = fun _ -> Fanout.is_quiet t.fan) ?(text = Fun.const None) ~read asked tell =
-  let hear l (told : told) = if told.at > l.seen then List.iter (Hearer.contained tell) told.moves in
+let observe t ?(known = fun _ -> Fanout.is_quiet t.fan) ?(text = Fun.const None) ?(settled = ignore) ~read asked tell =
+  let hear l (told : told) =
+    if told.at > l.seen then begin
+      List.iter (Hearer.contained tell) told.moves;
+      Hearer.contained settled ()
+    end
+  in
   let g, l =
     locked t (fun () ->
         let g = join t asked ~text ~read in
@@ -298,7 +303,7 @@ let observe t ?(known = fun _ -> Fanout.is_quiet t.fan) ?(text = Fun.const None)
         (g, Lazy.force l))
   in
   let stop () = Hearer.leave l.hearer; locked t (fun () -> leave t g l) in
-  match List.iter (fun r -> tell (Observer.added r)) (find t g l ~known) with
+  match List.iter (fun r -> tell (Observer.added r)) (find t g l ~known); settled () with
   | () -> Hearer.ready l.hearer; stop
   | exception e -> stop (); raise e
 

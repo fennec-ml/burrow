@@ -33,8 +33,11 @@ type session = { raw : raw; commit : unit -> unit; abort : unit -> unit }
 type collection = {
   direct : ops;
   within : raw -> ops;  (** the same operations as part of that transaction *)
-  observe : Backend.query -> (Observer.move -> unit) -> unit -> unit;
-      (** Tells what the query finds before it returns, and from then on what changes, until the result is called. *)
+  observe : ?settled:(unit -> unit) -> Backend.query -> (Observer.move -> unit) -> unit -> unit;
+      (** Tells what the query finds before it returns, and from then on what changes, until the result is called. After what was found, and after all that
+          is told at a time, it calls [settled]. *)
+  latest : Backend.query -> Bson.t list;
+      (** What the query finds, with all that [observe] has told, whichever server is asked. *)
   watch : (Backend.change -> unit) -> unit -> unit;
   fence : (unit -> unit) -> unit;
   ensure_index :

@@ -26,6 +26,28 @@ let%test_unit "a collection is the same one however often it is opened" =
   equal "seen through another handle" 1 (count (collection db "a") every);
   equal "another database is another one" 0 (count (collection (in_memory ()) "a") every)
 
+let%test_unit "a list is told once for all that a commit changes" =
+  let once db =
+    let c = collection db "a" and told = ref [] in
+    let h = subscribe c (Backend.query ()) (fun docs -> told := List.length docs :: !told) in
+    transaction (fun () -> ignore (insert_many c [ some; some ]); ignore (insert c some));
+    ignore (remove c every);
+    equal "a transaction, and a write of many" [ 0; 3; 0 ] !told;
+    h.stop ()
+  in
+  once (in_memory ());
+  on_disk (fun ~dir:_ db -> once db)
+
+let%test_unit "a list is right in the end, whichever domain has written" =
+  let c = collection (in_memory ()) "a" and last = ref [] in
+  let in_order = Backend.query ~sort:(doc [ ("n", Bson.int 1) ]) () in
+  let h = subscribe c in_order (fun docs -> last := docs) in
+  let write domain () = for i = 1 to 100 do ignore (insert c (doc [ ("n", Bson.int ((4 * i) + domain)) ])) done in
+  List.iter Domain.join (List.init 4 (fun domain -> Domain.spawn (write domain)));
+  equal "all of them" 400 (List.length !last);
+  equal "as they are found" (find c in_order) !last;
+  h.stop ()
+
 (* [inside] is a transaction that waits, after it has written, until [meanwhile] is over *)
 let while_open c ~inside ~meanwhile =
   let written, tell_written = Eio.Promise.create () and go_on, let_go = Eio.Promise.create () in

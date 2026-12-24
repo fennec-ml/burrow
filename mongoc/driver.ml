@@ -134,6 +134,7 @@ let collection client live ~db ~mixes name : Burrow_db.Driver.collection =
          ops ~db ~name ~mixes (Client.within t.tx) ~reads:Plain ~wrote
        | _ -> invalid_arg "Burrow_mongoc: a transaction of another driver");
     observe = Changes.observe live name ~collation:(fun () -> collation client ~db name) ~command:(find_command name);
+    latest = (fun q -> Changes.latest live (find_command name q));
     watch = Changes.watch live name;
     fence = Changes.fence live name;
     ensure_index = ensure_index run name;

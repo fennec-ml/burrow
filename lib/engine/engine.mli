@@ -395,9 +395,10 @@ val on_scan : (string -> selector:Bson.t -> unit) ref
     written it: what counts is what became of a document. In between the file cannot use the pages again that hold the state
     which observers have heard of. *)
 
-val observe : t -> collection -> Backend.query -> (Observer.move -> unit) -> unit -> unit
+val observe : t -> collection -> ?settled:(unit -> unit) -> Backend.query -> (Observer.move -> unit) -> unit -> unit
 (** The documents of the query as [Added], then what happens to them, until the result is called. {!Observer.by_fields} and
-    {!Observer.by_document} make the function out of three. It may write. *)
+    {!Observer.by_document} make the function out of three. It may write.
+    @param settled is called after all that was there, and after all that a commit has changed *)
 
 val watch : t -> collection -> (Backend.change -> unit) -> unit -> unit
 (** Tells of each change from now on, until the result is called. *)
