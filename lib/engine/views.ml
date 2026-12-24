@@ -66,7 +66,7 @@ let check_stages ~shown name pipeline =
     (match pipeline with
      | Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 167 "$changeStream cannot be used in a view definition"
      | _ -> ());
-    Aggregate.compile ~vars:{ Vars.none with meta = Scored.lost } pipeline
+    Aggregate.compile ~vars:{ (Vars.scripted Vars.none) with meta = Scored.lost } pipeline
   in
   ignore (Fusion.names ~first:0 pipeline);
   refuse_scores pipeline;

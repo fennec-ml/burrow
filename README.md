@@ -159,7 +159,7 @@ of MongoDB's driver.
 | `burrow.db` | `Burrow_db`: one database for every address. Most programs need only this. |
 | `burrow-mongoc` | `Burrow_mongoc`: MongoDB servers, and a `mongod` for tests that ends with the program. |
 | `burrow.text` | `Burrow_text`: text indexes and `$text`, on all kinds of databases. |
-| `burrow.javascript` | `Burrow_javascript`: `$where`, on all kinds of databases. |
+| `burrow.javascript` | `Burrow_javascript`: `$where`, `$function` and `$accumulator`, on all kinds of databases. |
 | `burrow` | `Burrow.Engine`: the database on disk, with all that only it can do. |
 | `burrow.server` | `Burrow_server`: MongoDB's protocol in front of it. |
 | `burrow.core` | `Bson`, `Query`, `Minimongo`, extended JSON and GridFS. Runs in the browser. |

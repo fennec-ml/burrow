@@ -1,7 +1,7 @@
 # Functions in JavaScript
 
-`$where` runs here. [QuickJS](https://github.com/quickjs-ng/quickjs) is the engine, and what is beside it makes of it what a database can have in its own
-process. A program that does not call `Burrow_javascript.install` has not one byte of this.
+`$where`, `$function` and `$accumulator` run here. [QuickJS](https://github.com/quickjs-ng/quickjs) is the engine, and what is beside it makes of it what a
+database can have in its own process. A program that does not call `Burrow_javascript.install` has not one byte of this.
 
 ## What is where
 

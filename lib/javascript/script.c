@@ -230,7 +230,7 @@ static void add_globals(machine *m) {
 static void put_root(JSContext *ctx, JSValue *root, raw at, bool is_fixed) {
   if (JS_IsObject(*root)) {
     document *d = JS_GetOpaque(*root, DOCUMENTS);
-    d->of->over = d->has_given = false;
+    d->of->over = d->has_changed = d->has_been_given = false;
     d->at = at;
     return;
   }

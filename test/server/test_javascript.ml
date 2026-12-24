@@ -15,11 +15,26 @@ let alike answer =
 
 let%test_unit "as a real mongod answers" = with_functions (fun () -> as_recorded ~alike "javascript")
 
+let func body args = d [ ("$function", d [ ("body", s body); ("args", l args); ("lang", s "js") ]) ]
+let project e = d [ ("$project", d [ ("r", e) ]) ]
+let group id e = d [ ("$group", d [ ("_id", id); ("r", e) ]) ]
+
+let accumulator init accumulate args more =
+  let parts = [ ("init", s init); ("accumulate", s accumulate); ("accumulateArgs", l args); ("merge", s "function(a, b) { throw 5 }"); ("lang", s "js") ] in
+  d [ ("$accumulator", d (parts @ more)) ]
+
+let sum = accumulator "function() { return {n: 0, sum: 0} }" "function(state, v) { state.n++; state.sum += v; return state }" [ s "$n" ] []
+let pipeline ?(more = []) stages = [ ("aggregate", s "c"); ("pipeline", l stages); ("cursor", d []) ] @ more
+
 let%test_unit "without the library there are none" =
   with_client (fun _ run ->
       let where v = [ ("find", s "c"); ("filter", d [ ("$where", v) ]) ] in
       refused 6108304 (fun () -> run (where (s "true")));
-      refused 2 (fun () -> run (where (s ""))))
+      refused 2 (fun () -> run (where (s "")));
+      let square = project (func "function(n) { return n * n }" [ s "$n" ]) and all = group Null sum in
+      check "nobody has called one yet" (batch (run (pipeline [ square ])) = [] && batch (run (pipeline [ all ])) = []);
+      ignore (run [ ("insert", s "c"); ("documents", l [ d [ ("n", i 5) ] ]) ]);
+      List.iter (fun stage -> refused 31264 (fun () -> run (pipeline [ stage ]))) [ square; all ])
 
 (* what a function says of ten documents, whose _id are the first numbers *)
 let with_ten f =
@@ -119,6 +134,70 @@ let%test_unit "whatever it is, there is an answer in time, and the next one is r
       List.iter ask (List.filter is_question (String.split_on_char '\n' (In_channel.with_open_bin "hostile.txt" In_channel.input_all)));
       is_right where)
 
+let results answer = l (List.map (get "r") (batch answer))
+
+let%test_unit "one that computes ends in time as well, and in every stage" =
+  with_ten (fun _ run where ->
+      let endless = func "function() { while (true) {} }" [] in
+      let forever = accumulator "function() { return 0 }" "function() { while (true) {} }" [] [] in
+      let within stages = refused 50 (fun () -> run (pipeline ~more:[ ("maxTimeMS", i 30) ] stages)) in
+      List.iter within
+        [ [ project endless ]; [ d [ ("$match", d [ ("$expr", endless) ]) ] ]; [ group endless (d [ ("$sum", i 1) ]) ];
+          [ group Null (d [ ("$sum", endless) ]) ]; [ group Null forever ]; [ d [ ("$facet", d [ ("a", l [ project endless ]) ]) ] ];
+          [ d [ ("$sort", d [ ("n", i 1) ]) ]; d [ ("$addFields", d [ ("x", endless) ]) ] ];
+          [ d [ ("$bucketAuto", d [ ("groupBy", endless); ("buckets", i 2) ]) ] ] ];
+      refused 139 (fun () -> run (pipeline [ project (func "function() { let l = []; while (true) l.push([1]) }" []) ]));
+      refused 10334 (fun () -> run (pipeline [ project (func "function() { return 'x'.repeat(17 << 20) }" []) ]));
+      is_right where)
+
+let%test_unit "a group of any size" =
+  with_functions @@ fun () ->
+  with_client (fun _ run ->
+      let n = 5_003 in
+      let doc k = d [ ("_id", i k); ("n", i k); ("g", i (if k < 4_000 then 0 else k mod 7)) ] in
+      ignore (run [ ("insert", s "c"); ("documents", l (List.init n doc)) ]);
+      let ordered stages = l (batch (run (pipeline (stages @ [ d [ ("$sort", d [ ("_id", i 1) ]) ] ])))) in
+      let same what a b = check_eq what ~show:Bson.to_string ~equal:Bson.equal ~expected:(ordered a) ~got:(ordered b) in
+      let field name = d [ ("$project", d [ ("r", d [ ("$toInt", s ("$r." ^ name)) ]) ]) ] in
+      same "what they add up to" [ group (s "$g") (d [ ("$sum", s "$n") ]) ] [ group (s "$g") sum; field "sum" ];
+      same "how many they are" [ group (s "$g") (d [ ("$sum", i 1) ]) ] [ group (s "$g") sum; field "n" ];
+      let whole = ("finalize", s "function(all) { return all.map(n => NumberInt(n)) }") in
+      let all = accumulator "function() { return [] }" "function(all, n) { all.push(n); return all }" [ s "$n" ] [ whole ] in
+      let ints = d [ ("$map", d [ ("input", s "$r"); ("in", d [ ("$toInt", s "$$this") ]) ]) ] in
+      same "in their order" [ group (s "$g") (d [ ("$push", s "$n") ]) ] [ group (s "$g") all; project ints ];
+      let double = func "function(n) { return n * 2 }" [ s "$n" ] in
+      let two = d [ ("$facet", d [ ("a", l [ project double; d [ ("$count", s "n") ] ]); ("b", l [ group Null sum ]) ]) ] in
+      let answer = List.hd (batch (run (pipeline [ two ]))) in
+      is "one part of a facet" "a.0.n" (i n) answer;
+      is "and the other" "b.0.r.n" (Float (float n)) answer)
+
+let%test_unit "one without arguments is called for each document, too" =
+  with_ten (fun _ run _ ->
+      let turns = func "function() { n = typeof n == 'undefined' ? 0 : n + 1; return n % 2 == 0 }" [] in
+      let found stages = l (batch (run (pipeline stages))) in
+      let are what expected got = check_eq what ~show:Bson.to_string ~equal:Bson.equal ~expected:(l expected) ~got in
+      let group id = d [ ("$group", d [ ("_id", id); ("n", d [ ("$sum", i 1) ]) ]) ] and by_id = d [ ("$sort", d [ ("_id", i 1) ]) ] in
+      are "in a condition" [ d [ ("_id", Null); ("n", i 5) ] ] (found [ d [ ("$match", d [ ("$expr", turns) ]) ]; group Null ]);
+      are "as the key of a group" [ d [ ("_id", no); ("n", i 5) ]; d [ ("_id", yes); ("n", i 5) ] ] (found [ group turns; by_id ]);
+      let within = d [ ("$cond", l [ turns; s "even"; s "odd" ]) ] in
+      are "within another expression" [ d [ ("_id", s "even"); ("n", i 5) ]; d [ ("_id", s "odd"); ("n", i 5) ] ] (found [ group within; by_id ]))
+
+let%test_unit "whatever it says, all parts of a facet see the same documents" =
+  with_functions @@ fun () ->
+  with_client (fun _ run ->
+      let up names = d (List.map (fun name -> (name, i 1)) names) in
+      ignore (run [ ("insert", s "c"); ("documents", l (List.init 2000 (fun k -> d [ ("_id", i k); ("n", i (k mod 97)) ]))) ]);
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", up [ "n"; "_id" ]); ("name", s "n") ] ]) ]);
+      let some = d [ ("$match", d [ ("$expr", func "function() { return Math.random() < 0.5 }" []) ]) ] in
+      let first = [ d [ ("$sort", up [ "n"; "_id" ]) ]; d [ ("$limit", i 5) ] ] and all = [ group Null (d [ ("$push", s "$_id") ]) ] in
+      let facet = d [ ("$facet", d [ ("first", l first); ("all", l all) ]) ] in
+      for _ = 1 to 5 do
+        let answer = List.hd (batch (run (pipeline [ some; facet ]))) in
+        match (get "first" answer, get "all.0.r" answer) with
+        | Array first, Array all -> check "the first ones are among them" (List.for_all (fun doc -> List.exists (Bson.equal (get "_id" doc)) all) first)
+        | _ -> fail (Bson.to_string answer)
+      done)
+
 (* A matcher that several fibers share, as the writes that an observer hears of do. *)
 let%test_unit "one that has stopped for others is not in their way" =
   with_functions @@ fun () ->
@@ -169,7 +248,8 @@ let readers () =
 
 let%test_unit "code with a scope whose lengths cannot be right" =
   with_functions @@ fun () ->
-  let code all text = By_hand.(document [ element 0x0f "c" (int32 all ^ int32 text ^ "x\000" ^ document []) ]) and readers = readers () in
+  let code all text = By_hand.(document [ element 0x0f "c" (int32 all ^ int32 text ^ "x\000" ^ document []); element 0x03 "d" (document []) ]) in
+  let readers = readers () in
   let ask bytes (c : Query.Script.condition) = at_the_end bytes c.holds_at in
   check "one that is right" (List.for_all (ask (code 15 2)) readers);
   let wrong = [ (15, 0); (15, 3); (15, 0x7ffffff0); (15, 0xffffffff); (13, 2); (4, 2); (0, 2); (16, 2); (0xffffffff, 2) ] in

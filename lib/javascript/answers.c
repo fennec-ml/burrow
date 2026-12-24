@@ -121,6 +121,18 @@ static bool put_fields(JSContext *ctx, buffer *b, raw v, int level) {
   return is == END;
 }
 
+/* One without documents and lists in it is as it was, also if some of its values were looked at. */
+static bool is_flat(raw of) {
+  rest r = inside(of);
+  field f;
+  int is;
+  while ((is = next(&r, &f)) == FOUND) {
+    burrow_worked(16);
+    if (f.value.type == DOCUMENT || f.value.type == ARRAY) return false;
+  }
+  return is == END;
+}
+
 static bool too_deep(JSContext *ctx) {
   refuse(ctx, 17279, "Exceeded depth limit of %d when converting js object to BSON. Do you have a cycle?", DEEPEST);
   return false;
@@ -219,10 +231,11 @@ static bool put_object(JSContext *ctx, buffer *b, const char *name, size_t size,
   }
   if (JS_IsRegExp(v)) return put_pattern(ctx, b, name, size, v);
   if (JS_IsArray(v)) { put_name(ctx, b, ARRAY, name, size); return put_names(ctx, b, v, level); }
-  if (burrow_is_folded(v) && !burrow_has_kept(v)) {
+  const document *d = JS_GetOpaque(v, DOCUMENTS);
+  if (d && !d->has_changed) {
     if (!burrow_is_readable(ctx, v)) return false;
-    put_name(ctx, b, DOCUMENT, name, size);
-    return put_fields(ctx, b, ((const document *)JS_GetOpaque(v, DOCUMENTS))->at, level);
+    if (is_flat(d->at)) { put_name(ctx, b, DOCUMENT, name, size), put_bytes(ctx, b, d->at.at, d->at.size); return true; }
+    if (burrow_is_folded(v) && !burrow_has_kept(v)) { put_name(ctx, b, DOCUMENT, name, size); return put_fields(ctx, b, d->at, level); }
   }
   if (!JS_IsProxy(v)) {
     JSValue of = JS_GetPrototype(ctx, v);
@@ -258,7 +271,7 @@ bool put_value(JSContext *ctx, buffer *b, const char *name, size_t size, JSValue
 
 bool put_result(JSContext *ctx, buffer *b, JSValueConst v) {
   const document *d = JS_IsObject(v) ? JS_GetOpaque(v, DOCUMENTS) : NULL;
-  if (!d || d->has_given || !burrow_is_folded(v)) return put(ctx, b, "", 0, v, -1);
+  if (!d || d->has_changed || d->has_been_given) return put(ctx, b, "", 0, v, -1);
   if (!burrow_is_readable(ctx, v)) return false;
   put_name(ctx, b, DOCUMENT, "", 0);
   put_bytes(ctx, b, d->at.at, d->at.size);

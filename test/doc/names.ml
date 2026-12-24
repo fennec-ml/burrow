@@ -18,6 +18,7 @@ let ( twice, txn, unpack, user, users, uses, uuid, vars, w, wait, wanted, was, w
 open Burrow_core__
 module Accumulator = Accumulator
 module Columnstore = Columnstore
+module Custom = Custom
 module Decimal_math = Decimal_math
 module Densify = Densify
 module Docs = Docs

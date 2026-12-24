@@ -350,6 +350,7 @@ type facets = { parts : (string * t) list; some : bool list -> t; behind : t; st
 (* A stage in front that says something else each time says it once for all of them. *)
 let facets ~vars ~(find : find) t =
   let inner stages = { (with_stages t stages) with leaves = false; asked = None } in
+  let is_steady spec = Options.(is_steady spec && not (calls_functions spec)) in
   let rec go front = function
     | { kind = Facet parts; _ } :: rest ->
       let some chosen =
@@ -357,8 +358,8 @@ let facets ~vars ~(find : find) t =
         inner (List.rev_append front [ facet everything (List.mapi (fun i stages -> (string_of_int i, stages)) those) ])
       in
       let alone (name, stages) = (name, inner (arrange ~vars (List.rev_append front stages))) in
-      Some { parts = List.map alone parts; some; behind = with_stages t rest; steady = Options.is_steady find.selector }
-    | ({ kind = Match _ | Change (Some _); spec; _ } as stage) :: rest when Options.is_steady spec -> go (stage :: front) rest
+      Some { parts = List.map alone parts; some; behind = with_stages t rest; steady = is_steady find.selector }
+    | ({ kind = Match _ | Change (Some _); spec; _ } as stage) :: rest when is_steady spec -> go (stage :: front) rest
     | _ -> None
   in
   let is_one (stage : stage) = match stage.kind with Facet _ -> true | _ -> false in

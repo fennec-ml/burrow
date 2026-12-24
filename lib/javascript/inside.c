@@ -78,6 +78,11 @@ int burrow_unfold(JSContext *ctx, JSValueConst obj) {
   return is;
 }
 
+int burrow_to_change(JSContext *ctx, JSValueConst obj) {
+  if (!burrow_may_change(ctx, obj)) return -1;
+  return burrow_is_folded(obj) ? burrow_unfold(ctx, obj) : 0;
+}
+
 JSValue burrow_list(JSContext *ctx, uint32_t size, JSValue **elements) {
   JSValue list = JS_NewArray(ctx);
   JSObject *p = JS_VALUE_GET_OBJ(list);

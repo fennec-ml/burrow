@@ -11,6 +11,7 @@
  (files ../../lib/core/query/*.{ml,mli}))
 
 (copy_files#
+ (mode fallback)
  (files ../../lib/core/query/expr/*.{ml,mli}))
 
 (copy_files#

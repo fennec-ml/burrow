@@ -24,8 +24,9 @@ static inline void burrow_named(JSContext *ctx, field_name *n) { if (n->copy) JS
    it. */
 bool burrow_is_folded(JSValueConst obj);
 int burrow_unfold(JSContext *ctx, JSValueConst obj); /* or -1, with an exception */
+int burrow_to_change(JSContext *ctx, JSValueConst obj); /* that, before it is changed */
 bool burrow_is_readable(JSContext *ctx, JSValueConst obj);
-bool burrow_is_open(JSContext *ctx, JSValueConst obj); /* whether it can be changed */
+bool burrow_may_change(JSContext *ctx, JSValueConst obj); /* it is going to be, if it can */
 int burrow_all_of(JSContext *ctx, JSValueConst obj, JSValueConst kept); /* or -1, with an exception */
 void burrow_put_field(JSContext *ctx, JSValueConst obj, JSAtom name, JSValue v); /* this name is given away */
 JSAtom burrow_hidden_name(JSContext *ctx);                                       /* for what an object has and no function can see */

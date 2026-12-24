@@ -23,8 +23,9 @@ static inline bool without_scope(raw v, raw *code) {
    source that [is_fixed] cannot be changed. */
 typedef struct { uint32_t users; bool over, is_fixed; } source;
 
-/* Where an object of a document has its fields. It [has_given] one if somebody got an object or a list out of it, and may have changed that. */
-typedef struct { source *of; raw at; bool has_given; } document;
+/* Where an object of a document has its fields. It is no more what is written there if somebody [has_changed] it, or [has_been_given] an object or a list out of
+   it, and may have changed that. */
+typedef struct { source *of; raw at; bool has_changed, has_been_given; } document;
 
 /* one of these kinds, as BSON has it */
 typedef struct { uint8_t type; uint32_t size; uint8_t at[]; } boxed;

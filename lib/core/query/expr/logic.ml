@@ -141,7 +141,7 @@ let meta c =
 let find : string -> (call -> t) option = function
   | "$literal" | "$const" -> Some (fun c -> Constant c.arg)
   | "$meta" -> Some meta
-  | "$function" -> Some (fun c -> refuse 31264 "%s runs JavaScript, which is not supported" c.op)
+  | "$function" -> Some Func.read
   | "$expr" -> Some (fun c -> build c c.arg)
   | "$eq" -> Some (comparison (fun n -> n = 0))
   | "$ne" -> Some (comparison (fun n -> n <> 0))

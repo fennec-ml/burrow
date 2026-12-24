@@ -59,12 +59,13 @@ let mentions vars v =
   in
   is_there "CURRENT" || go v
 
-let rec is_steady : Bson.t -> bool = function
-  | Array l -> List.for_all is_steady l
-  | Document fields ->
-    let is_fresh name = List.mem name [ "$rand"; "$sample"; "$sampleRate"; "$createObjectId"; "$createUUID" ] in
-    List.for_all (fun (name, v) -> (not (is_fresh name)) && is_steady v) fields
-  | _ -> true
+let rec has names : Bson.t -> bool = function
+  | Array l -> List.exists (has names) l
+  | Document fields -> List.exists (fun (name, v) -> List.mem name names || has names v) fields
+  | _ -> false
+
+let is_steady spec = not (has [ "$rand"; "$sample"; "$sampleRate"; "$createObjectId"; "$createUUID" ] spec)
+let calls_functions = has [ "$function"; "$accumulator" ]
 
 type lets = { named : (string * Bson.t ref) list; bind : Bson.t -> unit }
 

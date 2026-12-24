@@ -1,4 +1,4 @@
-(** Functions in JavaScript, as MongoDB has them in [$where].
+(** Functions in JavaScript, as MongoDB has them in [$where], [$function] and [$accumulator].
 
     A program that wants them calls {!install} at its beginning, and links the library [burrow.javascript] for it. All kinds of databases have them then; one
     without it refuses them.

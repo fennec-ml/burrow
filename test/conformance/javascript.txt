@@ -1,5 +1,5 @@
-# Functions in JavaScript: $where, and what lies in system.js. Whole commands, one after the other in one database, with the words of a refusal. Of a text
-# that is no JavaScript only the number is the same: what is said of it are the words of the engine.
+# Functions in JavaScript: $where, $function, $accumulator, and what lies in system.js. Whole commands, one after the other in one database, with the words of
+# a refusal. Of a text that is no JavaScript only the number is the same: what is said of it are the words of the engine.
 
 {"insert": "c", "documents": [{"_id": 1, "k": "odd", "n": 1, "l": [1, 2], "d": {"x": 5}, "s": "one"}, {"_id": 2, "k": "even", "n": 2, "l": [2, 3], "d": {"x": 6}, "s": "two"}, {"_id": 3, "k": "odd", "n": 3, "l": [], "d": {}, "s": ""}, {"_id": 4, "k": "even", "n": 4.5, "l": null, "s": "four"}]}
 => {"n":{"$numberInt":"4"}}
@@ -101,6 +101,12 @@
 => {"error":{"$numberInt":"2"},"says":"code for $where cannot be empty"}
 {"find": "c", "filter": {"$where": "5 +"}, "projection": {"_id": 1}}
 => {"error":{"$numberInt":"139"},"says":"SyntaxError: expected expression, got end of script"}
+{"find": "c", "filter": {"$where": "obj.d; obj.d = 5; true", "_id": 1}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during find command: javascript.c :: caused by :: Read only object :\n@:1:22\n"}
+{"find": "c", "filter": {"$where": "obj.k; obj.k = 5; true", "_id": 1}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during find command: javascript.c :: caused by :: Read only object :\n@:1:22\n"}
+{"find": "c", "filter": {"$where": "this.d; this.d = 5; obj.d.x === 5 && JSON.stringify(this) === '{\"_id\":1,\"k\":\"odd\",\"n\":1,\"l\":[1,2],\"d\":5,\"s\":\"one\"}'", "_id": 1}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
 {"find": "c", "filter": {"$where": {"$code":"this.n > 1"}}, "projection": {"_id": 1}}
 => {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
 {"find": "c", "filter": {"$where": {"$code":"this.n > x","$scope":{"x":1}}}, "projection": {"_id": 1}}
@@ -289,3 +295,483 @@
 => {"n":{"$numberInt":"1"}}
 {"find": "c", "filter": {"$where": "true"}, "projection": {"_id": 1}}
 => {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+
+# $function
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": 5}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31260"},"says":"Invalid $project :: caused by :: $function requires an object as an argument, found: int"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": null}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31260"},"says":"Invalid $project :: caused by :: $function requires an object as an argument, found: null"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": []}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31260"},"says":"Invalid $project :: caused by :: $function requires an object as an argument, found: array"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31261"},"says":"Invalid $project :: caused by :: The body function must be specified."}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "5"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31263"},"says":"Invalid $project :: caused by :: The args field must be specified."}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "5", "args": []}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31418"},"says":"Invalid $project :: caused by :: The lang field must be specified."}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "5", "args": [], "lang": "JS"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31419"},"says":"Invalid $project :: caused by :: Currently the only supported language specifier is 'js'."}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "5", "args": [], "lang": 5}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31419"},"says":"Invalid $project :: caused by :: Currently the only supported language specifier is 'js'."}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31261"},"says":"Invalid $project :: caused by :: The body function must be specified."}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": 5, "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31262"},"says":"Invalid $project :: caused by :: The body function must evaluate to type string or code"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": null, "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31262"},"says":"Invalid $project :: caused by :: The body function must evaluate to type string or code"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "$s", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31432"},"says":"Invalid $project :: caused by :: The body function must be a constant expression"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": {"$literal": "return 5"}, "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"5.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": {"$literal": 5}, "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31262"},"says":"Invalid $project :: caused by :: The body function must evaluate to type string or code"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": {"$concat": ["5"]}, "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31432"},"says":"Invalid $project :: caused by :: The body function must be a constant expression"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": ["5"], "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31432"},"says":"Invalid $project :: caused by :: The body function must be a constant expression"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": {"$code":"function(a) { return a }"}, "args": ["$n"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"1.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": {"$code":"x","$scope":{"x":1}}, "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31262"},"says":"Invalid $project :: caused by :: The body function must evaluate to type string or code"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: TypeError: can't access property \"type\", parseTree.body[lastStatement] is undefined"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "5", "args": [], "lang": "js", "x": 1}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"5.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return a }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":null}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return a }", "args": ["$n"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"1.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return a }", "args": ["$none"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":null}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a, b) { return a + b }", "args": ["$n", {"$add": ["$n", 1]}], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"3.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a, b) { return [a, b] }", "args": "$l", "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$numberDouble":"1.0"},{"$numberDouble":"2.0"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return 5 }", "args": "$n", "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31266"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: The args field must be of type array"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return 5 }", "args": null, "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31266"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: The args field must be of type array"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "arguments.length", "args": [1, 2], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"2.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "this", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "Object.keys(this).length", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"0.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "typeof obj", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"undefined"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "(a) => a", "args": [1], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$code":"(a) => a"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "(function(a) { return a })", "args": [1], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$code":"function(a) { return a }"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { a.push(5); return a }", "args": ["$l"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$numberDouble":"1.0"},{"$numberDouble":"2.0"},{"$numberDouble":"5.0"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { a.push(5); return a }", "args": [{"$literal": [1]}], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$numberDouble":"1.0"},{"$numberDouble":"5.0"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { a.y = 5; delete a.x; return a }", "args": ["$d"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"y":{"$numberDouble":"5.0"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return nope }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: ReferenceError: nope is not defined :\n@:1:15\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "throw 5", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"8"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: uncaught exception: 5"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "throw new Error('no')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: no :\n@:1:21\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "emit(1, 2)", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: ReferenceError: emit is not defined :\n@:1:15\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "db.c", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: ReferenceError: db is not defined :\n@:1:15\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "print(5)", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":null}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function f(n) { return n ? n * f(n - 1) : 1 } f(5)", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"120.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "async function() { return 5 }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{}}]}}
+{"insert": "whole", "documents": [{"_id": 1, "d": {"i": 5, "y": {"$symbol":"sym"}, "c": {"$code":"function() { return x }","$scope":{"x":1}}, "t": {"$date":"1970-01-01T00:00:00.005Z"}}, "n": {"a": [1], "y": {"$symbol":"sym"}, "c": {"$code":"function() { return x }","$scope":{"x":1}}}}]}
+=> {"n":{"$numberInt":"1"}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(d) { return d }", "args": ["$d"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"i":{"$numberInt":"5"},"y":{"$symbol":"sym"},"c":{"$code":"function() { return x }","$scope":{"x":{"$numberInt":"1"}}},"t":{"$date":{"$numberLong":"5"}}}}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(d) { return [d] }", "args": ["$d"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"i":{"$numberInt":"5"},"y":{"$symbol":"sym"},"c":{"$code":"function() { return x }","$scope":{"x":{"$numberInt":"1"}}},"t":{"$date":{"$numberLong":"5"}}}]}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(d) { return {d: d} }", "args": ["$d"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"d":{"i":{"$numberInt":"5"},"y":{"$symbol":"sym"},"c":{"$code":"function() { return x }","$scope":{"x":{"$numberInt":"1"}}},"t":{"$date":{"$numberLong":"5"}}}}}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(d) { d.t; d.t = 5; return d }", "args": ["$d"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"i":{"$numberInt":"5"},"y":"sym","c":{"$code":"function() { return x }"},"t":{"$numberDouble":"5.0"}}}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(d) { d.t; d.t = 5; return [d] }", "args": ["$d"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"i":{"$numberInt":"5"},"y":"sym","c":{"$code":"function() { return x }"},"t":{"$numberDouble":"5.0"}}]}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(d) { d.i = 6; return d }", "args": ["$d"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"i":{"$numberInt":"6"},"y":"sym","c":{"$code":"function() { return x }"},"t":{"$date":{"$numberLong":"5"}}}}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(d) { d.i; delete d.i; return d }", "args": ["$d"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"y":"sym","c":{"$code":"function() { return x }"},"t":{"$date":{"$numberLong":"5"}}}}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(d) { d.t.setFullYear(2000); return d }", "args": ["$d"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"i":{"$numberInt":"5"},"y":{"$symbol":"sym"},"c":{"$code":"function() { return x }","$scope":{"x":{"$numberInt":"1"}}},"t":{"$date":{"$numberLong":"5"}}}}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(d) { d.t.setFullYear(2000); return [d] }", "args": ["$d"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"i":{"$numberInt":"5"},"y":{"$symbol":"sym"},"c":{"$code":"function() { return x }","$scope":{"x":{"$numberInt":"1"}}},"t":{"$date":{"$numberLong":"5"}}}]}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(d) { d.i = d.i; return [d] }", "args": ["$d"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"i":{"$numberInt":"5"},"y":"sym","c":{"$code":"function() { return x }"},"t":{"$date":{"$numberLong":"5"}}}]}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(n) { return n }", "args": ["$n"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":[{"$numberInt":"1"}],"y":{"$symbol":"sym"},"c":{"$code":"function() { return x }","$scope":{"x":{"$numberInt":"1"}}}}}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(n) { return [n] }", "args": ["$n"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"a":[{"$numberDouble":"1.0"}],"y":"sym","c":{"$code":"function() { return x }"}}]}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(n) { n.a.push(2); return n }", "args": ["$n"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":[{"$numberDouble":"1.0"},{"$numberDouble":"2.0"}],"y":"sym","c":{"$code":"function() { return x }"}}}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(n) { n.a.push(2); return [n] }", "args": ["$n"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"a":[{"$numberDouble":"1.0"},{"$numberDouble":"2.0"}],"y":"sym","c":{"$code":"function() { return x }"}}]}]}}
+{"aggregate": "whole", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(n) { n.a = 5; return n }", "args": ["$n"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$numberDouble":"5.0"},"y":"sym","c":{"$code":"function() { return x }"}}}]}}
+
+# what a function sees of each kind, and what comes back
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$int"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["number","[object Number]","Number","5",{"$numberDouble":"5.0"}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$long"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","[object NumberLong]","NumberLong","NumberLong(5)",{"$numberLong":"5"}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$large"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","[object NumberLong]","NumberLong","NumberLong(\"9007199254740993\")",{"$numberLong":"9007199254740993"}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$double"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["number","[object Number]","Number","5.5",{"$numberDouble":"5.5"}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$whole"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["number","[object Number]","Number","5",{"$numberDouble":"5.0"}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$decimal"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","[object NumberDecimal]","NumberDecimal","NumberDecimal(\"1.10\")",{"$numberDecimal":"1.10"}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$string"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["string","[object String]","String","\"x\"","x"]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$yes"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["boolean","[object Boolean]","Boolean","true",true]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$nothing"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","[object Null]",null,"null",null]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$date"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","[object Date]","Date","ISODate(\"1970-01-01T00:00:00.005Z\")",{"$date":{"$numberLong":"5"}}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$id"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","[object ObjectId]","ObjectId","ObjectId(\"0123456789abcdef01234567\")",{"$oid":"0123456789abcdef01234567"}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$bytes"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","[object BinData]","BinData","BinData(0,\"AQID\")",{"$binary":{"base64":"AQID","subType":"00"}}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$uuid"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","[object BinData]","BinData","UUID(\"01234567-89ab-cdef-0123-456789abcdef\")",{"$binary":{"base64":"ASNFZ4mrze8BI0VniavN7w==","subType":"04"}}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$time"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","[object Timestamp]","Timestamp","Timestamp(1, 2)",{"$timestamp":{"t":1,"i":2}}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$code"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["function","[object Function]","Function","function(a) { return a + 1 }",{"$code":"function(a) { return a + 1 }"}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$body"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["function","[object Function]","Function","function() { return 5 + 1 }",{"$code":"function() { return 5 + 1 }"}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$least"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["function","[object MinKey]","MinKey","{ \"$minKey\" : 1 }",{"$minKey":1}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$most"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["function","[object MaxKey]","MaxKey","{ \"$maxKey\" : 1 }",{"$maxKey":1}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$list"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","[object Array]","Array","[ 1, \"a\", [ 2 ], { \"b\" : 3 } ]",[{"$numberDouble":"1.0"},"a",[{"$numberDouble":"2.0"}],{"b":{"$numberInt":"3"}}]]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$doc"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","[object BSON]","Object","{ \"1\" : 3, \"2\" : 2, \"b\" : 1 }",{"1":{"$numberInt":"3"},"2":{"$numberInt":"2"},"b":{"$numberInt":"1"}}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$ref"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","[object DBRef]","DBRef","DBRef(\"c\", 1)",{"$ref":"c","$id":{"$numberInt":"1"}}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, Object.prototype.toString.call(a), a === null || a === undefined ? null : a.constructor.name, tojson(a), a] }", "args": ["$none"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","[object Null]",null,"null",null]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a) { return [typeof a, a.source, a.flags, a.test('X/Y'), tojson(a)] }", "args": ["$regex"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["object","x\\/y","im",true,"/x\\/y/im"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return 5", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"5.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return 5.0", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"5.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return 5.5", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"5.5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return -0", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"-0.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return NaN", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"NaN"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return 1/0", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"Infinity"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return 2147483648", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"2147483648.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return -2147483649", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"-2147483649.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return 9007199254740993", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"9007199254740992.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return 1e18", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"1000000000000000000.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return 1e19", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"10000000000000000000.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return true", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return null", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":null}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return undefined", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":null}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return 'x'", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"x"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return '\\ud800'", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"�"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return new Date(5)", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"5"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return new Date(NaN)", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"0"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return [/x\\/y/im]", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$regularExpression":{"pattern":"x\\/y","options":"im"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return [1, , 3]", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$numberDouble":"1.0"},{"$numberDouble":"3.0"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return [undefined]", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[null]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return ({a: undefined, b: null})", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":null,"b":null}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return ({b: 1, 2: 2, 1: 3})", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"1":{"$numberDouble":"3.0"},"2":{"$numberDouble":"2.0"},"b":{"$numberDouble":"1.0"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return function() { return 5 }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$code":"function() { return 5 }"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return Symbol('x')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: unable to get type"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return 5n", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: unable to get type"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return new Map([[1, 2]])", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"_data":{}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return new Set([1])", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return new Error('x')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return Math", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return new Uint8Array([1, 2])", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"0":{"$numberDouble":"1.0"},"1":{"$numberDouble":"2.0"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return new Number(5)", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return new String('x')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"0":"x"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return Object.create({a: 1})", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return NumberLong(5)", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return NumberLong('9007199254740993')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"9007199254740993"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return NumberInt(5)", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return NumberDecimal('1.10')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"1.10"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return ObjectId('0123456789abcdef01234567')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$oid":"0123456789abcdef01234567"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return BinData(0, 'AQID')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"AQID","subType":"00"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return HexData(0, '010203')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"AQID","subType":"00"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return UUID('0123456789abcdef0123456789abcdef')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"ASNFZ4mrze8BI0VniavN7w==","subType":"03"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return Timestamp(1, 2)", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$timestamp":{"t":1,"i":2}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return MinKey", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$minKey":1}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return MaxKey", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$maxKey":1}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return MinKey()", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$minKey":1}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return DBRef('c', 1)", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$ref":"c","$id":{"$numberDouble":"1.0"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return ISODate('2026-12-24')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798070400000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return (function() { var c = {}; c.c = c; return c })()", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"17279"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Exceeded depth limit of 150 when converting js object to BSON. Do you have a cycle?"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return ({['a\\0']: 1})", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"16985"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: JavaScript property (name) contains a null char which is not allowed in BSON. "}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "return new Proxy({a: 1}, {})", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$numberDouble":"1.0"}}}]}}
+
+# helpers
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "NumberLong(5) + 1", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"6.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "NumberLong('9007199254740993').toString()", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"NumberLong(\"9007199254740993\")"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "NumberLong(5).toNumber()", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"5.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "NumberLong(5) == 5", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "NumberLong(5).compare(NumberLong(6))", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"-1.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "NumberDecimal('1.10').toString()", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"NumberDecimal(\"1.10\")"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "NumberInt('7') + 1", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"8.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "ObjectId('0123456789abcdef01234567').str", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"0123456789abcdef01234567"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "ObjectId('0123456789abcdef01234567').getTimestamp()", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"19088743000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "ObjectId('0123456789abcdef01234567').valueOf()", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"0123456789abcdef01234567"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "BinData(0, 'AQID').hex()", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"010203"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "BinData(0, 'AQID').base64()", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"AQID"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "BinData(0, 'AQID').length()", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"3.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "tojson({a: 1, b: [1, 'x']})", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : 1, \"b\" : [ 1, \"x\" ] }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "tojsononeline({a: {b: 1}})", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : { \"b\" : 1 } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "tojson(NumberLong(5))", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"NumberLong(5)"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "Array.sum([1, 2, 3])", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"6.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "Array.avg([1, 2, 3])", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"2.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "Array.stdDev([1, 2, 3])", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"0.816496580927726"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "Array.contains([1, 2], 2)", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "Array.unique([1, 1, 2])", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$numberDouble":"1.0"},{"$numberDouble":"2.0"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "Object.extend({a: 1}, {b: 2})", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$numberDouble":"1.0"},"b":{"$numberDouble":"2.0"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "' x '.trim()", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"x"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "'ab'.startsWith('a')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "hex_md5('x')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"9dd4e461268c8034f5c8564e155c67a6"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "bsonWoCompare({a: 1}, {a: 2})", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"-1.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "ISODate('2026-12-24T01:02:03Z').getTime()", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"1798074123000.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "isString('x')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "isNumber(5)", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "isObject({})", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "Object.bsonsize({a: 1})", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"16.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "NumberLong('x')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: could not convert string to long long :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "ObjectId('x')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10448"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: invalid object id: length :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "BinData(300, '')", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: BinData subtype must be a Number between 0 and 255 inclusive :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "typeof Reflect", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"undefined"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "typeof load", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"undefined"}]}}
+
+# where it can be, and what is kept between two calls
+{"find": "c", "filter": {"$expr": {"$function": {"body": "function(n) { return n > 2 }", "args": ["$n"], "lang": "js"}}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"_id": 4}, "projection": {"r": {"$function": {"body": "function(n) { return n > 2 }", "args": ["$n"], "lang": "js"}}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"$expr": {"$function": {"body": "function(n) { return n > 2 }", "args": ["$n"], "lang": "js"}}}}, {"$count": "n"}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"n":{"$numberInt":"2"}}]}}
+{"aggregate": "c", "pipeline": [{"$group": {"_id": null, "r": {"$sum": {"$function": {"body": "function(n) { return n * 2 }", "args": ["$n"], "lang": "js"}}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":null,"r":{"$numberDouble":"21.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$facet": {"a": [{"$match": {"$expr": {"$function": {"body": "function(n) { return n > 2 }", "args": ["$n"], "lang": "js"}}}}, {"$count": "n"}], "b": [{"$project": {"r": {"$function": {"body": "function(n) { return n > 2 }", "args": ["$n"], "lang": "js"}}}}]}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"a":[{"n":{"$numberInt":"2"}}],"b":[{"_id":{"$numberInt":"1"},"r":false},{"_id":{"$numberInt":"2"},"r":false},{"_id":{"$numberInt":"3"},"r":true},{"_id":{"$numberInt":"4"},"r":true}]}]}}
+{"aggregate": "c", "pipeline": [{"$lookup": {"from": "c", "let": {"n": "$n"}, "pipeline": [{"$match": {"$expr": {"$function": {"body": "function(a, b) { return a > b }", "args": ["$n", "$$n"], "lang": "js"}}}}, {"$count": "n"}], "as": "r"}}, {"$project": {"r": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"n":{"$numberInt":"3"}}]},{"_id":{"$numberInt":"2"},"r":[{"n":{"$numberInt":"2"}}]},{"_id":{"$numberInt":"3"},"r":[{"n":{"$numberInt":"1"}}]},{"_id":{"$numberInt":"4"},"r":[]}]}}
+{"aggregate": "c", "pipeline": [{"$redact": {"$cond": [{"$function": {"body": "function(n) { return n > 2 }", "args": ["$n"], "lang": "js"}}, "$$KEEP", "$$PRUNE"]}}, {"$project": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"update": "u", "updates": [{"q": {"$expr": {"$function": {"body": "function(n) { return n === 1 }", "args": ["$n"], "lang": "js"}}}, "u": [{"$set": {"r": {"$function": {"body": "function(n) { return [n] }", "args": ["$n"], "lang": "js"}}}}]}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u"}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"1"},"twice":true,"x":{"$numberInt":"1"},"r":[{"$numberDouble":"1.0"}]},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"x":{"$numberInt":"1"}},{"_id":{"$numberInt":"7"},"x":{"$numberInt":"5"}}]}}
+{"create": "ruled", "validator": {"$expr": {"$function": {"body": "function(n) { return n > 2 }", "args": ["$n"], "lang": "js"}}}}
+=> {"error":{"$numberInt":"4660800"},"says":"$function cannot be used inside a validator."}
+{"createIndexes": "c", "indexes": [{"key": {"n": 1}, "name": "some", "partialFilterExpression": {"$expr": {"$function": {"body": "function(n) { return n > 2 }", "args": ["$n"], "lang": "js"}}}}]}
+=> {"error":{"$numberInt":"224"},"says":"Error in specification { key: { n: 1 }, name: \"some\", partialFilterExpression: { $expr: { $function: { body: \"function(n) { return n > 2 }\", args: [ \"$n\" ], lang: \"js\" } } } } :: caused by :: $expr is not allowed in this context"}
+{"create": "seen", "viewOn": "c", "pipeline": [{"$project": {"r": {"$function": {"body": "function(n) { return n > 2 }", "args": ["$n"], "lang": "js"}}}}]}
+=> {}
+{"find": "seen"}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":false},{"_id":{"$numberInt":"2"},"r":false},{"_id":{"$numberInt":"3"},"r":true},{"_id":{"$numberInt":"4"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$project": {"r": {"$function": {"body": "function() { x = typeof x === 'undefined' ? 1 : x + 1; return x }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDouble":"1.0"}},{"_id":{"$numberInt":"2"},"r":{"$numberDouble":"2.0"}},{"_id":{"$numberInt":"3"},"r":{"$numberDouble":"3.0"}},{"_id":{"$numberInt":"4"},"r":{"$numberDouble":"4.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$project": {"r": {"$function": {"body": "function() { return typeof x }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"undefined"},{"_id":{"$numberInt":"2"},"r":"undefined"},{"_id":{"$numberInt":"3"},"r":"undefined"},{"_id":{"$numberInt":"4"},"r":"undefined"}]}}
+{"aggregate": "c", "pipeline": [{"$project": {"r": {"$function": {"body": "function() { var before = typeof [].y; Array.prototype.y = 1; return before }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"undefined"},{"_id":{"$numberInt":"2"},"r":"number"},{"_id":{"$numberInt":"3"},"r":"number"},{"_id":{"$numberInt":"4"},"r":"number"}]}}
+{"aggregate": "c", "pipeline": [{"$project": {"r": {"$function": {"body": "function() { return typeof [].y }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"undefined"},{"_id":{"$numberInt":"2"},"r":"undefined"},{"_id":{"$numberInt":"3"},"r":"undefined"},{"_id":{"$numberInt":"4"},"r":"undefined"}]}}
+{"aggregate": "c", "pipeline": [{"$project": {"r": {"$function": {"body": "function() { var before = typeof tojson; tojson = 5; return before }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"function"},{"_id":{"$numberInt":"2"},"r":"number"},{"_id":{"$numberInt":"3"},"r":"number"},{"_id":{"$numberInt":"4"},"r":"number"}]}}
+{"aggregate": "c", "pipeline": [{"$project": {"r": {"$function": {"body": "function() { return typeof tojson }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"function"},{"_id":{"$numberInt":"2"},"r":"function"},{"_id":{"$numberInt":"3"},"r":"function"},{"_id":{"$numberInt":"4"},"r":"function"}]}}
+{"find": "c", "filter": {"$where": "true", "$expr": {"$function": {"body": "function(n) { return n > 2 }", "args": ["$n"], "lang": "js"}}}}
+=> {"error":{"$numberInt":"4649200"},"says":"Executor error during find command: javascript.c :: caused by :: A single operation cannot use both JavaScript aggregation expressions and $where."}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 9}}, {"$project": {"r": {"$function": {"body": "}", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[]}}
+
+# $accumulator
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"even","r":{"$numberDouble":"6.5"}},{"_id":"odd","r":{"$numberDouble":"4.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js", "finalize": "function(s) { return [s] }"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"even","r":[{"$numberDouble":"6.5"}]},{"_id":"odd","r":[{"$numberDouble":"4.0"}]}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js", "finalize": null}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544702"},"says":"$accumulator 'finalize' must be a String or Code"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function(k, x) { return k + x }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js", "initArgs": ["$k", "!"]}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"even","r":"null!24.5"},{"_id":"odd","r":"null!13"}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function(a) { return tojson(a) }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js", "initArgs": {"$concatArrays": [[1], [2]]}}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"even","r":"124.5"},{"_id":"odd","r":"113"}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js", "initArgs": "$k"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544711"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: $accumulator initArgs must evaluate to an array: MISSING"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js", "initArgs": null}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544711"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: $accumulator initArgs must evaluate to an array: null"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544707"},"says":"$accumulator missing required argument 'init'"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": 5, "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544702"},"says":"$accumulator 'init' must be a String or Code"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "$k", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544701"},"says":"$accumulator 'init' must be a constant expression"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { throw 5 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"8"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: uncaught exception: 5"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() {}", "accumulate": "function(s) { return tojson(s) }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"even","r":"\"null\""},{"_id":"odd","r":"\"null\""}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544708"},"says":"$accumulator missing required argument 'accumulate'"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) {}", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"even","r":null},{"_id":"odd","r":null}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return {n: 0, l: []} }", "accumulate": "function(s, n) { s.n += n; s.l.push(n); return s }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"even","r":{"n":{"$numberDouble":"6.5"},"l":[{"$numberDouble":"2.0"},{"$numberDouble":"4.5"}]}},{"_id":"odd","r":{"n":{"$numberDouble":"4.0"},"l":[{"$numberDouble":"1.0"},{"$numberDouble":"3.0"}]}}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544710"},"says":"$accumulator missing required argument 'accumulateArgs'"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": "$n", "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544712"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: $accumulator accumulateArgs must evaluate to an array: 1"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": "$l", "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544712"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: $accumulator accumulateArgs must evaluate to an array: null"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": null, "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544712"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: $accumulator accumulateArgs must evaluate to an array: null"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": [], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"even","r":{"$numberDouble":"NaN"}},{"_id":"odd","r":{"$numberDouble":"NaN"}}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, x) { return typeof x }", "accumulateArgs": ["$none"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"even","r":"object"},{"_id":"odd","r":"object"}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544709"},"says":"$accumulator missing required argument 'merge'"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": null, "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544702"},"says":"$accumulator 'merge' must be a String or Code"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "}", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"even","r":{"$numberDouble":"6.5"}},{"_id":"odd","r":{"$numberDouble":"4.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"even","r":{"$numberDouble":"6.5"}},{"_id":"odd","r":{"$numberDouble":"4.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "JS"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544705"},"says":"$accumulator only supports lang: 'js'"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": 5}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544704"},"says":"$accumulator lang must be a string; found: int"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js", "nonsense": 1}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544706"},"says":"$accumulator got an unexpected field: nonsense"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": {"$code":"function() { return 1 }"}, "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"even","r":{"$numberDouble":"7.5"}},{"_id":"odd","r":{"$numberDouble":"5.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": {"$code":"function() { return x }","$scope":{"x":1}}, "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544702"},"says":"$accumulator 'init' must be a String or Code"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "r": {"$accumulator": {"init": "function() { var c = {}; c.c = c; return c }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"17279"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Exceeded depth limit of 150 when converting js object to BSON. Do you have a cycle?"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": {"a": "$k"}, "r": {"$accumulator": {"init": "function(k) { return k === null }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js", "initArgs": ["$_id"]}}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"a":"even"},"r":{"$numberDouble":"7.5"}},{"_id":{"a":"odd"},"r":{"$numberDouble":"5.0"}}]}}
+{"aggregate": "c", "pipeline": [{"$group": {"_id": null, "r": {"$accumulator": 5}}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544703"},"says":"$accumulator expects an object as an argument; found: int"}
+{"aggregate": "c", "pipeline": [{"$group": {"_id": null, "r": {"$accumulator": null}}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544703"},"says":"$accumulator expects an object as an argument; found: null"}
+{"aggregate": "c", "pipeline": [{"$group": {"_id": null, "r": {"$accumulator": []}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40237"},"says":"The $accumulator accumulator is a unary operator"}
+{"aggregate": "c", "pipeline": [{"$group": {"_id": null, "r": {"$accumulator": {}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544707"},"says":"$accumulator missing required argument 'init'"}
+{"aggregate": "c", "pipeline": [{"$group": {"_id": null, "r": {"$accumulator": "x"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"4544703"},"says":"$accumulator expects an object as an argument; found: string"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 9}}, {"$group": {"_id": null, "r": {"$accumulator": {"init": "}", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[]}}
+{"aggregate": "c", "pipeline": [{"$project": {"r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"31325"},"says":"Invalid $project :: caused by :: Unknown expression $accumulator"}
+{"aggregate": "c", "pipeline": [{"$bucket": {"groupBy": "$n", "boundaries": [0, 3, 10], "output": {"r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"0"},"r":{"$numberDouble":"3.0"}},{"_id":{"$numberInt":"3"},"r":{"$numberDouble":"7.5"}}]}}
+{"aggregate": "c", "pipeline": [{"$bucketAuto": {"groupBy": "$n", "buckets": 2, "output": {"r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"min":{"$numberInt":"1"},"max":{"$numberInt":"3"}},"r":{"$numberDouble":"3.0"}},{"_id":{"min":{"$numberInt":"3"},"max":{"$numberDouble":"4.5"}},"r":{"$numberDouble":"7.5"}}]}}
+{"aggregate": "c", "pipeline": [{"$setWindowFields": {"sortBy": {"_id": 1}, "output": {"r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}, "window": {"documents": ["unbounded", "current"]}}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"9"},"says":"Unrecognized window function, $accumulator"}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$facet": {"a": [{"$group": {"_id": null, "r": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}, "n": {"$sum": 1}}}]}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"a":[{"_id":null,"r":{"$numberDouble":"10.5"},"n":{"$numberInt":"4"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": null, "a": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}, "b": {"$accumulator": {"init": "function() { return 0 }", "accumulate": "function(s, n) { return s * 2 + n }", "accumulateArgs": ["$n"], "merge": "function(a, b) { return a + b }", "lang": "js"}}, "c": {"$avg": "$n"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":null,"a":{"$numberDouble":"10.5"},"b":{"$numberDouble":"26.5"},"c":{"$numberDouble":"2.625"}}]}}

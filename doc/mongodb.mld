@@ -4,12 +4,12 @@ Burrow is measured by a [mongod] 8.3. Every command, stage and operator of Mongo
 here is refused, with MongoDB's number for it, and so is an option that would make a difference: nothing is passed over in silence.
 
 Queries, updates and pipelines are the same everywhere: in a program, in memory, through the port, and in JavaScript, which has no texts, scores and
-collations, and no [$where]. Commands, change streams, views, capped collections and time series are for those who come through the port.
+collations, and none of the functions below. Commands, change streams, views, capped collections and time series are for those who come through the port.
 
 {1 What is not here}
 
 {ul
-{- {b Functions in JavaScript}: [$function] [$accumulator] [mapReduce]. An [$expr] does most of what they are for, and [$where] is here.}
+{- {b The oldest pipeline}: [mapReduce]. Whoever wants functions in JavaScript has [$where], [$function] and [$accumulator].}
 {- {b Encrypted fields}: [$encStrContains] [$encStrEndsWith] [$encStrNormalizedEq] [$encStrStartsWith] [cleanupStructuredEncryptionData]
    [compactStructuredEncryptionData]. Nor is the option [encryptedFields].}
 {- {b The search of Atlas}: [$listSearchIndexes] [$search] [$searchMeta] [$vectorSearch] [createSearchIndexes] [dropSearchIndex] [listSearchIndexes]
@@ -47,7 +47,7 @@ collations, and no [$where]. Commands, change streams, views, capped collections
 {- Where a document lies, as [showRecordId] and [{$meta: "recordId"}] tell it, is a number in a capped collection only. All others lie by their [_id], as
    those with a [clusteredIndex] do on a [mongod], and so it is some bytes. [{$meta: "indexKey"}], which is for debugging, is always missing: ask with
    [returnKey].}
-{- The function of a [$where] runs in QuickJS and not in SpiderMonkey. It answers the same, but of a mistake in it the words can be others. One that takes long
+{- Functions in JavaScript run in QuickJS and not in SpiderMonkey. They answer the same, but of a mistake in one the words can be others. One that takes long
    lets others do their work, and ends at once when its command has no time left or is killed.}
 {- An index for [$text] finds what one of version 3 does. One of version 1 or 2, as MongoDB made them before 3.2, finds words with other accents, too.}
 {- An index can be one of columns, [{"$**": "columnstore"}], see {{!page-operation} Operation}. A [mongod] has none of these.}
@@ -104,12 +104,13 @@ pipeline.
 {- {b Documents}: [$getField] [$mergeObjects] [$objectToArray] [$setField] [$unsetField]}
 {- {b Sizes and hashes}: [$binarySize] [$bsonSize] [$hash] [$hexHash] [$toHashedIndexKey]}
 {- {b Vectors}: [$similarityCosine] [$similarityDotProduct] [$similarityEuclidean]}
+{- {b JavaScript}: [$function]}
 {- {b Names and constants}: [$const] [$expr] [$let] [$literal] [$meta]}}
 
 {2 In [$group]}
 
-[$addToSet] [$avg] [$bottom] [$bottomN] [$concatArrays] [$count] [$first] [$firstN] [$last] [$lastN] [$max] [$maxN] [$median] [$mergeObjects] [$min] [$minN]
-[$percentile] [$push] [$setUnion] [$stdDevPop] [$stdDevSamp] [$sum] [$top] [$topN]
+[$accumulator] [$addToSet] [$avg] [$bottom] [$bottomN] [$concatArrays] [$count] [$first] [$firstN] [$last] [$lastN] [$max] [$maxN] [$median]
+[$mergeObjects] [$min] [$minN] [$percentile] [$push] [$setUnion] [$stdDevPop] [$stdDevSamp] [$sum] [$top] [$topN]
 
 {2 In [$setWindowFields]}
 

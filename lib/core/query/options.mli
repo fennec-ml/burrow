@@ -50,6 +50,9 @@ val mentions : Vars.t -> Bson.t -> bool
 val is_steady : Bson.t -> bool
 (** Whether a stage does the same each time, unlike a [$sample] and one with a [$rand]. *)
 
+val calls_functions : Bson.t -> bool
+(** Whether it calls functions in JavaScript. Nobody knows of them whether they do. *)
+
 type lets = {
   named : (string * Bson.t ref) list;  (** the variables alone that it gives *)
   bind : Bson.t -> unit;  (** gives them their values for a document *)

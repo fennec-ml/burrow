@@ -145,11 +145,11 @@ bool burrow_is_readable(JSContext *ctx, JSValueConst obj) {
   return !d->of->over;
 }
 
-bool burrow_is_open(JSContext *ctx, JSValueConst obj) {
-  const document *d = JS_GetOpaque(obj, DOCUMENTS);
+bool burrow_may_change(JSContext *ctx, JSValueConst obj) {
+  document *d = JS_GetOpaque(obj, DOCUMENTS);
   if (!burrow_is_readable(ctx, obj)) return false;
   if (d->of->is_fixed) refuse(ctx, 2, "Read only object");
-  return !d->of->is_fixed;
+  return d->has_changed = !d->of->is_fixed;
 }
 
 static int get_field(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst obj, JSAtom name) {
@@ -166,7 +166,7 @@ static int get_field(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst ob
   /* Also if nobody wants the value, for what is wrong with it is said then as well. */
   JSValue value = of_raw(ctx, v, d->of, 0);
   if (JS_IsException(value)) return -1;
-  if (v.type == DOCUMENT || v.type == ARRAY) d->has_given = true;
+  if (v.type == DOCUMENT || v.type == ARRAY) d->has_been_given = true;
   if (JS_IsObject(value) || (v.type == STRING && v.size > LONG_TEXT)) burrow_keep(ctx, obj, name, JS_DupValue(ctx, value));
   if (desc) *desc = (JSPropertyDescriptor){ .flags = JS_PROP_C_W_E, .value = value, .getter = JS_UNDEFINED, .setter = JS_UNDEFINED };
   else JS_FreeValue(ctx, value);
@@ -175,12 +175,13 @@ static int get_field(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst ob
 
 /* The bytes stay with it: when it comes back they say what was an int. */
 int burrow_all_of(JSContext *ctx, JSValueConst obj, JSValueConst kept) {
-  const document *d = JS_GetOpaque(obj, DOCUMENTS);
+  document *d = JS_GetOpaque(obj, DOCUMENTS);
   rest r = inside(d->at);
   field f;
   int is;
   while ((is = next(&r, &f)) == FOUND) {
     burrow_worked(64);
+    if (f.value.type == DOCUMENT || f.value.type == ARRAY) d->has_been_given = true;
     JSAtom name = JS_NewAtomLen(ctx, (const char *)f.name, f.name_size);
     JSValue v = burrow_kept(ctx, kept, name);
     if (JS_IsUninitialized(v)) v = of_raw(ctx, f.value, d->of, 0);

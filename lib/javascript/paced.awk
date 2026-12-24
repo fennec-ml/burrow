@@ -13,7 +13,7 @@ function before(where, line, what) { change(where, line, what " " line) }
 BEGIN {
   CALLED = "emit_source_loc_at(s, call_line ? call_line : first_line, call_line ? call_col : first_col); call_line = 0;"
   UNFOLD = "if (unlikely(p->is_exotic && p->class_id == JS_CLASS_INIT_COUNT) && burrow_unfold(ctx, JS_MKPTR(JS_TAG_OBJECT, p))) return -1;"
-  CHANGE = "if (unlikely(p->class_id == JS_CLASS_INIT_COUNT) && !burrow_is_open(ctx, JS_MKPTR(JS_TAG_OBJECT, p))) return -1; " UNFOLD
+  CHANGE = "if (unlikely(p->class_id == JS_CLASS_INIT_COUNT) && burrow_to_change(ctx, JS_MKPTR(JS_TAG_OBJECT, p))) return -1;"
 }
 
 function changes_of(file) {
@@ -57,7 +57,7 @@ function changes_of(file) {
     before("JSValue JS_GetPropertyInt64(", "if (likely(", "js_poll_interrupts(ctx);")
     before("static int delete_property(JSContext *ctx, JSObject *p, JSAtom atom)\n", "sh = p->shape;", CHANGE)
     before("static int JS_SetPropertyInternal2(", "prs = find_own_property(&pr, p1, prop);",
-           "if (unlikely(p1->class_id == JS_CLASS_INIT_COUNT) && !burrow_is_open(ctx, JS_MKPTR(JS_TAG_OBJECT, p1))) goto fail;")
+           "if (unlikely(p1->class_id == JS_CLASS_INIT_COUNT) && burrow_to_change(ctx, JS_MKPTR(JS_TAG_OBJECT, p1))) goto fail;")
     before("int JS_SetPropertyInt64(", "if ((uint64_t)idx", "js_poll_interrupts(ctx);")
     before("static int JS_CreateProperty(JSContext *ctx, JSObject *p,\n", "if (p->is_exotic) {", CHANGE)
     before("int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,\n", "prs = find_own_property(&pr, p, prop);", CHANGE)
@@ -73,6 +73,9 @@ function changes_of(file) {
     before("static JSValue JS_ToQuotedString(", "c = string_getc(p, &i);", "burrow_worked(8);")
     before("static __exception int js_append_enumerate(", "if (JS_DefinePropertyValueUint32(", "js_poll_interrupts(ctx);")
     before("", "value = JS_IteratorNext(", "js_poll_interrupts(ctx);")
+
+    # what was read of a document and is kept with it is no field of it yet
+    change("        CASE(OP_put_field):", "if (!prs)", "if (!prs || unlikely(p->class_id == JS_CLASS_INIT_COUNT))")
 
     # code with very many names
     before("static __exception int next_token(JSParseState *s)\n", "free_token(", "js_poll_interrupts(s->ctx);")
