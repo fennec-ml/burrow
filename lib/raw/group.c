@@ -147,6 +147,7 @@ static record *new_record(groups *g, size_t bytes, uint32_t *place) {
 
 /* A written key has the value before it that it was made of. Until all of a batch are written they can move: so it says where it begins in there. */
 static int write_key(groups *g, slot *s, slot was, value letters) {
+  if (was.type == DECIMAL) return 0; /* a double can be as much, and its key is not written */
   uint8_t room[8];
   const size_t at = g->written.size;
   if (!put(&g->written, &was, sizeof(slot)) || !encode(&g->written, as_raw(&was, room), letters)) return 0;

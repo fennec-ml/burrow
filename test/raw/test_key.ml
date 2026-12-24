@@ -6,9 +6,9 @@ external behind : string -> int -> bool -> int = "burrow_test_behind"
 
 let hex s = String.concat " " (List.map (fun c -> Printf.sprintf "%02x" (Char.code c)) (List.of_seq (String.to_seq s)))
 
-(* what C leaves to OCaml: decimals wherever they are, code with a scope, and symbols and long texts under a collation *)
+(* what C leaves to OCaml: code with a scope wherever it is, and symbols and long texts under a collation *)
 let rec is_left ~collated : Bson.t -> bool = function
-  | Decimal128 _ | Code_with_scope _ -> true
+  | Code_with_scope _ -> true
   | Symbol _ -> collated
   | Array l -> List.exists (is_left ~collated) l
   | Document d -> List.exists (fun (_, v) -> is_left ~collated v) d
@@ -28,7 +28,8 @@ let%test_unit "any value" =
   Random.init 21;
   for _ = 1 to 60_000 do same_key (Random_bson.value 2) done;
   for _ = 1 to 200_000 do let a, b = Random_numbers.pair () in same_key a; same_key b done;
-  check (Printf.sprintf "C has made %d of them" !made) (!made > 300_000)
+  for _ = 1 to 200_000 do same_key (Random_numbers.decimal (Random_numbers.any_decimal ())) done;
+  check (Printf.sprintf "C has made %d of them" !made) (!made > 600_000)
 
 let%test_unit "any value under a collation" =
   Random.init 22;

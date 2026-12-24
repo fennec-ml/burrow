@@ -6,7 +6,7 @@
 #include "buffer.h"
 #include "path.h"
 
-/* What these answer is whether they could: not for decimals, in broken documents or too deep in one, for texts that [collate] does not
+/* What these answer is whether they could: not in broken documents or too deep in one, for a DBPointer, code with a scope and texts that [collate] does not
    know, and without memory. Texts go by the collation that has this [letters], if it is not 0. */
 
 int encode(buffer *b, raw v, value letters);

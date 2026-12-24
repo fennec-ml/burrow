@@ -2,6 +2,8 @@
 
 #include <math.h>
 
+#include "decimal.h"
+
 /* Bson.type_rank */
 static const uint8_t ranks[256] = {
   [MIN_KEY] = 0, [NOTHING] = 1, [UNDEFINED] = 1, [INT32] = 2, [INT64] = 2, [DOUBLE] = 2, [DECIMAL] = 2, [STRING] = 3, [SYMBOL] = 3, [DOCUMENT] = 4,
@@ -25,16 +27,30 @@ int compare_long_double(int64_t n, double f) {
   return c ? c : compare_double(0, f - trunc(f));
 }
 
+static inline int64_t whole_in(value b) { return Tag_val(b) == Int ? Long_val(Argument(b)) : Int64_val(Argument(b)); }
+
+/* one of them is a decimal at least */
+static int compare_as_decimals(raw a, value b) {
+  decimal x, y;
+  if (a.type == DECIMAL) x = decimal_at(a.at);
+  if (Tag_val(b) == Float) return compare_with_double(&x, Double_val(Argument(b)));
+  if (Tag_val(b) != Decimal128) y = decimal_of_long(whole_in(b));
+  else if (!decimal_of_text((bytes)String_val(Argument(b)), string_size(Argument(b)), &y)) return UNKNOWN;
+  if (a.type == DOUBLE) return -compare_with_double(&y, load_double(a.at));
+  if (a.type != DECIMAL) x = decimal_of_long(a.type == INT32 ? (int32_t)load32(a.at) : (int64_t)load64(a.at));
+  return compare_decimals(x, y);
+}
+
 static int compare_numbers(raw a, value b) {
-  if (a.type == DECIMAL || Tag_val(b) == Decimal128) return UNKNOWN;
+  if (a.type == DECIMAL || Tag_val(b) == Decimal128) return compare_as_decimals(a, b);
   if (a.type == DOUBLE) {
     double f = load_double(a.at);
     if (Tag_val(b) == Float) return compare_double(f, Double_val(Argument(b)));
-    return -compare_long_double(Tag_val(b) == Int ? Long_val(Argument(b)) : Int64_val(Argument(b)), f);
+    return -compare_long_double(whole_in(b), f);
   }
   int64_t n = a.type == INT32 ? (int32_t)load32(a.at) : (int64_t)load64(a.at);
   if (Tag_val(b) == Float) return compare_long_double(n, Double_val(Argument(b)));
-  return compare_long(n, Tag_val(b) == Int ? Long_val(Argument(b)) : Int64_val(Argument(b)));
+  return compare_long(n, whole_in(b));
 }
 
 static int compare_string(bytes a, size_t size, value b) { return compare_text(a, size, String_val(b), string_size(b)); }

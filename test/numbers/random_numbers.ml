@@ -43,6 +43,47 @@ let pair () =
   let a = typed f in
   (a, match Random.int 6 with 0 -> typed (float ()) | 1 -> typed (Float.pred f) | 2 -> typed (Float.succ f) | 3 -> typed f | _ -> beside a)
 
+(* ---- decimals of any length, with any power ------------------------------------------------------------ *)
+
+(* with zeros behind them, or nines, or near to where whole numbers end *)
+let digits () =
+  let n = pick [ 1; 2; 4; 5; 15; 16; 17; 19; 20; 33; 34; 1 + Random.int 34 ] in
+  let some n = String.init n (fun _ -> Char.chr (48 + Random.int 10)) in
+  match Random.int 8 with
+  | 0 -> let zeros = Random.int n in some (n - zeros) ^ String.make zeros '0'
+  | 1 -> String.make n '9'
+  | 2 -> "1" ^ String.make (n - 1) '0'
+  | 3 -> pick [ "9007199254740992"; "9007199254740993"; "9223372036854775807"; "9223372036854775808"; "18446744073709551616"; "340282366920938463463374607431768"; "5"; "15" ]
+  | _ -> some n
+
+(* mostly like that of an amount of money, but it can be where doubles end, or decimals, or anywhere *)
+let power () =
+  match Random.int 9 with
+  | 0 -> 0
+  | 1 -> Random.int 80 - 60
+  | 2 -> Random.int 800 - 400
+  | 3 -> Random.int 12_288 - 6176
+  | 4 -> pick [ 6111 - Random.int 4; -6176 + Random.int 4 ]
+  | _ -> -Random.int 5
+
+let any_decimal () =
+  match Random.int 60 with
+  | 0 -> Option.get (Decimal.of_string (pick [ "NaN"; "Infinity"; "-Infinity" ]))
+  | 1 -> Decimal.make ~neg:(Random.bool ()) ~digits:"0" ~exp:(power ()) ()
+  | _ -> Decimal.make ~neg:(Random.int 4 = 0) ~digits:(digits ()) ~exp:(power ()) ()
+
+(* two that often have something to do with each other *)
+let decimals () =
+  let a = any_decimal () in
+  let b =
+    match (a, Random.int 5) with
+    | Finite { neg; digits; exp }, 0 -> Decimal.make ~neg:(neg <> (Random.int 4 = 0)) ~digits:(digits ^ pick [ "0"; "00"; "1"; "5"; "9" ]) ~exp:(exp - Random.int 3) ()
+    | Finite { exp; _ }, (1 | 2) -> Decimal.make ~neg:(Random.bool ()) ~digits:(digits ()) ~exp:(exp + Random.int 80 - 40) ()
+    | _, 3 -> a
+    | _ -> any_decimal ()
+  in
+  (a, b)
+
 let hex s = String.concat " " (List.map (fun c -> Printf.sprintf "%02x" (Char.code c)) (List.of_seq (String.to_seq s)))
 
 (* the first of so many whose keys are in another order than they are themselves *)

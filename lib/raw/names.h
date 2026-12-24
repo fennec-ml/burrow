@@ -53,6 +53,17 @@
 #define condition_of burrow_condition_of
 /* found.h */
 #define raw_list burrow_raw_list
+/* decimal.h */
+#define add_decimals burrow_add_decimals
+#define compare_decimals burrow_compare_decimals
+#define compare_with_double burrow_compare_with_double
+#define decimal_at burrow_decimal_at
+#define decimal_of_long burrow_decimal_of_long
+#define decimal_of_text burrow_decimal_of_text
+#define double_below burrow_double_below
+#define put_decimal burrow_put_decimal
+#define spell_digits burrow_spell_digits
+#define whole_below burrow_whole_below
 /* total.h */
 #define add_at_once burrow_add_at_once
 /* gather.h */

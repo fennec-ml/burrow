@@ -6,8 +6,7 @@
 #include "bson.h"
 #include "raw.h"
 
-/* MAYBE is for what only OCaml knows: shapes on the earth, expressions, patterns that are more than a text, decimals, and what nobody
-   asks often. */
+/* MAYBE is for what only OCaml knows: shapes on the earth, expressions, patterns that are more than a text, and what nobody asks often. */
 enum answer { NO, YES, MAYBE };
 
 /* [test] is a Selector.test. To [work] is added how much there was to do: fields, elements and conditions that were looked at, a hundred of

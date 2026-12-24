@@ -6,6 +6,7 @@
 #include "cell.h"
 #include "collate.h"
 #include "compare.h"
+#include "decimal.h"
 
 /* ---- bytes ---------------------------------------------------------------------------------- */
 
@@ -71,8 +72,8 @@ static int put_sort_key(buffer *b, raw v, value letters) {
 
 /* ---- numbers -------------------------------------------------------------------------------- */
 
-/* Key_codec.add_float */
-static int put_double(buffer *b, double f) {
+/* Key_codec.add_float. Or if a number is between this one and the next, what comes before its digits. */
+static int put_double(buffer *b, double f, int is_between) {
   uint8_t *to = more(b, 9);
   if (!to) return 0;
   /* a negative one is turned around, and so is NaN */
@@ -89,12 +90,13 @@ static int put_double(buffer *b, double f) {
     n = (n & 0x00fffffff0000000ull) << 4 | (n & 0x000000000fffffffull);
     n = (n & 0x0fffc0000fffc000ull) << 2 | (n & 0x00003fff00003fffull);
     n = (n & 0x3f803f803f803f80ull) << 2 | (n & 0x007f007f007f007full) << 1;
-    size = n ? 8 - __builtin_ctzll(n) / 8 : 1;
+    size = is_between ? 8 : n ? 8 - __builtin_ctzll(n) / 8 : 1;
     n |= 0x0101010101010100ull << 8 * (8 - size);
   }
-  else if (bits == 0) first = A_ZERO, n = 0, size = 0;
+  else if (bits == 0 && !is_between) first = A_ZERO, n = 0, size = 0;
   else if (power >= 53 && power < 63) first = A_WHOLE, n = (uint64_t)f << 1;
   else first = power < 0 ? A_SMALL : A_GREAT, n = isnan(f) ? 0x7ff8ull << 49 : bits << 1;
+  n |= (uint64_t)is_between;
   *to = (uint8_t)(first ^ turned);
   n = big64(n ^ turned);
   memcpy(to + 1, &n, 8);
@@ -104,8 +106,32 @@ static int put_double(buffer *b, double f) {
 
 static int put_long(buffer *b, int64_t n) {
   const uint64_t turned = n < 0 ? ~0ull : 0, positive = n < 0 ? 0 - (uint64_t)n : (uint64_t)n;
-  if (positive < 1ull << 53 || n == INT64_MIN) return put_double(b, (double)n);
+  if (positive < 1ull << 53 || n == INT64_MIN) return put_double(b, (double)n, 0);
   return put_long_one(b, (uint8_t)(A_WHOLE ^ turned), positive << 1 ^ turned, 8);
+}
+
+/* Key_codec.add_digits */
+static int put_digits(buffer *b, const decimal *d) {
+  char digits[MOST_DIGITS];
+  int size = spell_digits(d->digits, digits);
+  const int power = d->power + size + 0x4000;
+  while (size > 1 && digits[size - 1] == '0') size--;
+  return put_byte(b, (uint8_t)(power >> 8)) && put_byte(b, (uint8_t)power) && put(b, digits, (size_t)size) && put_byte(b, 0);
+}
+
+/* Key_codec.add_decimal */
+static int put_decimal_key(buffer *b, bytes at) {
+  const decimal d = decimal_at(at);
+  double f;
+  int64_t n;
+  if (d.kind != FINITE) return put_double(b, d.kind == NOT_A_NUMBER ? NAN : d.is_negative ? -INFINITY : INFINITY, 0);
+  if (double_below(&d, &f) == ITSELF) return put_double(b, d.is_negative ? -f : f, 0);
+  const int whole = f >= 0x1p53 ? whole_below(&d, &n) : BEYOND;
+  if (whole == ITSELF) return put_long(b, d.is_negative ? -n : n);
+  const size_t from = b->size;
+  if (!(whole == BETWEEN ? put_long_one(b, A_WHOLE, (uint64_t)n << 1 | 1, 8) : put_double(b, f, 1)) || !put_digits(b, &d)) return 0;
+  if (d.is_negative) turn_around(b, from);
+  return 1;
 }
 
 /* Key_codec.add_date: nearly all are not 4,000 years away from 1970 */
@@ -131,9 +157,10 @@ static int put_value(buffer *b, raw v, value letters, int levels) {
   int found;
   switch (v.type) {
     case MIN_KEY: case MAX_KEY: case NOTHING: case UNDEFINED: return 1;
-    case INT32: return put_double(b, (int32_t)load32(v.at));
+    case INT32: return put_double(b, (int32_t)load32(v.at), 0);
     case INT64: return put_long(b, load64(v.at));
-    case DOUBLE: return put_double(b, load_double(v.at));
+    case DOUBLE: return put_double(b, load_double(v.at), 0);
+    case DECIMAL: return put_decimal_key(b, v.at);
     case STRING: case SYMBOL: if (letters) return v.size >= 5 && put_sort_key(b, v, letters); /* fall through */
     case CODE: return v.size >= 5 && put_text(b, text(v), text_size(v));
     case OBJECT_ID: return put(b, v.at, 12);

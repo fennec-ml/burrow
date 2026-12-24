@@ -50,6 +50,12 @@ static answer is(raw v, value x, size_t *work) {
   return c == UNKNOWN ? MAYBE : yes(c == 0);
 }
 
+/* Num.is_nan */
+static int is_no_number(raw v) { return v.type == DOUBLE ? isnan(load_double(v.at)) : v.type == DECIMAL && (v.at[15] >> 2 & 31) == 31; }
+static int is_no_number_there(value v) {
+  return Tag_val(v) == Float ? isnan(Double_val(Argument(v))) : Tag_val(v) == Decimal128 && strcmp(String_val(Argument(v)), "NaN") == 0;
+}
+
 /* A range holds values of its own type only, unless the ends of the order bound it, and no NaN but for equality. */
 static answer ordered(raw v, value bound, int below, int equal, size_t *work) {
   int c = raw_rank(v.type) - value_rank(bound);
@@ -57,7 +63,7 @@ static answer ordered(raw v, value bound, int below, int equal, size_t *work) {
   c = order(v, bound, work);
   if (c == UNKNOWN) return MAYBE;
   if (c == 0) return yes(equal);
-  if ((v.type == DOUBLE && isnan(load_double(v.at))) || (Is_block(bound) && Tag_val(bound) == Float && isnan(Double_val(Argument(bound))))) return NO;
+  if (is_no_number(v) || (Is_block(bound) && is_no_number_there(bound))) return NO;
   return yes((c < 0) == below);
 }
 

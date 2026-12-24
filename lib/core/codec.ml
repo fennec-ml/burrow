@@ -62,7 +62,7 @@ let decimal_at s at =
   if top land 0x7c00 = 0x7c00 then "NaN"
   else if top land 0x7800 = 0x7800 then sign ^ "Infinity"
   else begin
-    (* the other form of the exponent is only for digits that are out of range, which count as zero *)
+    (* digits that are out of range count as zero, and the other form of the exponent is only for those *)
     let wide = top land 0x6000 = 0x6000 in
     let biased = if wide then ((top land 0x1fff) lsl 1) lor (String.get_uint16_le s (at + 12) lsr 15) else (top lsr 1) land 0x3fff in
     let exp = biased - bias in
@@ -77,7 +77,8 @@ let decimal_at s at =
       done;
       Bytes.set digits k (Char.chr (48 + !rest))
     done;
-    let text = Printf.sprintf "%s%sE%d" sign (Bytes.to_string digits) exp in
+    let digits = if Bytes.get digits 0 = '0' then Bytes.to_string digits else "0" in
+    let text = Printf.sprintf "%s%sE%d" sign digits exp in
     match Decimal.of_string text with Some d -> Decimal.to_string d | None -> malformed "decimal"
   end
 

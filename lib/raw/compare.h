@@ -6,7 +6,7 @@
 #include "bson.h"
 #include "raw.h"
 
-/* instead of -1, 0 or 1, where only OCaml knows: for decimals, and in broken documents */
+/* instead of -1, 0 or 1, where only OCaml knows: in broken documents */
 enum { UNKNOWN = 2 };
 
 int compare(raw a, value b);
