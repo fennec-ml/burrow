@@ -132,15 +132,15 @@ let rec by_distance = function
 
 (* What there is to do for one who sorts these by their distance first: only those that are equally far away have to be put in an order. But
    if there can be a document that no sort takes, all have to be looked at: neither the distance nor the _id is an array. *)
-let sorted_already stage before =
-  let order fields = Sorter.compile (Bson.Document fields) in
+let sorted_already ?vars stage before =
+  let order fields = Sorter.compile ?vars (Bson.Document fields) in
   match (by_distance before, Bson.fields stage.spec) with
   | Some distance, ((field, up) as first) :: others when field = distance && Bson.as_float up = Some 1. ->
     if others = [] then Some []
     else if not (Sorter.takes_all (order (List.remove_assoc "_id" others))) then None
     else
       let by = order [ first ] in
-      let runs = Flow.runs (fun a b -> Sorter.compare by a b = 0) (Sorter.sort (Sorter.compile stage.spec)) in
+      let runs = Flow.runs (fun a b -> Sorter.compare by a b = 0) (Sorter.sort (Sorter.compile ?vars stage.spec)) in
       Some [ { stage with kind = Sort (Fun.const runs); flow = Fun.const runs } ]
   | _ -> None
 
@@ -150,7 +150,7 @@ let rec add ?vars stage before =
   | (Skip _ | Limit _), ({ kind = Change _ | Join _; _ } as previous) :: rest -> previous :: add ?vars stage rest
   | (Sort _ | Ordering), { name = "$sort"; _ } :: rest -> add ?vars stage rest
   | Sort _, ({ kind = Join _ | Unwind _; _ } as previous) :: rest when all_stay previous stage.reads -> previous :: add ?vars stage rest
-  | Sort _, _ -> Option.value (sorted_already stage before) ~default:[ stage ] @ before
+  | Sort _, _ -> Option.value (sorted_already ?vars stage before) ~default:[ stage ] @ before
   | Match { conditions; _ }, { kind = Match earlier; _ } :: rest -> add ?vars (matching ?vars (earlier.conditions @ conditions)) rest
   | Match { conditions; _ }, ({ kind = Change _ | Join _ | Unwind _ | Sort _ | Group _; _ } as previous) :: rest -> (
     let free condition = Option.fold ~none:(Either.Right condition) ~some:Either.left (asked_before ?vars previous condition) in

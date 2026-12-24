@@ -366,6 +366,18 @@ let%test_unit "a page of $geoNear begins where the last one has ended" =
       let rec pages n found = if n = 0 then List.concat (List.rev found) else pages (n - 1) (next (List.nth (List.hd found) 19) :: found) in
       check_ids "all pages" (ids (page 1000)) (pages 49 [ page 20 ]))
 
+let%test_unit "those that are equally far away come in the order of the collation" =
+  let names = [ "Zoo"; "bar"; "Cafe"; "Table 10"; "apple"; "Table 9" ] in
+  let here = point (7.1, 50.7) in
+  with_docs (List.map (fun name -> d [ ("_id", s name); ("p", here) ]) names) (fun db c ->
+      index db c [ ("p", sphere) ];
+      let near = d [ ("$geoNear", d [ ("near", here); ("distanceField", s "far") ]) ] in
+      let first ?vars () = Engine.aggregate db c ?vars [ near; d [ ("$sort", d [ ("far", up); ("_id", up) ]) ]; d [ ("$limit", i 5) ] ] in
+      let named = List.map (fun name -> Bson.to_string (s name)) in
+      check_ids "by the bytes" (named [ "Cafe"; "Table 10"; "Table 9"; "Zoo"; "apple" ]) (first ());
+      let collation = d [ ("locale", s "en"); ("strength", i 2); ("numericOrdering", Bool true) ] in
+      check_ids "as the collation has it" (named [ "apple"; "bar"; "Cafe"; "Table 9"; "Table 10" ]) (first ~vars:(Query.Vars.make ~collation []) ()))
+
 let%test_unit "between two parts others can write" =
   in_town (fun db c ->
       let q = d [ near_town ] in
