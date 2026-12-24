@@ -83,12 +83,12 @@ val show : query -> remember:bool -> row list -> shown
 val rows : query -> shown -> row list
 (** What is shown now, in the order of the query. Nothing if it is not kept. *)
 
-val holds : shown -> string -> bool
+val holds : shown -> Bson.t -> bool
 (** Whether it is kept, shown or next to be shown. *)
 
-val held : shown -> string list
+val held : shown -> Bson.t list
 
-type change = { shown : shown; moves : move list; let_go : string list  (** what was kept, and is no longer *) }
+type change = { shown : shown; moves : move list; let_go : Bson.t list  (** what was kept, and is no longer *) }
 
 exception Read_again
 (** What is shown now cannot be known from what was. *)

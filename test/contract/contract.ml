@@ -682,7 +682,11 @@ let any_queries c ~settle =
        query ~sort:(doc [ ("name", int 1); ("_id", int 1) ]) ~limit:3 ~collation:in_any_case () |]
   in
   let any_query () = queries.(any (Array.length queries)) in
-  let named n = doc [ ("_id", str (Printf.sprintf "%02d" n)) ] in
+  (* an id can be anything, and those of two documents nearly the same *)
+  let named n =
+    let time = Bson.float (1766563300.25 +. float_of_int (n / 3)) in
+    doc [ ("_id", match n mod 3 with 0 -> str (string_of_int n) | 1 -> time | _ -> doc [ ("at", time) ]) ]
+  in
   let one () = named (any 15) in
   (* no two are as far away *)
   let name () = str [| "ada"; "ADA"; "Bob"; "bob" |].(any 4) in
@@ -695,8 +699,8 @@ let any_queries c ~settle =
   in
   let view q =
     let seen = Hashtbl.create 16 in
-    let put d = Hashtbl.replace seen (Query.Diff.doc_id d) (Bson.to_string d) in
-    let h = observe c q ~added:put ~changed:(fun now _ -> put now) ~removed:(fun d -> Hashtbl.remove seen (Query.Diff.doc_id d)) in
+    let put d = Hashtbl.replace seen (Bson.get d "_id") (Bson.to_string d) in
+    let h = observe c q ~added:put ~changed:(fun now _ -> put now) ~removed:(fun d -> Hashtbl.remove seen (Bson.get d "_id")) in
     let list = ref [] in
     let all = subscribe c q (fun docs -> list := List.map Bson.to_string docs) in
     (q, (seen, list), { Backend.stop = (fun () -> h.stop (); all.stop ()) })

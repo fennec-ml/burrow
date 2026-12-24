@@ -9,7 +9,7 @@ let indexes = [ index "n_1" [ ("n", i 1) ]; index "n_1_m_-1" [ ("n", i 1); ("m",
 (* the stages from the outermost to the scan, with what matters of each: [LIMIT 2 (FETCH 2 docs (IXSCAN n_1 [3, 3] 2 keys))] *)
 let rec tree (stage : Bson.t) =
   let says name = match Bson.get stage name with Some (String s) -> [ s ] | Some (Int n) -> [ string_of_int n ] | Some v -> [ Bson.to_string v ] | None -> [] in
-  let bounds = match Bson.get stage "indexBounds" with Some (Document l) -> List.concat_map (fun (_, v) -> match v with Bson.Array l -> List.map Bson.to_string l | _ -> []) l | _ -> [] in
+  let bounds = match Bson.get stage "indexBounds" with Some (Document l) -> List.concat_map (fun (_, v) -> match v with Bson.Array l -> List.map (function Bson.String s -> "\"" ^ s ^ "\"" | v -> Bson.to_string v) l | _ -> []) l | _ -> [] in
   let counted name what = match Bson.get stage name with Some (Int n) -> [ Printf.sprintf "%d %s" n what ] | _ -> [] in
   let inputs = match (Bson.get stage "inputStage", Bson.get_list stage "inputStages") with Some one, _ -> [ one ] | None, Some l -> l | None, None -> [] in
   let own =

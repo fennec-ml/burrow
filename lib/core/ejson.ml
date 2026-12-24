@@ -7,7 +7,7 @@ open Bson
 
 (* 5.0 is no int *)
 let double_string f =
-  let s = Num.float_to_string f in
+  let s = Bson.float_to_string f in
   if String.for_all (function '0' .. '9' | '-' -> true | _ -> false) s then s ^ ".0" else s
 
 (* ---- Bson.t -> canonical extended-JSON AST ------------------------------- *)

@@ -29,6 +29,8 @@ let%test_unit "a value whose parts are in it twice" =
   ends "hashing" (fun () -> Bson.hash (one ()));
   check "but not with itself" (let v = one () in asked_within 1 (fun () -> Bson.compare v v) = 0);
   check "its beginning is shown" (String.length (Bson.brief (one ())) < 11_000);
+  let long = Bson.brief (Bson.str (String.concat "" ("-" :: List.init 100_000 (Fun.const "ü")))) in
+  check "and that of a long text, up to a whole letter" (String.length long < 11_000 && String.is_valid_utf_8 long);
   check "what is short is shown whole" (Bson.brief (doubled 3 (i 1)) = Bson.to_string (doubled 3 (i 1)));
   let run e = Expr.run (Expr.compile e) (d [ ("a", one ()); ("b", one ()) ]) in
   ends "in a set" (fun () -> run (d [ ("$setUnion", l [ l [ s "$a" ]; l [ s "$b" ] ]) ]));

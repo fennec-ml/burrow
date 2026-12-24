@@ -49,7 +49,7 @@ let rec text how (v : Bson.t) =
   | (String s | Symbol s | Code s | Object_id s | Decimal128 s), _ -> s
   | Int n, _ -> string_of_int n
   | Int64 n, _ -> Int64.to_string n
-  | Float f, _ -> Num.float_to_string f
+  | Float f, _ -> Bson.float_to_string f
   | Bool b, _ -> string_of_bool b
   | Date ms, _ -> Date_text.iso ms
   | Timestamp { t; i }, _ -> Printf.sprintf "Timestamp(%Ld, %Ld)" (unsigned t) (unsigned i)

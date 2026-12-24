@@ -253,7 +253,49 @@ let rec hash_in steps v =
 
 let hash v = hash_in (steps_of v) v
 
-(* ---- debug rendering (NOT extended-JSON) --------------------------------- *)
+(* ---- showing them, which is not extended JSON ----------------------------- *)
+
+(* the number of 17 digits that is above the nearest of 16, unless it has fewer: [None] if it is not read as [f] *)
+let above f =
+  let s = Bytes.of_string (Printf.sprintf "%.15e" f) in
+  let last = Bytes.index s 'e' - 1 in
+  Bytes.set s last (Char.chr (Char.code (Bytes.get s last) + 1));
+  let s = Bytes.to_string s in
+  if s.[last] <= '9' && float_of_string s = f then Some s else None
+
+(* Up to 15 digits tell doubles apart, so the first number of places that says the same is the shortest way to write it. *)
+let rec with_places places unit size =
+  let digits = Float.round (size *. unit) in
+  if digits >= 1e15 then None
+  else if digits /. unit <> size then with_places (places + 1) (unit *. 10.) size
+  else
+    let digits = if digits < 1e9 then string_of_int (int_of_float digits) else Printf.sprintf "%.0f" digits in
+    let digits = String.make (Int.max 0 (places + 1 - String.length digits)) '0' ^ digits in
+    let point = String.length digits - places in
+    Some (if places = 0 then digits else String.sub digits 0 point ^ "." ^ String.sub digits point places)
+
+let float_to_string f =
+  let size = Float.abs f in
+  if Float.is_nan f then "NaN"
+  else if size = infinity then if f > 0. then "Infinity" else "-Infinity"
+  else
+    let rec go digits =
+      let s = Printf.sprintf "%.*g" digits f in
+      if float_of_string s = f then s
+      else if digits < 16 then go (digits + 1)
+      else
+        match above f with
+        | Some s -> s
+        | None -> if size < 1e16 then Printf.sprintf "%.17g" f else Printf.sprintf "%.16e" f
+    in
+    match if size < 1e-4 then None else with_places 0 1. size with
+    | Some s -> if f < 0. then "-" ^ s else s
+    | None -> go (if size < Float.min_float then 1 else if size >= 1e15 && size < 1e16 then 16 else 15)
+
+(* no more of it than that, and no half of a letter *)
+let beginning ~most s =
+  let rec cut i = if i > 0 && Char.code s.[i] land 0xC0 = 0x80 then cut (i - 1) else i in
+  if String.length s <= most then s else String.sub s 0 (cut most)
 
 let text ~most v =
   let b = Buffer.create 64 in
@@ -263,8 +305,11 @@ let text ~most v =
     | Bool x -> add (string_of_bool x)
     | Int n -> add (string_of_int n)
     | Int64 n -> add (Int64.to_string n); add "L"
-    | Float f -> Printf.bprintf b "%g" f
-    | String s -> add "\""; add s; add "\""
+    | Float f -> add (float_to_string f)
+    | String s ->
+      add "\"";
+      String.iter (fun c -> if c = '"' || c = '\\' then Buffer.add_char b '\\'; Buffer.add_char b c) (beginning ~most s);
+      add "\""
     | Object_id s -> Printf.bprintf b "ObjectId('%s')" s
     | Date d -> Printf.bprintf b "Date(%Ld)" d
     | Timestamp { t; i } -> Printf.bprintf b "Timestamp(%d,%d)" t i

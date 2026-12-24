@@ -15,7 +15,7 @@ let rec written ~relaxed (v : Bson.t) : Bson.t =
   | Float f when relaxed && Float.is_finite f -> v
   | Int n when Bson.is_int32 n -> text "$numberInt" (string_of_int n)
   | Int _ | Int64 _ -> text "$numberLong" (Int64.to_string (Num.long v))
-  | Float f -> text "$numberDouble" (Num.float_to_string f)
+  | Float f -> text "$numberDouble" (Bson.float_to_string f)
   | Decimal128 s -> text "$numberDecimal" s
   | Array l -> Array (List.map (written ~relaxed) l)
   | Document d -> Document (List.map (fun (name, v) -> (name, written ~relaxed v)) d)

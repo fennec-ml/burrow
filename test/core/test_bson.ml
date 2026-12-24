@@ -33,6 +33,8 @@ let%test "an ObjectId in capital letters is the same" =
   && Bson.object_id_of_string large = Some (Object_id small)
   && Ejson.of_string (Printf.sprintf {|{"$oid":"%s"}|} large) = Object_id small
 let%test "to_string renders a document" = Bson.to_string (d [ ("a", i 1) ]) = "{a: 1}"
+let%test "with every digit of a number, and a quote in a text is one of it" =
+  Bson.to_string (d [ ("at", Bson.float 1766563300.25); ("said", Bson.str {|"yes" \ no|}) ]) = {|{at: 1766563300.25, said: "\"yes\" \\ no"}|}
 
 (* ── Bson: equality & ordering ── *)
 let%test "equal across numeric types" =

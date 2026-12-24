@@ -47,7 +47,7 @@ let number_to_string (f : float) : string =
   (* JSON has no NaN/Infinity; match JSON.stringify and emit null rather than invalid wire bytes *)
   if not (Float.is_finite f) then "null"
   else if Float.is_integer f && Float.abs f < int_cutoff then Int64.to_string (Int64.of_float f) (* an [int] has 32 bits in JavaScript *)
-  else Num.float_to_string f
+  else Bson.float_to_string f
 
 let rec write (buf : Buffer.t) (j : t) =
   match j with

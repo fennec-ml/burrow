@@ -26,7 +26,7 @@ let pair ?(alone = false) v =
 (* ---- the parts of GeoJSON ------------------------------------------------------------------------------------ *)
 
 let on_earth ((lng, lat) as at) =
-  if Globe.is_on lng lat then at else wrong "Longitude/latitude is out of bounds, lng: %s lat: %s" (Num.float_to_string lng) (Num.float_to_string lat)
+  if Globe.is_on lng lat then at else wrong "Longitude/latitude is out of bounds, lng: %s lat: %s" (Bson.float_to_string lng) (Bson.float_to_string lat)
 
 let corner : Bson.t -> Globe.t = function
   | Array _ as v -> let lng, lat = on_earth (pair v) in Globe.point lng lat

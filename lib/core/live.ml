@@ -56,7 +56,7 @@ type t = {
   lock : Mutex.t;
   groups : group Queries.t;
   routes : group Routes.t;
-  holders : (string, group list) Hashtbl.t; (* for [remember]: nothing else leads from a document that is gone to who shows it *)
+  holders : group list Ids.t; (* for [remember]: nothing else leads from a document that is gone to who shows it *)
   mutable tardy : group Numbers.t; (* who hear of everything: those not read yet or [behind], and those with someone [late] *)
   mutable next : int;
   mutable heard : int; (* the latest that was told of *)
@@ -64,7 +64,7 @@ type t = {
 }
 
 let create ?(remember = false) ?(each = List.iter (fun f -> f ())) ?(failed = fun _ -> false) () =
-  { fan = Fanout.create (); remember; each; failed; lock = Mutex.create (); groups = Queries.create 16; routes = Routes.create (); holders = Hashtbl.create 16;
+  { fan = Fanout.create (); remember; each; failed; lock = Mutex.create (); groups = Queries.create 16; routes = Routes.create (); holders = Ids.create 16;
     tardy = Numbers.empty; next = 0; heard = min_int; sub = None }
 
 let fan t = t.fan
@@ -73,11 +73,11 @@ let locked t f = Mutex.protect t.lock f
 
 (* ---- who shows a document ----------------------------------------------------------------------------- *)
 
-let holders t id = Option.value ~default:[] (Hashtbl.find_opt t.holders id)
-let hold t g id = if not (List.memq g (holders t id)) then Hashtbl.replace t.holders id (g :: holders t id)
+let holders t id = Option.value ~default:[] (Ids.find_opt t.holders id)
+let hold t g id = if not (List.memq g (holders t id)) then Ids.replace t.holders id (g :: holders t id)
 
 let let_go t g id =
-  match List.filter (( != ) g) (holders t id) with [] -> Hashtbl.remove t.holders id | others -> Hashtbl.replace t.holders id others
+  match List.filter (( != ) g) (holders t id) with [] -> Ids.remove t.holders id | others -> Ids.replace t.holders id others
 
 (* ---- what is asked --------------------------------------------------------------------------------------- *)
 
@@ -154,7 +154,7 @@ let evaluate t g news =
       match changed g writes with
       | exception Observer.Read_again -> read_again t g
       | { shown; moves; let_go = gone } ->
-        let held { id; _ } = let id = Query.Diff.id_to_string id in if Observer.holds shown id then hold t g id in
+        let held { id; _ } = if Observer.holds shown id then hold t g id in
         let change () = if t.remember then begin List.iter held writes; List.iter (let_go t g) gone end in
         becomes t g shown change { at; moves }
     end
@@ -181,7 +181,7 @@ let concerned t writes =
   in
   let find ({ id; before; after; _ } as w) =
     Numbers.iter (fun _ g -> visit w g) t.tardy;
-    if t.remember then List.iter (visit w) (holders t (Query.Diff.id_to_string id));
+    if t.remember then List.iter (visit w) (holders t id);
     Routes.find t.routes (Option.to_list before @ Option.to_list after) (visit w)
   in
   List.iter find writes;
@@ -243,7 +243,7 @@ let leave t g l =
       if Queries.length t.groups = 0 then begin
         Option.iter (Fanout.unsubscribe t.fan) t.sub;
         t.sub <- None;
-        Hashtbl.reset t.holders
+        Ids.reset t.holders
       end
     end
   end

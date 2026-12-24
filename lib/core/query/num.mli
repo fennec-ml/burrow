@@ -69,6 +69,3 @@ val to_decimal : Bson.t -> Decimal.t
 (** As operands are widened: a double to 15 digits. *)
 
 val of_decimal : Decimal.t -> Bson.t
-
-val float_to_string : float -> string
-(** As few digits as read back to the same number. *)

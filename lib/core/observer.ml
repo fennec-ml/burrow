@@ -89,23 +89,24 @@ let by_document ~added ~changed ~removed = function
   | Changed { was; now; _ } -> changed now was
   | Removed { was; _ } -> removed was
 
-let come id doc = Added { id; doc; fields = Diff.fields_without_id doc }
+let come id doc = Added { id = Diff.id_to_string id; doc; fields = Diff.fields_without_id doc }
+let gone id was = Removed { id = Diff.id_to_string id; was }
 
 let move id was now =
   match (was, now) with
   | None, None -> []
   | None, Some doc -> [ come id doc ]
-  | Some was, None -> [ Removed { id; was } ]
+  | Some was, None -> [ gone id was ]
   | Some was, Some now -> (
     match Diff.diff_fields ~old_doc:was ~new_doc:now with
     | [], [] -> []
-    | set, cleared -> [ Changed { id; was; now; set = Document set; cleared } ])
+    | set, cleared -> [ Changed { id = Diff.id_to_string id; was; now; set = Document set; cleared } ])
 
 (* ---- what is shown ------------------------------------------------------------------------------------- *)
 
-module Ids = Map.Make (String)
+module Ids = Map.Make (Bson)
 
-type row = { id : string; doc : Bson.t; key : Bson.t list; place : int }
+type row = { id : Bson.t; doc : Bson.t; key : Bson.t list; place : int }
 
 type shown =
   | Not_kept
@@ -117,7 +118,7 @@ let key q doc = match q.far with Some far -> [ Bson.Float (far doc) ] | None -> 
 
 let row q =
   let project = project q in
-  fun (place, doc) -> { id = Diff.doc_id doc; doc = project doc; key = key q doc; place }
+  fun (place, doc) -> { id = Option.value ~default:Bson.Null (Bson.get doc "_id"); doc = project doc; key = key q doc; place }
 
 let added r = come r.id r.doc
 
@@ -154,7 +155,7 @@ let rows q = function
   | All shown -> List.stable_sort (compare_rows q) (List.map snd (Ids.bindings shown))
 
 let place_of first id =
-  let rec go i = if i = Array.length first then -1 else if String.equal first.(i).id id then i else go (i + 1) in
+  let rec go i = if i = Array.length first then -1 else if Bson.equal first.(i).id id then i else go (i + 1) in
   go 0
 
 let holds shown id = match shown with Not_kept -> false | All shown -> Ids.mem id shown | First { first; _ } -> place_of first id >= 0
@@ -163,13 +164,13 @@ let held = function Not_kept -> [] | All shown -> List.map fst (Ids.bindings sho
 let moves q ~was ~now =
   let table shown = List.fold_left (fun all r -> Ids.add r.id r all) Ids.empty (rows q shown) in
   let old = table was and current = table now in
-  let gone = List.filter (fun r -> not (Ids.mem r.id current)) (rows q was) in
-  List.map (fun r -> Removed { id = r.id; was = r.doc }) gone
+  let left = List.filter (fun r -> not (Ids.mem r.id current)) (rows q was) in
+  List.map (fun r -> gone r.id r.doc) left
   @ List.concat_map (fun r -> move r.id (Option.map (fun old -> old.doc) (Ids.find_opt r.id old)) (Some r.doc)) (rows q now)
 
 (* ---- changes -------------------------------------------------------------------------------------------- *)
 
-type change = { shown : shown; moves : move list; let_go : string list }
+type change = { shown : shown; moves : move list; let_go : Bson.t list }
 
 exception Read_again
 
@@ -196,7 +197,7 @@ let crossed q first ~out ~into =
   in
   let at i =
     if i < 0 || i >= Array.length first || i = out || in_window q i = in_window q (now i) then None
-    else Some (if in_window q i then Either.Left (Removed { id = first.(i).id; was = first.(i).doc }) else Right (added first.(i)))
+    else Some (if in_window q i then Either.Left (gone first.(i).id first.(i).doc) else Right (added first.(i)))
   in
   List.partition_map Fun.id (List.filter_map at (List.sort_uniq Int.compare [ q.skip - 1; q.skip; wanted q - 1; wanted q ]))
 
@@ -214,8 +215,8 @@ let move_in_window q ~first ~more id now =
   in
   let next = match now with Some row when into >= 0 -> with_ row into rest | _ -> rest in
   if more && Array.length next < wanted q then raise Read_again;
-  let gone, come = crossed q first ~out ~into in
-  let moves = gone @ move id (shown_at q out first) (shown_at q into next) @ come in
+  let leave, come = crossed q first ~out ~into in
+  let moves = leave @ move id (shown_at q out first) (shown_at q into next) @ come in
   let let_go = if out >= 0 && into < 0 then [ id ] else [] in
   if Array.length next <= most q then { shown = First { first = next; more }; moves; let_go }
   else { shown = First { first = Array.sub next 0 (most q); more = true }; moves; let_go = next.(most q).id :: let_go }
@@ -237,7 +238,7 @@ let found q make = function
 
 let change q shown ~id ~place ~before ~after =
   if Option.is_some (Matcher.text q.selector) then raise Read_again;
-  let id = Diff.id_to_string id and row doc = row q (place, doc) in
+  let row doc = row q (place, doc) in
   match shown with
   | Not_kept -> { shown; moves = move id (found q (project q) before) (found q (project q) after); let_go = [] }
   | All all -> (
