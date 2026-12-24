@@ -223,6 +223,12 @@
 => [{"$numberInt":"1"},{"$numberInt":"3"},{"$numberInt":"6"},{"$numberInt":"7"}]
 {"q":{"$nor":[{"$expr":{"$gt":[{"$abs":"$age"},26]}},{"name":{"$regex":"^f"}}]}}
 => [{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"8"}]
+{"q":{"$and":[{"name":{"$exists":true},"$expr":{"$gt":[{"$abs":"$age"},26]}},{"name":"nobody","$expr":{"$gt":["$age",1]}}]}}
+=> []
+{"q":{"$or":[{"$or":[{"name":"nobody"},{"$expr":{"$gt":[{"$abs":"$age"},26]}}]},{"$or":[{"_id":{"$exists":true}},{"$expr":{"$gt":["$age",1]}}]}]}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"8"}]
+{"q":{"$nor":[{"$or":[{"name":"nobody"},{"$expr":{"$gt":[{"$abs":"$age"},26]}}]},{"$or":[{"_id":{"$exists":true}},{"$expr":{"$gt":["$age",1]}}]}]}}
+=> []
 # but a constant decides, wherever it stands
 {"q":{"$and":[{"$expr":{"$gt":[{"$abs":"$age"},26]}},{"$expr":false}]}}
 => []

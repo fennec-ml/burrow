@@ -209,6 +209,10 @@ and clause ~nested vars (name, (v : Bson.t)) =
     refuse 2 "unknown top level operator: %s. If you have a field name that starts with a '$' symbol, consider using $getField or $setField." name
   | _ -> field ()
 
+(* An [$and] in an [$and] is no level of its own, or what is computed there is asked for before the conditions that come after it. *)
+and conjuncts = function And l -> List.concat_map conjuncts l | node -> [ node ]
+and disjuncts = function Or l -> List.concat_map disjuncts l | node -> [ node ]
+
 (* Where there are many of them others go on in between: each may have to go through all of a large document. *)
 and prepare_all answer l =
   let last, first = List.partition computes (List.map prepare l) in
@@ -224,11 +228,11 @@ and prepare = function
   | Field (name, Near centre) -> let path = Path.parse name in Whole (fun doc -> Geo.is_in_range centre (fst (Geo.nearest centre path doc)))
   | Field (name, condition) ->
     At { path = Path.parse name; opens = opens condition; missing = missing condition; holds = meets condition; condition }
-  | And l -> All (prepare_all true l)
+  | And _ as node -> All (prepare_all true (conjuncts node))
   | Or l as node -> (
     (* many values of one field are found faster as an [$in] *)
-    match if Wide.few l then node else simplify node with Field _ as one -> prepare one | _ -> Any (prepare_all false l))
-  | Nor l -> None_of (prepare_all false l)
+    match if Wide.few l then node else simplify node with Field _ as one -> prepare one | _ -> Any (prepare_all false (disjuncts node)))
+  | Nor l -> None_of (prepare_all false (disjuncts (Or l)))
   | Text _ -> Whole (fun _ -> refuse 27 "text index required for $text query")
   | Doc { test; _ } -> test
 
@@ -267,10 +271,9 @@ let of_nodes t nodes = of_node t.collation t.selector (And nodes)
 let with_node t node = { (of_node t.collation t.selector node) with near = t.near; text = t.text; has_text = t.has_text }
 
 let near_of collation selector node =
-  let rec all = function And l -> List.concat_map all l | node -> [ node ] in
   (* where no document can match, it is still said from where they are to come *)
-  let conjuncts = match simplify node with Or [] -> all node | And l -> l | node -> [ node ] in
-  let near, others = List.partition_map (function Field (name, Near centre) -> Left (name, centre) | n -> if has_near n then misplaced () else Right n) conjuncts in
+  let all = match simplify node with Or [] -> conjuncts node | And l -> l | node -> [ node ] in
+  let near, others = List.partition_map (function Field (name, Near centre) -> Left (name, centre) | n -> if has_near n then misplaced () else Right n) all in
   match near with
   | [ (field, centre) ] -> Some { field; centre; others = of_node collation selector (And others) }
   | _ -> refuse 2 "Too many geoNear expressions"
