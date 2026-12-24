@@ -138,6 +138,21 @@ let%test_unit "groups by what is computed, with sums of it" =
   check (Printf.sprintf "%d groups, %d values that C does not know, %d that fail, %d of them with the same number" !groups !odd !failed !same_failure)
     (!groups > 10_000 && !odd > 20_000 && !failed > 200 && !same_failure > !failed * 9 / 10)
 
+(* What is computed once has one column for all that ask for it, and then the next ones have other numbers. *)
+let%test_unit "the same twice, and then something that C does not know everywhere" =
+  let docs = List.init 300 (fun n -> d [ ("g", Bson.Int (n mod 7)); ("a", Int n); ("b", Int (n mod 5)); ("l", Bson.Array [ Int n; Int 1 ]) ]) in
+  let last = d [ ("$last", d [ ("$sortArray", d [ ("input", Bson.str "$l"); ("sortBy", Int 1) ]) ]) ] in
+  let product = d [ ("$multiply", Bson.Array [ Bson.str "$a"; Bson.str "$b" ]) ] in
+  let sometimes = d [ ("$cond", Bson.Array [ d [ ("$gt", Bson.Array [ Bson.str "$b"; Int 2 ]) ]; last; Bson.str "$b" ]) ] in
+  with_table (fun txn table ->
+      fill txn table docs;
+      let sum name e = (name, d [ ("$sum", e) ]) in
+      let stage = d [ ("$group", d [ ("_id", Bson.str "$g"); sum "x" product; sum "y" product; sum "z" sometimes; sum "last" last; sum "again" sometimes ]) ] in
+      let pipeline, by = surely (compiled [ stage ]) in
+      odd := 0;
+      same (show stage) ~expected:(Array (Query.Aggregate.run pipeline (List.to_seq docs))) ~got:(Array (grouped (scanned txn table) by));
+      check (Printf.sprintf "%d values" !odd) (!odd > 300 && !odd < 600))
+
 (* A mongod computes what a group begins with for its first document only. *)
 let%test_unit "what cannot be computed is no mistake in documents that nobody asks for" =
   let docs = List.init 3000 (fun n -> d [ ("g", Int (n mod 700)); ("a", Int n); ("b", Int (if n < 1400 then 1 else 0)); ("l", Bson.Array [ Int n; Int (-n) ]) ]) in
