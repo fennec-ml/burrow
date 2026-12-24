@@ -52,6 +52,19 @@ let%test_unit "what it waits for it waits for here" =
       check "it has its result" (got = (7, 8));
       check "here and there" (List.rev !there = [ ("begins", false); ("went", true); ("still", true); ("waited", false); ("two", false) ]))
 
+let%test_unit "whoever counts for each domain hears where it goes on" =
+  Eio_main.run (fun _ ->
+      Elsewhere.use 1;
+      let home = Domain.self () and heard = ref [] in
+      let note what = heard := (what ^ if away ~from:home then " there" else " here") :: !heard in
+      let leave () = note "leaves"; fun () -> note "comes" in
+      let go () = check "it goes" (Elsewhere.go ~leave ()) in
+      Elsewhere.able (fun () -> go (); go (); Eio.Fiber.yield (); note "waited"; go ());
+      check_raises "and as it fails" (( = ) Exit) (fun () -> Elsewhere.able (fun () -> go (); raise Exit));
+      Elsewhere.use 0;
+      check_eq "in this order" ~show:(String.concat ", ")
+        ~expected:[ "leaves there"; "comes here"; "waited here"; "leaves there"; "comes here"; "leaves there"; "comes here" ] ~got:(List.rev !heard))
+
 exception Mine
 
 let%test_unit "it ends as it would here" =

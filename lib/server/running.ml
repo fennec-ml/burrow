@@ -87,12 +87,17 @@ let weigh t =
   see_heap t ~others:false;
   if holds t > t.memory then end_ t 146 (Printf.sprintf "the command would use more than %d MB of memory" (t.memory / 1024 / 1024))
 
+(* What others take while this one waits is theirs, and each domain counts for itself. The function that this gives is to be called where it goes on. *)
+let let_others t =
+  let held = Burrow.Store.held () - t.held and here = allocated () - t.allocated in
+  fun () -> t.held <- Burrow.Store.held () - held; t.allocated <- allocated () - here
+
 let make_room t =
   announce t;
   weigh t;
   t.outside <- max 0 (t.outside + Burrow.Store.held () - t.held);
   let turns = !Pace.turns in
-  if not (Burrow.Elsewhere.go ()) then Eio.Fiber.yield ();
+  if not (Burrow.Elsewhere.go ~leave:(fun () -> let_others t) ()) then Eio.Fiber.yield ();
   Pace.turns := turns;
   see_heap t ~others:true;
   t.allocated <- allocated ();
@@ -127,11 +132,6 @@ let look_and_adapt t =
 let step t =
   t.steps <- t.steps - 1;
   if t.steps <= 0 || holds_too_much t then look_and_adapt t
-
-(* What others allocate while this one waits is theirs. The function that this gives is to be called when it goes on. *)
-let let_others t =
-  let held = Burrow.Store.held () - t.held and own = allocated () - t.allocated in
-  fun () -> t.held <- Burrow.Store.held () - held; t.allocated <- allocated () - own
 
 (* What is waited for and the reason to wait no longer can come in the same moment. If both raised there would be two errors at once. *)
 

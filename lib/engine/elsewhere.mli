@@ -22,5 +22,7 @@ val able : (unit -> 'a) -> 'a
 
     If this fiber is cancelled, the work ends with its next {!go}. *)
 
-val go : unit -> bool
-(** Whether it goes on elsewhere from here. [false] if it was not begun with {!able}, or if there are as many already: then make room in another way. *)
+val go : ?leave:(unit -> unit -> unit) -> unit -> bool
+(** Whether it goes on elsewhere from here. [false] if it was not begun with {!able}, or if there are as many already: then make room in another way.
+
+    Whoever counts something that each domain has for itself gives [leave]: it is called there when the work comes back, and what it returns is called here. *)

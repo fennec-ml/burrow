@@ -189,6 +189,23 @@ let%test_unit "and what others hold while one waits is theirs" =
       in
       Eio.Fiber.both look sort)
 
+(* Each domain counts for itself what is held in it. *)
+let%test_unit "a server that has worked elsewhere a hundred times refuses no more than a new one" =
+  with_server ~max_command_memory:50_000_000 (fun server ->
+      let run = Client.run (server.connect ()) ~db:"t" in
+      let documents k = List.init 5000 (fun n -> d [ ("_id", i ((5000 * k) + n)); ("text", s (string_of_int (((5000 * k) + n) * 7919 mod 20_011))) ]) in
+      for k = 0 to 3 do is "inserted" "n" (i 5000) (run [ ("insert", s "many"); ("documents", l (documents k)) ]) done;
+      Burrow.Elsewhere.use 1;
+      Fun.protect ~finally:(fun () -> Burrow.Elsewhere.use 0) @@ fun () ->
+      let grouped = [ d [ ("$group", d [ ("_id", s "$text"); ("n", d [ ("$sum", i 1) ]) ]) ]; d [ ("$count", s "n") ] ] in
+      for k = 1 to 100 do
+        is (Printf.sprintf "group %d" k) "cursor.firstBatch.0.n" (i 20_000) (run [ ("aggregate", s "many"); ("pipeline", l grouped); ("cursor", d []) ]);
+        if k mod 10 = 0 then
+          match run [ ("distinct", s "many"); ("key", s "text") ] with
+          | Document (("values", Array all) :: _) when List.length all = 20_000 -> ()
+          | _ -> fail (Printf.sprintf "a distinct behind %d groups" k)
+      done)
+
 let%test_unit "what is wide takes no longer for each of its fields" =
   with_client (fun _ run ->
       let n = 20_000 in
