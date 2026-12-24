@@ -64,6 +64,9 @@
 #define put_decimal burrow_put_decimal
 #define spell_digits burrow_spell_digits
 #define whole_below burrow_whole_below
+/* order.h */
+#define compare_others burrow_compare_others
+#define compare_with_decimals burrow_compare_with_decimals
 /* total.h */
 #define add_at_once burrow_add_at_once
 /* gather.h */
@@ -73,7 +76,6 @@
 /* group.h */
 #define forget_groups burrow_forget_groups
 #define group_rows burrow_group_rows
-#define group_value burrow_group_value
 #define groups_of burrow_groups_of
 #define next_groups burrow_next_groups
 /* key.h */

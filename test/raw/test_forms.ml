@@ -7,58 +7,10 @@ external close : Burrow_raw.Source.t -> int array = "burrow_test_recode_close"
 let names = [| "one for all"; "slots"; "codes"; "doubles"; "whole numbers" |]
 let given = Array.make 5 0
 
-(* numbers of one kind, a few texts, or anything *)
-let value = function
-  | 0 -> Bson.Float (float_of_int (Random.int 9) /. 2.)
-  | 1 -> Int (Random.int 9)
-  | 2 -> if Random.int 5 = 0 then Float (Random_bson.pick [ 0.; -0.; nan; 2.; infinity; 1e300; 0.1 ]) else Int (Random.int 9)
-  | 3 -> Int64 (Random_bson.pick [ 9007199254740993L; 5L; 3L; Int64.min_int; Int64.max_int ])
-  | 4 -> Date (Int64.of_int (Random.int 9))
-  | 5 -> String (Random_bson.pick [ "a"; "b"; "a longer one, of more than eight" ])
-  | 6 -> Bool (Random.bool ())
-  | _ -> ( match Random_bson.value 1 with Regex _ -> Null | v -> v)
-
-let fields = [ "a"; "b"; "c"; "x.y" ]
-
-(* In a collection the values of a field are mostly alike, and often the documents came in the order of one, so that many of a group follow each other. *)
+(* Often the documents came in the order of one field, so that many of a group follow each other. *)
 let documents n =
-  let kinds = List.map (fun name -> (name, Random.int 9, Random.int 4)) fields in
-  let one _ =
-    let its (name, kind, all_there) =
-      if all_there = 0 && Random.int 5 = 0 then None else
-        let v = value (if Random.int 20 = 0 then 7 else kind) in
-        Some (if name = "x.y" then ("x", if Random.int 30 = 0 then Bson.array [ d [ ("y", v) ]; d [ ("y", Null) ] ] else d [ ("y", v) ]) else (name, v))
-    in
-    d (List.filter_map its kinds)
-  in
-  let docs = List.init n one and by = Random_bson.pick [ "a"; "b"; "c" ] in
+  let docs = Random_rows.documents n and by = Random_bson.pick [ "a"; "b"; "c" ] in
   if Random.int 3 > 0 then docs else List.stable_sort (fun a b -> Option.compare Bson.compare (Query.Path.get a by) (Query.Path.get b by)) docs
-
-let selector () =
-  let field () = Random_bson.pick fields and some () = value (Random.int 8) in
-  let condition () =
-    match Random.int 8 with
-    | 0 -> some ()
-    | 1 -> d [ ("$in", Bson.array (List.init (Random_bson.pick [ 1; 3; 12 ]) (fun _ -> some ()))) ]
-    | 2 -> d [ ("$ne", some ()) ]
-    | 3 -> d [ ("$exists", Bool (Random.bool ())) ]
-    | 4 -> let a = some () in d [ ("$gte", a); ("$lt", some ()) ]
-    | 5 -> d [ ("$not", d [ ("$gt", some ()) ]) ]
-    | _ -> d [ (Random_bson.pick [ "$gt"; "$gte"; "$lt"; "$lte"; "$eq" ], some ()) ]
-  in
-  let one () = d [ (field (), condition ()) ] in
-  match Random.int 5 with
-  | 0 -> d [ ("$or", Bson.array [ one (); one () ]) ]
-  | 1 -> d [ ("$and", Bson.array [ one (); one () ]) ]
-  | 2 -> d [ ("$expr", d [ (Random_bson.pick [ "$gt"; "$eq"; "$lte"; "$ne" ], Bson.array [ Bson.str ("$" ^ field ()); d [ ("$literal", some ()) ] ]) ]) ]
-  | _ -> one ()
-
-let group () =
-  let field () = Bson.str ("$" ^ Random_bson.pick fields) in
-  let id = match Random.int 6 with 0 -> Bson.Null | 1 | 2 -> d [ ("p", field ()); ("q", field ()) ] | _ -> field () in
-  let of_what kind = if List.mem kind [ "$sum"; "$avg" ] || Random.int 6 > 0 then field () else Bson.str "$$ROOT" in
-  let fold n = let kind = Random_bson.pick [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ] in (Printf.sprintf "f%d" n, d [ (kind, of_what kind) ]) in
-  d [ ("$group", d (("_id", id) :: ("n", d [ ("$sum", Bson.int 1) ]) :: List.init (Random.int 5) fold)) ]
 
 let%test_unit "every form of every field, for conditions and groups" =
   Random.init 17;
@@ -70,9 +22,9 @@ let%test_unit "every form of every field, for conditions and groups" =
         List.iteri (fun n doc -> L.put txn table (key n) (Codec.encode doc)) docs;
         let raws = all txn table () in
         for _ = 1 to 6 do
-          let vars = vars (Random_bson.pick (None :: None :: None :: collations)) in
+          let vars = vars (if Random.bool () then None else Random_bson.pick collations) in
           let collation = vars.collation in
-          let selector = if Random.int 4 = 0 then d [] else selector () and stage = group () in
+          let selector = if Random.int 4 = 0 then d [] else Random_rows.selector docs and stage = Random_rows.group () in
           let m = Query.Matcher.compile ~vars selector in
           let pipeline = Query.Aggregate.compile ~vars [ stage ] in
           let by = fst (Option.get (Query.Aggregate.grouping pipeline)) in

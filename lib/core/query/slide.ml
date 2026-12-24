@@ -14,7 +14,7 @@ let total result () =
   let t = Total.make () and widest = ref 0 in
   let add (v : Bson.t) =
     widest := Int.max !widest (match v with Decimal128 _ -> 2 | Float _ -> 1 | _ -> 0);
-    Total.add t v
+    Total.enter t v
   in
   let sum () =
     if not (Total.is_whole t) then Total.sum t
@@ -22,7 +22,7 @@ let total result () =
       let sum = if !widest = 1 then Bson.Float (Total.double t) else Total.sum t in
       Option.fold ~none:sum ~some:Num.of_int64 (Num.to_long sum)
   in
-  { add; remove = Total.remove t; result = (fun () -> result t (sum ())) }
+  { add; remove = Total.leave t; result = (fun () -> result t (sum ())) }
 
 let sum = total (fun _ sum -> sum)
 let average = total (fun t sum -> match Total.count t with 0 -> Null | n -> Num.over sum (Int n))
@@ -80,16 +80,16 @@ let covariance ~sample () =
   let add p x y =
     let off = Num.minus x (mean p p.xs) in
     p.n <- p.n + 1;
-    Total.add p.xs x;
-    Total.add p.ys y;
-    if p.n > 1 then Total.add p.products (Num.times off (Num.minus y (mean p p.ys)))
+    Total.enter p.xs x;
+    Total.enter p.ys y;
+    if p.n > 1 then Total.enter p.products (Num.times off (Num.minus y (mean p p.ys)))
   in
   let remove p x y =
     let off = Num.minus y (mean p p.ys) in
     p.n <- p.n - 1;
-    Total.remove p.xs x;
-    Total.remove p.ys y;
-    if p.n = 0 then pairs := no_pairs () else Total.remove p.products (Num.times (Num.minus x (mean p p.xs)) off)
+    Total.leave p.xs x;
+    Total.leave p.ys y;
+    if p.n = 0 then pairs := no_pairs () else Total.leave p.products (Num.times (Num.minus x (mean p p.xs)) off)
   in
   let result () : Bson.t =
     let p = !pairs in
@@ -99,7 +99,7 @@ let covariance ~sample () =
     else if is_finite wild then share p.products by
     else Num.plus (share p.products by) wild
   in
-  { add = pair add Total.add; remove = pair remove Total.remove; result }
+  { add = pair add Total.enter; remove = pair remove Total.leave; result }
 
 (* ---- the ends of an order ------------------------------------------------------------------------ *)
 
@@ -219,11 +219,11 @@ let integral ~unit () =
   in
   let add v =
     let p = read v in
-    if Sorted.size points > 0 then Total.add sum (area (Sorted.get points (Sorted.size points - 1)) p);
+    if Sorted.size points > 0 then Total.enter sum (area (Sorted.get points (Sorted.size points - 1)) p);
     Sorted.add points p
   and remove v =
     let p = read v in
-    if Sorted.size points > 1 then Total.remove sum (area p (Sorted.get points 1));
+    if Sorted.size points > 1 then Total.leave sum (area p (Sorted.get points 1));
     Sorted.remove points p
   in
   let result () : Bson.t =

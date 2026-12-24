@@ -1,12 +1,17 @@
-/* Sums: Query.Total does the same with the same numbers, but for decimals. */
+/* Sums: Query.Total does the same with the same numbers. */
 
 #ifndef BURROW_TOTAL_H
 #define BURROW_TOTAL_H
 
-#include "batch.h"
+#include "decimal.h"
+#include "order.h"
 
-/* A sum, what rounding took from it, and the same without that care, which knows infinities. How many numbers there were, and of which kinds. */
-typedef struct { double sum, lost, plain; uint64_t numbers : 62, longs : 1, doubles : 1; } total;
+/* Decimals have a sum of their own, which is there once one has come. [shown]: the same for OCaml. */
+typedef struct { decimal sum; uint64_t numbers; uint8_t shown[16]; } decimals;
+
+/* A sum, what rounding took from it, and the same without that care, which knows infinities. How many numbers there were but for decimals, and of which
+   kinds. */
+typedef struct { double sum, lost, plain; uint64_t numbers : 62, longs : 1, doubles : 1; decimals *decimals; } total;
 
 static inline void add_double(total *t, double x) {
   const double sum = t->sum, part = x + t->lost, taken = t->lost - (part - x), whole = sum + part, back = whole - sum;
@@ -20,16 +25,15 @@ static inline double high_half(int64_t n) { return (double)(n / (1ll << 32) * (1
 static inline double low_half(int64_t n) { return (double)(n % (1ll << 32)); }
 static inline void add_long(total *t, int64_t n) { add_double(t, low_half(n)); add_double(t, high_half(n)); }
 
-/* What is no number does not count. False for what only OCaml can add. */
-static inline int add_slot(total *t, const slot *s) {
+/* What is no number does not count, and a decimal does so elsewhere. */
+static inline void add_number(total *t, const slot *s) {
   switch (s->type) {
     case DOUBLE: add_double(t, s->real); t->doubles = 1; break;
     case INT32: add_double(t, (double)s->whole); break;
     case INT64: add_long(t, s->whole); t->longs = 1; break;
-    default: return s->type != DECIMAL && s->type != ODD;
+    default: return;
   }
   t->numbers++;
-  return 1;
 }
 
 /* Many doubles for one total, without counting them. The first one does nothing and is 0 if they have to be added one after the other. */

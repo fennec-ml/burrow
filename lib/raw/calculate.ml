@@ -5,7 +5,7 @@ type t = { handle : nativeint; collation : Collation.t option; pace : unit -> un
 (* which only C makes: a value, and a sum *)
 type state =
   | Place of { at : int; size : int; kind : int }
-  | Total of { floats : Total.floats; ints : int; longs : int; doubles : int }
+  | Total of { floats : Total.floats; ints : int; longs : int; doubles : int; decimals : int; exact : int  (** where their sum is *) }
 [@@warning "-unused-constructor"]
 
 type group = { documents : int; by : state list; states : state list }
@@ -44,7 +44,13 @@ let give ?(times = 1) ?(passing = false) t raws = give t.handle times passing ra
 
 let missing = function Place { kind = 0; _ } -> true | _ -> false
 let value = function Place { at; size; kind } -> Raw.value ~at ~size ~kind | Total _ -> Null
-let total = function Total { floats; ints; longs; doubles } -> Total.given floats ~ints ~longs ~doubles | Place _ -> Total.make ()
+let decimal at = Bson.decimal (Raw.value ~at ~size:16 ~kind:0x13)
+
+let total = function
+  | Total { floats; ints; longs; doubles; decimals; exact } ->
+    Total.given floats ~ints ~longs ~doubles ~decimals ~exact:(if decimals = 0 then Decimal.zero else decimal exact)
+  | Place _ -> Total.make ()
+
 let rec all t () = match next t.handle with [] -> Seq.Nil | groups -> Seq.append (List.to_seq groups) (all t) ()
 
 let groups t grouping outputs =

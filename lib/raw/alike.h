@@ -8,6 +8,7 @@
 
 #include "batch.h"
 #include "compare.h"
+#include "decimal.h"
 #include "hash.h"
 
 /* The type of a key that lies elsewhere: what encode of key.h makes of a document or an array, and with a collation of a text. */
@@ -25,6 +26,19 @@ static inline void number_as_key(slot *s) {
   if (__builtin_expect(x != x, 0)) { s->names = NO_NUMBER; s->size = (uint32_t)((uint64_t)s->whole >> 32); s->real = NAN; }
 }
 
+/* A decimal that is as much as a double or an int64 is the same as that. Any other has to be written. */
+static inline int decimal_as_key(slot *s) {
+  const decimal d = decimal_at(s->at);
+  double f;
+  if (d.kind != FINITE) { s->type = DOUBLE; s->real = d.kind == NOT_A_NUMBER ? NAN : d.is_negative ? -INFINITY : INFINITY; return 1; }
+  if (double_below(&d, &f) == ITSELF) { s->type = DOUBLE; s->real = d.is_negative && f > 0 ? -f : f; return 1; }
+  int64_t n;
+  if (f < 0x1p53 || whole_below(&d, &n) != ITSELF) return 0;
+  s->type = INT64;
+  s->whole = d.is_negative ? -n : n;
+  return 1;
+}
+
 /* The key of a value in its place. 0 if it has to be written, or is nothing that C knows. */
 static inline int as_key(slot *s, value letters) {
   s->names = s->type;
@@ -35,6 +49,7 @@ static inline int as_key(slot *s, value letters) {
       if (compare_long_double(s->whole, f) == 0) { s->type = DOUBLE; s->real = f; }
       return 1;
     }
+    case DECIMAL: return decimal_as_key(s);
     case BOOL: s->whole = s->whole != 0; return 1;
     case TIMESTAMP: s->whole = (int64_t)load64(s->at); return 1;
     case UNDEFINED: s->type = NOTHING; s->whole = 0; return 1;
@@ -66,7 +81,7 @@ static inline raw shown(slot *s) {
   return in_place(s);
 }
 
-/* whether all of a key is in its slot, but for its type */
+/* Whether all of a key is in its slot, but for its type. What a decimal was is still where that was. */
 static inline int is_short(int type) {
   return is_here(type) || type == TIMESTAMP || type == NOTHING || type == ABSENT || type == MIN_KEY || type == MAX_KEY;
 }

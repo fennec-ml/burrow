@@ -51,6 +51,9 @@ typedef struct {
   batch now;
   uint32_t done, at_once;
   size_t in_row;              /* what is done of a row with many elements, see values_in_part */
+  slot *values;               /* ROWS of them, once there are such rows */
+  uint32_t n_values;
+  enum outcome of_values;
   uint64_t chosen[WORDS], doubted[WORDS];
   size_t arrived;
 } calculation;
@@ -132,41 +135,63 @@ static size_t decide(calculation *c) {
   return work;
 }
 
+/* These rows of a batch with one field, in which the values of a distinct are. */
+static enum outcome group_these(calculation *c, const vector *v, const uint64_t *rows, uint32_t n) {
+  const batch b = { .rows = n, .passing = c->now.passing, .fields = v };
+  return group_rows(c->groups, &b, rows, 1, c->letters);
+}
+
+static enum outcome group_values(calculation *c) {
+  const vector v = { .form = SLOTS, .slots = c->values };
+  const uint32_t n = c->n_values;
+  uint64_t all[WORDS];
+  set_all(all, n);
+  c->n_values = 0;
+  return group_these(c, &v, all, n);
+}
+
 static int visit(void *context, raw v) {
   calculation *c = context;
-  return v.type == ABSENT || v.type == EMPTY || group_value(c->groups, v, c->now.passing, c->letters) == DONE;
+  if (v.type == ABSENT || v.type == EMPTY) return 1;
+  c->values[c->n_values++] = as_slot(v);
+  return c->n_values < ROWS || (c->of_values = group_values(c)) == DONE;
 }
 
-static enum outcome group_these(calculation *c, uint64_t *rows) {
-  const enum outcome o = group_rows(c->groups, &c->now, rows, 1, c->letters);
-  memset(rows, 0, words(c->now.rows) * 8);
-  return o;
-}
-
-/* All values that the rows have, in their order: most rows have one, and go together, but some have an array with up to a million of them. */
+/* All values that the rows have, in their order. Mostly each has one. But some can have an array with up to a million of them, and then all values become rows
+   of batches of their own. */
 static enum outcome group_elements(calculation *c) {
   const vector *v = &c->now.fields[c->of_elements];
-  uint64_t single[WORDS] = { 0 };
   size_t size = 0;
+  if (c->done == 0 && !c->in_row) {
+    const uint64_t types = types_in(v, c->chosen, c->now.rows);
+    if (!(types & (ONE_TYPE(ARRAY) | ONE_TYPE(INSIDE) | ONE_TYPE(ODD)))) {
+      uint64_t rows[WORDS], here = ~ONE_TYPE(ABSENT);
+      for (uint32_t w = 0; w < words(c->now.rows); w++) {
+        slot made[64];
+        rows[w] = types & ~here && c->chosen[w] ? c->chosen[w] & of_types(here, word_of(v, w, c->chosen[w], made), rows_in(w, c->now.rows)) : c->chosen[w];
+      }
+      c->done = c->now.rows;
+      return group_these(c, v, rows, c->now.rows);
+    }
+  }
+  if (!c->values && !(c->values = malloc(ROWS * sizeof(slot)))) return NO_MEMORY;
+  c->of_values = DONE;
   for (; c->done < c->now.rows && size < PART; c->done++) {
     if (!has_bit(c->chosen, c->done)) continue;
     const slot s = slot_at(v, c->done);
-    if (s.type == ODD) return NOT_KNOWN;
-    if (s.type != INSIDE && s.type != ARRAY) { if (s.type != ABSENT) set_bit(single, c->done); continue; }
-    if (c->in_row == 0) {
-      const enum outcome o = group_these(c, single);
-      if (o != DONE) return o;
-    }
+    uint8_t room[8];
     value path = 0;
+    if (s.type == ODD) return NOT_KNOWN;
     if (s.type == INSIDE) {
       path = c->elements;
       for (uint32_t names = s.names; names > 0; names--) path = rest_of(path);
     }
-    if (!values_in_part(path, (raw){ s.at, s.size, ARRAY }, &c->in_row, visit, c)) return NOT_KNOWN;
-    if (c->in_row) return DONE;
+    if (s.type != INSIDE && s.type != ARRAY) { if (!visit(c, as_raw(&s, room))) return c->of_values; continue; }
+    if (!values_in_part(path, (raw){ s.at, s.size, ARRAY }, &c->in_row, visit, c)) return c->of_values == DONE ? NOT_KNOWN : c->of_values;
+    if (c->in_row) break;
     size += s.size;
   }
-  return group_these(c, single);
+  return c->n_values ? group_values(c) : DONE;
 }
 
 static enum outcome group_some(calculation *c) {
@@ -236,6 +261,7 @@ static int go_on(calculation *c, int *rc) {
 static void forget_calculation(calculation *c) {
   free(c->own.given);
   free(c->found);
+  free(c->values);
   forget_groups(c->groups);
   forget(c->asked);
   free(c);
@@ -264,7 +290,11 @@ static int begin(calculation *c, value asked, value collation) {
     c->whole |= all[i].field == WHOLE;
   }
   c->folds = n_by + n_folds;
-  if (Is_some(Field(asked, ELEMENTS))) { c->elements = Some_val(Field(asked, ELEMENTS)); c->of_elements = by_fields[0]; }
+  if (Is_some(Field(asked, ELEMENTS))) {
+    c->elements = Some_val(Field(asked, ELEMENTS));
+    c->of_elements = by_fields[0];
+    by_fields[0] = 0; /* see group_these */
+  }
   if (Is_some(Field(asked, TEST)) && !(c->condition = condition_of(Some_val(Field(asked, TEST)), &c->asked))) return 0;
   c->own.source = (source){ next_batch, fill_batch, NULL };
   c->own.gathering = gathering_of(fields, Int_val(Field(asked, DECIDING)), &c->asked);

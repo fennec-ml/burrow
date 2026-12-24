@@ -4,6 +4,8 @@
 #include <math.h>
 
 #include "alike.h"
+#include "decimal.h"
+#include "order.h"
 
 /* Calculation.test */
 enum { Of_field, All, Any, Not_all, None_of };
@@ -21,9 +23,11 @@ struct condition {
   value test;
   enum { ASKED, RANGE, ONE_OF } quick;
   int without;      /* whether a row passes that has no such field */
-  int of_dates;     /* RANGE: of these, or of numbers */
-  double least, most;
-  int64_t from, to; /* the same for whole numbers and dates; there are none if [to] comes before [from] */
+  slot bound;       /* RANGE: what comes before it, after it, or is the same */
+  int before, after, same;
+  int of_dates;
+  double least, most; /* the doubles in there, */
+  int64_t from, to;   /* and the whole numbers, or dates; there are none if [to] comes before [from] */
   const slot *keys; /* ONE_OF: as alike.h makes them */
   uint32_t n_keys, *places, mask; /* by the hash of a key its number and one, if they are many */
 };
@@ -53,6 +57,14 @@ static int constant(value v, slot *s, arena **all) {
       *s = (slot){ .type = STRING, .size = (uint32_t)n + 5, .at = at };
       return 1;
     }
+    case Decimal128: {
+      decimal d;
+      uint8_t *at = decimal_of_text((bytes)String_val(x), string_size(x), &d) ? allot(all, 16) : NULL;
+      if (!at) return 0;
+      put_decimal(at, &d);
+      *s = (slot){ .type = DECIMAL, .size = 16, .at = at };
+      return 1;
+    }
     case Object_id: {
       uint8_t *at = string_size(x) == 24 ? allot(all, 12) : NULL;
       for (int i = 0; at && i < 12; i++) {
@@ -69,31 +81,84 @@ static int constant(value v, slot *s, arena **all) {
 
 /* ---- ranges -------------------------------------------------------------------------------------------------------------- */
 
+/* The greatest double and the greatest whole number that are not greater than a number, and whether each is that number. A whole one that has no room in an
+   int64 is the least one, but then there is [none]. */
+typedef struct { double real; int64_t whole; int is_real, is_whole, none; } below;
+
+static below below_double(double x) {
+  below b = { .real = x, .is_real = 1 };
+  if (x < -0x1p63) b.none = 1;
+  else if (x >= 0x1p63) b.whole = INT64_MAX;
+  else { b.whole = (int64_t)floor(x); b.is_whole = floor(x) == x; }
+  return b;
+}
+
+static below below_long(int64_t n) {
+  below b = { .real = (double)n, .whole = n, .is_whole = 1 };
+  const int c = compare_long_double(n, b.real);
+  if (c < 0) b.real = nextafter(b.real, -INFINITY);
+  b.is_real = c == 0;
+  return b;
+}
+
+static below below_decimal(const decimal *d) {
+  if (d->kind != FINITE) return below_double(d->is_negative ? -INFINITY : INFINITY);
+  below b = { 0 };
+  b.is_real = double_below(d, &b.real) == ITSELF;
+  const int whole = whole_below(d, &b.whole);
+  b.is_whole = whole == ITSELF;
+  if (!d->is_negative) { if (whole == BEYOND) b.whole = INT64_MAX; return b; }
+  b.real = b.is_real ? -b.real : nextafter(-b.real, -INFINITY);
+  if (whole == BEYOND) { b.is_whole = compare_with_double(d, -0x1p63) == 0; b.whole = INT64_MIN; b.none = !b.is_whole; }
+  else b.whole = -b.whole - !b.is_whole;
+  return b;
+}
+
+/* 0 if the bound is none of a range: another type, or not a number, which comes before all numbers but is in no range with them. */
 static int is_range(condition *c, int tag, const slot *bound) {
-  const int below = tag == Lt || tag == Lte, above = tag == Gt || tag == Gte, equal = tag != Lt && tag != Gt;
+  below b;
+  c->bound = *bound;
+  c->before = tag == Lt || tag == Lte;
+  c->after = tag == Gt || tag == Gte;
+  c->same = tag != Lt && tag != Gt;
+  c->of_dates = bound->type == DATE;
+  switch (bound->type) {
+    case DOUBLE: if (bound->real != bound->real) return 0; b = below_double(bound->real); break;
+    case INT64: case DATE: b = below_long(bound->whole); break;
+    case DECIMAL: {
+      const decimal d = decimal_at(bound->at);
+      if (d.kind == NOT_A_NUMBER) return 0;
+      b = below_decimal(&d);
+      break;
+    }
+    default: return 0;
+  }
+  /* the first and the last ones that are in it, or NAN: no number is that far */
+  const int real = b.is_real && c->same, whole = b.is_whole && c->same;
+  c->least = c->before ? -INFINITY : real ? b.real : c->after && b.real < INFINITY ? nextafter(b.real, INFINITY) : NAN;
+  c->most = c->after ? INFINITY : real || (c->before && !b.is_real) ? b.real : c->before && b.real > -INFINITY ? nextafter(b.real, -INFINITY) : NAN;
+  int any = 1;
   c->from = INT64_MIN;
   c->to = INT64_MAX;
-  if (bound->type == DATE) {
-    const int64_t d = bound->whole;
-    c->of_dates = 1;
-    /* nothing comes before the first one */
-    if (!equal && d == (below ? INT64_MIN : INT64_MAX)) { c->from = 1; c->to = 0; return 1; }
-    if (!below) c->from = d + !equal;
-    if (!above) c->to = d - !equal;
-    return 1;
+  if (!c->before && !b.none) {
+    if (whole) c->from = b.whole;
+    else if (c->after && b.whole < INT64_MAX) c->from = b.whole + 1;
+    else any = 0;
   }
-  double b;
-  if (bound->type == DOUBLE) b = bound->real;
-  else if (bound->type == INT64 && compare_long_double(bound->whole, (double)bound->whole) == 0) b = (double)bound->whole;
-  else return 0;
-  if (b != b) return 0;
-  /* NAN: no number is that far */
-  c->least = below ? -INFINITY : equal ? b : b == INFINITY ? NAN : nextafter(b, INFINITY);
-  c->most = above ? INFINITY : equal ? b : b == -INFINITY ? NAN : nextafter(b, -INFINITY);
-  if (!(c->least < 0x1p63) || !(c->most >= -0x1p63)) { c->from = 1; c->to = 0; return 1; }
-  if (c->least > -0x1p63) c->from = (int64_t)ceil(c->least);
-  if (c->most < 0x1p63) c->to = (int64_t)floor(c->most);
+  if (!c->after) {
+    if (!b.none && (whole || (c->before && !b.is_whole))) c->to = b.whole;
+    else if (!b.none && c->before && b.whole > INT64_MIN) c->to = b.whole - 1;
+    else any = 0;
+  }
+  if (!any) { c->from = 1; c->to = 0; }
   return 1;
+}
+
+/* the same for decimals, one by one */
+static inline int is_decimal_in(const condition *c, const slot *s) {
+  if (c->of_dates || decimal_at(s->at).kind == NOT_A_NUMBER) return 0;
+  const int order = compare_with_decimals(s, &c->bound);
+  return order < 0 ? c->before : order > 0 ? c->after : c->same;
 }
 
 /* ---- one of these ----------------------------------------------------------------------------------------------------------- */
@@ -176,7 +241,7 @@ const condition *condition_of(value test, arena **all) {
 /* ---- asking -------------------------------------------------------------------------------------------------------------------------- */
 
 /* What is several values, or not to be known here is left to filter.c, and all that is of another type than what is asked for does not pass. */
-#define FOR_FILTER (ONE_TYPE(INSIDE) | ONE_TYPE(ODD) | ONE_TYPE(ARRAY) | ONE_TYPE(DECIMAL))
+#define FOR_FILTER (ONE_TYPE(INSIDE) | ONE_TYPE(ODD) | ONE_TYPE(ARRAY))
 
 static inline enum answer answer_of(const condition *c, const slot *s, size_t *work) {
   if (s->type == ABSENT) return c->without ? YES : NO;
@@ -185,6 +250,7 @@ static inline enum answer answer_of(const condition *c, const slot *s, size_t *w
     case DOUBLE: return !c->of_dates && s->real >= c->least && s->real <= c->most ? YES : NO;
     case INT32: case INT64: return !c->of_dates && s->whole >= c->from && s->whole <= c->to ? YES : NO;
     case DATE: return c->of_dates && s->whole >= c->from && s->whole <= c->to ? YES : NO;
+    case DECIMAL: return is_decimal_in(c, s) ? YES : NO;
     default: return NO;
   }
   slot key = *s;
@@ -209,7 +275,7 @@ static uint64_t longs_between(const int64_t *x, uint32_t n, int64_t from, int64_
   return bits;
 }
 
-/* The same with values of any types. [others]: whom to ask filter.c about. */
+/* The same with values of any types. [others]: who has to be asked one by one. */
 static uint64_t slots_between(const condition *c, const slot *s, uint32_t n, uint64_t *others) {
   const uint64_t reals = c->of_dates ? 0 : ONE_TYPE(DOUBLE), wholes = c->of_dates ? ONE_TYPE(DATE) : ONE_TYPE(INT32) | ONE_TYPE(INT64);
   const double least = c->least, most = c->most;
@@ -219,7 +285,7 @@ static uint64_t slots_between(const condition *c, const slot *s, uint32_t n, uin
     const int type = s[i].type & 63;
     const uint64_t real = (s[i].real >= least) & (s[i].real <= most), whole = (s[i].whole >= from) & (s[i].whole <= to);
     bits |= ((real & reals >> type) | (whole & wholes >> type)) << i;
-    left |= (FOR_FILTER >> type & 1) << i;
+    left |= ((FOR_FILTER | ONE_TYPE(DECIMAL)) >> type & 1) << i;
   }
   *others = left;
   return bits;

@@ -11,8 +11,8 @@ val close : t -> unit
 
 (** {2 What comes to it}
 
-    Each of these can come after the other. They are [false] if there is something that only OCaml knows, like a decimal in a sum, or with a collation a letter
-    that is not an English one: then all has to begin again there. *)
+    Each of these can come after the other. They are [false] if there is something that only OCaml knows, like the values of an array on the way to a field
+    that is grouped by, or with a collation a letter that is not an English one: then all has to begin again there. *)
 
 val follow : t -> Scan.t -> bool
 (** All documents that this scan leads to, and that pass the test if there is one. *)

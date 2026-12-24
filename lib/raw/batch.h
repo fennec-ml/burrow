@@ -144,6 +144,33 @@ static inline const slot *slots_of(const vector *v, uint32_t rows, slot *room) {
   return room;
 }
 
+/* The same for these rows of one word, in this room if it is none of its own. What the others are is not said. */
+static inline const slot *word_of(const vector *v, uint32_t w, uint64_t rows, slot made[64]) {
+  if (v->form == SLOTS) return v->slots + 64 * w;
+  memset(made, 0, 64 * sizeof(slot));
+  for_each_bit(i, rows) made[i] = slot_at(v, 64 * w + (uint32_t)i);
+  return made;
+}
+
+/* A bit for each type that these rows have, and maybe for others. */
+static inline uint64_t types_in(const vector *v, const uint64_t *rows, uint32_t n) {
+  uint64_t types = 0;
+  if (v->form == SAME) return ONE_TYPE(v->slots[0].type);
+  if (v->form == CODES) {
+    for (uint32_t i = 0; i < v->count; i++) types |= ONE_TYPE(v->slots[i].type);
+    return types;
+  }
+  for (uint32_t w = 0; w < words(n); w++) {
+    uint64_t left = rows[w];
+    if (v->form == LONGS) types |= ONE_TYPE(v->type);
+    else if (v->form == DOUBLES) types |= ONE_TYPE(DOUBLE) | ONE_TYPE(INT32);
+    if (v->form != SLOTS) left &= v->others ? v->others[w] : 0;
+    if (left == ~0ull) types |= types_of(v->slots + 64 * w, 64);
+    else for_each_bit(i, left) types |= ONE_TYPE(v->slots[64 * w + i].type);
+  }
+  return types;
+}
+
 /* ---- all of it ------------------------------------------------------------------------------------------------ */
 
 /* The vectors are good until the next one comes. What their slots point to, and the documents, stay until the transaction ends, unless they are

@@ -1,7 +1,7 @@
 (* only floats, so that they lie flat in the record *)
 type floats = { mutable sum : float; mutable lost : float; mutable plain : float }
 
-(* The exact sum of the decimals, and how many numbers of each kind there are. Infinities and NaN are only counted, once more. *)
+(* The exact sum of the decimals, and how many numbers of each kind there are. Infinities and NaN are only counted, once more, unless they stay. *)
 type t = {
   floats : floats;
   mutable exact : Decimal.t;
@@ -15,8 +15,8 @@ type t = {
 }
 
 let floats () = { sum = 0.; lost = 0.; plain = 0. }
-let given floats ~ints ~longs ~doubles = { floats; exact = Decimal.zero; ints; longs; doubles; decimals = 0; infinite = 0; negative = 0; nan = 0 }
-let make () = given (floats ()) ~ints:0 ~longs:0 ~doubles:0
+let given floats ~ints ~longs ~doubles ~decimals ~exact = { floats; exact; ints; longs; doubles; decimals; infinite = 0; negative = 0; nan = 0 }
+let make () = given (floats ()) ~ints:0 ~longs:0 ~doubles:0 ~decimals:0 ~exact:Decimal.zero
 let count t = t.ints + t.longs + t.doubles + t.decimals
 let is_whole t = t.doubles + t.decimals = 0
 
@@ -42,7 +42,8 @@ let add_long t sign n =
 let change_wild t f by =
   if Float.is_nan f then t.nan <- t.nan + by else if f > 0. then t.infinite <- t.infinite + by else t.negative <- t.negative + by
 
-let change t (v : Bson.t) by =
+(* An infinity that stays makes the sum of its kind what it is, and one that can go again is only counted. *)
+let change ~stays t (v : Bson.t) by =
   let sign = float_of_int by in
   match v with
   | Int n when Bson.is_int32 n -> add_float t.floats (sign *. float_of_int n); t.ints <- t.ints + by
@@ -51,17 +52,19 @@ let change t (v : Bson.t) by =
     if by < 0 && n = Int64.min_int then (add_long t.floats 1. Int64.max_int; add_long t.floats 1. 1L) else add_long t.floats sign n;
     t.longs <- t.longs + by
   | Float f ->
-    if Float.is_finite f then add_float t.floats (sign *. f) else change_wild t f by;
+    if stays || Float.is_finite f then add_float t.floats (sign *. f) else change_wild t f by;
     t.doubles <- t.doubles + by
   | Decimal128 _ ->
     ( match Bson.decimal v with
-      | Finite _ as d -> t.exact <- Decimal.add t.exact (if by < 0 then Decimal.neg d else d)
-      | d -> change_wild t (Decimal.to_float d) by);
+      | (Infinity _ | Nan) as d when not stays -> change_wild t (Decimal.to_float d) by
+      | d -> t.exact <- Decimal.add t.exact (if by < 0 then Decimal.neg d else d));
     t.decimals <- t.decimals + by
   | _ -> ()
 
-let add t v = change t v 1
-let remove t v = change t v (-1)
+let add t v = change ~stays:true t v 1
+let enter t v = change ~stays:false t v 1
+let leave t v = change ~stays:false t v (-1)
+
 let float { sum; plain; _ } = if Float.is_nan sum then plain else sum
 
 let clear f =
@@ -78,7 +81,7 @@ let wild t =
 
 let decimal t =
   match wild t with
-  | Some f -> Decimal.of_float f
+  | Some f -> Decimal.(add t.exact (of_float f))
   | None -> Decimal.(add t.exact (add (of_float ~digits:34 (float t.floats)) (of_float ~digits:34 t.floats.lost)))
 
 let double t =

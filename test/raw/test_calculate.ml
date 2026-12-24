@@ -103,7 +103,7 @@ let%test_unit "random groups, and distinct values, of random documents that pass
             compare_with (if test = None then path else show selector ^ " " ^ path) ~sorted:true (fun () -> Query.Distinct.values ?collation parsed (List.to_seq (Lazy.force docs))) (values ?collation ?test ~matches from parsed)
         done
       done);
-  check (Printf.sprintf "C did %d of %d, and asked about %d documents" !in_c !asked !doubted) (2 * !in_c > !asked && !doubted > 100)
+  check (Printf.sprintf "C did %d of %d, and asked about %d documents" !in_c !asked !doubted) (10 * !in_c > 9 * !asked && !doubted > 100)
 
 (* What it knows of them grows, a little with each batch. *)
 let%test_unit "very many groups" =
