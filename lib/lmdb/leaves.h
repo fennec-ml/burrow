@@ -25,6 +25,16 @@ typedef struct { MDB_val key, data; int sure; /* for whoever reads them, nothing
 
 enum { LONGEST_KEY = 4096 /* longer than any that LMDB takes */, TOGETHER = 32 /* as many as [find_all] looks up in one go */ };
 
+/* What is on its way for somebody who goes through a table; see ahead.c. A leaf is known by what [left] is when the way is there. */
+typedef struct {
+  uint64_t since, look; /* the last look at the clock, and the leaf before which the next one is */
+  uint64_t leaf;        /* the documents that have pages of their own, up to an entry of this leaf */
+  uint32_t entry;
+  uint32_t pages;       /* so many of these are not used yet */
+  uint32_t leaves;      /* so many leaves behind the one where the way was at the last look */
+  uint32_t pace;        /* so many leaves from one look to the next */
+} coming;
+
 /* A way through a table. LMDB does not know of it, so there is nothing to close. One with only zeros in it is at its end. */
 typedef struct {
   uint64_t cursor[52];
@@ -32,6 +42,7 @@ typedef struct {
   MDB_val lo, hi;
   uint32_t at, end; /* what is left of the leaf */
   int backwards, more; /* more: the next leaf counts, too */
+  coming ahead;
 } walk;
 
 /* From lo to before hi, or that turned around. An empty lo is before everything, and no hi.mv_data behind it. */
@@ -67,6 +78,7 @@ typedef struct {
   void *leaf;
   uint32_t at, row; /* row: how many were beside one another */
   int step;
+  uint32_t trusts, pace; /* so many times before the next look at the clock, and how many it were after the last one; see is_time_to_look */
 } finder;
 
 /* The data for each key, and where the key itself lies; data.mv_data is NULL if there is no such record. */

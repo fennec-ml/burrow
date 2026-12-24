@@ -173,6 +173,32 @@ int burrow_disk_sync_names(const char *dir) {
   return 0;
 }
 
+/* What the disk is asked for is noted, and nothing else of the file is in memory if it is FAR. Except for a QUICK one, each look at the clock says that it took
+   long since the last. */
+enum { QUICK, BUSY, FAR };
+static struct { off_t at; size_t size; } asked[1 << 16];
+static int reading, requests, looks;
+
+void burrow_disk_expect(int fd, off_t at, size_t size) {
+  (void)fd;
+  if (reading == QUICK || requests == sizeof asked / sizeof *asked) return;
+  asked[requests].at = at;
+  asked[requests++].size = size;
+}
+
+int burrow_disk_is_near(const void *map, off_t at) {
+  (void)map;
+  if (reading == QUICK) return 1;
+  looks++;
+  for (int k = 0; reading == FAR && k < requests; k++) if (at >= asked[k].at && at < asked[k].at + (off_t)asked[k].size) return 1;
+  return reading == BUSY;
+}
+
+uint64_t burrow_disk_clock(void) {
+  static uint64_t time = 1;
+  return reading == QUICK ? 1 : (time += 100000000);
+}
+
 int burrow_disk_run(int fd, char name[BURROW_RUN]) {
   (void)fd;
   memcpy(name, run, BURROW_RUN);
@@ -185,6 +211,26 @@ value power_run(value name) {
   memset(run, 0, sizeof run);
   strncpy(run, String_val(name), sizeof run - 1);
   return Val_unit;
+}
+
+value power_reading(value how) {
+  reading = Int_val(how);
+  requests = looks = 0;
+  return Val_unit;
+}
+
+value power_looks(value unit) { (void)unit; return Val_int(looks); }
+value power_asked(value unit) {
+  CAMLparam1(unit);
+  CAMLlocal2(all, one);
+  all = caml_alloc(requests, 0);
+  for (int k = 0; k < requests; k++) {
+    one = caml_alloc_tuple(2);
+    Store_field(one, 0, Val_long(asked[k].at));
+    Store_field(one, 1, Val_long(asked[k].size));
+    Store_field(all, k, one);
+  }
+  CAMLreturn(all);
 }
 
 value power_broken(value yes) { broken = Bool_val(yes); return Val_unit; }

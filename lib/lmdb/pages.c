@@ -579,6 +579,7 @@ int burrow_open(const char *dir, size_t most, unsigned max_dbs, unsigned max_rea
   if (!b || !(b->dir = strdup(dir))) { free(b); return ENOMEM; }
   b->syncs = syncs;
   b->most = most;
+  b->far = ~0u; /* nobody knows yet */
   pthread_mutex_init(&b->enlarging, NULL);
   int rc = burrow_syncer_enter(b);
   size_t map = first_map(dir, most);

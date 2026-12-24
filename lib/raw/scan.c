@@ -320,7 +320,8 @@ static int go_on(scan *s, value test, uint32_t wanted, size_t *sure) {
       *sure += passed;
       continue;
     }
-    uint32_t left = wanted - b->count, most = s->each ? 1 : left < s->together ? left : s->together;
+    uint32_t left = wanted - b->count, room = so_many_in(BYTES - size, size, b->count), most = s->each ? 1 : left < s->together ? left : s->together;
+    if (most > room) most = room;
     size_t work = 0;
     if ((rc = advance(s, next, most, &n, 1, sure)) != MDB_SUCCESS) break;
     for (uint32_t i = 0; i < n && rc == MDB_SUCCESS; i++) {
@@ -335,7 +336,7 @@ static int go_on(scan *s, value test, uint32_t wanted, size_t *sure) {
       size += found.document.mv_size;
     }
     s->steps += work / A_STEP;
-    s->together = so_many_after(s->together, work, size);
+    s->together = so_many_after(s->together, work, size, b->count);
   }
   return rc;
 }
@@ -536,7 +537,7 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
   s->once = Bool_val(Field(how, 0));
   s->each = each;
   s->nulls = nulls;
-  s->together = 1;
+  s->together = AT_FIRST;
   s->asked.whole = Long_val(Field(how, 3));
   s->room = room;
   s->found = (items *)(s + 1);

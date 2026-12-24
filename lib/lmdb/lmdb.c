@@ -1,5 +1,5 @@
 /* LMDB as Burrow uses it. mdb.c is as it was released, but for what mdb.awk says. It is taken in here as a whole, and midl.c with it,
-   for it keeps most functions to itself, and leaves.c, between.c, sound.c, pages.c and draft.c need some of them. A part of what it asks the
+   for it keeps most functions to itself, and leaves.c, ahead.c, between.c, sound.c, pages.c and draft.c need some of them. A part of what it asks the
    system for is answered in another way: its pages are written by disk.c, its two locks among processes are those of lock.c, in the
    place of named semaphores, and what every key and every page needs has a quicker way here. */
 

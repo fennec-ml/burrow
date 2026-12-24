@@ -37,6 +37,20 @@ external safe : int -> unit = "power_safe"
 external broken : bool -> unit = "power_broken"
 (** from now on, nothing comes to the disk any more, and it says so *)
 
+type reading =
+  | Quick
+  | Busy (* everything is in memory, but there is always somebody else who has to be waited for *)
+  | Far (* nothing is that was not asked for *)
+
+external reading : reading -> unit = "power_reading"
+(** Of one thread. Quick at first. *)
+
+external asked : unit -> (int * int) array = "power_asked"
+(** what the disk was asked for since then, by its place and size in the file *)
+
+external looks : unit -> int = "power_looks"
+(** at whether something is in memory *)
+
 type files = { data : string option; sync : string option }
 
 let sector = 512

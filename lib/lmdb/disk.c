@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +10,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifdef __linux__
@@ -227,6 +229,40 @@ int burrow_disk_sync_names(const char *dir) {
   int rc = fsync(fd) == 0 || unknown(errno) ? 0 : errno;
   close(fd);
   return rc;
+}
+
+/* ---- reading -------------------------------------------------------------------------------------------------------- */
+
+/* Linux reads no more for one call than it takes to be good for the disk, and that is 128 KB or more. */
+void burrow_disk_expect(int fd, off_t at, size_t size) {
+#ifdef __APPLE__
+  struct radvisory part = { .ra_offset = at, .ra_count = size < INT_MAX ? (int)size : INT_MAX };
+  fcntl(fd, F_RDADVISE, &part);
+#else
+  enum { PIECE = 128 * KB };
+  for (size_t done = 0; done < size; done += PIECE) posix_fadvise(fd, at + (off_t)done, (off_t)(size - done < PIECE ? size - done : PIECE), POSIX_FADV_WILLNEED);
+#endif
+}
+
+int burrow_disk_is_near(const void *map, off_t at) {
+  const size_t page = (size_t)getpagesize();
+  unsigned char there;
+  return mincore((char *)map + ((size_t)at & ~(page - 1)), page, (void *)&there) || (there & 1);
+}
+
+uint64_t burrow_disk_clock(void) {
+#ifdef __aarch64__
+  /* The processor does not stop for this, as it would for the system's clock. What it has begun behind a page that is not in memory it begins again when
+     the page is there, so the time it took is seen all the same. */
+  uint64_t ticks, in_a_second;
+  __asm__ volatile("mrs %0, cntvct_el0" : "=r"(ticks));
+  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(in_a_second));
+  return (uint64_t)((double)ticks * 1e9 / (double)in_a_second);
+#else
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec;
+#endif
 }
 
 /* ---- the system ---------------------------------------------------------------------------------------------------- */

@@ -74,6 +74,7 @@ static int make_draft(burrow_env *b, const MDB_txn *reader, draft **out) {
   d->around.lmdb = env;
   d->around.is_draft = 1;
   d->around.pages = atomic_load_explicit(&b->pages, memory_order_relaxed);
+  d->around.far = atomic_load_explicit(&b->far, memory_order_relaxed);
   d->state.mm_txnid = reader->mt_txnid;
   d->state.mm_last_pg = reader->mt_next_pgno - 1;
   memcpy(d->state.mm_dbs, reader->mt_dbs, sizeof d->state.mm_dbs);

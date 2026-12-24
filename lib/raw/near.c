@@ -223,7 +223,7 @@ static void fetch(near *s, value path, value test, uint32_t most) {
     else if (known == YES && is_in_range(s, far)) push_document(s, &found, far);
   }
   s->steps += work / A_STEP;
-  s->together = so_many_after(s->together, work, 0);
+  s->together = so_many_after(s->together, work, 0, 0);
 }
 
 /* Goes on until so many are found, or some that only OCaml knows more of, or it has taken long enough. [test] is a Selector.test, or

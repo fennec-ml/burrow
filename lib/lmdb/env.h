@@ -58,6 +58,9 @@ typedef struct {
   jmp_buf way_out;
   int watched;
 
+  /* ahead.c */
+  _Atomic unsigned far; /* bit by bit, which kinds of pages were not in memory the last time */
+
   int is_draft; /* see draft.c: then it has nothing of what follows */
 
   /* lmdb.c and pages.c */

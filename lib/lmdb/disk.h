@@ -38,6 +38,16 @@ int burrow_disk_sync(int fd);
 /* The same for the names of the files in a directory. */
 int burrow_disk_sync_names(const char *dir);
 
+/* The file is read where it is mapped, and who comes to a part that is not in memory waits for it. This one is needed soon: the disk is told, and
+   nobody waits here. */
+void burrow_disk_expect(int fd, off_t at, size_t size);
+
+/* whether the page of the system that has this byte of it is in memory */
+int burrow_disk_is_near(const void *map, off_t at);
+
+/* in nanoseconds, from any beginning */
+uint64_t burrow_disk_clock(void);
+
 /* Names the file, its device, and the time from one start of the system to the next. As long as the name is the same,
    what was written to the file is there, be it on the disk or in the memory of the system. Empty if there is no telling. */
 enum { BURROW_RUN = 80 };

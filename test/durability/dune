@@ -39,12 +39,12 @@
   (pps hunt.ppx)))
 
 (tests
- (names test_power test_several)
- (modules test_power test_several)
+ (names test_ahead test_power test_several)
+ (modules test_ahead test_power test_several)
  (package burrow)
  (flags
-  (:standard -open Burrow_core -open Burrow__))
- (libraries burrow eio_main hunt.unit recorder threads.posix unix whole)
+  (:standard -open Burrow_core -open Burrow_raw -open Burrow__))
+ (libraries burrow burrow_raw eio_main hunt.unit recorder threads.posix unix whole)
  (preprocess
   (pps hunt.ppx)))
 
