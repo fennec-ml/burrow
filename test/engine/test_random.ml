@@ -36,10 +36,13 @@ let nested () : Bson.t =
 let some_fields f = List.filter_map (fun name -> if Random.int 4 = 0 then None else Some (name, f ())) fields
 let next = ref 0
 
+(* where one of them has lost its end nothing is known of any from the entries of an index *)
+let long_ids = ref true
+
 let new_id () : Bson.t =
   incr next;
   match Random.int 8 with
-  | 0 -> String (Printf.sprintf "%d%s" !next (String.make (pick [ 600; 50 + Random.int 20 ]) 'i'))
+  | 0 -> String (Printf.sprintf "%d%s" !next (String.make (pick [ (if !long_ids then 600 else 6); 50 + Random.int 20 ]) 'i'))
   | 1 -> Document [ ("n", Int !next) ]
   | 2 -> Float (float_of_int !next +. 0.5)
   | _ -> Int !next
@@ -79,8 +82,13 @@ let rec expression depth : Bson.t =
 
 (* The collection itself is an index as well: of the ids. *)
 let some_ids () : Bson.t =
-  let one () = i (Random.int (!next + 1)) in
-  match Random.int 5 with
+  let one () =
+    let n = Random.int (!next + 1) in
+    pick [ Bson.Int n; Int n; Int n; Float (float_of_int n +. 0.5); Decimal128 (string_of_int n); String (string_of_int n); Document [ ("n", Int n) ] ]
+  in
+  match Random.int 7 with
+  | 5 -> d [ ("$ne", one ()) ]
+  | 6 -> d [ ("$nin", l (List.init (Random.int 4) (fun _ -> one ()))) ]
   | 0 -> one ()
   | 1 -> d [ ("$in", l (List.init (Random.int 5) (fun _ -> one ()))) ]
   | 2 -> d [ ("$gt", one ()) ]
@@ -173,6 +181,7 @@ let run_one name indexes seed ~arrays ~long ~together =
   with_db ~log:logged (fun db ->
       Random.init seed;
       next := 0;
+      long_ids := long;
       let c = Engine.collection db "t" and m = Minimongo.create () in
       indexes db c;
       let tx = ref (if together then Some (Engine.begin_txn db) else None) in
@@ -302,6 +311,7 @@ let rounds = Option.value ~default:12 (Option.bind (Sys.getenv_opt "BURROW_ROUND
 let values_of_fields indexes ~arrays =
   with_db (fun db ->
       Random.init 1;
+      long_ids := arrays;
       let c = Engine.collection db "t" in
       indexes db c;
       let add _ =
@@ -383,6 +393,7 @@ let groups indexes ~arrays =
 let sums indexes ~plain =
   with_db (fun db ->
       Random.init 3;
+      long_ids := not plain;
       let c = Engine.collection db "t" in
       indexes db c;
       let one () = let doc = without_long_ones (document ()) in if plain then without_decimals (without_arrays doc) else doc in

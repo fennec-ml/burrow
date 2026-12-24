@@ -3,9 +3,11 @@ open Query
 
 type end_ = Bson.t * bool
 type interval = { from : end_; upto : end_ }
-type t = { fields : (string * interval list) list; collated : bool }
 
-let none = { fields = []; collated = false }
+(* [id]: of the [_id] behind the values, if it is no field of the index *)
+type t = { fields : (string * interval list) list; id : (string * interval list) list; collated : bool }
+
+let none = { fields = []; id = []; collated = false }
 
 (* ---- the values that a selector names --------------------------------------------------------------------- *)
 
@@ -159,7 +161,8 @@ let paths (spec : Key.spec) =
 
 let of_scan ?(told = Fun.id) (spec : Key.spec) selector (scan : _ Plan.scan) =
   let places = places ~told (paths spec @ named (Matcher.node selector)) in
-  let rows = List.map (intervals places spec.fields) (List.concat_map Plan.all_ranges scan.runs) in
+  let id = List.filter (fun (id : Key.field) -> not (List.exists (fun (f : Key.field) -> f.name = id.name) spec.fields)) Key.id.fields in
+  let rows = List.map (intervals places (spec.fields @ id)) (List.concat_map Plan.all_ranges scan.runs) in
   let distinct l =
     let key { from = v, first; upto = w, last } = (Key_codec.encode v, first, Key_codec.encode w, last) and known = Hashtbl.create 16 in
     List.filter (fun i -> let key = key i in if Hashtbl.mem known key then false else (Hashtbl.add known key (); true)) l
@@ -171,8 +174,8 @@ let of_scan ?(told = Fun.id) (spec : Key.spec) selector (scan : _ Plan.scan) =
     | Some { within = _ :: _ as within; _ } -> (if scan.backwards then List.rev else Fun.id) (List.map (interval places ~down:f.down) within)
     | _ -> List.map (fun row -> List.nth row i) rows
   in
-  let fields = List.mapi (fun i (f : Key.field) -> (f.name, distinct (List.filter not_empty (List.map turn (read i f))))) spec.fields in
-  { fields; collated = Option.is_some spec.collation }
+  let of_fields first = List.mapi (fun i (f : Key.field) -> (f.name, distinct (List.filter not_empty (List.map turn (read (first + i) f))))) in
+  { fields = of_fields 0 spec.fields; id = of_fields (List.length spec.fields) id; collated = Option.is_some spec.collation }
 
 (* the keys may have more than the fields, which are those of texts *)
 let whole (spec : Key.spec) =
@@ -180,9 +183,10 @@ let whole (spec : Key.spec) =
   { none with fields = List.map (fun (name, v) -> (name, [ everything (is_down v) ])) (Bson.fields spec.keys) }
 
 let is_everything i = match (i.from, i.upto) with ((Bson.Min_key, _), (Max_key, _)) | ((Max_key, _), (Min_key, _)) -> true | _ -> false
-let narrows t field = match List.assoc_opt field t.fields with Some [ i ] -> not (is_everything i) | Some _ -> true | None -> false
-
-let same field a b = List.assoc_opt field a.fields = List.assoc_opt field b.fields
+let of_field t field = List.assoc_opt field (t.fields @ t.id)
+let narrows t field = match of_field t field with Some [ i ] -> not (is_everything i) | Some _ -> true | None -> false
+let hides t field = List.mem_assoc field t.id
+let same field a b = of_field a field = of_field b field
 
 let ends t =
   let of_field (field, intervals) =

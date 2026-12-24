@@ -52,6 +52,7 @@ type known = Anything | One of string | Points of { leads : bool } | Within
 type 'i candidate = {
   scan : 'i scan;
   columns : (column * known) list;
+  id : (column * known) list;  (** and the [_id] behind them, if anything is said of it, and none has lost its end *)
   ones : int;  (** the bytes of the values that are known at the beginning of all keys *)
   ends : int list list;  (** for each run, where its first value ends, its first two, and so on *)
   in_order : Collation.t option -> column -> bool;
@@ -261,8 +262,20 @@ let most_points = 200
 (* more ranges than that are not told apart in all the runs: the entries between them are read, and passed *)
 let most_ranges = 10_000
 
-(* [given]: what is said of every document in the index already *)
-let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
+(* and so many of the [_id] in an index *)
+let few_ranges = 2
+
+let id_column = { field = List.hd Key.id.fields; arrays = 0 }
+
+(* What is asked of the [_id], once for all indexes: with it their entries end. *)
+let of_id t facts = constrain ?collation:t.collation ~sparse:false [] facts id_column
+
+(* So it is one more column behind those of an index, if anything is asked of it or it is in the order, and none has lost its end. *)
+let behind_values t found by =
+  if t.ties_by_id && (not t.long_ids) && (Option.is_some found || List.exists (fun (name, _) -> String.equal name "_id") by) then [ (id_column, found) ] else []
+
+(* [given]: what is said of every document in the index already. [id]: the column behind the values, or that of the records. *)
+let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given ~id =
   let columns = List.map2 (fun field arrays -> { field; arrays }) spec.fields arrays and part = Key.part spec in
   let places = List.filter_map (fun c -> if c.field.is_place then Option.map (fun l -> (c, l)) (located spec facts c) else None) columns in
   let place column = List.assq_opt column places in
@@ -290,20 +303,31 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
     (* what comes behind is not where these columns are *)
     | _ -> path :: List.map (fun column -> (column, None)) rest
   in
-  let bounds = bounds [] columns in
+  let is_id c = String.equal c.field.name id_column.field.name in
+  let of_fields, id =
+    match (source, part, id) with
+    | Records, _, _ -> (id, [])
+    | _, Some { view = Beginning; _ }, _ | _, _, [] -> (bounds [] columns, [])
+    | _ -> (bounds [] columns, if List.exists is_id columns then [] else id)
+  in
+  let bounds = match id with [] -> of_fields | _ -> of_fields @ id in
   let oriented (column, _) ranges = if column.field.down then Bounds.turned ranges else ranges in
   (* what is noted of paths lies before all entries, see Key.note *)
   let behind_notes range = if range.lo = "" && Option.is_some part then { range with lo = Key.first_key } else range in
+  let after prefix e = if prefix = "" then e else prefix ^ e in
   let behind prefix r =
-    behind_notes { lo = prefix ^ Bounds.lo r; hi = (match Bounds.hi r with Some hi -> Some (prefix ^ hi) | None -> successor prefix) }
+    behind_notes { lo = after prefix (Bounds.lo r); hi = (match Bounds.hi r with Some hi -> Some (after prefix hi) | None -> successor prefix) }
   in
   let run_in (c : Covered.t) prefix = { prefix = String.length prefix; ranges = List.map (fun (r, inside) -> (behind prefix r, inside)) c.ranges } in
   let run ranges prefix = run ~prefix:(String.length prefix) (List.map (behind prefix) ranges) in
+  let are_several ranges = List.compare_length_with ranges 1 > 0 in
+  let is_behind column = match id with [ (id, _) ] -> column == id | _ -> false in
   (* where the runs begin, with the ends of the values that are there, and how many columns say it *)
   let rec lead prefixes n = function
-    | ((_, Some (ranges, _)) as bound) :: rest when Bounds.points ranges && (n = 0 || List.length ranges * List.length prefixes <= most_points) ->
+    | ((column, Some (ranges, _)) as bound) :: rest
+      when Bounds.points ranges && (n = 0 || List.length ranges * List.length prefixes <= most_points) && not (is_behind column && are_several ranges) ->
       let values = List.map Bounds.lo (oriented bound ranges) in
-      let more (prefix, ends) v = let p = prefix ^ v in (p, String.length p :: ends) in
+      let more (prefix, ends) v = let p = after prefix v in (p, String.length p :: ends) in
       lead (List.concat_map (fun prefix -> List.map (more prefix) values) prefixes) (n + 1) rest
     | rest -> (prefixes, n, rest)
   in
@@ -311,6 +335,9 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
   let prefixes = List.map fst begins in
   let led, covered, run =
     match rest with
+    (* From the first one to the last one. An entry between them is asked, for of one [_id] there is no more than that. *)
+    | (column, Some ((first :: _ as ranges), _)) :: _ when is_behind column && List.compare_length_with ranges few_ranges > 0 ->
+      (leading, None, run [ Bounds.Between (Bounds.lo first, Bounds.hi (List.nth ranges (List.length ranges - 1))) ])
     | ((column, Some (ranges, _)) as bound) :: _ when List.length ranges * List.length prefixes <= most_ranges -> (
       match place column with
       | Some (covered, _) -> (leading + 1, Some covered, run_in covered)
@@ -331,7 +358,8 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
       | Some (ranges, _) when Bounds.points ranges -> Points { leads = i < leading }
       | Some _ -> Within )
   in
-  let columns = List.mapi known bounds in
+  let columns = List.mapi known of_fields in
+  let id = List.map (known (List.length columns)) id in
   let taken = List.concat_map (function column, Some (_, by) -> List.map (fun (f, exact) -> (f, exact, column)) by | _, None -> []) bounds in
   let rec ones n = function (_, Some ([ Bounds.Point e ], _)) :: rest -> ones (n + String.length e) rest | _ -> n in
   let anywhere (f : Facts.t) column = List.for_all (fun (g, _, other) -> together (f, column) (g, other)) taken in
@@ -349,7 +377,8 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
     | Some _, _ -> (false, true)
     | None, _ -> (exact, once)
   in
-  let points = leading = List.length bounds in
+  (* of its own fields, for which it can be unique *)
+  let points = leading >= List.length columns in
   let scan = { source; runs = (if nothing then [] else List.map run prefixes); points; values; backwards = false; once; certain = exact; expected = None; sort_key = no_key } in
   (* where there are many places, smaller cells pay *)
   let refined covered =
@@ -359,12 +388,13 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
   in
   { scan = (match covered with Some covered when not nothing -> refined covered | _ -> scan);
     columns;
+    id;
     ones = ones 0 bounds;
     ends = (if nothing then [] else List.map (fun (_, ends) -> List.rev ends) begins);
     in_order =
       (fun collation c ->
         (not c.field.is_place)
-        && (Collation.same spec.collation collation || match List.assq_opt c bounds with Some (Some (ranges, _)) -> not (Bounds.has_text ranges) | _ -> false)
+        && (Collation.same (if c == id_column then t.collation else spec.collation) collation || match List.assq_opt c bounds with Some (Some (ranges, _)) -> not (Bounds.has_text ranges) | _ -> false)
         && (c.arrays = 0 || ((not spec.sparse) && List.assq c columns = Anything && anywhere { name = ""; condition = Exists; elements = [] } c)));
     narrow = partly || snd (List.hd bounds) <> None;
     certain = Key.is_unique spec && points;
@@ -376,8 +406,6 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
    takes no part. If the search has several points for the leading fields, the entries behind each are in the order of the
    fields that follow, and merging them keeps it. With arrays the first entry of a document counts: it is the one that a sort
    goes by. *)
-
-let id_column = { field = List.hd Key.id.fields; arrays = 0 }
 
 (* Whether to go backwards, whether more fields come behind the order, and what it is made of: the fields in the keys, with an
    empty name for one between them that does not count, and those that have one value. Where that is the same without a gap the
@@ -421,9 +449,8 @@ let way t sort c =
   (* one document is sorted too, for that can be refused *)
   along c scan ~sorted:(sort.by = [] && ((not t.as_inserted) || one || one_place))
 
-let ordered t ~cut ~in_or (sort : order) c =
-  let has_id = List.exists (fun (col, _) -> col.field.name = "_id") c.columns and in_order = c.in_order sort.collation in
-  let columns = if t.ties_by_id && (not has_id) && Collation.same t.collation sort.collation then c.columns @ [ (id_column, Anything) ] else c.columns in
+let ordered ~cut ~in_or (sort : order) c =
+  let columns = c.columns @ c.id and in_order = c.in_order sort.collation in
   let through scan ~merged (turn, loose, order, _) = { (along c (if turn then turned scan else scan) ~sorted:true) with merged; loose; order } in
   let along ~merged = follow ~merged sort.by columns ~in_order in
   (* The next page of a list is asked for with [a < x], or [a = x and b < y]. Where [a] has one value it takes part, too, so that the
@@ -651,6 +678,8 @@ let given (spec : Key.spec) =
 let rec ways ?(in_or = false) ?(gaps = false) t costs sort nodes =
   let (facts, _) as said = Facts.of_nodes nodes in
   let is_first_of_sort name = match sort.by with (first, _) :: _ -> String.equal first name | [] -> false in
+  let found = of_id t facts in
+  let id = behind_values t found sort.by in
   let of_index i =
     let { spec; cut; _ } as about = t.about i and part = Key.part (t.about i).spec in
     let partly = spec.sparse || spec.partial <> None || Option.is_some part || List.exists (fun (f : Key.field) -> f.is_place) spec.fields in
@@ -664,16 +693,17 @@ let rec ways ?(in_or = false) ?(gaps = false) t costs sort nodes =
       | _ -> true
     in
     if t.insisted || (helps && has_all facts spec) then
-      let found = candidate t said (Entries i) about ~partly ~given:(given spec) in
+      let found = candidate t said (Entries i) about ~partly ~given:(given spec) ~id in
       if is_led found then Some (found, cut || t.long_ids) else None
     else None
   in
   let records =
     let about = { spec = Key.id_in t.collation; arrays = [ 0 ]; cut = t.long_ids } in
-    candidate t (if t.by_id then said else ([], nodes = [])) Records about ~partly:false ~given:(fun _ -> false)
+    let said, found = if t.by_id then (said, found) else (([], nodes = []), None) in
+    candidate t said Records about ~partly:false ~given:(fun _ -> false) ~id:[ (id_column, found) ]
   in
   let all = if records.certain then [] else List.filter_map of_index (List.concat_map (parts_of t facts) t.indexes) in
-  let in_order (c, cut) = if sort.by = [] then [] else ordered t ~cut ~in_or sort c in
+  let in_order (c, cut) = if sort.by = [] then [] else ordered ~cut ~in_or sort c in
   let through ((c : _ candidate), cut) =
     let in_order = in_order (c, cut) in
     (* its entries can come in this order, or in each of its groups *)
@@ -783,7 +813,8 @@ let search t nodes sort ~reading =
       let steps = Int.max 32 (Int.min 256 (most / (150 * to_try))) in
       let think () =
         let reads = of_runs (tried t ~steps) in
-        let ways = ways ~gaps reads in
+        (* it is only the best way for each branch that can be another one *)
+        let ways = if gaps || List.exists (function Selector.Or _ -> true | _ -> false) nodes then ways ~gaps reads else all in
         let found = costs t sort reads ~reading ways in
         let surest, soonest = best found ways in
         either found ~surest ~soonest
@@ -923,7 +954,7 @@ let toward t nodes (near : Matcher.near) i =
   match List.find_index is_near spec.fields with
   | Some at when Geo.is_measured_on spec.frame near.centre && has_all facts spec ->
     let same, beside = List.partition (fun (f : Facts.t) -> String.equal f.name near.field) facts in
-    let c = candidate t (beside, all && List.compare_length_with same 1 = 0) (Entries i) about ~partly:true ~given:(given spec) in
+    let c = candidate t (beside, all && List.compare_length_with same 1 = 0) (Entries i) about ~partly:true ~given:(given spec) ~id:(behind_values t (of_id t facts) []) in
     let before = List.filteri (fun i _ -> i < at) (List.map snd c.columns) in
     if List.mem Anything before then None
     else
@@ -958,7 +989,7 @@ let from_near_to_far t nodes (near : Matcher.near) ~wanted =
       if wanted < most / t.costs.fetched then by_nearest way ~instead:(most / t.costs.fetched, Lazy.from_val other)
       else if wanted < max_int then other
       else
-        let there = candidate t (Facts.of_nodes nodes) (Entries way.index) (t.about way.index) ~partly:true ~given:(fun _ -> false) in
+        let there = candidate t (Facts.of_nodes nodes) (Entries way.index) (t.about way.index) ~partly:true ~given:(fun _ -> false) ~id:[] in
         if Option.value there.scan.expected ~default:0 * t.costs.fetched <= most then by_nearest way else other
 
 let choose_near t selector order ~reading ~wanted =

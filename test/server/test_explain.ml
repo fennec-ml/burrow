@@ -46,6 +46,12 @@ let%test_unit "a find" =
         [ filter [ ("$or", l [ d [ ("n", i 3) ]; d [ ("n", i 5); ("m", d [ ("$gt", i 3) ]) ] ]) ]; ("sort", d [ ("m", i (-1)) ]) ];
       shows "two values of one field" {|FETCH {s: {$eq: "x3"}} 8 docs (IXSCAN n_1 "[3, 3]" "[5, 5]" 8 keys)|}
         [ filter [ ("$or", l [ d [ ("n", i 3) ]; d [ ("n", i 5) ] ]); ("s", s "x3") ] ];
+      (* a mongod asks the documents for what is said of the [_id] *)
+      let below n = ("_id", d [ ("$lt", i n) ]) in
+      shows "an entry says of which document it is" {|FETCH 2 docs (IXSCAN n_1 "[3, 3]" {_id: {$lt: 20}} 2 keys)|} [ filter [ ("n", i 3); below 20 ] ];
+      shows "but not what is in there" {|FETCH {s: {$eq: "x3"}} 2 docs (IXSCAN n_1 "[3, 3]" {_id: {$lt: 20}} 2 keys)|} [ filter [ ("n", i 3); ("s", s "x3"); below 20 ] ];
+      shows "of each branch" {|SUBPLAN (FETCH 3 docs (OR (IXSCAN n_1 "[3, 3]" {_id: {$lt: 20}} 2 keys, IXSCAN t_1 "[5, 5]" {_id: {$not: {$eq: 4}}} 1 keys)))|}
+        [ filter [ ("$or", l [ d [ ("n", i 3); below 20 ]; d [ ("t", i 5); ("_id", d [ ("$ne", i 4) ]) ] ]) ] ];
       shows "by an index that has all of them" {|FETCH {n: {$eq: 3}} 40 docs (IXSCAN t_1 "[MinKey, MaxKey]" 80 keys)|} [ filter [ ("n", i 3) ]; ("hint", s "t_1") ];
       shows "from one key to another" {|FETCH {n: {$gte: 5}} 4 docs (IXSCAN n_1_m_-1 4 keys)|}
         [ filter [ ("n", d [ ("$gte", i 5) ]) ]; ("hint", s "n_1_m_-1"); ("min", d [ ("n", i 5); ("m", i 25) ]); ("max", d [ ("n", i 6); ("m", i 26) ]) ];
@@ -107,6 +113,7 @@ let%test_unit "other commands" =
       shows "all counted" "RECORD_STORE_FAST_COUNT 40 counted" [ ("count", s "c") ];
       shows "counted in an index" "COUNT 4 counted (COUNT_SCAN n_1 4 keys)" [ ("count", s "c"); ("query", three) ];
       shows "no further than asked" "COUNT 2 counted (COUNT_SCAN n_1 2 keys)" [ ("count", s "c"); ("query", three); ("limit", i 2) ];
+      shows "without a look at a document" {|COUNT 2 counted (IXSCAN n_1 "[3, 3]" {_id: {$lt: 20}} 2 keys)|} [ ("count", s "c"); ("query", d [ ("n", i 3); ("_id", d [ ("$lt", i 20) ]) ]) ];
       shows "different values" {|FETCH 4 docs (IXSCAN n_1 "[3, 3]" 4 keys)|} [ ("distinct", s "c"); ("key", s "s"); ("query", three) ];
       ignore (run [ ("insert", s "many"); ("documents", l (List.init 1000 (fun n -> d [ ("_id", i n); ("n", i (n mod 5)) ]))) ]);
       ignore (run [ ("createIndexes", s "many"); ("indexes", l [ index "n_1" [ ("n", i 1) ] ]) ]);

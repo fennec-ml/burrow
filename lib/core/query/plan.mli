@@ -45,7 +45,8 @@ type 'i scan = {
   source : 'i source;
   runs : run list;  (** several are merged, by what follows their prefixes *)
   points : bool;  (** each range is one key: of an [_id] just this one, not whatever begins like it *)
-  values : value list;  (** what else is asked of the values in a key, from the first one on; nothing of those that are not here *)
+  values : value list;
+      (** what else is asked of the values in a key, from the first one on, and of the [_id] behind them, if that is one more; nothing of those that are not here *)
   backwards : bool;
   once : bool;  (** a document can come up more than once, and counts the first time *)
   certain : bool;  (** what it leads to matches, but where a cell is on the border of an area *)

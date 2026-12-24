@@ -76,7 +76,7 @@ static size_t successor(uint8_t *at, size_t n) {
 static int is_asked(const run *r) { return r->ask[r->inside].at < r->ask[r->inside].end; }
 
 static enum answer fits_in(const scan *s, const run *r, const entry *e, border *to) {
-  return fits(&s->asked, r->ask[r->inside].at, r->ask[r->inside].end, values_of(e), r->backwards, to);
+  return fits(&s->asked, r->ask[r->inside].at, r->ask[r->inside].end, e->key, id_of(e).mv_size, r->backwards, to);
 }
 
 /* On from the key to what is behind [shared] bytes of it and the bound, or behind all that begins so. */
@@ -685,7 +685,7 @@ value burrow_scan_admits(value values, value whole, value key, value id) {
   const uint32_t end = copy_values(&q, values);
   q.whole = Long_val(whole);
   border to;
-  enum answer fit = fits(&q, 0, end, (MDB_val){ string_size(key) - string_size(id), (void *)String_val(key) }, 0, &to);
+  enum answer fit = fits(&q, 0, end, (MDB_val){ string_size(key), (void *)String_val(key) }, string_size(id), 0, &to);
   let_go(&q);
   free(at);
   return Val_bool(fit != NO);

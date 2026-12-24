@@ -116,9 +116,9 @@ static __attribute__((noinline)) answer can_be(const questions *q, const asked *
   return is_reached(&r->lo, r->first.lo, value, size, eight) || (r->lo.mv_size > size && memcmp(r->lo.mv_data, value, size) == 0) ? MAYBE : NO;
 }
 
-answer fits(const questions *q, uint32_t first, uint32_t last, MDB_val values, int backwards, border *to) {
-  const int is_cut = values.mv_size >= q->whole;
-  bytes start = values.mv_data, end = start + (is_cut ? q->whole : values.mv_size), p = start, next;
+answer fits(const questions *q, uint32_t first, uint32_t last, MDB_val key, size_t id, int backwards, border *to) {
+  const int is_cut = key.mv_size - id >= q->whole;
+  bytes start = key.mv_data, end = start + (is_cut ? q->whole : key.mv_size), p = start, next;
   answer all = YES;
   int cells = 0;
   *to = (border){ .unknown = 1 };

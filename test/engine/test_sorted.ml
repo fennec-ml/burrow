@@ -18,6 +18,7 @@ let word () : Bson.t =
 let new_id kind k : Bson.t =
   match kind with
   | `Mixed -> pick [ Bson.Int k; Float (float_of_int k +. 0.5); String (Printf.sprintf "%d%s" k (String.make (pick [ 3; 60; 600 ]) 'i')); Document [ ("k", Int k) ] ]
+  | `Short -> pick [ Bson.Int k; Int64 (Int64.of_int k); Float (float_of_int k); Decimal128 (string_of_int k ^ ".25"); String (Printf.sprintf "%d%s" k (String.make (k mod 70) 'i')); Document [ ("k", Int k) ] ]
   | `Texts -> String (Printf.sprintf "%08x" (k * 7919 * 104_729 land 0xffffffff))
   | `Numbers -> Int k
 
@@ -34,17 +35,20 @@ let indexes =
   [ [ ("town", up); ("stars", up); ("word", down) ]; [ ("town", down); ("word", up) ]; [ ("stars", down) ]; [ ("at.day", up); ("at.hour", down); ("stars", up) ];
     [ ("tags", up); ("stars", down); ("town", up) ]; [ ("word", up); ("_id", down) ]; [ ("open", up); ("tags", up); ("at.hour", up) ] ]
 
-let query () =
-  let town () = i (Random.int 6) in
+let query ids =
+  let id () = pick ids and town () = i (Random.int 6) in
   let condition = function
     | "town" -> pick [ town (); town (); d [ ("$in", l [ town (); town () ]) ]; d [ ("$gte", town ()) ] ]
     | "stars" -> d (pick [ [ ("$gt", Bson.float 2.) ]; [ ("$lt", Bson.float 4.5) ]; [ ("$gte", Bson.float 1.); ("$lt", Bson.float 1.5) ] ])
     | "word" -> pick [ d [ ("$gt", i 3) ]; d [ ("$ne", s "x") ]; d [ ("$regex", s "^x") ]; d [ ("$exists", Bson.bool true) ] ]
     | "at.day" -> d [ ("$lt", i (Random.int (n / 9))) ]
     | "tags" -> pick [ i (Random.int 9); d [ ("$lt", i 3) ] ]
+    | "_id" ->
+      let among () = l (List.init (1 + Random.int 40) (fun _ -> id ())) in
+      d (pick [ [ ("$gt", id ()) ]; [ ("$lte", id ()) ]; [ ("$gte", id ()); ("$lt", id ()) ]; [ ("$ne", id ()) ]; [ ("$nin", among ()) ]; [ ("$in", among ()) ]; [ ("$gt", id ()); ("$ne", id ()) ] ])
     | _ -> d [ pick [ ("$lt", i (pick [ 1; 10; 50; 90 ])); ("$mod", l [ i 7; i 3 ]) ] ]
   in
-  let some () = d (List.map (fun field -> (field, condition field)) (List.sort_uniq compare (List.init (Random.int 4) (fun _ -> pick [ "town"; "town"; "stars"; "word"; "at.day"; "tags"; "open" ])))) in
+  let some () = d (List.map (fun field -> (field, condition field)) (List.sort_uniq compare (List.init (Random.int 4) (fun _ -> pick [ "town"; "town"; "stars"; "word"; "at.day"; "tags"; "open"; "_id"; "_id" ])))) in
   if Random.int 6 = 0 then d [ ("$or", l [ some (); some () ]) ] else some ()
 
 let order () =
@@ -53,7 +57,7 @@ let order () =
 
 let%test_unit "the first few of many, through every index [budget 10s: it asks each of them]" =
   Random.init 31;
-  let by_entries = ref 0 and by_their_beginning = ref 0 and asked = ref 0 and spared = ref 0 in
+  let by_entries = ref 0 and by_their_beginning = ref 0 and asked = ref 0 and spared = ref 0 and by_their_id = ref 0 in
   let try_with kind =
     with_db (fun db ->
         let c = Engine.collection db "t" in
@@ -61,8 +65,9 @@ let%test_unit "the first few of many, through every index [budget 10s: it asks e
         ignore (Engine.insert_many db c docs);
         List.iter (index db c) indexes;
         let by_id = List.sort (fun a b -> let id x = Query.Key_codec.encode (Option.get (Bson.get x "_id")) in String.compare (id a) (id b)) in
+        let known_ids = List.map (fun x -> Option.get (Bson.get x "_id")) docs in
         let one ?tx docs =
-          let q = query () and sort = order () and skip = pick [ 0; 0; 0; 3; 70 ] and limit = pick [ None; Some 1; Some 5; Some 25; Some 25; Some 200 ] in
+          let q = query known_ids and sort = order () and skip = pick [ 0; 0; 0; 3; 70 ] and limit = pick [ None; Some 1; Some 5; Some 25; Some 25; Some 200 ] in
           let matches = Query.Matcher.matches (Query.Matcher.compile q) and by = Query.Sorter.compile sort in
           let expected = drop skip (Query.Sorter.sort_by by Fun.id (List.to_seq (List.filter matches docs))) in
           let expected = match limit with Some n -> take n expected | None -> expected in
@@ -85,6 +90,8 @@ let%test_unit "the first few of many, through every index [budget 10s: it asks e
             let by_index = List.exists (fun (look : Effort.look) -> look.plan.sorted) (Effort.looks effort) in
             is_right hint "at once" ~by_index found;
             let look (look : Effort.look) =
+              let is_of_index = List.exists (fun (scan : _ Query.Plan.scan) -> scan.source <> Records) look.plan.scans in
+              if is_of_index && look.plan.exact && List.mem_assoc "_id" (Bson.fields q) then incr by_their_id;
               if (not look.plan.sorted) && look.plan.scans <> [] then begin
                 incr asked;
                 let has test = List.exists (fun (scan : _ Query.Plan.scan) -> test scan.sort_key) look.plan.scans in
@@ -115,9 +122,9 @@ let%test_unit "the first few of many, through every index [budget 10s: it asks e
         let now = List.filter_map change docs in
         for _ = 1 to 40 do one ~tx now done)
   in
-  List.iter try_with [ `Numbers; `Texts; `Mixed ];
-  check (Printf.sprintf "%d sorted, %d by entries, %d by their beginning, %d with fewer documents" !asked !by_entries !by_their_beginning !spared)
-    (!by_entries > 300 && !by_their_beginning > 300 && !spared > 300)
+  List.iter try_with [ `Numbers; `Texts; `Short; `Mixed ];
+  check (Printf.sprintf "%d sorted, %d by entries, %d by their beginning, %d with fewer documents, %d where they know all of the _id" !asked !by_entries !by_their_beginning !spared !by_their_id)
+    (!by_entries > 300 && !by_their_beginning > 300 && !spared > 300 && !by_their_id > 150)
 
 (* Where all the others can only come later, nobody looks at them: behind the first ones and those with the same value, and in each group of an index. *)
 let%test_unit "what can only come later is not even read" =

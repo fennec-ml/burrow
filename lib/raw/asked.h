@@ -49,9 +49,9 @@ void let_go(questions *q);
    behind all. Nobody knows it of cells, and of a key that may have lost its end. */
 typedef struct { size_t shared; const MDB_val *bound; uint64_t first; int unknown; } border;
 
-/* Whether the values of a key, without its id, are what first..last say. Where it may have lost its end the selector has to tell, unless what is left of the
-   value there is enough. */
-enum answer fits(const questions *q, uint32_t first, uint32_t last, MDB_val values, int backwards, border *to);
+/* Whether the values of a key are what first..last say, and its id, which has so many bytes at the end, if one more is asked than there are values. Where they may
+   have lost their end the selector has to tell, unless what is left of the value there is enough. */
+enum answer fits(const questions *q, uint32_t first, uint32_t last, MDB_val key, size_t id, int backwards, border *to);
 
 /* whether a value is at a bound or behind it, both with their first eight bytes */
 static inline int is_reached(const MDB_val *bound, uint64_t first, bytes value, size_t n, uint64_t eight) {

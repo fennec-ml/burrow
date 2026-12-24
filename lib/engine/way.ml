@@ -35,16 +35,24 @@ let joined ranges =
   in
   List.fold_left add [] ranges
 
+(* whether it has all of an [_id]: then there is one with this key at the most *)
+let is_whole (scan : _ Plan.scan) (key : Plan.range) =
+  match scan.source with
+  | Records -> true
+  | Entries (index : Catalog.index) -> List.compare_lengths (Scan.ends key.lo ~turned:(List.map (fun (f : Key.field) -> f.down) index.spec.fields @ [ false ])) index.spec.fields > 0
+
 let estimate (w : _ Catalog.work) records scan =
   let scan = Index.fit scan in
   let table = table w records scan and ranges = List.concat_map Plan.all_ranges scan.runs and most = 16 in
   let count range = Store.estimate w.txn table range in
-  match if scan.backwards then List.rev ranges else ranges with
-  | a :: b :: _ as ranges when value_between a b <> None && List.compare_length_with ranges most > 0 ->
+  let but ~most_values (range, values) = Int.max 0 (count range - if List.for_all (is_whole scan) values then List.length values else of_many ~most:most_values count values) in
+  let is_apart a b = match value_between a b with Some value -> List.compare_length_with ranges most > 0 || is_whole scan value | None -> false in
+  match (scan.source, if scan.backwards then List.rev ranges else ranges) with
+  | Records, ranges when scan.points -> List.length ranges
+  | _, (a :: b :: _ as ranges) when is_apart a b ->
     let all = joined ranges in
-    let most_values = Int.max 1 (most / List.length all) in
-    of_many ~most (fun (range, values) -> Int.max 0 (count range - of_many ~most:most_values count values)) all
-  | ranges -> of_many ~most count ranges
+    of_many ~most (but ~most_values:(Int.max 1 (most / List.length all))) all
+  | _, ranges -> of_many ~most count ranges
 
 let run w records (s : _ Plan.scan) (r : Plan.run) : Scan.run =
   let index = match s.source with Records -> false | Entries _ -> true in

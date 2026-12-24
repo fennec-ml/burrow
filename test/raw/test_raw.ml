@@ -296,7 +296,7 @@ let%test_unit "a few at a time, in steps of any length" =
       done);
   check (Printf.sprintf "%d of %d found something without a look" !kept !asked) (!kept > 40)
 
-(* entries of several values, some of them turned around, of which some have to be in ranges *)
+(* entries of several values, some of them turned around, of which some have to be in ranges, and sometimes the id as well *)
 let%test_unit "values in keys" =
   Random.init 6;
   with_table (fun txn table ->
@@ -316,19 +316,22 @@ let%test_unit "values in keys" =
         in
         put_entries txn index (List.map (fun (values, id) -> (String.concat "" values, id)) entries);
         for _ = 1 to 40 do
-          let asked turned : Scan.value =
-            let bounds = List.sort_uniq compare (List.init (2 * Random.int 4) (fun _ -> encode turned (Random_bson.pick (Random_bson.value 1 :: values)))) in
+          let asked turned any : Scan.value =
             let rec ranges : string list -> Scan.range list = function
               | [ lo; _ ] when Random.int 4 = 0 -> [ { lo; hi = None } ]
               | lo :: hi :: rest -> { lo; hi = Some hi } :: ranges rest
               | _ -> []
             in
-            { turned; within = ranges bounds; place = None }
+            { turned; within = ranges (List.sort_uniq compare (List.init (2 * Random.int 4) (fun _ -> any ()))); place = None }
           in
+          let of_value turned = asked turned (fun () -> encode turned (Random_bson.pick (Random_bson.value 1 :: values))) in
+          let of_all () = List.map of_value turned @ if Random.bool () then [ asked false (fun () -> Random_bson.pick ids) ] else [] in
           let is_in e (r : Scan.range) = r.lo <= e && match r.hi with None -> true | Some hi -> e < hi in
-          let fits (v : Scan.value) e = v.within = [] || List.exists (is_in e) v.within in
-          let less = if Random.int 3 = 0 then [] else List.map asked turned in
-          let asked = List.map asked turned and backwards = Random.bool () and once = Random_bson.pick [ Scan.Never; Never; If_several; Always ] in
+          let rec fits (asked : Scan.value list) parts =
+            match (asked, parts) with { within; _ } :: asked, e :: parts -> (within = [] || List.exists (is_in e) within) && fits asked parts | _ -> true
+          in
+          let less = if Random.int 3 = 0 then [] else of_all () in
+          let asked = of_all () and backwards = Random.bool () and once = Random_bson.pick [ Scan.Never; Never; If_several; Always ] in
           let each = if once <> Never || Random.bool () then 0 else 1 + Random.int (List.length turned) in
           (* all entries in one range or in several, and of those that are inside something else is asked, or nothing *)
           let cuts = if entries = [] || each > 0 then [] else List.sort_uniq compare (List.init (Random.int 6) (fun _ -> let values, id = Random_bson.pick entries in String.concat "" values ^ id)) in
@@ -336,7 +339,7 @@ let%test_unit "values in keys" =
           let ranges = List.map2 (fun lo hi : (Scan.range * bool) -> ({ lo; hi }, Random.bool ())) ("" :: cuts) ends in
           let is_inside = match ranges with [ (_, inside) ] -> Fun.const inside | _ -> fun key -> snd (List.find (fun (range, _) -> is_in key range) ranges) in
           let is_good (values, id) =
-            if is_inside (String.concat "" values ^ id) then less = [] || List.for_all2 fits less values else List.for_all2 fits asked values
+            fits (if is_inside (String.concat "" values ^ id) then less else asked) (values @ [ id ])
           in
           let opened ~whole =
             let ranges = if backwards then List.rev ranges else ranges in
@@ -350,7 +353,7 @@ let%test_unit "values in keys" =
             Scan.close scan;
             found
           in
-          let all_fit = List.filter (fun (values, _) -> List.for_all2 fits asked values) entries in
+          let all_fit = List.filter (fun (values, id) -> fits asked (values @ [ id ])) entries in
           let tried = trial txn index ~backwards ~steps:max_int everything asked in
           let near what expected got =
             (* how many there are between two of them is a guess, unless they are close to one another *)

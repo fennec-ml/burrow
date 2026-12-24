@@ -241,6 +241,14 @@ let%test_unit "what an index has of a document, instead of the document" =
       gives "{c.d: 1}" [ ("c.d", i 1) ] ~more:[ ("projection", d [ ("a", i 1) ]) ];
       gives "{} {} {} {}" [];
       gives "{} {} {}" [ ("a", from 0) ] ~more:[ ("hint", d [ ("$natural", i 1) ]) ];
+      (* the _id is no value of theirs, whatever is asked of it *)
+      gives "{a: 1} {a: 4}" [ ("a", from 0); ("_id", d [ ("$ne", i 1) ]) ] ~more:[ ("hint", s "a") ];
+      gives "{b: 7, a: null}" [ ("b", i 7); ("_id", d [ ("$gt", i 2) ]) ] ~more:[ ("hint", s "ba") ];
+      let between low high = [ ("min", d [ ("a", low) ]); ("max", d [ ("a", high) ]); ("hint", s "a") ] in
+      gives "{a: 3} {a: 4}" [ ("_id", d [ ("$in", l [ i 1; i 4 ]) ]) ] ~more:(between (i 1) (i 6));
+      gives "{a: null} {a: 1}" [ ("_id", d [ ("$gt", i 1); ("$lt", i 4) ]) ] ~more:(between Bson.Null (i 3));
+      refused 51176 (fun () -> run ([ ("find", s "c"); ("min", d [ ("a", i 1); ("_id", i 1) ]); ("max", d [ ("a", i 6) ]); ("hint", s "a") ]));
+      refused 51174 (fun () -> run ([ ("find", s "c"); ("min", d [ ("a", i 1); ("_id", i 1) ]); ("hint", s "a") ]));
       let first = run [ ("find", s "c"); ("filter", d [ ("a", from 0) ]); ("returnKey", yes); ("batchSize", i 1) ] in
       let next = run [ ("getMore", cursor first); ("collection", s "c") ] in
       check_eq "in parts" ~expected:"[{a: 3}, {a: 4}]" ~got:(Bson.to_string (get "cursor.nextBatch" next));
