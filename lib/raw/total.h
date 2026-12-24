@@ -44,8 +44,9 @@ static inline void add_any(total *t, const slot *s, decimals *d) {
   d->numbers++;
 }
 
-/* What it comes to without its decimals, as Total.sum has it: a double, if there was one, or else a whole number, if there is one so large. */
-static inline double double_in(const total *t) { return t->sum != t->sum ? t->plain : t->sum; }
+/* What it comes to without its decimals, as Total.sum has it: a double, if there was one, or else a whole number, if there is one so large. What is no number
+   has always the same bits. */
+static inline double double_in(const total *t) { return t->sum == t->sum ? t->sum : t->plain == t->plain ? t->plain : __builtin_nan(""); }
 static inline slot sum_in(const total *t) {
   const int is_too_large = !((t->sum < 0x1p63 || (t->sum == 0x1p63 && t->lost < 0)) && (t->sum > -0x1p63 || (t->sum == -0x1p63 && t->lost >= 0)));
   if (t->doubles || is_too_large) return (slot){ .type = DOUBLE, .size = 8, .real = double_in(t) };

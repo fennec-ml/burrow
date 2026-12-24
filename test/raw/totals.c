@@ -5,10 +5,11 @@
 
 #include "total.h"
 
-/* What a total is after those [before], one after the other, and then these at once, or else one after the other as well; and whether they could be. */
+/* What a total is after those [before], one after the other, and then these at once, or else one after the other as well; the number that it is; and whether
+   they could be. */
 value burrow_test_add_at_once(value before, value numbers) {
   CAMLparam2(before, numbers);
-  CAMLlocal2(floats, both);
+  CAMLlocal3(floats, number, all);
   const uint32_t n = (uint32_t)(Wosize_val(numbers) / Double_wosize);
   double x[AT_ONCE];
   total t = { 0 };
@@ -20,8 +21,10 @@ value burrow_test_add_at_once(value before, value numbers) {
   Store_double_flat_field(floats, 0, t.sum);
   Store_double_flat_field(floats, 1, t.lost);
   Store_double_flat_field(floats, 2, t.plain);
-  both = caml_alloc_tuple(2);
-  Store_field(both, 0, floats);
-  Store_field(both, 1, Val_bool(could));
-  CAMLreturn(both);
+  number = caml_copy_double(double_in(&t));
+  all = caml_alloc_tuple(3);
+  Store_field(all, 0, floats);
+  Store_field(all, 1, number);
+  Store_field(all, 2, Val_bool(could));
+  CAMLreturn(all);
 }

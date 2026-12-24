@@ -65,7 +65,9 @@ let add t v = change ~stays:true t v 1
 let enter t v = change ~stays:false t v 1
 let leave t v = change ~stays:false t v (-1)
 
-let float { sum; plain; _ } = if Float.is_nan sum then plain else sum
+(* If there was one that is none, or infinities went both ways. What its bits are would depend on who has added up which of them. *)
+let no_number = Int64.float_of_bits 0x7ff8_0000_0000_0000L
+let float { sum; plain; _ } = if not (Float.is_nan sum) then sum else if Float.is_nan plain then no_number else plain
 
 let clear f =
   f.sum <- 0.;
@@ -74,7 +76,7 @@ let clear f =
 
 (* the sum if it is not finite, for a number that was not, or since the doubles have outgrown their type *)
 let wild t =
-  if t.nan > 0 || (t.infinite > 0 && t.negative > 0) then Some Float.nan
+  if t.nan > 0 || (t.infinite > 0 && t.negative > 0) then Some no_number
   else if t.infinite > 0 then Some Float.infinity
   else if t.negative > 0 then Some Float.neg_infinity
   else match float t.floats with f when Float.is_finite f -> None | f -> Some f

@@ -86,6 +86,19 @@ let%test_unit "random groups of random rows" =
         done)
   done
 
+(* their bits depend on which numbers were added up at once *)
+let%test_unit "sums of what is no number" =
+  Random.init 16;
+  let number () = Random_bson.pick [ 1.5; 1.5; 1.5; 1.5; infinity; neg_infinity; nan ] in
+  let docs = List.init 20_000 (fun _ -> d [ ("a", Bson.int (Random.int 900)); ("b", Bson.Float (number ())) ]) in
+  let outputs = [ ("sum", d [ ("$sum", Bson.str "$b") ]); ("mean", d [ ("$avg", Bson.str "$b") ]) ] in
+  counted @@ fun () ->
+  with_tables (fill (List.map Codec.encode docs)) (fun txn records _ ->
+      for n = 1 to 20 do
+        let id = if n mod 2 = 0 then Bson.str "$a" else Bson.Null in
+        same_group txn records [ Support.records records [ everything ] ] (d [ ("$group", d (("_id", id) :: outputs)) ])
+      done)
+
 let%test_unit "the same through an index" =
   Random.init 12;
   counted @@ fun () ->

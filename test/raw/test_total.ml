@@ -1,7 +1,7 @@
 (* A sum that adds many numbers at once comes to the same bits as Query.Total, which adds one after the other. *)
 open Support
 
-external add : float array -> float array -> Query.Total.floats * bool = "burrow_test_add_at_once"
+external add : float array -> float array -> Query.Total.floats * float * bool = "burrow_test_add_at_once"
 
 let any () = Int64.float_of_bits (Random.bits64 ())
 let unit () = Random.float 1.
@@ -26,9 +26,10 @@ let kinds =
     ("anything", false, any);
   |]
 
+let bits x = Int64.bits_of_float (Query.Total.float x)
+
 let same (a : Query.Total.floats) (b : Query.Total.floats) =
-  let bits x = Int64.bits_of_float (Query.Total.float x) in
-  if Float.is_nan (Query.Total.float a) then Float.is_nan (Query.Total.float b) else bits a = bits b && Float.equal (a.lost +. 0.) (b.lost +. 0.)
+  bits a = bits b && (Float.is_nan (Query.Total.float a) || Float.equal (a.lost +. 0.) (b.lost +. 0.))
 
 let%test_unit "many numbers at once come to what they do one after the other" =
   Random.init 32;
@@ -45,12 +46,19 @@ let%test_unit "many numbers at once come to what they do one after the other" =
       let expected = Query.Total.floats () in
       Array.iter (Query.Total.add_float expected) before;
       Array.iter (Query.Total.add_float expected) numbers;
-      let got, could = add before numbers in
+      let got, number, could = add before numbers in
       if could then incr at_once;
-      if not (same expected got) then
+      if not (same expected got && Int64.bits_of_float number = bits got) then
         fail (Printf.sprintf "%s, %d behind %d: %s, and not %s" name (Array.length numbers) (Array.length before) (show got) (show expected))
     done;
     if most && !at_once < rounds / 2 then fail (Printf.sprintf "%s: only %d of %d at once" name !at_once rounds);
     if !at_once = 0 || !at_once = rounds then fail (Printf.sprintf "%s: %d of %d at once" name !at_once rounds)
   in
   Array.iter of_kind kinds
+
+(* and not one of those that they were, or that a processor makes of infinities *)
+let%test "what is no number has always the same bits" =
+  let of_ numbers = let t = Query.Total.floats () in List.iter (Query.Total.add_float t) numbers; bits t in
+  let others = List.map Int64.float_of_bits [ 0x7ff8_0000_0000_0001L; 0xfff8_0000_0000_0000L ] in
+  let ways = [ [ infinity; neg_infinity ]; [ neg_infinity; infinity; 1. ]; others; List.rev others; [ infinity; neg_infinity; nan ]; [ nan; infinity; neg_infinity ] ] in
+  List.for_all (fun numbers -> of_ numbers = 0x7ff8_0000_0000_0000L) ways
