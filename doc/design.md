@@ -187,13 +187,14 @@ Measurements with the same meta and nearly the same time are one document, a `Bu
 as the difference to the one before it (`lib/raw/column.c`): so a measurement takes a few bytes, and one field of many is read without the others. And it says
 of each field which value is the least and which the greatest.
 
-A query is asked twice. `Bucket_query` makes of it what a bucket has to have so that one of its measurements can match, and what so that all of them do. The first
-goes the way of every query, and only what it finds is unpacked (`Unpacked`), with the fields that are needed. Of the second kind nothing is tested any more.
+`Bucket_query` makes two queries of one: which buckets can have a measurement that matches, and in which of them all measurements do. The first goes the way of
+every query, and only the buckets that it finds are unpacked (`Unpacked`), with the fields that are needed. In those that the second finds as well nothing is
+tested any more.
 
-The least and the greatest say much of a time and nothing of an id, for in each bucket there are ids from nearly the first to nearly the last. So an index of a
-measured field does not have these two, as MongoDB's do, but an entry for each value in the bucket, as if each measurement was a document (`Measured`). One of
-millions is found by its id, and the nearest ones to a place are, too. Another measurement makes an entry only if its value is new in the bucket, and beside the
-key nothing is said of that value, since a later one can be the same with another type.
+The least and the greatest say much of a time and nothing of an id, for each bucket has ids from nearly the first to nearly the last. So an index of a measured
+field does not have these two, as MongoDB's do, but an entry for each value in the bucket, as if each measurement was a document (`Measured`). That finds the
+one measurement among millions that has an id, and those that are nearest to a place. A further measurement makes an entry only if the bucket does not have its
+value yet. The entry does not say of which type a number is, as others do, for the next one can be equal and of another type.
 
 ## The order of a language
 

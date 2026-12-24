@@ -95,8 +95,8 @@ starts. MongoDB's C driver is built in, so the machine where the program runs ne
 - **Operation:** copies while others write, a log to follow for replicas and for going to a moment in the past, logins, roles, TLS, and
   an event for each slow or refused command.
 
-Through the port come change streams, views, capped collections and time series as well, whose measurements lie in columns, take a twentieth of the room, and
-are found one by one with an index of any of their fields.
+Through the port come change streams, views, capped collections and time series as well. The measurements of a time series lie in columns and take a twentieth of
+the room, and an index of any of their fields finds a single one.
 
 What it does not have is refused with MongoDB's number for it, and nothing is passed over in silence. It is one node, without sharding and elections: what needs
 those needs a MongoDB server, which is why the address is all that changes.
