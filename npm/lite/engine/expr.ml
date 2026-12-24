@@ -4,6 +4,7 @@ type t = unit
 
 let at_one_time vars = vars
 let compile ?vars:_ ?late:_ _ = Lite.without "expressions"
+let term () = Lite.without "expressions"
 let constant () = None
 let run () _ = Lite.without "expressions"
 let paths _ = None

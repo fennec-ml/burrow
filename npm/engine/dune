@@ -28,7 +28,7 @@
 
 (executable
  (name engine)
- (modules :standard \ burrow_core calculation gridfs memory url)
+ (modules :standard \ burrow_core calculation formula gridfs memory url)
  (modes js)
  (flags
   (:standard -no-alias-deps -w -49))

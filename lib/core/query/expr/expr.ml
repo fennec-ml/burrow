@@ -1,35 +1,7 @@
 open Refused
 open Term
 
-(* ---- paths ------------------------------------------------------------------------- *)
-
-let rec field name = function [] -> missing | (k, v) :: rest -> if Bson.same_name k name then v else field name rest
-
-(* through arrays: what each document in them has there *)
-let rec at env names (v : Bson.t) =
-  match names with
-  | [] -> v
-  | name :: rest -> (
-    match v with
-    | Document d -> at env rest (field name d)
-    | Array l -> Array (within env names l)
-    | _ -> missing)
-
-and[@tail_mod_cons] within env names = function
-  | [] -> []
-  | (Bson.Document _ as d) :: rest -> (
-    turn env;
-    match at env names d with v when v == missing -> within env names rest | v -> v :: within env names rest)
-  | _ :: rest -> within env names rest
-
-let along names = function
-  | Constant v -> Constant (at nowhere names v)
-  | Computed { run; _ } as t ->
-    let along run = Computed { form = Along (names, t); run } in
-    (match names with
-     | [] -> t
-     | [ name ] -> along (fun env -> match run env with Document d -> field name d | v -> at env names v)
-     | _ -> along (fun env -> at env names (run env)))
+(* ---- variables and paths ------------------------------------------------------------ *)
 
 let root = Computed { form = Root; run = (fun env -> env.root) }
 
@@ -131,6 +103,7 @@ let compile ?(vars = Vars.none) ?(late = false) e =
 (* a few without a call of C *)
 let slots = function 0 -> [||] | 1 -> [| missing |] | 2 -> [| missing; missing |] | 3 -> [| missing; missing; missing |] | n -> Array.make n missing
 let run { term; size } root = value { root; slots = slots size; turns = 0 } term
+let term t = t.term
 let constant { term; _ } = match term with Constant v -> Some v | Computed _ -> None
 let missing = missing
 let truthy = truthy

@@ -25,7 +25,7 @@ let make ?(alone = true) ?(natural = false) ?(backwards = false) ?collation fiel
 
 let none = make []
 
-let best_first = { name = Scored.field; path = Path.of_name Scored.field; dir = -1 }
+let best_first = { name = Scored.field; path = Path.of_names [ Scored.field ]; dir = -1 }
 
 let compile ?alone ?(vars = Vars.none) (spec : Bson.t) =
   let field fields (name, (v : Bson.t)) =

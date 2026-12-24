@@ -466,7 +466,7 @@ let on_path (spec : spec) ~known view =
     let first l = List.filteri (fun n _ -> n < before) l and beyond l = List.filteri (fun n _ -> n > before) l and way = snd (List.nth named before) in
     let field name path = { name; path; down = false; is_place = false } in
     let seen ~at ~arrays ~cut own keys =
-      let fields = first spec.fields @ (field path_name (Path.of_name path_name) :: own) @ beyond spec.fields in
+      let fields = first spec.fields @ (field path_name (Path.of_names [ path_name ]) :: own) @ beyond spec.fields in
       let keys = first named @ ((path_name, Bson.Int 1) :: keys) @ beyond named and is_own (f : field) = List.memq f own in
       ( { spec with fields; keys = Document keys; wildcard = Some { paths; before; part = Some { whole = spec; view; at } } },
         List.map (fun f -> if is_own f then arrays else 0) fields,

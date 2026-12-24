@@ -74,7 +74,7 @@ type env = { root : Bson.t; slots : Bson.t array; mutable turns : int }
 
 type t = Constant of Bson.t | Computed of { form : form; run : env -> Bson.t }
 
-(** What it is made of, for who computes it in another way than by [run]: C does that for many documents at once, see {!Program}. *)
+(** What it is made of, for who computes it in another way than by [run]: C does that for many documents at once, see {!Formula}. *)
 and form =
   | Other  (** nobody but [run] knows *)
   | Always of Bson.t  (** a constant for who wants to be asked for it, see {!late} *)
@@ -143,6 +143,14 @@ val late : call -> call
 
 val at_once : call -> call
 (** For an argument that has to be a constant, wherever the expression stands. *)
+
+(** {2 Paths} *)
+
+val field : string -> (string * Bson.t) list -> Bson.t
+(** The first with this name, or {!missing}. *)
+
+val along : string list -> t -> t
+(** What is at these names in a value. Where there is an array on the way it is one of what each document in it has there. *)
 
 (** {2 Parts that may be dropped} *)
 

@@ -1,0 +1,128 @@
+(** Expressions as data, for who computes them for many documents at once: lib/raw does it in C.
+
+    What an expression is made of are nodes, and each has a number. What occurs twice is one node, also in different expressions:
+
+    {[
+      let price = Bson.doc [ ("$multiply", Bson.array [ Bson.str "$price"; Bson.str "$count" ]) ] in
+      let with_tax = Bson.doc [ ("$multiply", Bson.array [ price; Bson.str "$rate" ]) ] in
+      let paths = Dynarray.create () in
+      let field path = Dynarray.add_last paths path; Dynarray.length paths - 1 in
+      let formula = Query.Formula.compile ~field [ Query.Expr.compile price; Query.Expr.compile with_tax ] in
+      (* three fields and two products *)
+      Array.length formula.nodes = 5 && formula.results = [| 2; 4 |] && Dynarray.length paths = 3
+    ]}
+
+    A node has a value for each row. The rows of the first level are documents. A loop over an array has a level of its own, whose rows are the elements of
+    the arrays that all rows of the level above have: so what is computed for each element is computed for many at once as well, and what does not depend on
+    the element is so once for each document.
+
+    Nobody has to know everything: where a node has no value for a row, or fails, {!Expr.run} is asked. So no node says how it fails. *)
+
+(** Those of the expressions with the same meaning, but for a few. All take null, and what is missing, as they do. lib/raw has them in the same order. *)
+type operator =
+  | Add
+  | Subtract
+  | Multiply
+  | Divide
+  | Mod
+  | Abs
+  | Ceil
+  | Floor
+  | Round  (** to a number of places, if there is a second argument *)
+  | Trunc
+  | Sqrt
+  | Exp
+  | Ln
+  | Log10
+  | Log
+  | Pow
+  | Sigmoid
+  | Sin
+  | Cos
+  | Tan
+  | Asin
+  | Acos
+  | Atan
+  | Atan2
+  | Sinh
+  | Cosh
+  | Tanh
+  | Asinh
+  | Acosh
+  | Atanh
+  | To_radians
+  | To_degrees
+  | Equal
+  | Different
+  | Less
+  | At_most
+  | More
+  | At_least
+  | Compare
+  | Both  (** the later ones are only looked at where the first ones do not decide, as with the next four *)
+  | Either
+  | Not
+  | Choose  (** a test, the value if it holds, another test, and so on, and at the end the value if none does *)
+  | First_there  (** that is not null; the last one as it is *)
+  | After  (** the last one, and all the others are computed too, for they may fail *)
+  | Type_of
+  | Is_number
+  | Is_array
+  | Size_in_bytes
+  | Field_of  (** its name, and the document *)
+  | Array_of  (** an array of all these *)
+  | Size  (** this one and those that follow also take what a loop gives, see [Over] *)
+  | Element_at
+  | First
+  | Last
+  | Is_among
+  | Any
+  | Every
+  | Sum
+  | Average
+  | Least
+  | Greatest
+  | Deviation_of_all
+  | Deviation_of_some
+
+(** What happens to each element: it goes on only if this is true, or this is what goes on in its place. *)
+type step = Passes of int | Becomes of int
+
+type over = { level : int; walk : int; steps : step array; value : int }
+(** All elements are gone through, and for each that has passed all steps there is this [value]. Of what is found out by going over the same level each has the
+    number of a [walk]: if that is larger it can need what the others have found. *)
+
+type node =
+  | Unknown  (** nobody but {!Expr.run} knows *)
+  | Constant of string  (** the type, and the bytes of the value as they are in a document; nothing for {!Term.missing} *)
+  | Field of int * int  (** of this level, what is at its path with this number, as an expression finds it. -1 is the whole row. *)
+  | Place of int  (** the number of the element in its array *)
+  | So_far of int  (** what the turn before has left *)
+  | Outer of int * int  (** for a row of this level: what a node of the level above has where it belongs to. For a turn also one of the elements. *)
+  | Along of Path.t * int  (** a path in this value *)
+  | Object of string array * int array  (** with these names, but for what is missing *)
+  | Call of operator * int array
+  | Over of operator * over  (** the same as [Call] of an array of all these values *)
+  | Reduce of { over : over; turns : int; first : int; next : int }
+      (** what is there [first], and then for each element the [next] one: a node of the level [turns] *)
+
+(** What the rows are. *)
+type rows =
+  | Documents
+  | Elements_of of { input : int; loose : bool }
+      (** of the arrays that this node of the level above has. [loose]: another value is an element by itself. *)
+  | Turns_over of int  (** one element of this level after the other, for each row of the level above at the same time *)
+
+type level = { above : int; rows : rows; paths : Path.t array  (** but for documents, whose fields have the numbers of somebody else *) }
+
+type t = {
+  nodes : node array;  (** each after all that it needs *)
+  levels : level array;  (** the first one is that of the documents, and each comes after the one above *)
+  results : int array;  (** a node for each expression, or -1 for one of which only {!Expr.run} knows something *)
+}
+
+val compile : field:(Path.t -> int) -> Expr.t list -> t
+(** @param field gives a number to each field of the documents that is needed, always the same for the same path *)
+
+val plain : Expr.t -> Path.t option
+(** The path, if it is nothing but one: then nothing has to be computed. *)

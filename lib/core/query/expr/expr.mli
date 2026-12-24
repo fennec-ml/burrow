@@ -21,6 +21,9 @@ val compile : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
 val constant : t -> Bson.t option
 (** Its value, or {!missing}, if that needs no document. *)
 
+val term : t -> Term.t
+(** What it is made of, for {!Formula}. *)
+
 val run : t -> Bson.t -> Bson.t
 (** The value for a document, or {!missing}.
     @raise Refused.Refused where MongoDB fails too: a string in [$add], a division by zero. *)

@@ -40,7 +40,10 @@ let parse ?(digits = false) path =
   in
   Option.get (go (String.split_on_char '.' path))
 
-let of_name name = { name; index = -1; rest = None }
+let rec of_names = function
+  | [] -> invalid_arg "Path.of_names"
+  | [ name ] -> { name; index = -1; rest = None }
+  | name :: rest -> { name; index = -1; rest = Some (of_names rest) }
 
 let rec to_string path = match path.rest with None -> path.name | Some rest -> path.name ^ "." ^ to_string rest
 let rec unnumbered path = { path with index = -1; rest = Option.map unnumbered path.rest }

@@ -145,6 +145,36 @@ let map ?form c f a =
   | Constant v -> combine ~form:Other c [] (fun _ -> f v)
   | Computed { run; _ } -> Computed { form = (match form with Some form -> form | None -> Operator (c.op, [ a ])); run = (fun env -> f (run env)) }
 
+(* ---- paths ------------------------------------------------------------------------- *)
+
+let rec field name = function [] -> missing | (k, v) :: rest -> if Bson.same_name k name then v else field name rest
+
+(* through arrays: what each document in them has there *)
+let rec at env names (v : Bson.t) =
+  match names with
+  | [] -> v
+  | name :: rest -> (
+    match v with
+    | Document d -> at env rest (field name d)
+    | Array l -> Array (within env names l)
+    | _ -> missing)
+
+and[@tail_mod_cons] within env names = function
+  | [] -> []
+  | (Bson.Document _ as d) :: rest -> (
+    turn env;
+    match at env names d with v when v == missing -> within env names rest | v -> v :: within env names rest)
+  | _ :: rest -> within env names rest
+
+let along names = function
+  | Constant v -> Constant (at nowhere names v)
+  | Computed { run; _ } as t ->
+    let along run = Computed { form = Along (names, t); run } in
+    (match names with
+     | [] -> t
+     | [ name ] -> along (fun env -> match run env with Document d -> field name d | v -> at env names v)
+     | _ -> along (fun env -> at env names (run env)))
+
 (* ---- parts that may be dropped ------------------------------------------------- *)
 
 type part = { term : t; failed : exn option; used : t list }
