@@ -92,6 +92,12 @@ let child dir what =
     output_string told "holds\n";
     flush told;
     Unix.sleep 60
+  | "reads" ->
+    let reading _ = Engine.find db ~tx:(Engine.begin_txn ~snapshot:true db) (Engine.collection db "t") all in
+    ignore (List.init 20 reading);
+    output_string told "reads\n";
+    flush told;
+    Unix.sleep 60
   | "saves one of two" ->
     let insert n = ignore (Engine.insert db (Engine.collection db "t") (d [ ("_id", i n); ("x", Bson.str (String.make 1_000_000 'x')) ])) in
     insert 1;
@@ -191,6 +197,34 @@ let%test_unit "nobody waits for a transaction of the dead" =
           check_eq "what the dead one wrote is not there" ~show:string_of_int ~expected:3 ~got:(Engine.count db c all);
           Engine.close db));
   ignore (Whole.check dir)
+
+(* The place of a reader in what the processes share: the state that it reads, the number of its process, and the thread. *)
+let change_places dir f =
+  let file = Unix.openfile (Filename.concat dir "lock.mdb") [ O_RDWR ] 0 and place = Bytes.create 64 in
+  while Unix.read file place 0 64 = 64 do
+    let of_ = Int32.to_int (Bytes.get_int32_ne place 8) and reads = Bytes.get_int64_ne place 0 <> -1L in
+    Option.iter
+      (fun number -> Bytes.set_int32_ne place 8 (Int32.of_int number); ignore (Unix.lseek file (-64) SEEK_CUR); ignore (Unix.write file place 0 64))
+      (f ~of_ ~reads)
+  done;
+  Unix.close file
+
+(* In a container that is started again and again each process has the number of the one before it. *)
+let%test_unit "whoever has the number of somebody dead does not have their places" =
+  let dir = directory () and me = Unix.getpid () and mine = ref 0 in
+  let count ~of_ ~reads = if of_ = me && reads then incr mine; None in
+  let stays = spawn dir "holds" in
+  wait_for "the one that stays" (fun () -> List.mem "holds" (told dir));
+  let reads = spawn dir "reads" in
+  wait_for "the one that reads" (fun () -> List.mem "reads" (told dir));
+  kill reads;
+  change_places dir (fun ~of_ ~reads:_ -> if of_ = reads then Some me else None);
+  change_places dir count;
+  check "they are mine now" (!mine >= 20);
+  mine := 0;
+  Eio_main.run (fun _ -> Eio.Switch.run (fun sw -> ignore (Engine.open_ ~sw dir); change_places dir count));
+  kill stays;
+  check "but for one that I need myself they are free" (!mine <= 1)
 
 (* An image is a disk that a test can pull out and put in again. Only macOS lets everybody do that. *)
 let hdiutil = "/usr/bin/hdiutil"

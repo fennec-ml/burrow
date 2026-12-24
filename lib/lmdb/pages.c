@@ -544,6 +544,16 @@ static burrow_lock *lock_named(MDB_env *env, const char *name, int first) {
   return rc ? (void *)SEM_FAILED : &b->readers;
 }
 
+/* Whoever had this number before is dead, for its byte was free. In a container that is started again and again each process has the number of the one
+   before it, and LMDB takes the places of that one for its own. */
+static void free_places(burrow_env *b) {
+  const MDB_env *env = b->lmdb;
+  burrow_lock_take(&b->readers, 1);
+  for (unsigned k = 0; k < env->me_txns->mti_numreaders; k++)
+    if (env->me_txns->mti_readers[k].mr_pid == env->me_pid) env->me_txns->mti_readers[k].mr_pid = 0;
+  burrow_lock_give(&b->readers);
+}
+
 static int open_with(burrow_env *b, size_t map, unsigned max_dbs, unsigned max_readers) {
   int rc = mdb_env_create(&b->lmdb);
   if (rc) return rc;
@@ -561,6 +571,7 @@ static int open_with(burrow_env *b, size_t map, unsigned max_dbs, unsigned max_r
   close(env->me_mfd);
   env->me_mfd = INVALID_HANDLE_VALUE;
   /* the places of readers that were killed keep old pages from being used again */
+  free_places(b);
   if ((rc = mdb_reader_check(env, NULL)) || (rc = burrow_begin_read(b, &b->hold))) return rc;
   mdb_txn_reset(b->hold);
   env->me_maxfree_1pg = A_FEW / 2; /* the small parts */
