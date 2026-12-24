@@ -35,7 +35,8 @@ void count_values(counted *n, value values);
 size_t size_of(const counted *n);
 void begin_copy(questions *q, const counted *n, void *at);
 range *copy_range(questions *q, value range);
-void copy_values(questions *q, value values);
+/* answers with where those end of which something is asked */
+uint32_t copy_values(questions *q, value values);
 
 /* The areas stay where they are, for they can be large: they are roots until this. */
 void let_go(questions *q);

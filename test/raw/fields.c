@@ -1,11 +1,13 @@
-/* What gather.h finds, for a test to look at. */
+/* What gather.h and key.h say, for a test to look at. */
 
 #include <caml/alloc.h>
 #include <caml/fail.h>
 #include <caml/memory.h>
 
 #include "arena.h"
+#include "collate.h"
 #include "gather.h"
+#include "key.h"
 #include "outside.h"
 
 /* For each document in [raws] a list with what is at each of the paths: its type, how many names lead to it, and where it lies. The fields that do not decide are only
@@ -59,4 +61,28 @@ value burrow_test_gather(value paths, value deciding, value each, value raws) {
   forget_gathering(g);
   forget(kept);
   CAMLreturn(all);
+}
+
+/* the key of the first value in a document, or none if only OCaml can make it */
+value burrow_test_key(value collation, value document) {
+  buffer b = { 0 };
+  field f;
+  rest r = inside((raw){ (bytes)String_val(document), (uint32_t)caml_string_length(document), DOCUMENT });
+  const int is_made = next(&r, &f) == FOUND && encode(&b, f.value, letters_of(collation));
+  const value key = is_made ? caml_alloc_some(caml_alloc_initialized_string(b.size, (const char *)b.at)) : Val_none;
+  free(b.at);
+  return key;
+}
+
+/* where the value ends that begins there in these bytes, or -1 */
+value burrow_test_behind(value key, value from, value turned) {
+  const size_t size = caml_string_length(key);
+  /* in a place of their own, so that a tool can tell if something behind them is read */
+  uint8_t *copy = malloc(size ? size : 1);
+  if (!copy) caml_raise_out_of_memory();
+  memcpy(copy, String_val(key), size);
+  bytes to = behind(copy + Long_val(from), copy + size, Bool_val(turned) ? 255 : 0);
+  const long behind = to ? to - copy : -1;
+  free(copy);
+  return Val_long(behind);
 }

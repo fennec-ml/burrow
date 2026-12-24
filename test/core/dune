@@ -9,6 +9,6 @@
 (test
  (name main)
  (package burrow)
- (libraries burrow.core hunt.unit hunt.prop)
+ (libraries burrow.core random_numbers hunt.unit hunt.prop)
  (preprocess
   (pps hunt.ppx)))

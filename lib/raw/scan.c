@@ -477,11 +477,11 @@ value burrow_scan_admits(value values, value whole, value key, value id) {
   void *at = malloc(size_of(&n) + 1);
   if (!at) caml_raise_out_of_memory();
   begin_copy(&q, &n, at);
-  copy_values(&q, values);
+  const uint32_t end = copy_values(&q, values);
   q.whole = Long_val(whole);
   entry e = { { string_size(key), (void *)String_val(key) }, { string_size(id), (void *)String_val(id) }, 1 };
   border to;
-  enum answer fit = fits(&q, 0, q.n_values, &e, 0, &to);
+  enum answer fit = fits(&q, 0, end, &e, 0, &to);
   let_go(&q);
   free(at);
   return Val_bool(fit != NO);
@@ -555,8 +555,7 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
       of->end = s->asked.n_ranges;
       for (int k = 0; k < 2; k++) {
         of->ask[k].at = s->asked.n_values;
-        copy_values(&s->asked, Field(r, 4 + k));
-        of->ask[k].end = s->asked.n_values;
+        of->ask[k].end = copy_values(&s->asked, Field(r, 4 + k));
       }
     }
     to->end = n;

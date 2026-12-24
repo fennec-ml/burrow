@@ -5,8 +5,11 @@
 val encode : Bson.t -> string
 (** {!Path.empty}, the inside of an empty array, comes right before null. *)
 
-val bracket : int -> string
-(** What the encodings of one {!Bson.type_rank} begin with. *)
+val bracket : int -> string * string
+(** The encodings of one {!Bson.type_rank} are from the first of these on, and before the second. *)
+
+val beginning : string -> string
+(** What the encodings of all texts begin with that begin with this one. *)
 
 val nan : string
 

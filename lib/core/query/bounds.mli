@@ -12,6 +12,9 @@ val of_condition : ?collation:Collation.t -> arrays:bool -> Selector.condition -
     document can have several values. [None] if an index with this collation does not help, as for the size of an array, or for a text that
     is compared by another collation. *)
 
+val of_rank : int -> range
+(** All values of one {!Bson.type_rank}. *)
+
 val everything : t
 val union : range list -> t
 val intersect : t -> t -> t

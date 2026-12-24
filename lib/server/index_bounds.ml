@@ -98,17 +98,17 @@ let places ~told values =
     let all = { all with values = Keys.add e v all.values; down = { all.down with begins = once (complement e) (v, true) all.down.begins } } in
     let all = all |> begins e (v, true) |> ends e (v, false) |> begins (after e) (v, false) |> ends (after e) (v, true) in
     (* the strings that begin with one end where the next begins that does not *)
-    match v with Bson.String _ -> let e = String.sub e 0 (String.length e - 2) in all |> begins e (v, true) |> ends e (v, false) | _ -> all
+    match v with Bson.String s -> let e = Key_codec.beginning s in all |> begins e (v, true) |> ends e (v, false) | _ -> all
   in
   let kinds = List.filter_map (fun v -> Option.map (fun (first, last) -> (Key_codec.bracket (rank v), first, last)) (kind_of v)) values in
   let is_number v = rank v = rank numbers in
-  let kind all (bracket, first, last) =
-    let all = ends (after bracket) last all in
+  let kind all ((bracket, behind), first, last) =
+    let all = ends behind last all in
     if is_number first then all |> begins bracket (Bson.Float nan, true) |> begins (after Key_codec.nan) (first, true) else begins bracket (first, true) all
   in
   (* and what is beside them *)
-  let others all (bracket, first, (last, included)) =
-    all |> begins (after bracket) (last, not included) |> ends (if is_number first then after Key_codec.nan else bracket) (first, false)
+  let others all ((bracket, behind), first, (last, included)) =
+    all |> begins behind (last, not included) |> ends (if is_number first then after Key_codec.nan else bracket) (first, false)
   in
   let nothing = { begins = Keys.empty; ends = Keys.empty } in
   let all = List.fold_left value { values = Keys.empty; up = nothing; down = nothing } values in

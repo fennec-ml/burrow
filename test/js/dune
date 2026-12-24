@@ -5,7 +5,7 @@
  (names answers_js small)
  (modules answers_js small)
  (modes byte)
- (libraries answers burrow.core unix))
+ (libraries answers random_numbers burrow.core unix))
 
 (rule
  (targets answers.js small.js)

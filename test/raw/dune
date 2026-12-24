@@ -21,7 +21,7 @@
   (include_dirs ../../lib/raw ../../lib/lmdb)
   (flags
    (:standard -O2 -ffp-contract=off)))
- (libraries burrow burrow.collation burrow.core burrow_raw burrow_lmdb hunt.unit random_places unix)
+ (libraries burrow burrow.collation burrow.core burrow_raw burrow_lmdb hunt.unit random_numbers random_places unix)
  (preprocess
   (pps hunt.ppx)))
 

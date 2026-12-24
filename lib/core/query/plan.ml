@@ -157,8 +157,7 @@ let constrain ?collation ?(fits = Fun.const true) ~sparse taken facts column =
    is one of them nobody finds more than that it is there. Only an empty one is there itself. *)
 
 let in_parts =
-  let all_like v = let tag = Key_codec.bracket (Bson.type_rank v) in Bounds.Between (tag, successor tag) in
-  Bounds.union (List.map all_like [ Document []; Array [] ])
+  Bounds.union (List.map (fun v -> Bounds.of_rank (Bson.type_rank v)) [ Document []; Array [] ])
 
 let empty_ones = List.map Key_codec.encode [ Document []; Array [] ]
 
@@ -171,7 +170,7 @@ let has_objects = List.mem (Bounds.Point (Key_codec.encode (Document [])))
 (* Where its paths begin with [a.] the next one is [a/]. *)
 let at_paths ({ view; at; _ } : Key.part) =
   let path name = Key_codec.encode (String name) in
-  let below name = let all = path (name ^ ".") in let begun = String.sub all 0 (String.length all - 2) in Bounds.Between (begun, successor begun) in
+  let below name = let begun = Key_codec.beginning (name ^ ".") in Bounds.Between (begun, successor begun) in
   match view with
   | Values _ -> Some (List.map (fun name -> Bounds.Point (path name)) at)
   | Below _ -> Some (Bounds.union (List.concat_map (fun name -> [ Bounds.Point (path name); below name ]) at))

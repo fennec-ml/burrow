@@ -1,0 +1,5 @@
+; For the tests of what sorts numbers of different types.
+
+(library
+ (name random_numbers)
+ (libraries burrow.core))

@@ -59,7 +59,7 @@ let is_within a b = union (intersect a b) = a
 
 let value v = Point (Key_codec.encode v)
 let rank = Bson.type_rank
-let of_rank rank = let tag = Key_codec.bracket rank in Between (tag, successor tag)
+let of_rank rank = let first, behind = Key_codec.bracket rank in Between (first, Some behind)
 let texts = of_rank (rank (String ""))
 let has_text ranges = intersect ranges (union [ texts; of_rank (rank (Document [])); of_rank (rank (Array [])) ]) <> []
 
@@ -134,8 +134,7 @@ and of_keys ?collation ~arrays (c : Selector.condition) =
       (match Pattern.prefix p with
        | None -> ([ texts; itself ], false)
        | Some (prefix, all) ->
-         let e = Key_codec.encode (String prefix) in
-         let e = String.sub e 0 (String.length e - 2) in
+         let e = Key_codec.beginning prefix in
          ([ Between (e, successor e); itself ], all))
   | Type codes -> any (List.map (fun code -> Option.map (fun (range, alone) -> ([ range ], alone)) (of_type code)) codes)
   | Mod _ -> Some ([ numbers ], false)

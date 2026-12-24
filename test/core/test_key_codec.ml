@@ -25,9 +25,9 @@ let rec value depth : Bson.t =
   | 6 | 7 -> String (text ())
   | 8 -> Object_id (oid (pick [ '0'; 'a'; 'f' ]))
   | 9 -> Bool (Random.bool ())
-  | 10 -> Date (Int64.of_int (Random.int 5 - 2))
+  | 10 -> Date (Int64.add (pick [ 0L; 0L; 0x8000_0000_0000L; -0x8000_0000_0000L; Int64.max_int ]) (Int64.of_int (Random.int 5 - 2)))
   | 11 -> Timestamp { t = pick [ 0; 1; 0xffffffff ]; i = Random.int 3 }
-  | 12 -> Binary { subtype = Random.int 3; data = text () }
+  | 12 -> Binary { subtype = Random.int 3; data = (match Random.int 4 with 0 -> String.make (250 + Random.int 8) 'b' | _ -> text ()) }
   | 13 -> pick [ Bson.Regex { pattern = "a"; options = pick [ ""; "i" ] }; Code (text ()); Symbol "a"; Code_with_scope ("a", [ ("b", number ()) ]) ]
   | 14 | 15 -> Array (List.init (Random.int 3) (fun _ -> value (depth - 1)))
   | _ -> Document (List.init (Random.int 3) (fun _ -> (pick [ "a"; "b"; "ab"; "" ], value (depth - 1))))
@@ -48,6 +48,21 @@ let%test_unit "any two values, and what follows them" =
       fail (Printf.sprintf "%s begins %s" (Bson.to_string a) (Bson.to_string b));
     if sign (String.compare (Key_codec.complement x) (Key_codec.complement y)) <> sign (Bson.compare b a) then fail "turned around"
   done
+
+let%test_unit "any two numbers" =
+  Random.init 8;
+  Option.iter fail (Random_numbers.wrong 300_000)
+
+let%test_unit "how long they are" =
+  let size expected (v : Bson.t) = check_eq (Bson.to_string v) ~show:string_of_int ~expected ~got:(String.length (Key_codec.encode v)) in
+  List.iter (fun (expected, l) -> List.iter (size expected) l)
+    [ (1, [ Bson.Int 0; Float (-0.); Decimal128 "-0"; Null; Bool true ]);
+      (2, [ Int 5; Int64 200L; Int (-200); Float 4.5; Decimal128 "100"; Int 1000; String "" ]);
+      (3, [ Int 501; Int (-30_000); Float 1e6; Float 0.501953125; String "a" ]);
+      (7, [ Date 1_700_000_000_000L; Date (-1L) ]);
+      (9, [ Float 19.99; Float (-0.1); Int64 1_234_567_890_123_456_789L; Int64 Int64.min_int; Float 1e-300; Float infinity; Date Int64.max_int ]);
+      (13, [ Object_id (oid '0') ]);
+      (19, [ Binary { subtype = 4; data = String.make 16 'u' } ]) ]
 
 let%test "an empty array's inside is between MinKey and null" =
   let e = Key_codec.encode Path.empty in

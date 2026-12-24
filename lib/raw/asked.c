@@ -58,7 +58,8 @@ static const located *locate(questions *q, value place) {
   return l;
 }
 
-void copy_values(questions *q, value values) {
+uint32_t copy_values(questions *q, value values) {
+  uint32_t end = q->n_values;
   for_each(v, values) {
     asked *a = &q->values[q->n_values++];
     a->turn = Bool_val(Field(v, 0)) ? 255 : 0;
@@ -66,7 +67,9 @@ void copy_values(questions *q, value values) {
     for_each(r, Field(v, 1)) copy_range(q, r);
     a->end = q->n_ranges;
     a->place = Is_some(Field(v, 2)) ? locate(q, Some_val(Field(v, 2))) : NULL;
+    if (a->at < a->end || a->place) end = q->n_values;
   }
+  return end;
 }
 
 void let_go(questions *q) {
@@ -98,7 +101,9 @@ answer fits(const questions *q, uint32_t first, uint32_t last, const entry *e, i
   *to = (border){ 0, NULL, 1 };
   if ((size_t)(end - start) >= q->whole) return MAYBE;
   for (const asked *a = &q->values[first]; a < &q->values[last]; a++, p = next) {
-    if (!(next = behind(p, end, a->turn))) return MAYBE;
+    /* what comes behind the last one makes no difference to what is before or behind it, for no value begins another */
+    if (a + 1 == &q->values[last] && !a->place) next = end;
+    else if (!(next = behind(p, end, a->turn))) return MAYBE;
     if (a->place) {
       answer b = is_there(a->place, p, next);
       cells = 1;
