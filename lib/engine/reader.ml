@@ -929,10 +929,12 @@ type shared = { parts : part list; together : weighed; going : bool list }
 
 (* The documents come in an order only if a part minds it that does not sort them itself. That it cannot be done is told by one that sorts them. *)
 let sharing (w : _ Catalog.work) c records ~vars ~find ?sort (q : Observer.query) (facets : Aggregate.facets) =
-  let is_series = Option.is_some (Catalog.series w c) and is_all = wants_all q in
-  let parts ?sort () = List.map (fun (_, alone) -> { alone; taking = taking ~vars ?sort ~is_series alone; minds = Aggregate.minds_order alone }) facets.parts in
+  let is_series = Option.is_some (Catalog.series w c) and sorted = Sorter.fields q.order <> [] in
+  let can_part = (not is_series) && wants_all q && facets.steady in
+  let part ?sort (_, alone) = { alone; taking = taking ~vars ?sort ~is_series alone; minds = Aggregate.minds_order ~sorted alone } in
+  let parts ?sort () = List.map (part ?sort) facets.parts in
   let is_left part = part.minds && match part.taking with Sorted _ -> false | _ -> true in
-  let by_themselves = if is_series || (not is_all) || Sorter.fields q.order = [] then [] else parts ~sort:find.Aggregate.sort () in
+  let by_themselves = if sorted && can_part then parts ~sort:find.Aggregate.sort () else [] in
   let is_told = Sorter.takes_all q.order || List.exists (fun part -> part.minds) by_themselves in
   let parts, asked =
     if by_themselves <> [] && is_told && not (List.exists is_left by_themselves) then (by_themselves, { q with order = Sorter.none }) else (parts (), q)
@@ -941,7 +943,7 @@ let sharing (w : _ Catalog.work) c records ~vars ~find ?sort (q : Observer.query
   let in_any_order = lazy (if Sorter.fields asked.order = [] then together else weighed w c records { asked with order = Sorter.none }) in
   let same part = if part.minds then together else Lazy.force in_any_order in
   let going =
-    if is_series || not is_all then List.map (Fun.const false) parts
+    if not can_part then List.map (Fun.const false) parts
     else apart together parts ~to_read_alone:(to_read_alone w c records ~vars ~find ?sort ~same q)
   in
   { parts; together; going }
@@ -1119,7 +1121,7 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into ?written (w
   let near = if Unpacked.is_sorted q then None else near in
   let q = if Option.is_some series then { q with selector = Matcher.unordered q.selector } else q in
   let in_parts q = Option.is_some near || (Option.is_some series && in_parts q) in
-  let facets = if Matcher.near q.selector <> None || is_text q || in_parts q then None else Aggregate.facets ~vars rest in
+  let facets = if Matcher.near q.selector <> None || is_text q || in_parts q then None else Aggregate.facets ~vars ~find rest in
   match Aggregate.counting rest with
   | _ when Option.is_some facets && Catalog.table w c <> None ->
     let facets = Option.get facets in

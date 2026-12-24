@@ -140,6 +140,33 @@ let%test_unit "what a stage in front makes up it makes up once" =
       | [ Document [ (_, a); (_, b); (_, c); (_, d) ] ] -> check "the same for all parts" (Bson.same a b && Bson.same c d)
       | _ -> fail "one document")
 
+let%test_unit "some of the documents by chance are the same for all parts" =
+  let docs = List.init 3000 (fun k -> d [ ("_id", i k); ("price", i (k mod 97)) ]) in
+  with_docs docs (fun db c ->
+      index db c [ ("price", up); ("_id", up) ];
+      let first = [ stage "$sort" (d [ ("price", up); ("_id", up) ]); stage "$limit" (i 5) ] and ids = [ stage "$group" (d [ ("_id", Bson.Null); ("ids", stage "$push" (s "$_id")) ]) ] in
+      for _ = 1 to 10 do
+        match Engine.aggregate db c [ stage "$match" (stage "$sampleRate" (Bson.Float 0.5)); facet [ ("n", [ stage "$count" (s "n") ]); ("first", first); ("ids", ids) ] ] with
+        | [ Document [ ("n", Array [ n ]); ("first", Array first); ("ids", Array [ found ]) ] ] ->
+          let all = match Bson.get found "ids" with Some (Array ids) -> ids | _ -> fail "ids" in
+          let is_there doc = List.exists (Bson.same (Option.get (Bson.get doc "_id"))) all in
+          check "as many as are counted" (Bson.same n (d [ ("n", i (List.length all)) ]));
+          check "and the first ones are among them" (List.length first = 5 && List.for_all is_there first)
+        | _ -> fail "one document"
+      done)
+
+(* a mongod shows the first one of the order that is asked for *)
+let%test_unit "of several spellings the first one is shown" =
+  let docs = List.init 600 (fun k -> d [ ("_id", i k); ("name", s (List.nth [ "ada"; "Ada"; "ADA" ] (k mod 3))) ]) in
+  let vars = Test_column_way.any_case () in
+  with_docs docs (fun db c ->
+      Test_column_way.columns db c [ "name" ];
+      let by_name = [ stage "$group" (d [ ("_id", s "$name"); ("n", sum (i 1)) ]) ] and names = [ stage "$group" (d [ ("_id", Bson.Null); ("names", stage "$addToSet" (s "$name")) ]) ] in
+      let ask dir = Engine.aggregate db c ~vars [ stage "$sort" (d [ ("_id", dir) ]); facet [ ("by_name", by_name); ("names", names); ("n", [ stage "$count" (s "n") ]) ] ] in
+      let shown name = [ d [ ("by_name", l [ d [ ("_id", s name); ("n", i 600) ] ]); ("names", l [ d [ ("_id", Bson.Null); ("names", l [ s name ]) ] ]); ("n", l [ d [ ("n", i 600) ] ]) ] ] in
+      check_docs "the first one" (shown "ada") (ask up);
+      check_docs "the last one" (shown "ADA") (ask down))
+
 (* Of each way to the documents: what it goes by, how often it was taken, and how many documents were looked at on it. *)
 let ways db c stages =
   let effort = Effort.make () in
@@ -162,6 +189,10 @@ let%test_unit "a part goes its own way where that takes less" =
       are "and those of some shops" ~front:shops groups [ "shop_1, 1, 800" ];
       are "with a condition for one of them" ~front:shops (("few", few) :: groups) [ "shop_1, 1, 800"; "price_1__id_1, 1, 4" ];
       are "an index has the first ones" (("cheap", cheap) :: groups) [ "records, 1, 4000"; "price_1__id_1, 1, 3" ];
+      let in_order = [ stage "$sort" (d [ ("price", up); ("_id", up) ]) ] and page = ("page", [ stage "$skip" (i 5); stage "$limit" (i 3) ]) in
+      are "also where it is the order of all" ~front:in_order (page :: groups) [ "records, 1, 4000"; "price_1__id_1, 1, 3" ];
+      are "two pages have to see the same order" ~front:in_order (page :: ("first", [ stage "$limit" (i 5) ]) :: groups) [ "records, 1, 4000" ];
+      are "a page and how many there are" ~front:in_order [ page; ("total", total) ] [ "price_1__id_1, 1, 3" ];
       index db c [ ("kind", up); ("price", up) ];
       let of_kind = [ stage "$match" (d [ ("kind", i 2) ]) ] and low = ("low", stage "$match" (d [ ("price", d [ ("$lt", i 50) ]) ]) :: by "$name") in
       are "what is asked of all of them helps one" ~front:of_kind (low :: groups) [ "kind_1_price_1, 2, 840" ];

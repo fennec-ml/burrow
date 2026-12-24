@@ -135,10 +135,12 @@ type facets = {
   some : bool list -> t;
       (** those of them for which it is true as one pipeline, which gives one document: in its fields, in their order, are the arrays of what they have found *)
   behind : t;  (** what is to be done with the one document that {!of_facets} makes *)
+  steady : bool;  (** whoever asks for these documents again gets the same ones: there is no [$sampleRate] among the conditions, say *)
 }
 
-val facets : vars:Vars.t -> t -> facets option
-(** If a [$facet] comes first, or behind stages that let a document through or make another one of it. *)
+val facets : vars:Vars.t -> find:find -> t -> facets option
+(** If a [$facet] comes first, or behind stages that let a document through or make another one of it.
+    @param find what brings the documents to the first stage *)
 
 val of_facets : (string * Bson.t list) list -> Bson.t
 (** What a [$facet] gives if its parts have found this. *)
@@ -150,8 +152,11 @@ val start : ?host:host -> t -> (Bson.t -> bool) * (unit -> Bson.t list)
 (** {!val-run} for who has the documents one after the other: what takes one, and says whether it wants more of them, and what has come out once all are
     there. *)
 
-val minds_order : t -> bool
-(** Whether something else can come out if the documents come in another order. *)
+val minds_order : sorted:bool -> t -> bool
+(** Whether something else can come out if the documents come in another order.
+    @param sorted
+      if somebody has asked for the one in which they come. Then a group shows the first of several spellings that are the same under a collation, and else
+      any of them. *)
 
 val counted : t -> (Bson.t * int ref) list * t
 (** The same, and its stages as they were arranged, each with how many documents came to it. *)

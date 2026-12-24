@@ -37,13 +37,13 @@ let fields () = none ()
 let grouping () = none ()
 let single () _ = none ()
 
-type facets = { parts : (string * t) list; some : bool list -> t; behind : t }
+type facets = { parts : (string * t) list; some : bool list -> t; behind : t; steady : bool }
 
-let facets ~vars:_ () = none ()
+let facets ~vars:_ ~find:_ () = none ()
 let of_facets _ = none ()
 let up_to_facet t = t
 let start ?host:_ () = none ()
-let minds_order () = none ()
+let minds_order ~sorted:_ () = none ()
 let counted () = none ()
 let goes_one_by_one () = none ()
 let counting () = none ()

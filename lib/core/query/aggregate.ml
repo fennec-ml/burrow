@@ -345,10 +345,10 @@ let counting t =
 
 (* ---- the parts of a $facet ---- *)
 
-type facets = { parts : (string * t) list; some : bool list -> t; behind : t }
+type facets = { parts : (string * t) list; some : bool list -> t; behind : t; steady : bool }
 
 (* A stage in front that says something else each time says it once for all of them. *)
-let facets ~vars t =
+let facets ~vars ~(find : find) t =
   let inner stages = { (with_stages t stages) with leaves = false; asked = None } in
   let rec go front = function
     | { kind = Facet parts; _ } :: rest ->
@@ -357,7 +357,7 @@ let facets ~vars t =
         inner (List.rev_append front [ facet everything (List.mapi (fun i stages -> (string_of_int i, stages)) those) ])
       in
       let alone (name, stages) = (name, inner (arrange ~vars (List.rev_append front stages))) in
-      Some { parts = List.map alone parts; some; behind = with_stages t rest }
+      Some { parts = List.map alone parts; some; behind = with_stages t rest; steady = Options.is_steady find.selector }
     | ({ kind = Match _ | Change (Some _); spec; _ } as stage) :: rest when Options.is_steady spec -> go (stage :: front) rest
     | _ -> None
   in
@@ -373,16 +373,21 @@ let up_to_facet t =
 let start ?(host = nobody) t = started t.stages host
 
 (* A sum of fractions can have another last digit then, as it can by another index, and nobody promises an order of what is in a set. *)
-let minds_order t =
-  let is_same_in_any : Grouping.fold -> bool = function
-    | Sum _ | Average _ | Min _ | Max _ | Add_to_set _ | Deviation_of_all _ | Deviation_of_some _ -> true
+let minds_order ~sorted t =
+  let is_same_in_any by_spelling : Grouping.fold -> bool = function
+    | Sum _ | Average _ | Min _ | Max _ | Deviation_of_all _ | Deviation_of_some _ -> true
+    | Add_to_set _ -> not by_spelling
     | First _ | Last _ | Push _ | Other -> false
   in
   let rec go = function
     | { kind = Match _ | Change _ | Join _ | Unwind _; _ } :: rest -> go rest
     | { kind = Sort _ | Ordering; _ } :: _ | { name = "$count"; _ } :: _ -> false
     | { kind = Group group; _ } :: _ -> (
-      match Grouping.of_group group with Some { folds; _ } -> not (List.for_all is_same_in_any folds) | None -> true)
+      let by_spelling = sorted && Option.is_some group.collation in
+      match Grouping.of_group group with
+      | Some { id = Constant _; folds; _ } -> not (List.for_all (is_same_in_any by_spelling) folds)
+      | Some { folds; _ } -> by_spelling || not (List.for_all (is_same_in_any false) folds)
+      | None -> true)
     | _ -> true
   in
   go t.stages
