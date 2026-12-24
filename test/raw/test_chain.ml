@@ -29,7 +29,7 @@ let stage docs =
   | 0 | 1 | 2 -> Random_rows.group ~fields ()
   | 3 ->
     let id = if Random.bool () then computed () else d [ ("p", computed ()); ("q", Bson.str ("$" ^ field ())) ] in
-    let folds = [ "$max"; "$first"; "$last"; "$push"; "$addToSet" ] in
+    let folds = [ "$max"; "$first"; "$last"; "$push"; "$addToSet"; "$stdDevPop" ] in
     d [ ("$group", d [ ("_id", id); ("n", d [ ("$sum", Bson.str "$n") ]); ("f0", d [ (pick folds, computed ()) ]) ]) ]
   | 4 | 5 -> d [ ("$match", Random_rows.selector ~fields docs) ]
   | 6 ->

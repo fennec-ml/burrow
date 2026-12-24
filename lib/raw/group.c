@@ -368,6 +368,15 @@ static int add_to_one(groups *g, const vector *v, const uint64_t *rows, uint32_t
   return 1;
 }
 
+static void add_moments(const groups *g, const vector *v, const uint64_t *rows, uint32_t n, size_t at) {
+  slot made[64];
+  for (uint32_t w = 0; w < words(n); w++) {
+    if (!rows[w]) continue;
+    const slot *s = word_of(v, w, rows[w], made);
+    for_each_bit(i, rows[w]) add_any_moment((moments *)((uint8_t *)(g->one ? g->one : g->of[64 * w + i]) + at), &s[i]);
+  }
+}
+
 /* Of a value that passes by only a copy can be kept, and the next one takes its place. */
 static int keep_value(groups *g, fold_state *s, slot v, int passing) {
   if (passing && !is_here(v.type) && v.size > 0) {
@@ -512,6 +521,17 @@ static enum outcome add_to_sets(groups *g, const batch *b, const uint64_t *rows,
   return DONE;
 }
 
+static enum outcome fold_rows(groups *g, const batch *b, const fold *f, const uint64_t *rows, size_t at, value letters) {
+  const vector *v = f->field == WHOLE ? NULL : &b->fields[f->field];
+  switch (f->kind) {
+    case TOTAL: return (g->one ? add_to_one(g, v, rows, b->rows, g->one, at) : add_up(g, v, rows, b->rows, g->of, at)) ? DONE : NO_MEMORY;
+    case MOMENTS: add_moments(g, v, rows, b->rows, at); return DONE;
+    case EACH: return add_elements(g, b, v, rows, at);
+    case EACH_ONCE: return add_to_sets(g, b, rows, f, at, letters);
+    default: return take(g, b, rows, f, at, letters);
+  }
+}
+
 enum outcome group_rows(groups *g, const batch *b, const keys *made, const uint64_t *rows, int64_t times, value letters) {
   if (!g->is_found) {
     const uint32_t n = count_bits(rows, b->rows);
@@ -522,13 +542,8 @@ enum outcome group_rows(groups *g, const batch *b, const keys *made, const uint6
     g->fold = 0;
   }
   for (; g->fold < g->n_folds; g->fold++) {
-    const fold *f = &g->folds[g->fold];
-    const size_t at = g->states + g->fold * sizeof(fold_state);
-    if (f->kind != TOTAL) {
-      const enum outcome o = f->kind == EACH ? add_elements(g, b, f->field == WHOLE ? NULL : &b->fields[f->field], rows, at)
-                             : f->kind == EACH_ONCE ? add_to_sets(g, b, rows, f, at, letters) : take(g, b, rows, f, at, letters);
-      if (o != DONE) return o;
-    } else if (g->one ? !add_to_one(g, &b->fields[f->field], rows, b->rows, g->one, at) : !add_up(g, &b->fields[f->field], rows, b->rows, g->of, at)) return NO_MEMORY;
+    const enum outcome o = fold_rows(g, b, &g->folds[g->fold], rows, g->states + g->fold * sizeof(fold_state), letters);
+    if (o != DONE) return o;
   }
   g->is_found = 0;
   return DONE;

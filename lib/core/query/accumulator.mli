@@ -17,6 +17,8 @@ type what =
   | Last of Expr.t
   | Push of Expr.t
   | Add_to_set of Expr.t
+  | Deviation_of_all of Expr.t
+  | Deviation_of_some of Expr.t
   | Other
 
 type t = {

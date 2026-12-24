@@ -188,7 +188,8 @@ let one_of kind vars = expression vars kind (1 + Random.int 3)
 let expression ?(vars = []) () = expression vars (pick (Number :: Number :: Truth :: kinds)) (1 + Random.int 4)
 
 let folds any =
-  let fold n = (Printf.sprintf "f%d" n, d [ (pick [ "$sum"; "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last"; "$push"; "$addToSet" ], any ()) ]) in
+  let kinds = [ "$sum"; "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last"; "$push"; "$addToSet"; "$stdDevPop"; "$stdDevSamp" ] in
+  let fold n = (Printf.sprintf "f%d" n, d [ (pick kinds, any ()) ]) in
   List.init (1 + Random.int 4) fold
 
 (* by expressions, and with folds of some, which can come to anything *)

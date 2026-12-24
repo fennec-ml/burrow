@@ -18,6 +18,8 @@ type fold = Accumulator.what =
   | Last of Expr.t
   | Push of Expr.t
   | Add_to_set of Expr.t
+  | Deviation_of_all of Expr.t  (** the standard deviation, *)
+  | Deviation_of_some of Expr.t  (** or what a sample says of it *)
   | Other  (** none of these *)
 
 (** What the values of [by] make of the [_id]. If it is one, null and a missing value are the same, and it is null.

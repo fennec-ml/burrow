@@ -69,6 +69,6 @@ let group ?(fields = fields) () =
   let field () = Bson.str ("$" ^ pick fields) in
   let id = match Random.int 6 with 0 -> Bson.Null | 1 | 2 -> d [ ("p", field ()); ("q", field ()) ] | _ -> field () in
   let of_what kind = if List.mem kind [ "$sum"; "$avg" ] || Random.int 6 > 0 then field () else Bson.str "$$ROOT" in
-  let kinds = [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last"; "$push"; "$addToSet" ] in
+  let kinds = [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last"; "$push"; "$addToSet"; "$stdDevPop"; "$stdDevSamp" ] in
   let fold n = let kind = pick kinds in (Printf.sprintf "f%d" n, d [ (kind, of_what kind) ]) in
   d [ ("$group", d (("_id", id) :: ("n", d [ ("$sum", Bson.int 1) ]) :: List.init (Random.int 5) fold)) ]

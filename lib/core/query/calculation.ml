@@ -6,7 +6,7 @@ type test =
   | None_of of test list
   | Unsure
 
-type kind = Total | Least | Greatest | First | Last | Each | Each_once
+type kind = Total | Least | Greatest | First | Last | Each | Each_once | Moments
 type fold = { kind : kind; field : int }
 
 type output =
@@ -15,6 +15,8 @@ type output =
   | Average of int
   | Value of int
   | Elements of int
+  | Deviation_of_all of int
+  | Deviation_of_some of int
   | Key of int
   | Keys of (string * int) list
   | Constant of string
@@ -171,6 +173,7 @@ let of_grouping ?collation ?test ?(front = []) (g : Grouping.t) =
     | None, Last e -> Right (Last, value e)
     | None, Push e -> Right (Each, value e)
     | None, Add_to_set e -> Right (Each_once, value e)
+    | None, (Deviation_of_all e | Deviation_of_some e) -> Right (Moments, part e)
     | None, Other -> assert false
   in
   let folds = List.map asked g.folds in
@@ -181,7 +184,13 @@ let of_grouping ?collation ?test ?(front = []) (g : Grouping.t) =
       | Either.Left k -> Documents k
       | Right (kind, part) -> (
         let n = Folds.number all { kind; field = place part } in
-        match what with Sum _ -> Sum n | Average _ -> Average n | Push _ | Add_to_set _ -> Elements n | _ -> Value n)
+        match what with
+        | Sum _ -> Sum n
+        | Average _ -> Average n
+        | Push _ | Add_to_set _ -> Elements n
+        | Deviation_of_all _ -> Deviation_of_all n
+        | Deviation_of_some _ -> Deviation_of_some n
+        | _ -> Value n)
     in
     let id =
       match g.id with

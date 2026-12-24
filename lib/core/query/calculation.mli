@@ -27,6 +27,7 @@ type kind =
   | Last
   | Each  (** all that are there, one after the other *)
   | Each_once  (** and of those that are the same only the first one *)
+  | Moments  (** how far the numbers among them are from their mean *)
 
 type fold = { kind : kind; field : int  (** -1 is the whole document *) }
 
@@ -38,6 +39,8 @@ type output =
   | Average of int
   | Value of int  (** null, if no document had one *)
   | Elements of int  (** an array of those of an [Each] or an [Each_once] *)
+  | Deviation_of_all of int  (** the standard deviation, from [Moments]. Null, if there is no number, *)
+  | Deviation_of_some of int  (** or for a sample not two of them *)
   | Key of int  (** what they have in the field with this place in [by], or null *)
   | Keys of (string * int) list  (** a document of those. If it is one it can be null, and of several, what is missing is left out. *)
   | Constant of string  (** the only field of this encoded document *)

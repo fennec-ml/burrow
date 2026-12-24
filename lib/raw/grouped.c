@@ -5,7 +5,7 @@
 #include "write.h"
 
 /* Calculation.output, and behind these what only a path can ask for: a key that is missing if it is, and nothing. */
-enum origin { DOCUMENTS, SUM, AVERAGE, VALUE, ITS_ELEMENTS, KEY, KEYS, CONSTANT, KEY_IF_ANY, NOWHERE };
+enum origin { DOCUMENTS, SUM, AVERAGE, VALUE, ITS_ELEMENTS, DEVIATION, OF_A_SAMPLE, KEY, KEYS, CONSTANT, KEY_IF_ANY, NOWHERE };
 
 typedef struct output output;
 struct output {
@@ -76,6 +76,7 @@ static inline int value_of(grouped *g, const record *r, const output *o, slot *t
       *to = write_array(&s->elements, at);
       return 0;
     }
+    case DEVIATION: case OF_A_SAMPLE: *to = deviation_in(&s->moments, o->origin == OF_A_SAMPLE); return 0;
     case KEY: case KEY_IF_ANY: *to = value_of_key(r, o->number); if (to->type == ABSENT && o->origin == KEY) *to = null; return 0;
     case KEYS: return write_document(g, r, o->parts, o->n_parts, g->parts, to);
     case CONSTANT: *to = o->constant; return 0;

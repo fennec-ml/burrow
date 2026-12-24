@@ -6,13 +6,14 @@
 #include "arena.h"
 #include "elements.h"
 #include "keys.h"
+#include "moments.h"
 #include "total.h"
 
 typedef struct groups groups;
 
 /* A TOTAL has what a sum and an average need. The next ones give a value: the least one that is not null, the greatest, that of the first row, and of the last.
-   EACH has all of them that are there, and EACH_ONCE of those that are the same only the first one. */
-enum kind { TOTAL, LEAST, GREATEST, FIRST, LAST, EACH, EACH_ONCE };
+   EACH has all of them that are there, and EACH_ONCE of those that are the same only the first one. MOMENTS have what a standard deviation needs. */
+enum kind { TOTAL, LEAST, GREATEST, FIRST, LAST, EACH, EACH_ONCE, MOMENTS };
 enum { WHOLE = -1 /* the field of a fold that is of the documents themselves */ };
 typedef struct { enum kind kind; int field; } fold;
 
@@ -33,7 +34,7 @@ unwritten *unwritten_in(groups *g);
 /* A group: how many documents it has, its keys, and behind them the states of its folds. All of it stays where it is. */
 typedef struct { int64_t documents; uint32_t size, unused; slot keys[]; } record;
 /* a value whose type is ABSENT is none yet */
-typedef union { total total; struct { slot value; uint8_t *own; uint32_t room; }; elements elements; } fold_state;
+typedef union { total total; struct { slot value; uint8_t *own; uint32_t room; }; elements elements; moments moments; } fold_state;
 static inline fold_state *states_of(const record *r, uint32_t n_by) { return (fold_state *)&r->keys[n_by]; }
 
 /* The value that this key was made of. */

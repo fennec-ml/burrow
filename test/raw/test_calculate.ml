@@ -67,7 +67,7 @@ let same_values what ?collation docs path got =
 let random_group () =
   let field () = Bson.String ("$" ^ Random_bson.path ()) in
   let id = match Random.int 5 with 0 -> Bson.Null | 1 -> d [ ("x", field ()); ("y", field ()) ] | _ -> field () in
-  let kinds = [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last"; "$push"; "$addToSet" ] in
+  let kinds = [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last"; "$push"; "$addToSet"; "$stdDevPop"; "$stdDevSamp" ] in
   let fold n = (Printf.sprintf "f%d" n, d [ (Random_bson.pick kinds, if Random.int 9 = 0 then Bson.str "$$ROOT" else field ()) ]) in
   d [ ("$group", d (("_id", id) :: ("n", d [ ("$sum", Bson.int (Random_bson.pick [ 1; 2; -3 ])) ]) :: List.init (Random.int 4) fold)) ]
 
@@ -271,10 +271,10 @@ let%test_unit "a document that is damaged is no less so for a calculation" =
           ops;
         refused "distinct" (fun () -> values (given raws) (Query.Path.parse path)))
   in
-  refused [ document [ one "a" ]; document [ one "a"; broken "b" ] ] [ "$sum"; "$max"; "$last"; "$push"; "$addToSet" ];
+  refused [ document [ one "a" ]; document [ one "a"; broken "b" ] ] [ "$sum"; "$max"; "$last"; "$push"; "$addToSet"; "$stdDevPop" ];
   (* it says that it is longer than it is *)
   let all = document [ one "a"; one "b" ] in
-  refused [ all; int32 (String.length all + 1) ^ String.sub all 4 (String.length all - 4) ] [ "$sum"; "$max"; "$last"; "$push"; "$addToSet" ];
+  refused [ all; int32 (String.length all + 1) ^ String.sub all 4 (String.length all - 4) ] [ "$sum"; "$max"; "$last"; "$push"; "$addToSet"; "$stdDevPop" ];
   let inside elements = document [ object_ elements "b" ] in
   refused [ inside [ one "x"; one "y" ]; inside [ one "x"; broken "y" ] ] [ "$max"; "$min"; "$addToSet" ];
   let on_the_way elements = document [ array elements "b" ] in

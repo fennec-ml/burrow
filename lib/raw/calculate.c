@@ -83,7 +83,7 @@ static int begin_groups(calculation *c, value of) {
     all[i] = (fold){ Int_val(Field(Field(folds, i), 0)), Int_val(Field(Field(folds, i), 1)) };
     if (all[i].field == WHOLE) q->whole = 1;
     else if (all[i].kind == FIRST && all[i].field >= (int)q->n_fields) q->needs[all[i].field] |= OF_FIRSTS;
-    else q->needs[all[i].field] |= all[i].kind == TOTAL ? VALUES : VALUES | OF_ARRAYS;
+    else q->needs[all[i].field] |= all[i].kind == TOTAL || all[i].kind == MOMENTS ? VALUES : VALUES | OF_ARRAYS;
   }
   if (Is_some(elements)) {
     /* its values go to the groups by themselves, as the only field of their rows */

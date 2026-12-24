@@ -10,6 +10,8 @@ type what =
   | Last of Expr.t
   | Push of Expr.t
   | Add_to_set of Expr.t
+  | Deviation_of_all of Expr.t
+  | Deviation_of_some of Expr.t
   | Other
 
 type t = { what : what; take : Bson.t -> Bson.t; make : Bson.t -> Fold.t; slide : unit -> Slide.t }
@@ -106,8 +108,8 @@ let compile ?vars ?(window = false) op (arg : Bson.t) =
   | "$avg" -> values (fun e -> Average e) Fold.average Slide.average
   | "$min" -> values (fun e -> Min e) (Fold.min ?collation) (Slide.min ?collation)
   | "$max" -> values (fun e -> Max e) (Fold.max ?collation) (Slide.max ?collation)
-  | "$stdDevPop" -> value (Fold.deviation ~sample:false) (Slide.deviation ~sample:false)
-  | "$stdDevSamp" -> value (Fold.deviation ~sample:true) (Slide.deviation ~sample:true)
+  | "$stdDevPop" -> values (fun e -> Deviation_of_all e) (Fold.deviation ~sample:false) (Slide.deviation ~sample:false)
+  | "$stdDevSamp" -> values (fun e -> Deviation_of_some e) (Fold.deviation ~sample:true) (Slide.deviation ~sample:true)
   | "$first" -> let e = Expr.compile ?vars arg in { (alone (first (Fun.const 1) e)) with what = First e }
   | "$last" -> let e = Expr.compile ?vars arg in { (alone (several Fold.last_n last (Fun.const 1) e)) with what = Last e; make = (fun _ -> Fold.last ()) }
   | "$push" -> values (fun e -> Push e) Fold.push Slide.push
