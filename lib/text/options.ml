@@ -65,12 +65,12 @@ let weights names given =
 
 let text name ~default (v : Bson.t option) = match v with None -> default | Some (String text) -> text | Some v -> wrong_type name "a string" v
 
+(* An index of an older version comes from an old database, and is made as one of version 3: that finds the same words, and those with other accents, too. *)
 let check_version (v : Bson.t option) =
   match (v, Option.bind v Bson.as_float) with
-  | None, _ | _, Some 3. -> ()
+  | None, _ -> ()
   | Some v, None -> wrong_type "textIndexVersion" "a number" v
-  | Some _, Some f when f > 0. && f < 3. -> refuse "Burrow has text indexes of version 3 only, and no textIndexVersion: %g" f
-  | Some _, Some f -> refuse "bad textIndexVersion: %g" f
+  | Some _, Some f -> if not (f >= 1. && f < 4.) then refuse "bad textIndexVersion: %.0f" (Float.trunc f)
 
 let read keys ~options =
   let given name = List.assoc_opt name options in

@@ -58,8 +58,9 @@ Only the documents go that way. Indexes and validators are made by the program w
 {ul
 {- {b What has happened}: the log and the images of documents before they changed. Who follows a change stream begins anew, for its tokens are those of the server
    that gave them.}
-{- {b Collections with encrypted fields}. [mongorestore] ends there, so leave them out with [--nsExclude].}
-{- {b Indexes of the search of Atlas}. Those with [$text] come along, but for those that a MongoDB before 3.2 has made: make them anew before the dump.}
+{- {b Collections with encrypted fields}. Where there is one, [mongorestore] ends and has restored nothing. So leave it out with [--nsExclude].}
+{- {b Indexes of the search of Atlas}. Those for [$text] come along. One of version 1 or 2, as MongoDB made them before 3.2, is of version 3 here, and finds
+   words with other accents, too.}
 {- {b Logins without a password}, as those by certificates and LDAP. The users come along, and cannot log in here.}
 {- {b The order of the inserts}, where a query has no sort: here documents come in the order of their [_id].}}
 

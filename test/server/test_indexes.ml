@@ -90,12 +90,23 @@ let%test_unit "one of texts" =
       let make ?(on = s "text") options = run [ ("createIndexes", s "c"); ("indexes", l [ d ([ ("key", d [ ("a", on) ]); ("name", s "words") ] @ options) ]) ] in
       List.iter
         (fun (code, option) -> refused code (fun () -> make [ option ]))
-        [ (14, ("weights", i 1)); (67, ("weights", d [ ("a", i 0) ])); (67, ("default_language", s "x")); (14, ("language_override", i 1)); (67, ("textIndexVersion", i 4)) ];
+        [ (14, ("weights", i 1)); (67, ("weights", d [ ("a", i 0) ])); (67, ("default_language", s "x")); (14, ("language_override", i 1)); (67, ("textIndexVersion", i 0));
+          (67, ("textIndexVersion", i 4)) ];
       refused 67 (fun () -> make ~on:(i 1) [ ("weights", d [ ("a", i 1) ]) ]);
       ignore (make [ ("weights", d [ ("a", i 2); ("b", i 5) ]); ("default_language", s "german") ]);
       let listed = run [ ("listIndexes", s "c") ] in
       is "what counts more" "cursor.firstBatch.1.weights" (d [ ("a", i 2); ("b", i 5) ]) listed;
       is "the language" "cursor.firstBatch.1.default_language" (s "german") listed)
+
+let%test_unit "one of texts from an old database is made as they are now" =
+  Burrow_text.install ();
+  with_client (fun _ run ->
+      let make version = run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("a", s "text") ]); ("name", s "words"); ("textIndexVersion", version) ] ]) ] in
+      ignore (run [ ("insert", s "c"); ("documents", l [ d [ ("a", s "Café") ] ]) ]);
+      is "made" "numIndexesAfter" (i 2) (make (i 2));
+      is "listed" "cursor.firstBatch.1.textIndexVersion" (i 3) (run [ ("listIndexes", s "c") ]);
+      is "with other accents" "n" (i 1) (run [ ("count", s "c"); ("query", d [ ("$text", d [ ("$search", s "cafe") ]) ]) ]);
+      List.iter (fun version -> is "it is there" "note" (s "all indexes already exist") (make version)) [ i 1; Bson.Float 2.9; i 3 ])
 
 let%test_unit "which are alike" =
   with_client (fun _ run ->
