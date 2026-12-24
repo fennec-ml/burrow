@@ -7,7 +7,7 @@ let json = Ejson.of_string
 let match_ condition = Bson.doc [ ("$match", condition) ]
 
 (* what is asked of the collection itself *)
-let asked stages condition = (fst (Aggregate.split (Aggregate.compile (List.map json stages @ [ match_ (json condition) ])))).selector
+let asked ?vars stages condition = (fst (Aggregate.split (Aggregate.compile ?vars (List.map json stages @ [ match_ (json condition) ])))).selector
 
 let%test_unit "what goes before a stage, and what does not" =
   let is how expected condition stages =
@@ -62,6 +62,10 @@ let%test_unit "what goes before a stage, and what does not" =
   was {|{"$and": [{"a": 1}, {"a": {"$ne": 2}}]}|} {|{"n": 1, "$and": [{"n": {"$ne": 2}}]}|} named;
   List.iter (fun condition -> waits condition [ named ])
     [ {|{"t": 1}|}; {|{"m.n": 1}|}; {|{"e.n": 1}|}; {|{"e": 1}|}; {|{"nn": 1}|}; {|{"$or": [{"n": 1}, {"t": 1}]}|}; {|{"$expr": {"$eq": ["$n", 1]}}|} ];
+  List.iter (fun variable -> waits {|{"n": 1}|} [ Printf.sprintf {|{"$set": {"n": "%s"}}|} variable ]) [ "$$ROOT"; "$$CURRENT"; "$$CURRENT.a"; "$$NOW" ];
+  (* a client can say that a field is one of something else *)
+  let elsewhere = Vars.make [ ("CURRENT", ref (json {|{"a": 5}|})) ] in
+  check_eq "of another document" ~show:Bson.to_string ~expected:(json "{}") ~got:(asked ~vars:elsewhere [ {|{"$set": {"n": "$a"}}|} ] {|{"n": 5}|});
   (* and behind a group what is asked of its key *)
   let by id = Printf.sprintf {|{"$group": {"_id": %s, "a": {"$sum": 1}}}|} id in
   was {|{"a": 1}|} {|{"_id": 1}|} (by {|"$a"|});
@@ -69,10 +73,12 @@ let%test_unit "what goes before a stage, and what does not" =
   was {|{"a": 1, "b.c": {"$not": {"$gte": 5}}}|} {|{"_id.x": 1, "_id.y.c": {"$not": {"$gte": 5}}}|} (by {|{"x": "$a", "y": "$b"}|});
   was {|{"a": {"$ne": null}}|} {|{"_id": {"$ne": null}}|} {|{"$sortByCount": "$a"}|};
   List.iter (fun condition -> waits condition [ by {|"$a"|} ])
-    [ {|{"a": 1}|}; {|{"_id": {"$exists": false}}|}; {|{"_id": {"$type": "int"}}|}; {|{"_id": {"$regex": "x"}}|}; {|{"_id": {"$in": [{"$regularExpression": {"pattern": "x", "options": ""}}]}}|};
+    [ {|{"a": 1}|}; {|{"_id": {"$exists": false}}|}; {|{"_id": {"$type": "int"}}|}; {|{"_id": {"$regex": "x"}}|}; {|{"_id": {"$regularExpression": {"pattern": "x", "options": ""}}}|};
+      {|{"_id": {"$in": [{"$regularExpression": {"pattern": "x", "options": ""}}]}}|};
       {|{"$expr": {"$eq": ["$_id", null]}}|}; {|{"$expr": {"$lt": [{"$rand": {}}, 0.5]}}|}; {|{"$or": [{"_id": 1}, {"a": 1}]}|} ];
   List.iter (fun id -> waits {|{"_id.x": 1}|} [ by id ]) [ {|{"x": {"$abs": "$a"}}|}; {|{"y": "$a"}|}; {|{"x": "$a.b"}|}; {|{"x": {"y": "$a"}}|}; {|{"$ifNull": ["$a", 1]}|}; "null" ];
   waits {|{"_id": {"x": 1}}|} [ by {|{"x": "$a"}|} ];
+  waits {|{"_id.$abs": 1}|} [ by {|{"$abs": "$a"}|} ];
   waits {|{"_id": 0}|} [ {|{"$bucket": {"groupBy": "$a", "boundaries": [0, 5]}}|} ];
   is "in part" {|{"a": 1}|} {|{"_id": 1, "a": {"$gt": 5}}|} [ by {|"$a"|} ];
   (* before all of them, or as far as it can *)
