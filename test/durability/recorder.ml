@@ -9,6 +9,7 @@ type event = {
   name : string; (* from the watched directory on *)
   at : int; (* where, or the number of the event with which this one has begun *)
   data : string;
+  by : int; (* which process *)
 }
 
 external run : string -> unit = "power_run"
@@ -61,17 +62,63 @@ external asked : unit -> (int * int) array = "power_asked"
 external looks : unit -> int = "power_looks"
 (** at whether something is in memory *)
 
-let sector = 512
 let pick l = List.nth l (Random.int (List.length l))
 
+(* ---- what led to it ---------------------------------------------------------------------------------------------------- *)
+
+let explain (events : event array) choices =
+  let processes = ref [] in
+  let number_of pid =
+    if not (List.mem pid !processes) then processes := !processes @ [ pid ];
+    1 + Option.get (List.find_index (Int.equal pid) !processes)
+  in
+  let what (e : event) =
+    match e.what with
+    | Written -> Printf.sprintf "%d bytes at %d" (String.length e.data) e.at
+    | Order_begun -> "in order, please"
+    | Order_done -> Printf.sprintf "in order is what it had at %d" e.at
+    | Sync_begun -> "to the disk, please"
+    | Sync_done -> Printf.sprintf "on the disk is what it had at %d" e.at
+    | Names_done -> "the names beside it are sent"
+    | Removed -> "removed"
+    | Safe -> Printf.sprintf "somebody was told that %d is safe" e.at
+  in
+  let line k (e : event) = Printf.sprintf "%5d  process %d  %-36s %s" k (number_of e.by) e.name (what e) in
+  String.concat "\n" (("This was done:" :: Array.to_list (Array.mapi line events)) @ ("Then the power failed, and this is left:" :: List.rev choices) @ [ "" ])
+
+let last = ref (fun () -> "")
+
+(* If this fails, it says what the last power failure came after, and what that has left. *)
+let explained f =
+  match f () with
+  | it -> it
+  | exception e ->
+    let from = Printexc.get_raw_backtrace () in
+    prerr_string (!last ());
+    flush stderr;
+    Printexc.raise_with_backtrace e from
+
+(* ---- what is left of it ------------------------------------------------------------------------------------------------- *)
+
+let sector = 512
+let sectors size = (size + sector - 1) / sector
+
+(* files that are gone, and whose places on the disk others may have *)
+let leftovers : (string * string) list ref = ref []
+let kind_of name = let last = Filename.basename name in if String.starts_with ~prefix:"commit-" last then "commit" else last
+
 (* The disk writes by the sector. While it has not been told to be done, it may have any of the states that a sector was in
-   since: all that was written to it up to some moment. When it is told to keep the order, nothing that comes later is
-   there before all that came earlier. If it is at work at that moment, a sector may be torn. [`Worst]: only what is certain
-   is there. [`Gone]: the same without the files that were removed. [`Best]: everything is.
+   since: what the file had there at some moment. If it is at work just then, a sector may be torn, and have a part of an earlier
+   one. A sector that is new to the file has what others left in it before. When the disk is told to keep the order, nothing
+   that comes later is there before all that came earlier. [`Worst]: only what is certain is there. [`Gone]: the same without
+   the files that were removed. [`Best]: everything is.
 
    The files are known by their names, and what comes back are those that are there. *)
 let left_of how (before : (string * string) list) (events : event array) =
   let pick l = match how with `Any -> pick l | `Worst | `Gone -> List.hd l | `Best -> List.nth l (List.length l - 1) in
+  let choices = ref [] in
+  let say format = Printf.ksprintf (fun s -> choices := ("  " ^ s) :: !choices) format in
+  last := (fun () -> explain events !choices);
   let n = Array.length events in
   let name e = if e.file = New then String.sub e.name 0 (String.length e.name - String.length "new.mdb") ^ "data.mdb" else e.name in
   (* where something begins and where it is done *)
@@ -82,6 +129,7 @@ let left_of how (before : (string * string) list) (events : event array) =
   let some = pick [ 0; Random.int (List.length open_ + 1); List.length open_ ] in
   let kept = sure @ List.filteri (fun k _ -> k < some) open_ and not_kept = List.filteri (fun k _ -> k >= some) open_ in
   let most = match not_kept with (_, _, over) :: _ -> over | [] -> n in
+  if most < n then say "nothing from %d on" most;
   let least which = List.fold_left (fun m (file, from, _) -> if file = which then max m from else m) 0 (kept @ syncs) in
   let remembered f = let known = Hashtbl.create 64 in fun k -> match Hashtbl.find_opt known k with Some u -> u | None -> let u = f k in Hashtbl.replace known k u; u in
   let share = Random.int 101 in
@@ -89,56 +137,83 @@ let left_of how (before : (string * string) list) (events : event array) =
   (* up to where a sector has what was written to it *)
   let until least =
     match pick [ `None; `Sectors; `Pages; `Moments; `First; `All ] with
-    | `None -> fun _ -> least
-    | `All -> fun _ -> most
-    | `Sectors -> remembered (some least)
-    | `Pages -> let page = remembered (some least) in fun k -> page (k / 8)
-    | `Moments -> remembered (fun _ -> least + Random.int (most - least + 1))
+    | `None -> ("nothing", fun _ -> least)
+    | `All -> ("everything", fun _ -> most)
+    | `Sectors -> ("some sectors", remembered (some least))
+    | `Pages -> let page = remembered (some least) in ("some pages", fun k -> page (k / 8))
+    | `Moments -> ("sectors of any moment", remembered (fun _ -> least + Random.int (most - least + 1)))
     (* the first pages are the ones that lead to the others *)
-    | `First -> fun k -> if k < 16 then most else least
+    | `First -> ("the first pages", fun k -> if k < 16 then most else least)
   in
+  let seen = Array.sub events 0 most in
   let touches what which e = e.what = what && name e = which in
-  (* The names of a directory are certain when they were synced and something else was after that. A new data file has another one until it is whole. *)
+  (* The names of a directory are certain when they were sent, and something else was synced after that. A new data file has another one until it is whole. *)
   let has_name which =
     let of_its_directory e = e.what = Names_done && Filename.dirname e.name = Filename.dirname which in
     let is_certain from = Array.exists Fun.id (Array.mapi (fun k e -> k > from && k < told && of_its_directory e) events) in
-    match (Array.find_index (touches Removed which) events, Array.find_index (touches Written which) events) with
+    match (Array.find_index (touches Removed which) seen, Array.find_index (touches Written which) seen) with
     | Some gone, _ -> (not (is_certain gone)) && how <> `Gone && pick [ true; false ]
     | None, since ->
-      List.mem_assoc which before || Option.fold ~none:false ~some:is_certain since || (Array.exists (fun e -> e.name = which) events && pick [ false; true ])
+      List.mem_assoc which before || Option.fold ~none:false ~some:is_certain since || (Array.exists (fun e -> e.name = which) seen && pick [ false; true ])
+  in
+  let written = List.filter_map (fun e -> if e.what = Written then Some (name e) else None) (Array.to_list seen) in
+  let known = List.sort_uniq String.compare (List.map fst before @ written) in
+  let start which = Option.value ~default:"" (List.assoc_opt which before) in
+  let writes which = List.filter (fun k -> touches Written which seen.(k)) (List.init most Fun.id) in
+  let ends which writes below =
+    List.fold_left (fun m k -> if k < below then max m (seen.(k).at + String.length seen.(k).data) else m) (String.length (start which)) writes
+  in
+  (* What a file has if each of its sectors was written for the last time when it had all that came [until] then. What is [certain] was no other file's. *)
+  let image which writes ~old ~certain until =
+    let b = Bytes.make (sectors (ends which writes most) * sector) '\000' and is_its_own = Hashtbl.create 64 in
+    Bytes.blit_string old 0 b 0 (min (Bytes.length b) (String.length old));
+    Bytes.fill b 0 (certain * sector) '\000';
+    Bytes.blit_string (start which) 0 b 0 (String.length (start which));
+    let write k =
+      let { at; data; _ } = seen.(k) in
+      let over = at + String.length data in
+      for s = at / sector to sectors over - 1 do
+        if k < until s then begin
+          if s >= certain && not (Hashtbl.mem is_its_own s) then begin Hashtbl.replace is_its_own s (); Bytes.fill b (s * sector) sector '\000' end;
+          let from = max at (s * sector) in
+          Bytes.blit_string data (from - at) b from (min over ((s + 1) * sector) - from)
+        end
+      done
+    in
+    List.iter write writes;
+    b
+  in
+  let old_ones which =
+    let is_like name = kind_of name = kind_of which in
+    let whole name () = Bytes.unsafe_to_string (image name (writes name) ~old:"" ~certain:0 (Fun.const most)) in
+    List.filter_map (fun name -> if name <> which && is_like name then Some (name, whole name) else None) known
+    @ List.filter_map (fun (name, s) -> if is_like name then Some ("an old " ^ name, Fun.const s) else None) !leftovers
   in
   let file which =
-    let least = least which and before = List.assoc_opt which before in
-    let writes = List.filter (fun k -> touches Written which events.(k) && k < most) (List.init n Fun.id) in
-    if not (has_name which) then None
+    if not (has_name which) then begin say "no %s" which; None end
     else begin
-      let start = Option.value ~default:"" before in
-      let ends below = List.fold_left (fun m k -> if k < below then max m (events.(k).at + String.length events.(k).data) else m) (String.length start) writes in
-      let short = ends least and long = ends most in
+      let least = least which and writes = writes which in
+      let short = ends which writes least and long = ends which writes most in
       let size = pick [ short; short + (Random.int (((long - short) / sector) + 1) * sector); long; long ] in
-      let b = Bytes.make size (pick [ '\000'; '\255' ]) in
-      Bytes.blit_string start 0 b 0 (min size (String.length start));
-      let until = until least in
-      let torn = remembered (fun _ -> how = `Any && Random.int 10 = 0) in
-      List.iter
-        (fun k ->
-          let { at; data; _ } = events.(k) in
-          let rec go from =
-            if from < String.length data then begin
-              let place = at + from in
-              let here = min (String.length data - from) (sector - (place mod sector)) in
-              let some = if k >= least && torn (place / sector) then Random.int (here + 1) else here in
-              if (k < least || k < until (place / sector)) && place < size then Bytes.blit_string data from b place (min some (size - place));
-              go (from + here)
-            end
-          in
-          go 0)
-        writes;
-      Some (which, Bytes.unsafe_to_string b)
+      let some, until = until least in
+      let from, old = pick (("nothing", Fun.const "") :: ("ones", fun () -> String.make long '\255') :: old_ones which) in
+      let image = image which writes ~old:(old ()) ~certain:(sectors short) in
+      let b = image until in
+      let torn = if how = `Any then pick [ 0; 10; 50 ] else 0 in
+      if torn > 0 then begin
+        let earlier = image (remembered (fun s -> if Random.bool () then least else least + Random.int (until s - least + 1))) in
+        let tear s =
+          let from = s * sector in
+          let cut = Random.int (min sector (long - from) + 1) in
+          if Random.bool () then Bytes.blit earlier from b from cut else Bytes.blit earlier (from + cut) b (from + cut) (sector - cut)
+        in
+        for s = 0 to sectors long - 1 do if until s > least && Random.int 100 < torn then tear s done
+      end;
+      say "%s: %d bytes, what it had at %d and %s that came later (%d%% torn) in the place of %s" which size least some torn from;
+      Some (which, Bytes.sub_string b 0 size)
     end
   in
-  let written = List.filter_map (fun e -> if e.what = Written then Some (name e) else None) (Array.to_list events) in
-  List.filter_map file (List.sort_uniq String.compare (List.map fst before @ written))
+  List.filter_map file known
 
 let read_file path = if Sys.file_exists path then Some (In_channel.with_open_bin path In_channel.input_all) else None
 

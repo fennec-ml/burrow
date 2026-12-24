@@ -39,7 +39,8 @@ let begin_run () =
   Recorder.watch dir;
   { dir; before = []; system = 1; states = Hashtbl.create 256; promises = []; begun = 0 }
 
-let end_run run = Recorder.watch ""; remove run.dir
+(* The next one has its places on the disk. *)
+let end_run run = Recorder.watch ""; Recorder.leftovers := Recorder.read_all run.dir; remove run.dir
 
 let open_ ~sw run level =
   Recorder.run (string_of_int run.system);
@@ -158,7 +159,7 @@ let fail_at ?(how = `Any) run events place =
   let files = Recorder.left_of how run.before (Array.sub events 0 place) in
   let files = if Random.bool () then Recorder.with_memory_of run.dir files else files in
   let what = Printf.sprintf "a power failure at %d of %d" place (Array.length events) in
-  (files, look_after run ~least ~system:(if Random.int 8 = 0 then 0 else run.system + 1) files what)
+  (files, Recorder.explained (fun () -> look_after run ~least ~system:(if Random.int 8 = 0 then 0 else run.system + 1) files what))
 
 (* much is different when a session has just begun *)
 let some_place run events =

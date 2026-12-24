@@ -10,12 +10,14 @@
    the same order, too.
 
    The decision is needed until each of them has saved this state, or a later one, like any other, see syncer.c. Then it puts a mark into the file, and
-   whoever puts the last one deletes it. It lies in the directory of the first one, which stays so long if that database is dropped.
+   whoever puts the last one deletes it. If the power fails before the disk has all of the file, anything can stand where the rest would be, also what
+   another decision had there. So it says which one it is, and a mark is a number that nothing else is. The file lies in the directory of the first one,
+   which stays so long if that database is dropped.
 
    Who copies the files with the means of the system copies the notes, too. All of them together have a copy of the decision as well, and are like after
    a power failure. One alone finds the decision if it lies beside the others, and nothing if it does not: then it is as it was before. */
 
-typedef struct { uint64_t kind, of, sum; } decision; /* and behind it a byte for the mark of each */
+typedef struct { uint64_t kind, of, name, sum; } decision; /* and behind it the mark of each */
 
 enum { NOTE = 1024 /* its place in the first page of the data file, where nothing else is */, A_PATH = 2048 };
 typedef struct {
@@ -36,6 +38,15 @@ static int read_note(int data, note *n) {
   return read_all(data, n, sizeof *n, NOTE) && n->kind == NOTED && n->sum == sum_before(n, offsetof(note, sum));
 }
 
+static uint64_t mark_of(const decision *d, uint64_t which) { return burrow_sum(d->sum, &which, sizeof which); }
+static decision decision_of(const char *path, uint64_t n) {
+  const char *name = strrchr(path, '/');
+  decision d = { DECIDED, n, sum_before(name, strlen(name)), 0 };
+  d.sum = sum_before(&d, offsetof(decision, sum));
+  return d;
+}
+static int is_of(const decision *d, const char *path) { const decision it = decision_of(path, d->of); return memcmp(d, &it, sizeof it) == 0; }
+
 static uint64_t name_of(burrow_env *b, const char *path) {
   const char *name = *path == '/' ? b->dir : strrchr(b->dir, '/');
   return sum_before(name, strlen(name));
@@ -50,7 +61,7 @@ static int find(burrow_env *b, const note *n, char path[PATH_MAX], decision *d, 
   if (found < 0) return errno == ENOENT || errno == ENOTDIR ? 0 : errno;
   const ssize_t size = pread(found, d, sizeof *d, 0);
   const int rc = size < 0 ? errno : 0;
-  if (size == sizeof *d && d->kind == DECIDED && d->sum == sum_before(d, offsetof(decision, sum)) && n->which < d->of) *file = found;
+  if (size == sizeof *d && is_of(d, path) && n->which < d->of) *file = found;
   else close(found);
   if (!rc && *file < 0) burrow_disk_remove(path);
   return rc;
@@ -66,12 +77,11 @@ static int make_certain(int file, const char *path) {
 
 /* With the last mark the file goes, and with it the directory of a database that was dropped meanwhile. */
 static int mark(int file, char *path, const decision *d, uint64_t which) {
-  char marks[256] = { 1 };
-  int rc = burrow_disk_put(file, marks, 1, (off_t)(sizeof *d + which));
-  uint64_t k = 0;
-  for (ssize_t n; !rc && k < d->of; k += (uint64_t)n) {
-    n = pread(file, marks, sizeof marks, (off_t)(sizeof *d + k));
-    if (n <= 0 || memchr(marks, 0, (size_t)n)) return n < 0 ? errno : 0;
+  uint64_t it = mark_of(d, which);
+  int rc = burrow_disk_put(file, &it, sizeof it, (off_t)(sizeof *d + which * sizeof it));
+  for (uint64_t k = 0; !rc && k < d->of; k++) {
+    const ssize_t size = pread(file, &it, sizeof it, (off_t)(sizeof *d + k * sizeof it));
+    if (size != sizeof it || it != mark_of(d, k)) return size < 0 ? errno : 0;
   }
   if (rc) return rc;
   burrow_disk_remove(path);
@@ -140,16 +150,6 @@ static int save_before(int data, int file) {
   return fstat(data, &a) || fstat(file, &b) ? errno : a.st_dev == b.st_dev ? burrow_disk_order(data) : burrow_disk_sync(data);
 }
 
-/* The marks come first, so that it says nothing until it is whole. */
-static int decide(int file, uint64_t n) {
-  static const char none[256];
-  decision d = { DECIDED, n, 0 };
-  int rc = 0;
-  for (uint64_t k = 0; !rc && k < n; k += sizeof none) rc = burrow_disk_put(file, none, n - k < sizeof none ? n - k : sizeof none, (off_t)(sizeof d + k));
-  d.sum = sum_before(&d, offsetof(decision, sum));
-  return rc ? rc : burrow_disk_put(file, &d, sizeof d, 0);
-}
-
 int burrow_prepare(MDB_txn **txns, int n, const char *name) {
   const char *first = env_of(txns[0])->dir;
   const size_t parent = (size_t)(strrchr(first, '/') + 1 - first);
@@ -166,7 +166,8 @@ int burrow_prepare(MDB_txn **txns, int n, const char *name) {
   if (!rc && (file = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) < 0) rc = errno;
   for (int k = 0; k < n && !rc; k++)
     if (atomic_load(&env_of(txns[k])->shared->syncs)) { syncs = 1; rc = save_before(txns[k]->mt_env->me_fd, file); }
-  if (!rc) decided = !(rc = decide(file, (uint64_t)n));
+  const decision d = decision_of(path, (uint64_t)n);
+  if (!rc) decided = !(rc = burrow_disk_put(file, &d, sizeof d, 0));
   if (decided && syncs) rc = make_certain(file, path);
   if (file >= 0) close(file);
   if (!rc) return 0;

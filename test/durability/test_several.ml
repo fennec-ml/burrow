@@ -89,7 +89,7 @@ let power_fails ?(from = 0) ?until dir (files, before) events =
   Recorder.write_all elsewhere left;
   Recorder.run "a new start";
   let least = safe until ~before in
-  (left, look elsewhere ~least (Printf.sprintf "a power failure at %d of %d" place (Array.length events)))
+  (left, Recorder.explained (fun () -> look elsewhere ~least (Printf.sprintf "a power failure at %d of %d" place (Array.length events))))
 
 let nothing = ([], 0)
 

@@ -89,7 +89,8 @@ failure whoever opens the database finds the note, and does the same.
 
 For that all of it goes to the disk in this order, whether the databases are `Full` or `Relaxed`: the pages and the notes, and then the decision, for which the
 commit waits. Until it is there nobody else writes to these databases. Then each of them saves its state like any other, by itself. When it has, it needs
-the decision no longer and puts a mark into that file, and whoever puts the last mark deletes it. The file lies in the directory of the first database, and
+the decision no longer and puts a mark into that file, and whoever puts the last mark deletes it. Both the file and the marks say which commit they are of:
+after a power failure there can be bytes of another file in their place, also of an older decision. The file lies in the directory of the first database, and
 if that is dropped meanwhile it stays there until the others are done.
 
 A copy of a directory has the note as well. If it lies beside the others it finds the decision, but its mark does not count, for it is not the one that is

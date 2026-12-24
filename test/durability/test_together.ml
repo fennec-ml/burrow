@@ -78,11 +78,17 @@ let safe events ~before = List.filter_map (fun (e : Recorder.event) -> if is_saf
 let starts = ref 0
 let start_anew () = incr starts; Recorder.run (Printf.sprintf "start %d" !starts)
 
-(* They go on afterwards, with files that nobody else has. *)
-let elsewhere files levels ~safe what =
+(* with files that nobody else has *)
+let look_elsewhere files levels ~safe what =
   let dir = Children.directory "elsewhere" in
   Recorder.write_all dir files;
   look dir levels ~safe what;
+  Recorder.names dir
+
+(* They go on afterwards. *)
+let elsewhere files levels ~safe what =
+  ignore (look_elsewhere files levels ~safe what);
+  let dir = Children.directory "elsewhere" in
   let pid = Children.fork (fun () -> with_all dir levels (fun dbs -> List.iter (fun (_, db) -> write_alone db) dbs; commit 1_000_000 dbs)) in
   if Children.is_killed (snd (Unix.waitpid [] pid)) then fail "nobody was to be killed";
   look dir levels ~safe:(1_000_000 :: safe) (what ^ ", and they went on");
@@ -91,13 +97,19 @@ let elsewhere files levels ~safe what =
 let is_decision name = String.starts_with ~prefix:"commit-" (Filename.basename name)
 
 (* A power failure after so many of the events. *)
-let power_fails ?(how = `Any) dir levels (files, before) events ~at =
+let power_fails ?(how = `Any) ?(go_on = true) dir levels (files, before) events ~at =
   let events = Array.sub events 0 at in
   let left = Recorder.left_of how files events in
   let left = if Random.bool () then Recorder.with_memory_of dir left else left in
   start_anew ();
-  ignore (elsewhere left levels ~safe:(safe events ~before) (Printf.sprintf "a power failure at %d" at));
+  let look = if go_on then elsewhere else look_elsewhere in
+  Recorder.explained (fun () -> ignore (look left levels ~safe:(safe events ~before) (Printf.sprintf "a power failure at %d" at)));
   left
+
+(* It fails while something is done with a decision, and this often. *)
+let fails_while_it_is_decided dir levels state events ~images =
+  let at = List.filter (fun k -> (events.(k) : Recorder.event).file = Decision) (List.init (Array.length events) Fun.id) in
+  if at <> [] then for _ = 1 to images do ignore (power_fails ~go_on:false dir levels state events ~at:(1 + pick at)) done
 
 (* ---- every step ---------------------------------------------------------------------------------------------------------------- *)
 
@@ -162,6 +174,16 @@ let%test_unit "three databases" =
   every_step [ ("a", some_level ()); ("b", some_level ()); ("c", some_level ()) ] ~images:2
 
 let a_and_b = [ ("a", Store.Relaxed); ("b", Relaxed) ]
+
+(* A file of 32 bytes says that it has happened. If it has not all come to the disk, there can be in its place what another one has left, or a part of it. *)
+let%test_unit "the power fails while it is decided" =
+  Random.init 10;
+  let files = begun a_and_b in
+  let dir = watched files in
+  let one_after_the_other dbs = for n = 2 to 5 do commit n dbs; List.iter (fun (_, db) -> Engine.sync db) dbs done in
+  check "it ended well" (not (Children.is_killed (snd (Unix.waitpid [] (Children.fork (fun () -> with_all dir a_and_b one_after_the_other))))));
+  Recorder.watch "";
+  fails_while_it_is_decided dir a_and_b (files, [ 1 ]) (Recorder.events ()) ~images:500
 
 (* As long as its databases have not saved it each by itself, its pages are needed, and those that write next free most of them. *)
 let%test_unit "others write at once, and then the power fails" =
@@ -341,6 +363,7 @@ let while_another levels =
     let left = elsewhere (Recorder.read_all dir) levels ~safe:(safe events ~before:[ 1 ]) "another one went on" in
     check "nobody needs a decision any more" (not (List.exists is_decision left));
     for _ = 1 to 2 do ignore (power_fails dir levels (files, [ 1 ]) events ~at:(Random.int (Array.length events + 1))) done;
+    fails_while_it_is_decided dir levels (files, [ 1 ]) events ~images:10;
     if killed then go (step + 1)
   in
   go 1
@@ -387,6 +410,7 @@ let session levels (files, before) ~times ~images =
     (power_fails dir levels (files, before) events ~at, safe (Array.sub events 0 at) ~before)
   in
   for _ = 1 to images do ignore (failure ()) done;
+  fails_while_it_is_decided dir levels (files, before) events ~images:(5 * images);
   failure ()
 
 let simulate seed ~sessions ~times ~images =

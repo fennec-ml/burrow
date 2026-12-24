@@ -34,7 +34,7 @@ enum { NAMES = 1 << 13, A_NAME = 64 };
 
 /* This process has the record in common with those that it forks. What is done and that it is noted is one thing: only one thread
    of one process is at it, and nobody is killed meanwhile. */
-typedef struct { int what; file file; off_t at; size_t size, from; } event;
+typedef struct { int what, by; file file; off_t at; size_t size, from; } event;
 typedef struct {
   _Atomic int busy;
   _Atomic int killer; /* who comes to this moment next is killed then */
@@ -70,6 +70,14 @@ static file file_at(const char *path) {
   if (strncmp(last + 1, "commit-", 7) == 0) f.kind = DECISION;
   if (f.kind != OTHER) f.name = number_of(path + dir + 1);
   return f;
+}
+
+/* It has one name, whichever way leads to its directory. */
+static file file_in(const char *dir, const char *name) {
+  char whole[PATH_MAX], path[PATH_MAX + 64];
+  if (!realpath(dir, whole)) return (file){ OTHER, 0 };
+  snprintf(path, sizeof path, "%s/%s", whole, name);
+  return file_at(path);
 }
 
 static file file_of(int fd) {
@@ -114,7 +122,7 @@ static int moment(int what, int file) { return 1 + 4 * what + file; }
 static size_t note(int what, file file, off_t at, const void *data, size_t size) {
   const size_t number = atomic_load(&all->number);
   if (file.kind == OTHER) return number;
-  all->events[number] = (event){ what, file, at, size, all->used };
+  all->events[number] = (event){ what, getpid(), file, at, size, all->used };
   if (size) memcpy(all->data + all->used, data, size);
   all->used += size;
   atomic_store(&all->number, number + 1);
@@ -193,18 +201,19 @@ int burrow_disk_sync(int fd) { return take_time(fd, SYNC_BEGUN, SYNC_DONE); }
 
 /* It is known by its data file. */
 int burrow_disk_sync_names(const char *dir) {
-  char path[PATH_MAX];
   enter();
-  snprintf(path, sizeof path, "%s/data.mdb", dir);
-  note(NAMES_DONE, file_at(path), 0, NULL, 0);
+  note(NAMES_DONE, file_in(dir, "data.mdb"), 0, NULL, 0);
   leave();
   return 0;
 }
 
 void burrow_disk_remove(const char *path) {
+  char dir[PATH_MAX];
+  const char *name = strrchr(path, '/') + 1;
+  snprintf(dir, sizeof dir, "%.*s", (int)(name - path), path);
   enter();
   unlink(path);
-  note(REMOVED, file_at(path), 0, NULL, 0);
+  note(REMOVED, file_in(dir, name), 0, NULL, 0);
   leave();
 }
 
@@ -308,12 +317,13 @@ value power_events(value unit) {
     const event *e = all->events + k;
     data = caml_alloc_initialized_string(e->size, all->data + e->from);
     name = caml_copy_string(all->name[e->file.name]);
-    one = caml_alloc_tuple(5);
+    one = caml_alloc_tuple(6);
     Store_field(one, 0, Val_int(e->what));
     Store_field(one, 1, Val_int(e->file.kind));
     Store_field(one, 2, name);
     Store_field(one, 3, Val_long(e->at));
     Store_field(one, 4, data);
+    Store_field(one, 5, Val_int(e->by));
     Store_field(found, k, one);
   }
   CAMLreturn(found);
