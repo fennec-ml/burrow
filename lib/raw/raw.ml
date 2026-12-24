@@ -22,7 +22,7 @@ let read only t =
   | Null, Some only -> Codec.decode_fields only (document t)
   | doc, _ -> doc
 
-(* C goes through the names for each field. If they are very many it is faster to read everything and to ask a table. *)
+(* C goes through the names for each field, and has a bit for each. If they are many it is faster to read everything and to ask a table. *)
 let decode ?only =
   match only with
   | Some names when List.compare_length_with names 64 > 0 ->

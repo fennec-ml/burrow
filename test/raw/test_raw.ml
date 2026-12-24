@@ -16,7 +16,9 @@ let%test_unit "documents are decoded alike" =
           check "bytes" (Raw.document raw = bytes);
           same "whole" ~expected ~got:(Raw.decode raw);
           let wanted = [ "a"; "k"; "eighty88"; "a name that is longer than eight" ] in
-          same "in part" ~expected:(Codec.decode_fields wanted bytes) ~got:(Raw.decode ~only:wanted raw);
+          let part = Raw.decode ~only:wanted raw in
+          same "in part" ~expected:(Codec.decode_fields wanted bytes) ~got:part;
+          List.iter (fun name -> check "the first with each name" (Option.equal Bson.same (Bson.get expected name) (Bson.get part name))) wanted;
           let by_names many = let names = List.init many (Printf.sprintf "none %d") @ wanted in same "by many names" ~expected:(Codec.decode_fields names bytes) ~got:(Raw.decode ~only:names raw) in
           List.iter by_names [ 2; 40; 100 ])
         (List.combine docs found))

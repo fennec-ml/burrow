@@ -14,6 +14,10 @@ let of_query (q : Observer.query) =
 
 let encode t raw = match encoded t raw with "" -> Limits.encode_made (t.show (Raw.decode raw)) | text -> text
 
-let decode t raw =
-  if t.names <> None then Raw.decode ?only:t.names raw
-  else match decoded Raw.names t raw with Null -> t.show (Raw.decode raw) | doc -> doc
+(* no more fields than there are names, also if one of these comes twice *)
+let[@tail_mod_cons] rec as_many names fields = match (names, fields) with _ :: names, field :: fields -> field :: as_many names fields | _ -> []
+
+let decode t raw : Bson.t =
+  match t.names with
+  | Some only -> ( match Raw.decode ~only raw with Document fields when List.compare_lengths fields only > 0 -> Document (as_many only fields) | doc -> doc)
+  | None -> ( match decoded Raw.names t raw with Null -> t.show (Raw.decode raw) | doc -> doc)

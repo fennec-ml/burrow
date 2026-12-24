@@ -432,17 +432,18 @@ let is_name s at stop name =
 let decode_fields names s : Bson.t =
   let stop = inner s 0 (String.length s) - 1 in
   let rec wanted at stop = function [] -> None | name :: rest -> if is_name s at stop name then Some name else wanted at stop rest in
+  (* a name can come twice, and then others are still [left] *)
   let rec go at left all =
-    if at >= stop || left = 0 then List.rev all
+    if at >= stop || left == [] then List.rev all
     else
       let tag = Char.code s.[at] in
       let e = name_end s (at + 1) stop in
       let n = size s tag (e + 1) stop in
       match wanted (at + 1) e names with
-      | Some name -> go (e + 1 + n) (left - 1) ((name, value s tag (e + 1) stop 1) :: all)
+      | Some name -> go (e + 1 + n) (List.filter (( != ) name) left) ((name, value s tag (e + 1) stop 1) :: all)
       | None -> go (e + 1 + n) left all
   in
-  Document (go 4 (List.length names) [])
+  Document (go 4 names [])
 
 let within name s =
   let stop = inner s 0 (String.length s) - 1 in

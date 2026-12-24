@@ -4,6 +4,8 @@
    Names repeat from document to document and are made once: [names] has the latest, by their hash. Other domains write to it at any time, so
    what was read from it is checked and not read again. */
 
+#include <caml/fail.h>
+
 #include "hash.h"
 #include "heap.h"
 
@@ -48,13 +50,14 @@ static inline value name(task *t, const field *f, uint64_t last) {
   return s;
 }
 
-static inline int is_wanted(const task *t, value names, const field *f, uint64_t last) {
+/* a bit for the place that this name has among those that are wanted, or 0 */
+static inline uint64_t is_wanted(const task *t, value names, const field *f, uint64_t last) {
   if (t->many) {
     const uint64_t bit = hash_until(f->name, f->name_size, last) % BITS;
     if (!(t->bits[bit / 64] >> bit % 64 & 1)) return 0;
   }
-  for (; names != Val_emptylist; names = Field(names, 1))
-    if (is_string(Field(names, 0), f->name, f->name_size, last)) return 1;
+  for (uint64_t place = 1; names != Val_emptylist; names = Field(names, 1), place <<= 1)
+    if (is_string(Field(names, 0), f->name, f->name_size, last)) return place;
   return 0;
 }
 
@@ -110,20 +113,24 @@ static inline value plain(task *t, const raw *v, size_t more) {
   }
 }
 
-/* a document or an array, or what it has of the fields that are [wanted], which are [left] ones */
-static value fields(task *t, raw v, int levels, const value *wanted, int left, size_t more) {
+/* A document or an array, or what it has of the fields that are [wanted], until none is [left] that has not come yet: some names come twice. */
+static value fields(task *t, raw v, int levels, const value *wanted, uint64_t left, size_t more) {
   CAMLparam0();
   CAMLlocal2(list, tail);
   rest r = inside(v);
   int found = levels > 0 ? FOUND : BROKEN, named = v.type == DOCUMENT;
   field f;
   list = tail = Val_emptylist;
-  while (found == FOUND && left != 0 && (found = next(&r, &f)) == FOUND) {
+  while (found == FOUND && left && (found = next(&r, &f)) == FOUND) {
     uint64_t last = last_word(f.name, f.name_size, t->end);
-    if (wanted && !is_wanted(t, *wanted, &f, last)) continue;
+    if (wanted) {
+      const uint64_t place = is_wanted(t, *wanted, &f, last);
+      if (!place) continue;
+      left &= ~place;
+    }
     size_t words = FIELD + (named ? string_words(f.name_size) + 1 : 0);
     if (words > FIELD + NAME) CAMLreturn(0);
-    value x = f.value.type == DOCUMENT || f.value.type == ARRAY ? fields(t, f.value, levels - 1, NULL, -1, words) : plain(t, &f.value, words);
+    value x = f.value.type == DOCUMENT || f.value.type == ARRAY ? fields(t, f.value, levels - 1, NULL, 1, words) : plain(t, &f.value, words);
     if (!x) CAMLreturn(0);
     if (named) x = block2(&t->h, 0, name(t, &f, last), x);
     x = block2(&t->h, 0, x, Val_emptylist);
@@ -131,25 +138,27 @@ static value fields(task *t, raw v, int levels, const value *wanted, int left, s
     else if (is_in(&t->h, tail)) Field(tail, 1) = x;
     else Store_field(tail, 1, x);
     tail = x;
-    left--;
   }
   if (found == BROKEN) CAMLreturn(0);
   room(&t->h, 2 + more, more + about(t, r.at));
   CAMLreturn(block1(&t->h, named ? Document : Array, list));
 }
 
-/* Null, which it can be, also if Codec has to make it */
+/* Null, which it can be, also if Codec has to make it. No more than 64 fields are [wanted], for each has a bit. */
 value burrow_raw_decode(value names, value at, value size, value type, value wanted) {
   CAMLparam2(names, wanted);
   raw v = { (bytes)Long_val(at), (uint32_t)Long_val(size), (uint8_t)Long_val(type) };
   task t;
   t.h = (heap){ NULL, NULL, NULL }, t.names = &names, t.most = PIECE, t.end = v.at + v.size, t.many = 0;
-  int all = Is_none(wanted), left = -1;
+  int all = Is_none(wanted);
+  uint64_t left = 1;
   if (!all) {
     wanted = Some_val(wanted);
-    left = (int)length(wanted);
-    t.most = left * (FIELD + VALUE) + VALUE;
-    if (left * (size_t)v.size > LARGE) mark(&t, wanted);
+    const uint32_t n = length(wanted);
+    if (n > 64) caml_invalid_argument("Raw.decode: too many names");
+    left = n ? ~0ull >> (64 - n) : 0;
+    t.most = n * (FIELD + VALUE) + VALUE;
+    if (n * (size_t)v.size > LARGE) mark(&t, wanted);
   }
   value made = v.type == DOCUMENT || v.type == ARRAY ? fields(&t, v, LEVELS, all ? NULL : &wanted, left, 0) : plain(&t, &v, 0);
   CAMLreturn(made ? made : Null);

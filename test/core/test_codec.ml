@@ -82,7 +82,9 @@ let%test_unit "an array that is elsewhere has its place, and all lengths count i
 
 let%test_unit "only the wanted fields" =
   let d = Codec.encode (Bson.doc [ ("a", Int 1); ("ab", Int 2); ("b", Bson.doc [ ("a", Int 3) ]); ("c", Int 4) ]) in
-  check_eq "in the order of the document" ~show:Bson.to_string ~expected:(Bson.doc [ ("ab", Int 2); ("c", Int 4) ]) ~got:(Codec.decode_fields [ "c"; "ab"; "none" ] d)
+  check_eq "in the order of the document" ~show:Bson.to_string ~expected:(Bson.doc [ ("ab", Int 2); ("c", Int 4) ]) ~got:(Codec.decode_fields [ "c"; "ab"; "none" ] d);
+  let twice = Bson.doc [ ("a", Int 1); ("a", Int 2); ("b", Int 3) ] in
+  check_eq "a name that comes twice hides no other" ~show:Bson.to_string ~expected:twice ~got:(Codec.decode_fields [ "a"; "b" ] (Codec.encode twice))
 
 let malformed = function Codec.Malformed _ -> true | _ -> false
 let too_deep = function Refused.Refused (15, _) -> true | _ -> false
