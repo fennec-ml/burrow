@@ -93,7 +93,7 @@ let all_again t ~sw ~at =
          List.iter (fun feed -> enqueue feed ~at (Live.Again at)) feeds;
          feeds))
 
-let come_to t at =
+let come_to t ~sw at =
   let due =
     locked t (fun () ->
         t.heard <- max t.heard at;
@@ -104,7 +104,8 @@ let come_to t at =
         in
         Hashtbl.fold (fun _ feed due -> if List.is_empty feed.fences then due else open_fences feed due) t.feeds [])
   in
-  List.iter (fun (feed, run) -> Fanout.on_drained (Live.fan feed.live) run) due
+  (* what they do is not the stream's business, however long it takes and if it fails *)
+  List.iter (fun (feed, run) -> Eio.Fiber.fork ~sw (fun () -> Fanout.on_drained (Live.fan feed.live) (Hearer.contained run))) due
 
 let forget_unused t =
   let now = Unix.gettimeofday () in
@@ -138,7 +139,7 @@ let follow t ~sw place ?begins first =
        it is asked at once whether that was all. *)
     let is_all = match last events with Some event -> Bson.get event "_id" <> token | None -> true in
     let at = match begins with Some at -> at | None -> Client.time_of_token token in
-    come_to t (if is_all then at else at - 1);
+    come_to t ~sw (if is_all then at else at - 1);
     Option.iter (more id coll ~patience:(if is_all then patience else 1)) rest
   and more id coll ~patience rest =
     let command = [ ("getMore", Bson.Int64 id); ("collection", str coll); ("maxTimeMS", Int patience) ] in

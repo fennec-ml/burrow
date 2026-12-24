@@ -557,9 +557,13 @@ let live c ~settle =
   fence c (fun () -> told := Option.bind (Hashtbl.find_opt seen "last") (fun d -> Bson.get_int d "age") = Some 61);
   settle (fun () -> !told);
   equal "a fence opens when the change has come" true !told;
+  age "last" 62;
+  (try fence c (fun () -> failwith "this one fails") with Failure _ -> ());
+  add "next" 63;
+  sees "what comes after one that failed" [ "kid"; "last"; "next" ];
   h.stop ();
   add "after" 70;
-  equal "nothing after stop" [ "kid"; "last" ] (adults ())
+  equal "nothing after stop" [ "kid"; "last"; "next" ] (adults ())
 
 (* the list itself, in its order, as often as it is another one *)
 let lists c ~settle =
