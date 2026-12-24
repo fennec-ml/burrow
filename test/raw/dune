@@ -17,7 +17,7 @@
  ; what no OCaml outside of the tests sees
  (foreign_stubs
   (language c)
-  (names fields recoded)
+  (names fields recoded totals)
   (include_dirs ../../lib/raw ../../lib/lmdb)
   (flags
    (:standard -O2 -ffp-contract=off)))

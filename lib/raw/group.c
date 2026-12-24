@@ -274,6 +274,13 @@ enum { MANY = 1 << 12 };
 
 static inline uint32_t first_of(const uint64_t *rows, uint32_t n) { for_each_row(row, rows, n) return row; return 0; }
 
+/* Where documents came one after the other, all of a batch are of the same day. */
+static record *only_one(record **of, const uint64_t *rows, uint32_t n) {
+  record *one = of[first_of(rows, n)];
+  for_each_row(row, rows, n) if (of[row] != one) return NULL;
+  return one;
+}
+
 /* The group of each row; or [one], if they have the same. */
 static enum outcome find_groups(groups *g, const batch *b, const uint64_t *rows, value letters, record **of, record **one) {
   const uint32_t first = first_of(rows, b->rows);
@@ -310,6 +317,7 @@ static enum outcome find_groups(groups *g, const batch *b, const uint64_t *rows,
   }
   for_each_row(row, rows, b->rows)
     if (!(of[row] = group_with(g, g->hashes[row], g->keys + row, g->rows, b->passing))) return NO_MEMORY;
+  *one = only_one(of, rows, b->rows);
   return DONE;
 }
 
@@ -322,15 +330,15 @@ static enum outcome find_groups(groups *g, const batch *b, const uint64_t *rows,
 #define OTHERS (ONE_TYPE(INT64) | ONE_TYPE(DECIMAL) | ONE_TYPE(ODD))
 
 /* Where there are only those that a double is, none is asked for its type. All go in their order: that counts, see total.h. */
-INLINE int add_slots(const slot *s, uint64_t rows, uint32_t n, record **of, total *one, size_t at) {
+static int add_slots(const slot *s, uint64_t rows, uint32_t n, record **of, size_t at) {
   const uint64_t types = types_of(s, n);
   if (types & OTHERS && rows & of_types(OTHERS, s, n)) {
-    for_each_bit(i, rows) if (!add_slot(one ? one : (total *)((uint8_t *)of[i] + at), &s[i])) return 0;
+    for_each_bit(i, rows) if (!add_slot((total *)((uint8_t *)of[i] + at), &s[i])) return 0;
     return 1;
   }
   if (types & ~REALS) rows &= of_types(REALS, s, n);
   for_each_bit(i, rows) {
-    total *t = one ? one : (total *)((uint8_t *)of[i] + at);
+    total *t = (total *)((uint8_t *)of[i] + at);
     add_double(t, real_in(&s[i]));
     t->numbers++;
     t->doubles |= s[i].type == DOUBLE;
@@ -338,15 +346,10 @@ INLINE int add_slots(const slot *s, uint64_t rows, uint32_t n, record **of, tota
   return 1;
 }
 
-/* One loop for each form, and for one group or for many: of one the sum is not written into memory for each row. */
-INLINE int add_as(enum form form, const vector *v, const uint64_t *rows, uint32_t n, record **of, total *one, size_t at) {
-  total sum = { 0 };
-  if (one) sum = *one;
-  if (form == SLOTS)
-    for (uint32_t w = 0; w < words(n); w++)
-      if (!add_slots(v->slots + 64 * w, rows[w], rows_in(w, n), of + 64 * w, one ? &sum : NULL, at)) return 0;
-  if (form != SLOTS) for_each_row(row, rows, n) {
-    total *t = one ? &sum : (total *)((uint8_t *)of[row] + at);
+/* One loop for each form. */
+INLINE int add_as(enum form form, const vector *v, const uint64_t *rows, uint32_t n, record **of, size_t at) {
+  for_each_row(row, rows, n) {
+    total *t = (total *)((uint8_t *)of[row] + at);
     if ((form != DOUBLES && form != LONGS) || (v->others && has_bit(v->others, row))) {
       const slot s = slot_at(v, row);
       if (!add_slot(t, &s)) return 0;
@@ -359,17 +362,53 @@ INLINE int add_as(enum form form, const vector *v, const uint64_t *rows, uint32_
       add_slot(t, &s);
     }
   }
-  if (one) *one = sum;
   return 1;
 }
 
-static int add_up(const vector *v, const uint64_t *rows, uint32_t n, record **of, total *one, size_t at) {
+static int add_up(const vector *v, const uint64_t *rows, uint32_t n, record **of, size_t at) {
   switch (v->form) {
-    case DOUBLES: return one ? add_as(DOUBLES, v, rows, n, of, one, at) : add_as(DOUBLES, v, rows, n, of, NULL, at);
-    case LONGS: return one ? add_as(LONGS, v, rows, n, of, one, at) : add_as(LONGS, v, rows, n, of, NULL, at);
-    case SLOTS: return one ? add_as(SLOTS, v, rows, n, of, one, at) : add_as(SLOTS, v, rows, n, of, NULL, at);
-    default: return one ? add_as(v->form, v, rows, n, of, one, at) : add_as(v->form, v, rows, n, of, NULL, at);
+    case DOUBLES: return add_as(DOUBLES, v, rows, n, of, at);
+    case LONGS: return add_as(LONGS, v, rows, n, of, at);
+    case SLOTS:
+      for (uint32_t w = 0; w < words(n); w++) if (!add_slots(v->slots + 64 * w, rows[w], rows_in(w, n), of + 64 * w, at)) return 0;
+      return 1;
+    default: return add_as(v->form, v, rows, n, of, at);
   }
+}
+
+/* All numbers of one word for the same total: they come to [x], in their order, and are counted. NULL if there is one that only OCaml can add. */
+static double *numbers_of(const slot *s, uint64_t rows, uint32_t n, double *x, total *t) {
+  const uint64_t types = types_of(s, n), others = types & OTHERS ? rows & of_types(OTHERS, s, n) : 0;
+  if (types & ~(REALS | OTHERS)) rows &= of_types(REALS | OTHERS, s, n);
+  if (types & ONE_TYPE(DOUBLE) && !t->doubles) t->doubles = (rows & of_types(ONE_TYPE(DOUBLE), s, n)) != 0;
+  t->numbers += (uint64_t)__builtin_popcountll(rows);
+  if (!others) {
+    for_each_bit(i, rows) *x++ = real_in(&s[i]);
+    return x;
+  }
+  if (types & (OTHERS & ~ONE_TYPE(INT64)) && rows & of_types(OTHERS & ~ONE_TYPE(INT64), s, n)) return NULL;
+  t->longs = 1;
+  for_each_bit(i, rows) {
+    if (s[i].type == INT64) { *x++ = low_half(s[i].whole); *x++ = high_half(s[i].whole); }
+    else *x++ = real_in(&s[i]);
+  }
+  return x;
+}
+
+static int add_to_one(const vector *v, const uint64_t *rows, uint32_t n, total *t) {
+  double numbers[AT_ONCE], *x = numbers;
+  for (uint32_t w = 0; w < words(n); w++) {
+    slot made[64];
+    const slot *s = made;
+    if (!rows[w]) continue;
+    if (v->form == SLOTS) s = v->slots + 64 * w;
+    else for (uint32_t i = 0; i < rows_in(w, n); i++) made[i] = slot_at(v, 64 * w + i);
+    if (!(x = numbers_of(s, rows[w], rows_in(w, n), x, t))) return 0;
+    /* the next ones can be 128 */
+    if (x - numbers > AT_ONCE - 128) { add_doubles(t, numbers, (uint32_t)(x - numbers)); x = numbers; }
+  }
+  add_doubles(t, numbers, (uint32_t)(x - numbers));
+  return 1;
 }
 
 #define NUMBERS (ONE_TYPE(DOUBLE) | ONE_TYPE(INT32) | ONE_TYPE(INT64))
@@ -453,7 +492,10 @@ enum outcome group_rows(groups *g, const batch *b, const uint64_t *rows, int64_t
   size_t at = g->states;
   for (const fold *f = g->folds; f < g->folds + g->n_folds; f++, at += sizeof(state)) {
     if (f->kind != TOTAL) o = take(g, b, rows, of, one, f, at, letters);
-    else if (!add_up(&b->fields[f->field], rows, b->rows, of, one ? (total *)((uint8_t *)one + at) : NULL, at)) o = NOT_KNOWN;
+    else {
+      const vector *v = &b->fields[f->field];
+      if (!(one ? add_to_one(v, rows, b->rows, (total *)((uint8_t *)one + at)) : add_up(v, rows, b->rows, of, at))) o = NOT_KNOWN;
+    }
     if (o != DONE) return o;
   }
   return DONE;

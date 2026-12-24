@@ -20,7 +20,7 @@ let value = function
 
 let fields = [ "a"; "b"; "c"; "x.y" ]
 
-(* In a collection the values of a field are mostly alike. *)
+(* In a collection the values of a field are mostly alike, and often the documents came in the order of one, so that many of a group follow each other. *)
 let documents n =
   let kinds = List.map (fun name -> (name, Random.int 9, Random.int 4)) fields in
   let one _ =
@@ -31,7 +31,8 @@ let documents n =
     in
     d (List.filter_map its kinds)
   in
-  List.init n one
+  let docs = List.init n one and by = Random_bson.pick [ "a"; "b"; "c" ] in
+  if Random.int 3 > 0 then docs else List.stable_sort (fun a b -> Option.compare Bson.compare (Query.Path.get a by) (Query.Path.get b by)) docs
 
 let selector () =
   let field () = Random_bson.pick fields and some () = value (Random.int 8) in

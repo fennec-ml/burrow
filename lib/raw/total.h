@@ -15,12 +15,10 @@ static inline void add_double(total *t, double x) {
   t->plain += x;
 }
 
-/* a double holds only half of its digits */
-static inline void add_long(total *t, int64_t n) {
-  const int64_t high = n / (1ll << 32) * (1ll << 32);
-  add_double(t, (double)(n - high));
-  add_double(t, (double)high);
-}
+/* A double does not hold all digits of an int64: so it is two numbers, what is left without its high half, and that. */
+static inline double high_half(int64_t n) { return (double)(n / (1ll << 32) * (1ll << 32)); }
+static inline double low_half(int64_t n) { return (double)(n % (1ll << 32)); }
+static inline void add_long(total *t, int64_t n) { add_double(t, low_half(n)); add_double(t, high_half(n)); }
 
 /* What is no number does not count. False for what only OCaml can add. */
 static inline int add_slot(total *t, const slot *s) {
@@ -32,6 +30,14 @@ static inline int add_slot(total *t, const slot *s) {
   }
   t->numbers++;
   return 1;
+}
+
+/* Many doubles for one total, without counting them. The first one does nothing and is 0 if they have to be added one after the other. */
+enum { AT_ONCE = 512, A_FEW = 8 };
+int add_at_once(total *t, const double *x, uint32_t n);
+
+static inline void add_doubles(total *t, const double *x, uint32_t n) {
+  if (n < A_FEW || !add_at_once(t, x, n)) for (uint32_t i = 0; i < n; i++) add_double(t, x[i]);
 }
 
 #endif

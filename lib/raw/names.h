@@ -51,6 +51,8 @@
 #define condition_of burrow_condition_of
 /* found.h */
 #define raw_list burrow_raw_list
+/* total.h */
+#define add_at_once burrow_add_at_once
 /* gather.h */
 #define gather_rows burrow_gather_rows
 #define gather_others burrow_gather_others
