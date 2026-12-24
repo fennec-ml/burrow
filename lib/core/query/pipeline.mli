@@ -85,7 +85,9 @@ val arrange : ?vars:Vars.t -> stage list -> t
     - [$skip] and [$limit] go before what makes one document of each,
     - [$sort] before [$lookup] and [$unwind], if they leave its fields alone, and in place of another one right before it,
     - each condition of a [$match] before all of these and [$sort], if they leave alone what it reads, which can be a part of a field: [{"user.name": "ada"}]
-      goes before [{$unset: "user.mail"}].
+      goes before [{$unset: "user.mail"}],
+    - and before a stage that only gives a field another name: behind [{$project: {shop: "$shopId"}}], and behind a [$group] by ["$shopId"], what is asked
+      of [shop], or of [_id], is asked of [shopId].
 
     MongoDB does the same, and it shows in more than the time: no stage fails for a document that nobody wants. *)
 

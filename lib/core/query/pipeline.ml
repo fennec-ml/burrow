@@ -76,6 +76,57 @@ let put ?(changes = []) sets =
 
 let all_stay stage = Option.fold ~none:false ~some:(List.for_all (fun path -> stage.fate path = Projection.Stays))
 
+let behind n s = String.sub s n (String.length s - n)
+
+(* The path that a value had which has only got another name here, or the same once more. *)
+let named_before ?(vars = Vars.none) { name; spec; _ } path =
+  let in_ made path =
+    let top = Path.top path in
+    match Bson.get made top with
+    | Some (String s) when String.length s > 1 && s.[0] = '$' && s.[1] <> '$' && not (String.contains s '.') ->
+      Some (behind 1 s ^ behind (String.length top) path)
+    | _ -> None
+  in
+  match (name, Bson.get spec "_id") with
+  | _ when Option.is_some (Vars.find vars "CURRENT") -> None
+  | "$group", Some (Document ((part, _) :: _) as id) when String.starts_with ~prefix:"_id." path && not (Bson.is_operator_key part) -> in_ id (behind 4 path)
+  | ("$project" | "$set" | "$addFields" | "$group"), _ -> in_ spec path
+  | _ -> None
+
+(* Whether it says the same of all that are one key, as 1 and 1.0 are. *)
+let rec is_of_keys : Bson.t -> bool = function
+  | Regex _ -> false
+  | Document ((op, _) :: _ as all) when Bson.is_operator_key op ->
+    let compares : string * Bson.t -> bool = function
+      | ("$eq" | "$ne" | "$gt" | "$gte" | "$lt" | "$lte"), _ -> true
+      | ("$in" | "$nin"), Array l -> List.for_all (function Bson.Regex _ -> false | _ -> true) l
+      | "$not", v -> is_of_keys v
+      | _ -> false
+    in
+    List.for_all compares all
+  | _ -> true
+
+(* What a condition asks of the documents before a stage, if it can be asked of them. The key of a group is null where they have nothing. *)
+let rec asked_before ?vars stage (condition : Bson.t) : Bson.t option =
+  let is_group = match stage.kind with Group _ -> true | _ -> false in
+  let each conditions =
+    let asked = List.filter_map (asked_before ?vars stage) conditions in
+    if List.compare_lengths asked conditions = 0 then Some asked else None
+  in
+  if (not is_group) && all_stay stage (matching ?vars [ condition ]).reads then Some condition
+  else
+    match condition with
+    | Document [ (("$and" | "$or" | "$nor") as op, Array l) ] -> Option.map (fun l -> Bson.Document [ (op, Array l) ]) (each l)
+    | Document [ (path, asked) ] ->
+      let same name =
+        let asked : Bson.t = Document [ (name, asked) ] in
+        let says = Matcher.matches (Options.selector ?vars asked) in
+        if (not is_group) || says (Document []) = says (Document [ (name, Null) ]) then Some asked else None
+      in
+      if is_group && not (is_of_keys asked) then None else Option.bind (named_before ?vars stage path) same
+    | Document fields -> Option.map together (each (List.map (fun field -> Bson.Document [ field ]) fields))
+    | _ -> None
+
 (* The field with their distance, if they come from near to far. *)
 let rec by_distance = function
   | { kind = Match _ | Skip _ | Limit _; _ } :: before -> by_distance before
@@ -104,8 +155,9 @@ let rec add ?vars stage before =
   | Sort _, ({ kind = Join _ | Unwind _; _ } as previous) :: rest when all_stay previous stage.reads -> previous :: add ?vars stage rest
   | Sort _, _ -> Option.value (sorted_already stage before) ~default:[ stage ] @ before
   | Match { conditions; _ }, { kind = Match earlier; _ } :: rest -> add ?vars (matching ?vars (earlier.conditions @ conditions)) rest
-  | Match { conditions; _ }, ({ kind = Change _ | Join _ | Unwind _ | Sort _; _ } as previous) :: rest -> (
-    match List.partition (fun condition -> all_stay previous (matching ?vars [ condition ]).reads) conditions with
+  | Match { conditions; _ }, ({ kind = Change _ | Join _ | Unwind _ | Sort _ | Group _; _ } as previous) :: rest -> (
+    let free condition = Option.fold ~none:(Either.Right condition) ~some:Either.left (asked_before ?vars previous condition) in
+    match List.partition_map free conditions with
     | [], _ -> stage :: before
     | free, [] -> previous :: add ?vars (matching ?vars free) rest
     | free, bound -> matching ?vars bound :: previous :: add ?vars (matching ?vars free) rest)
@@ -136,7 +188,7 @@ let paths ?asked t =
 let asked_at at t =
   let below = at ^ "." in
   let is_above path = String.starts_with ~prefix:(path ^ ".") below and is_below path = String.starts_with ~prefix:below path && path <> Path.kind_of at in
-  let inside path = let n = String.length below in String.sub path n (String.length path - n) in
+  let inside = behind (String.length below) in
   let is_number path = Path.(has_number (parse (top path))) in
   let of_all paths =
     let here = List.map inside (List.filter is_below paths) in

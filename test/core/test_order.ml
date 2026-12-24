@@ -34,7 +34,7 @@ let%test_unit "what goes before a stage, and what does not" =
     [ {|{"o.t": 1}|}; {|{"o.t": null}|}; {|{"o.t": {"$ne": null}}|}; {|{"o": {"$exists": true}}|}; {|{"o": {"$size": 2}}|}; {|{"$expr": {"$isArray": "$o"}}|} ];
   List.iter (fun condition -> waits condition hidden) [ {|{"o.q": 1}|}; {|{"o.q": null}|}; {|{"o": {"t": 1}}|}; {|{"o.0.t": 1}|}; {|{"o": null}|} ];
   List.iter (fun parent -> waits {|{"o.t": 1}|} [ parent ])
-    [ {|{"$unset": "o"}|}; {|{"$set": {"o": "$a"}}|}; {|{"$project": {"a": 1}}|}; {|{"$project": {"o.q": 1}}|}; {|{"$project": {"o": {"t": "$a"}}}|}; {|{"$replaceRoot": {"newRoot": "$o"}}|} ];
+    [ {|{"$unset": "o"}|}; {|{"$set": {"o": "$a.b"}}|}; {|{"$project": {"a": 1}}|}; {|{"$project": {"o.q": 1}}|}; {|{"$project": {"o": {"t": "$a"}}}|}; {|{"$replaceRoot": {"newRoot": "$o"}}|} ];
   goes {|{"o.t": 1}|} [ {|{"$project": {"o.t": 1, "o.q": "$a"}}|} ];
   goes {|{"o.t": 1}|} [ {|{"$project": {"o": 1, "p": "$o.q"}}|} ];
   goes {|{"_id.t": 1}|} [ {|{"$project": {"o.t": 1}}|} ];
@@ -45,6 +45,29 @@ let%test_unit "what goes before a stage, and what does not" =
   waits {|{"o": {"$type": "object"}}|} apart;
   waits {|{"o.t": 1}|} numbered;
   waits {|{"o.t": 1}|} [ {|{"$lookup": {"from": "others", "localField": "a", "foreignField": "a", "as": "o.found"}}|} ];
+  (* where a field was that has got another name *)
+  let was expected condition stage = is "before" expected condition [ stage ] in
+  let named = {|{"$project": {"n": "$a", "o": "$o", "t": "$o.t", "m.n": "$a", "e": {"n": "$a"}}}|} and set = {|{"$set": {"a": "$o", "o": "$a", "b": "$b"}}|} in
+  was {|{"a": 1}|} {|{"n": 1}|} named;
+  was {|{"a.0.x": {"$exists": false}}|} {|{"n.0.x": {"$exists": false}}|} named;
+  was {|{"$or": [{"a": null}, {"o.t": {"$gt": 1}, "_id": {"$type": 2}}]}|} {|{"$or": [{"n": null}, {"o.t": {"$gt": 1}, "_id": {"$type": 2}}]}|} named;
+  was {|{"o": 1, "a": 2, "b": 3, "c": 4}|} {|{"a": 1, "o": 2, "b": 3, "c": 4}|} set;
+  was {|{"$and": [{"a": 1}, {"a": {"$ne": 2}}]}|} {|{"n": 1, "$and": [{"n": {"$ne": 2}}]}|} named;
+  List.iter (fun condition -> waits condition [ named ])
+    [ {|{"t": 1}|}; {|{"m.n": 1}|}; {|{"e.n": 1}|}; {|{"e": 1}|}; {|{"nn": 1}|}; {|{"$or": [{"n": 1}, {"t": 1}]}|}; {|{"$expr": {"$eq": ["$n", 1]}}|} ];
+  (* and behind a group what is asked of its key *)
+  let by id = Printf.sprintf {|{"$group": {"_id": %s, "a": {"$sum": 1}}}|} id in
+  was {|{"a": 1}|} {|{"_id": 1}|} (by {|"$a"|});
+  was {|{"a.b": {"$in": [1, null]}}|} {|{"_id.b": {"$in": [1, null]}}|} (by {|"$a"|});
+  was {|{"a": 1, "b.c": {"$not": {"$gte": 5}}}|} {|{"_id.x": 1, "_id.y.c": {"$not": {"$gte": 5}}}|} (by {|{"x": "$a", "y": "$b"}|});
+  was {|{"a": {"$ne": null}}|} {|{"_id": {"$ne": null}}|} {|{"$sortByCount": "$a"}|};
+  List.iter (fun condition -> waits condition [ by {|"$a"|} ])
+    [ {|{"a": 1}|}; {|{"_id": {"$exists": false}}|}; {|{"_id": {"$type": "int"}}|}; {|{"_id": {"$regex": "x"}}|}; {|{"_id": {"$in": [{"$regularExpression": {"pattern": "x", "options": ""}}]}}|};
+      {|{"$expr": {"$eq": ["$_id", null]}}|}; {|{"$expr": {"$lt": [{"$rand": {}}, 0.5]}}|}; {|{"$or": [{"_id": 1}, {"a": 1}]}|} ];
+  List.iter (fun id -> waits {|{"_id.x": 1}|} [ by id ]) [ {|{"x": {"$abs": "$a"}}|}; {|{"y": "$a"}|}; {|{"x": "$a.b"}|}; {|{"x": {"y": "$a"}}|}; {|{"$ifNull": ["$a", 1]}|}; "null" ];
+  waits {|{"_id": {"x": 1}}|} [ by {|{"x": "$a"}|} ];
+  waits {|{"_id": 0}|} [ {|{"$bucket": {"groupBy": "$a", "boundaries": [0, 5]}}|} ];
+  is "in part" {|{"a": 1}|} {|{"_id": 1, "a": {"$gt": 5}}|} [ by {|"$a"|} ];
   (* before all of them, or as far as it can *)
   goes {|{"o.t": 1}|} (made @ apart @ hidden);
   waits {|{"o.t": 1}|} ({|{"$set": {"o.t": 1}}|} :: made)

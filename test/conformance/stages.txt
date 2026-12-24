@@ -320,3 +320,23 @@
 => [{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]
 {"from":"ties","ask":[{"$sample":{"size":{"$numberDouble":"NaN"}}}]}
 => {"error":{"$numberInt":"28747"}}
+
+# A field with another name is asked for by the one that it had, so that nobody comes to a mistake in a document that is left out.
+{"from":"docs","ask":[{"$set":{"called":"$name","name":"$name","x":{"$divide":[30,"$age"]}}},{"$match":{"called":"ann"}},{"$project":{"called":1,"x":1}}]}
+=> [{"_id":{"$numberInt":"1"},"called":"ann","x":{"$numberDouble":"1.0"}}]
+{"from":"docs","ask":[{"$project":{"name":"$age","age":"$name","x":{"$divide":[30,"$age"]}}},{"$match":{"$or":[{"name":25},{"age":"cy"}]}},{"$sort":{"_id":1}}]}
+=> [{"_id":{"$numberInt":"2"},"name":{"$numberInt":"25"},"age":"bob","x":{"$numberDouble":"1.2"}},{"_id":{"$numberInt":"3"},"name":{"$numberInt":"30"},"age":"cy","x":{"$numberDouble":"1.0"}}]
+{"from":"docs","ask":[{"$project":{"at":"$addr"}},{"$match":{"at.city":"Bonn","addr":null}},{"$sort":{"_id":1}}]}
+=> [{"_id":{"$numberInt":"1"},"at":{"city":"Bonn","zip":"53111"}},{"_id":{"$numberInt":"4"},"at":[{"city":"Bonn"},{"city":"Ulm"}]},{"_id":{"$numberInt":"5"},"at":{"city":["Bonn","Ulm"]}}]
+{"from":"docs","ask":[{"$project":{"at":"$addr"}},{"$match":{"addr.city":"Bonn"}}]}
+=> []
+{"from":"docs","ask":[{"$group":{"_id":"$name","x":{"$sum":{"$divide":[30,"$age"]}}}},{"$match":{"_id":{"$in":["ann","cy"]}}},{"$sort":{"_id":1}}]}
+=> [{"_id":"ann","x":{"$numberDouble":"1.0"}},{"_id":"cy","x":{"$numberDouble":"1.0"}}]
+{"from":"docs","ask":[{"$group":{"_id":{"by":"$name","age":"$age"},"x":{"$sum":{"$divide":[30,"$age"]}}}},{"$match":{"_id.by":"ann"}}]}
+=> [{"_id":{"by":"ann","age":{"$numberInt":"30"}},"x":{"$numberDouble":"1.0"}}]
+{"from":"docs","ask":[{"$group":{"_id":"$age","n":{"$sum":1}}},{"$match":{"_id":null}}]}
+=> [{"_id":null,"n":{"$numberInt":"2"}}]
+{"from":"docs","ask":[{"$group":{"_id":"$age","n":{"$sum":1}}},{"$match":{"_id":{"$ne":null},"n":{"$gt":1}}}]}
+=> [{"_id":{"$numberInt":"30"},"n":{"$numberInt":"2"}}]
+{"from":"docs","ask":[{"$sortByCount":"$tags"},{"$match":{"_id":"b"}},{"$sort":{"_id":1}}]}
+=> [{"_id":["a","b"],"count":{"$numberInt":"1"}},{"_id":["b"],"count":{"$numberInt":"1"}}]

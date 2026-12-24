@@ -173,6 +173,15 @@ let%test_unit "pipelines, and views" =
       is "that counts" "stages.1.$group.count" (d [ ("$sum", i 1) ]) answer;
       is "of so many" "stages.1.nReturned" (i 3) answer;
       is "in their order" "stages.2.$sort.sortKey" (d [ ("_id", i 1) ]) answer;
+      (* a field with another name is looked for by the one that it has *)
+      let first = "stages.0.$cursor." and by_n = d [ ("$group", d [ ("_id", s "$n"); ("m", d [ ("$sum", s "$m") ]) ]) ] in
+      let answer = explained run (pipeline [ by_n; d [ ("$match", d [ ("_id", i 3); ("m", d [ ("$gt", i 5) ]) ]) ] ]) in
+      is "one group is asked for" (first ^ "queryPlanner.parsedQuery") (d [ ("n", d [ ("$eq", i 3) ]) ]) answer;
+      is "and no more is read" (first ^ "executionStats.totalDocsExamined") (i 4) answer;
+      is "what is left to ask" "stages.2.$match" (d [ ("m", d [ ("$gt", i 5) ]) ]) answer;
+      let renamed = d [ ("$project", d [ ("k", s "$n"); ("s", i 1) ]) ] in
+      let answer = explained run (pipeline [ renamed; d [ ("$match", d [ ("k", i 3) ]) ]; d [ ("$unwind", s "$s") ] ]) in
+      is "through the index of another name" (first ^ "executionStats.totalDocsExamined") (i 4) answer;
       let shorter = run [ ("aggregate", s "c"); ("pipeline", l [ three ]); ("explain", yes) ] in
       is "said in the other way" "queryPlanner.winningPlan.inputStage.indexName" (s "n_1") shorter;
       is "where nothing is done" "executionStats" Null shorter;
