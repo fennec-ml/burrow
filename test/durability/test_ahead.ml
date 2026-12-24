@@ -135,7 +135,7 @@ let%test_unit "documents that are looked up: each of them" =
     [ (100_000, 200); (10_000, 6_000) ]
 
 (* Each of them reads a piece somewhere, and so the leaves are asked for by whoever knows where the next pieces are. One alone has begun it, and what has been
-   asked for by then is asked for again. *)
+   asked for by then is asked for again: no more than are on their way for one at a time, which are 512, and a few where two pieces meet. *)
 let%test_unit "a calculation that is shared out: the leaves of all pieces, once" =
   let n = 200_000 and size = 100 and k = 7 in
   let doc n = Bson.doc [ ("_id", Bson.int n); ("a", Bson.int (n mod k)); ("text", Bson.str (record size n)) ] in
@@ -152,7 +152,7 @@ let%test_unit "a calculation that is shared out: the leaves of all pieces, once"
               let found, asked, _ = with_disk Far (fun () -> Engine.aggregate db c [ count ]) in
               let all g = List.length (List.filter (fun n -> n mod k = g) (List.init n Fun.id)) in
               check "how many of each" (found = List.init k (fun g -> Bson.doc [ ("_id", Bson.int g); ("n", Bson.int (all g)) ]));
-              check_asked "by several" ~size ~few:0 ~more:260 ~wanted:(Fun.const true) (file ()) asked)))
+              check_asked "by several" ~size ~few:0 ~more:600 ~wanted:(Fun.const true) (file ()) asked)))
 
 let%test_unit "nobody looks often for what is in memory" =
   with_store (fun store _ ->
