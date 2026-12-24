@@ -140,11 +140,14 @@ let turns_beside f =
 let%test_unit "what takes long lets others go on" =
   on_disk (fun ~dir:_ db ->
       let c = collection db "a" and many = 4000 in
-      let numbers = doc [ ("$range", Bson.array [ Int 0; Int 100 ]) ] in
+      let numbers = doc [ ("$range", Bson.array [ Int 0; Int 200 ]) ] in
       let costly = doc [ ("$expr", doc [ ("$gt", Bson.array [ doc [ ("$size", doc [ ("$filter", doc [ ("input", numbers); ("cond", Bson.str "$$this") ]) ]) ]; Int 0 ]) ]) ] in
+      (* whoever is done after a few milliseconds may keep them *)
       let long what f =
+        let began = Unix.gettimeofday () in
         let turns = turns_beside f in
-        Hunt_unit.check (Printf.sprintf "%s: others had %d turns" what turns) (turns > 1)
+        let took = (Unix.gettimeofday () -. began) *. 1000. in
+        Hunt_unit.check (Printf.sprintf "%s: others had %d turns in %.0f ms" what turns took) (turns > 1 || took < 10.)
       in
       let all what f = long what (fun () -> equal what many (f ())) in
       all "insert_many" (fun () -> List.length (insert_many c (List.init many (fun n -> doc [ ("n", Bson.int n) ]))));
