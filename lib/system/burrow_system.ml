@@ -176,6 +176,18 @@ let zone name =
 
 let now () = Int64.of_float (Unix.gettimeofday () *. 1000.)
 
+(* ---- what this process may use --------------------------------------------------------------------- *)
+
+let memory_limit () = Control_group.memory ()
+
+let processors =
+  let there () =
+    let all = Domain.recommended_domain_count () in
+    Option.fold ~none:all ~some:(fun some -> Int.max 1 (Int.min all (int_of_float (Float.ceil some)))) (Control_group.processors ())
+  in
+  let found = Burrow_core__.Once.make there in
+  fun () -> Burrow_core__.Once.get found
+
 external watch_forks : unit -> int = "burrow_watch_forks"
 external forks : unit -> int = "burrow_forks" [@@noalloc]
 

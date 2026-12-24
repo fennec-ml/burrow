@@ -22,3 +22,12 @@ val now : unit -> int64
 val zone : string -> Burrow_core.Query.Calendar.zone option
 (** [None] for a name the system does not know, and for every name where there are no such files: Alpine needs the package
     [tzdata]. *)
+
+(** {1 What this process may use}
+
+    In a container it can be less than the machine has. *)
+
+val processors : unit -> int
+
+val memory_limit : unit -> int option
+(** Bytes, if there is a limit. *)
