@@ -169,6 +169,32 @@ let%test_unit "collections and indexes that it makes" =
       check "nothing of it" (Engine.count db c all = 3);
       Engine.close db)
 
+(* It would not come with the draft, and who does it has to know. *)
+let%test_unit "what is done to a whole collection does not go with others" =
+  with_docs [ doc 1 [ ("v", i 1) ] ] (fun db c ->
+      index db c [ ("v", up) ];
+      let hidden = d [ ("index", d [ ("name", s "v_1"); ("hidden", Bson.Bool true) ]) ] and out into = [ d [ ("$out", s into) ] ] in
+      let valid = Option.get (Validation.make (d [ ("v", d [ ("$gt", i 0) ]) ])) in
+      let was = (Engine.collection_names db, Engine.indexes c) in
+      List.iter
+        (fun (what, f) ->
+          let draft, mine = begun db in
+          is_refused what 263 (fun () -> f draft mine);
+          Engine.end_draft draft)
+        [ ("an index", fun draft c -> index draft c [ ("w", up) ]); ("without one", fun draft c -> Engine.drop_index draft c ~name:"v_1"); ("without any", fun draft c -> Engine.drop_indexes draft c);
+          ("made anew", fun draft c -> Engine.rebuild_indexes draft c (fun _ -> true)); ("another option", fun draft c -> Engine.modify draft c hidden);
+          ("another validation", fun draft c -> Engine.create_collection draft c ~validation:valid ()); ("another name", fun draft _ -> Engine.rename_collection draft "t" ~into:"u");
+          ("a limit", fun draft c -> Engine.cap draft c ~size:10_000); ("dropped", fun draft _ -> Engine.drop_collection draft "t"); ("all of them", fun draft _ -> Engine.drop_all draft);
+          ("with other documents", fun draft c -> ignore (Engine.aggregate draft c (out "t"))); ("a new one of a pipeline", fun draft c -> ignore (Engine.aggregate draft c (out "u"))) ];
+      check "nothing of that is there" ((Engine.collection_names db, Engine.indexes c) = was);
+      let draft, mine = begun db in
+      index draft mine [ ("v", up) ];
+      Engine.create_collection draft mine ();
+      ignore (Engine.aggregate draft mine [ d [ ("$set", d [ ("v", i 5) ]) ]; d [ ("$merge", s "t") ] ]);
+      ignore (Engine.aggregate draft mine [ d [ ("$merge", s "u") ] ]);
+      commit draft;
+      check "what is there already may be made, and a pipeline can merge" (Engine.indexes c = snd was && v_of db c 1 = Some 5 && v_of db (Engine.collection db "u") 1 = Some 5))
+
 let%test_unit "a collection that has changed is read as it was, and not written" =
   with_docs [ doc 1 [ ("v", i 1) ] ] (fun db c ->
       let after name what =

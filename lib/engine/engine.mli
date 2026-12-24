@@ -166,8 +166,9 @@ type state
 (** What is in a database at some moment. *)
 
 val draft : ?at:state -> t -> t
-(** All that reads and writes documents, and that makes collections and indexes, can be used with it, and with collections that it was asked for.
-    It waits for nobody, nobody waits for it, and any number of them can be open. What it writes stays in memory, up to a gigabyte.
+(** All that reads and writes documents can be used with it, and with collections that it was asked for, and what makes collections, and indexes of those
+    that it has made. Whatever else is done to a collection is refused (263), as in a transaction of MongoDB. It waits for nobody, nobody waits for it, and
+    any number of them can be open. What it writes stays in memory, up to a gigabyte.
 
     Of two that change the same document the second is refused (112) when it does so, and so is one that comes after somebody has changed the
     document in the database itself. The same holds for a key of a unique index. What a draft only reads may change meanwhile. After a write was

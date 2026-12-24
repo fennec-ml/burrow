@@ -566,6 +566,10 @@ let drafted t = Draft.bytes (fst (of_draft t))
 let has_written t = Draft.has_written (fst (of_draft t))
 let is_own = Catalog.is_own
 
+(* A draft brings documents with it, and collections that it has made with their indexes. Of whatever else is done to a collection nobody would ever see
+   anything. *)
+let outside t name = if Option.is_some t.draft then Query.Refused.refuse 263 "Cannot run '%s' in a multi-document transaction." name
+
 let end_draft t =
   let draft, real = of_draft t in
   change_list real.drafts (List.filter (( != ) draft));
@@ -761,6 +765,7 @@ let write_out t ?tx ?pace ?effort ?hint (o : Query.Output.t) ~reads (run : ?into
   if Option.fold ~none:false ~some:(( <> ) t.name) o.db then Query.Refused.refuse 40601 "a pipeline of %s can only write into this database here" t.name;
   let c = collection t o.into in
   let is_merged = match o.how with Merged _ -> true | Anew _ -> false in
+  if Option.is_some t.draft && not is_merged then Query.Refused.refuse 263 "$out cannot be used in a transaction";
   let through (w : Write.work) into =
     let changes name = List.exists (fun ((c : collection), _) -> c.name = name) w.touched || (name = o.into && is_merged) in
     if List.exists changes (Views.all_read w reads) then Query.Output.write into (run w) else ignore (run ~into w)
@@ -1266,6 +1271,8 @@ let build t ?tx ?pace c wanted ~logged =
     end
   in
   if new_ones c wanted = [] && unfinished c.indexes = [] then ()
+  else if Option.is_some t.draft && not (is_own c) then
+    Query.Refused.refuse 263 "Cannot create new indexes on existing collection %s in a multi-document transaction." c.name
   else if at_once then make ()
   else begin
     let names = List.map (fun (s : Query.Key.spec) -> s.name) wanted in
@@ -1288,16 +1295,23 @@ let check_whole t (c : collection) names =
   List.iter (fun name -> if List.mem name begun then check name) names
 
 let drop_indexes t ?tx ?names c =
+  outside t "dropIndexes";
   Option.iter (check_whole t c) names;
   let goes (spec : Query.Key.spec) = Option.fold ~none:true ~some:(List.mem spec.name) names in
   List.iter (fun spec -> change t ?tx (fun w -> Collections.drop_index t.write w c spec)) (List.filter goes (specs c))
 
 let drop_index t ?tx c ~name = drop_indexes t ?tx ~names:[ name ] c
 
-let drop_collection t ?tx name = change t ?tx (fun w -> Option.iter (Collections.drop t.write w) (Catalog.find w name))
-let drop_all t = submit t ~alone:true (Collections.drop_all t.write)
+let drop_collection t ?tx name =
+  outside t "drop";
+  change t ?tx (fun w -> Option.iter (Collections.drop t.write w) (Catalog.find w name))
+
+let drop_all t =
+  outside t "dropDatabase";
+  submit t ~alone:true (Collections.drop_all t.write)
 
 let rename_collection t ?tx ?(replace = false) name ~into =
+  outside t "renameCollection";
   let into = collection t into in
   if name <> into.name then change t ?tx (fun w -> Collections.rename t.write w name ~replace into)
 
@@ -1309,12 +1323,14 @@ let alike t ?tx ?pace (c : collection) name ~bytes =
   reading t ?tx ?pace c (fun w c -> Option.fold ~none:([], true) ~some:(fun index -> Reader.alike w c index ~bytes) (Catalog.index_named c name))
 
 let modify t ?tx c options =
+  outside t "collMod";
   change t ?tx (fun w -> Collections.modify t.write w c options);
   watch_expiry t
 
 let set_validation t ?tx c v = if not (Bson.same (Validation.all v) (Validation.all c.Catalog.validation)) then modify t ?tx c (Validation.all v)
 
 let create_collection t ?tx ?uuid (c : collection) ?collation ?storage ?validation ?(images = false) ?(kind = Kind.ordinary) () =
+  if not (is_own c || Bson.same (Validation.all validation) (Validation.all c.validation)) then outside t "collMod";
   change t ?tx (fun w -> Collections.create t.write w c ?uuid ?collation ?storage validation ~images kind);
   watch_expiry t
 
@@ -1324,7 +1340,9 @@ let ensure_collation t ?tx (c : collection) spec =
   let make w = if not (has_it w c) then Collections.create t.write w c ?collation:wanted None ~images:c.images c.kind in
   if not (reading t ?tx c has_it) then change t ?tx make
 
-let cap t ?tx c ~size = change t ?tx (fun w -> Collections.cap t.write w c ~size)
+let cap t ?tx c ~size =
+  outside t "convertToCapped";
+  change t ?tx (fun w -> Collections.cap t.write w c ~size)
 
 type sizes = { documents : int; weight : int; exact : bool; bytes : int; index_bytes : (string * int) list }
 
@@ -1340,6 +1358,7 @@ let sizes t ?tx ?pace c =
 let check t ?pace c = reading t ?pace c Check.collection
 
 let rebuild_indexes t ?pace (c : collection) which =
+  outside t "reIndex";
   submit t ~alone:true (fun w ->
       Collections.refuse_while_built w c;
       accompanied w ?pace @@ fun w ->
