@@ -9,6 +9,17 @@ let both file =
   let read what decode = read ~hint:". The certificate and its private key belong into this one file" what decode file in
   (read "certificate" X509.Certificate.decode_pem_multiple, read "private key" X509.Private_key.decode_pem)
 
+(* a name that the certificate has, and this itself if nobody else vouches for it *)
+let address (settings : Settings.tls) ~host =
+  match fst (both settings.certificate) with
+  | [] -> (host, "")
+  | own :: _ ->
+    let names = List.map (Format.asprintf "%a" X509.Host.pp) (X509.Host.Set.elements (X509.Certificate.hostnames own)) in
+    let names = List.filter (fun name -> not (String.starts_with ~prefix:"*" name)) names in
+    let host = if List.mem "localhost" names then "localhost" else match names with name :: _ -> name | [] -> host in
+    let is_alone = X509.Distinguished_name.equal (X509.Certificate.subject own) (X509.Certificate.issuer own) in
+    (host, if is_alone then "&tlsCAFile=" ^ settings.certificate else "")
+
 (* A certificate that is asked for may still be missing. *)
 let authenticator (settings : Settings.tls) =
   let signed_by file =

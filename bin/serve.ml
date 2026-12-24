@@ -33,7 +33,11 @@ let has_users databases =
 (* what somebody has to know who starts it on a terminal *)
 let welcome (settings : Settings.t) data databases ~port ~is_begun =
   let host = match settings.hosts with [] | ("0.0.0.0" | "::") :: _ -> "127.0.0.1" | host :: _ -> if String.contains host ':' then "[" ^ host ^ "]" else host in
-  let options = if settings.tls = None then "" else "/?tls=true" in
+  let address =
+    match settings.tls with
+    | None -> Printf.sprintf "mongodb://%s:%d" host port
+    | Some tls -> let host, more = Certificates.address tls ~host in Printf.sprintf "\"mongodb://%s:%d/?tls=true%s\"" host port more
+  in
   let where =
     if settings.directory = None then "Its data is in memory, and gone when it ends." else Printf.sprintf "Its data is in %s." (Unix.realpath (Data.path data))
   in
@@ -50,9 +54,13 @@ let welcome (settings : Settings.t) data databases ~port ~is_begun =
       [ "There is no user yet. The first one is made on this machine, in mongosh:\n";
         "  use admin\n  db.createUser({ user: \"root\", pwd: passwordPrompt(), roles: [\"root\"] })\n" ]
   in
-  let set = match settings.replica_set with Some name when not is_begun -> [ Printf.sprintf "The replica set %s begins with rs.initiate() in mongosh." name ] | _ -> [] in
+  let set =
+    match settings.replica_set with
+    | Some name when not is_begun -> [ Printf.sprintf "Clients see the replica set %s. For rs.status() and local.oplog.rs, say rs.initiate() in mongosh, once." name ]
+    | _ -> []
+  in
   String.concat "\n"
-    ([ Printf.sprintf "Burrow %s, in the place of a MongoDB %s:\n\n  mongosh mongodb://%s:%d%s\n" Version.text Burrow_server.version host port options; where; who ]
+    ([ Printf.sprintf "Burrow %s, in the place of a MongoDB %s:\n\n  mongosh %s\n" Version.text Burrow_server.version address; where; who ]
     @ first_user @ set @ [ "Ctrl-C ends it.\n" ])
 
 let warn log (settings : Settings.t) data =

@@ -77,3 +77,15 @@ let%test_unit "encrypted" =
   serving [ "--memory"; "--tlsMode"; "preferTLS"; "--tlsCertificateKeyFile"; both ] (fun _ port ->
       with_client port alone;
       with_client port ~tls:(client ()) alone)
+
+let%test_unit "the name by which a client calls it" =
+  Mirage_crypto_rng_unix.use_default ();
+  let address (cert, _, key) =
+    let pem = file [ X509.Private_key.encode_pem key; X509.Certificate.encode_pem cert ] in
+    let tls = { Burrow_program.Settings.certificate = pem; authorities = None; any_certificate = false; no_certificate = false; plain_too = false; versions = [] } in
+    let host, more = Burrow_program.Certificates.address tls ~host:"127.0.0.1" in
+    (host, contains pem more)
+  in
+  let _, name, key = authority () in
+  check "is that of its certificate, which nobody else has signed" (address (certificate "db.example.net") = ("db.example.net", true));
+  check "or of one that an authority has" (address (certificate ~by:(name, key) "localhost") = ("localhost", false))
