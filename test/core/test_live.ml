@@ -131,13 +131,13 @@ let%test_unit "a document that cannot be sorted is not shown as long as that is 
 let counting c query =
   let reads = ref 0 in
   let live = Live.create () in
-  let read q () = incr reads; (0, List.mapi (fun at doc -> (at, doc)) (C.fetch (C.of_query c q))) in
+  let read q () = incr reads; (0, Seq.mapi (fun at doc -> (at, doc)) (List.to_seq (C.fetch (C.of_query c q)))) in
   (live, reads, fun tell -> Live.observe live ~read query tell)
 
 let%test_unit "what is shown and sorted by is read, and no more" =
   let asked (query : Backend.query) =
     let fields = ref Bson.Null in
-    let read (q : Backend.query) = fields := q.fields; fun () -> (0, []) in
+    let read (q : Backend.query) = fields := q.fields; fun () -> (0, Seq.empty) in
     Live.observe (Live.create ()) ~read query ignore ();
     !fields
   in
@@ -215,7 +215,7 @@ let behind ~looked_up =
   in
   (* and much can happen until the answer is there *)
   let read q () =
-    let found = (!time, List.map (fun doc -> (Observer.nowhere, doc)) (find q)) in
+    let found = (!time, Seq.map (fun doc -> (Observer.nowhere, doc)) (List.to_seq (find q))) in
     for _ = 1 to any 4 do if any 2 = 0 then write () else hear () done;
     found
   in
@@ -275,7 +275,7 @@ let%test_unit "what is written while the first one reads is told once" =
       let read _ () =
         Fanout.publish (Live.fan live) (written 5 ~after:(doc 5) 5 5);
         Fanout.publish (Live.fan live) (written 6 ~after:(doc 6) 6 6);
-        (5, [ (5, doc 5) ])
+        (5, Seq.return (5, doc 5))
       in
       let told = ref [] in
       let stop = Live.observe live ~read (Backend.query ~limit ()) (Observer.by_document ~added:(fun doc -> told := Query.Diff.doc_id doc :: !told) ~changed:(fun _ _ -> ()) ~removed:ignore) in
@@ -285,7 +285,7 @@ let%test_unit "what is written while the first one reads is told once" =
 
 let%test_unit "what goes while the first one reads it does not stay" =
   let live = Live.create ~remember:true () in
-  let read _ () = Fanout.publish (Live.fan live) (written 5 1 0); (4, [ (Observer.nowhere, d [ ("_id", i 1); ("room", i 1) ]) ]) in
+  let read _ () = Fanout.publish (Live.fan live) (written 5 1 0); (4, Seq.return (Observer.nowhere, d [ ("_id", i 1); ("room", i 1) ])) in
   let shown = ref 0 in
   let stop = Live.observe live ~read (Backend.query ~selector:(d [ ("room", i 1) ]) ()) (Observer.by_document ~added:(fun _ -> incr shown) ~changed:(fun _ _ -> ()) ~removed:(fun _ -> decr shown)) in
   check_eq "gone" ~expected:0 ~got:!shown;
@@ -293,7 +293,7 @@ let%test_unit "what goes while the first one reads it does not stay" =
 
 (* Another domain is telling of a change, and is held up by whom it tells: it is not over, and nothing comes after it. *)
 let%test_unit "one who read before a change that is being told hears of it too" =
-  let empty _ () = (0, []) in
+  let empty _ () = (0, Seq.empty) in
   let while_telling first second =
     let live = Live.create ~remember:true () in
     let telling = Semaphore.Binary.make false and go_on = Semaphore.Binary.make false in
@@ -316,7 +316,7 @@ let%test_unit "nothing is left of documents that have passed by" =
   let live = Live.create ~remember:true () in
   let size () = Obj.reachable_words (Obj.repr live) in
   let doc n = d [ ("_id", i n); ("n", i n) ] in
-  let read found _ () = (0, found) in
+  let read found _ () = (0, List.to_seq found) in
   let stop = Live.observe live ~read:(read []) (Backend.query ~sort:(d [ ("n", i (-1)) ]) ~limit:10 ()) ignore in
   let pass n = Fanout.publish (Live.fan live) (written n ~after:(doc n) n n) in
   List.iter pass (List.init 100 succ);

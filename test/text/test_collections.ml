@@ -251,7 +251,7 @@ let%test_unit "a document that changes is asked itself, and all are found again 
   let words options = (Query.Key.spec ~name:"words" (of_json {|{"a": "text"}|}) ~options:(Bson.fields (of_json options))).text in
   let now = ref (words "{}") and reads = ref 0 and live = Live.create () and shown = Hashtbl.create 8 in
   let doc id a = Bson.(doc [ ("_id", int id); ("a", str a) ]) in
-  let read _ () = incr reads; (0, [ (Observer.nowhere, doc 1 "green tea") ]) in
+  let read _ () = incr reads; (0, Seq.return (Observer.nowhere, doc 1 "green tea")) in
   let tell = Observer.by_fields ~added:(fun id _ -> Hashtbl.replace shown id ()) ~changed:(fun _ _ _ -> ()) ~removed:(Hashtbl.remove shown) in
   let stop = Live.observe live ~text:(fun () -> !now) ~read (query {|{"$text": {"$search": "tea"}}|}) tell in
   let writes at id text = Fanout.publish (Live.fan live) (Written (at, [ Live.written ~after:(doc id text) () ])) in

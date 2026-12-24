@@ -104,6 +104,8 @@ value burrow_gathered_pick(value t, value raws, value what, value most, value by
 
 value burrow_gathered_add_text(value t, value document) { return Val_bool(put_one(t, String_val(document), caml_string_length(document))); }
 
+value burrow_gathered_address(value piece) { return Val_long((intnat)Caml_ba_data_val(piece)); }
+
 value burrow_gathered_copy(value piece, value to, value at, value size) {
   memcpy(Bytes_val(to) + Long_val(at), Caml_ba_data_val(piece), Long_val(size));
   return Val_unit;

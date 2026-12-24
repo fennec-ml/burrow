@@ -467,7 +467,8 @@ gets the documents of a change stream, of which there is one for each database h
 - A commit is told at once, with what came of it, and not what went in and out again meanwhile.
 - Where a thousand commits wait for a slow observer, what comes after them is kept as the two states of the file that it lies between, and told in one
   piece. Whoever begins meanwhile has read a state between those two, so a new piece begins there.
-- What is read at the beginning are the fields that the query shows or sorts by. How many match (`observe_count`) is counted once, and from then on what
+- What is read at the beginning are the fields that the query shows or sorts by. Whole documents are copied as they lie in the file, and each becomes a value
+  only when it is told: whoever passes them on holds one of them, and not all. How many match (`observe_count`) is counted once, and from then on what
   comes and goes; only behind a server the `_id`s are read and kept for that.
 
 `fence` answers the question that comes up after a write: have my observers heard of it? On a server they have when the change stream has come to the time

@@ -45,8 +45,9 @@ val fan : t -> news Fanout.t
 
 val is_observed : t -> bool
 
-type found = int * (int * Bson.t) list
-(** As of when, and the documents in the order of the query, each with its place. *)
+type found = int * (int * Bson.t) Seq.t
+(** As of when, and the documents in the order of the query, each with its place. They are gone through once, and if nothing is kept of what the query shows
+    each is told before the next one is asked for. *)
 
 val observe :
   t -> ?known:(int -> bool) -> ?text:(unit -> Query.Text_index.t option) -> ?settled:(unit -> unit) -> ?alone:(unit -> found) ->

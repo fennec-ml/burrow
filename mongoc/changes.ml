@@ -281,7 +281,7 @@ let said feed ~collation (q : Backend.query) =
 
 let observe t name ~collation ~command ?settled q tell =
   let feed = feed t name in
-  let read asked = let command = command asked in fun () -> read t command in
+  let read asked = let command = command asked in fun () -> let at, found = read t command in (at, List.to_seq found) in
   (* others who observe the same can tell a newcomer what is there, if they have heard of what this program wrote *)
   let known at = Fanout.is_quiet (Live.fan feed.live) && feed.written <= max at t.heard in
   until_stopped t feed (Live.observe feed.live ~known ?settled ~read (said feed ~collation q) tell)

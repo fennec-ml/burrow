@@ -13,6 +13,7 @@ external free : Codec.memory -> unit = "burrow_gathered_free" [@@noalloc]
 external add : t -> Raw.t list -> int -> int -> int = "burrow_gathered_add" [@@noalloc]
 external add_shown : t -> Raw.t list -> Shown.t -> int -> int -> int = "burrow_gathered_pick" [@@noalloc]
 external add_text : t -> string -> bool = "burrow_gathered_add_text" [@@noalloc]
+external address : Codec.memory -> int = "burrow_gathered_address" [@@noalloc]
 external copy : Codec.memory -> Bytes.t -> int -> int -> unit = "burrow_gathered_copy" [@@noalloc]
 
 let first = 1 lsl 16
@@ -52,9 +53,29 @@ let rec pick t shown raws ~most ~bytes =
   | n, raw :: _ when n = not_here -> Bool.to_int (put_text t (Shown.encode shown raw) ~bytes)
   | n, _ -> n
 
+let pieces t = List.rev ((t.piece, t.taken) :: t.full)
+
 let array t : Codec.apart =
-  let pieces = List.rev ((t.piece, t.taken) :: t.full) in
+  let pieces = pieces t in
   { documents = t.documents; size = List.fold_left (fun n (_, taken) -> n + taken) 0 pieces; pieces }
+
+(* Each lies behind its type and its number, which ends with a zero, and begins with its length. *)
+let decoded t =
+  let byte (piece : Codec.memory) at = Char.code (Bigarray.Array1.get piece at) in
+  let rec behind_zero piece at = if byte piece at = 0 then at + 1 else behind_zero piece (at + 1) in
+  let length piece at = byte piece at lor (byte piece (at + 1) lsl 8) lor (byte piece (at + 2) lsl 16) lor (byte piece (at + 3) lsl 24) in
+  let rec from pieces () =
+    match pieces with
+    | [] -> Seq.Nil
+    | (piece, taken) :: later -> if taken = 0 then begin free piece; from later () end else among piece ~taken later 0 ()
+  and among piece ~taken later at () =
+    let at = behind_zero piece (at + 1) in
+    let size = length piece at in
+    let doc = Raw.decode { key = 0; key_size = 0; at = address piece + at; size; sure = true } in
+    let next = at + size in
+    if next < taken then Seq.Cons (doc, among piece ~taken later next) else begin free piece; Seq.Cons (doc, from later) end
+  in
+  from (pieces t)
 
 let drop t = free t.piece; List.iter (fun (piece, _) -> free piece) t.full
 let give_back (a : Codec.apart) = List.iter (fun (piece, _) -> free piece) a.pieces

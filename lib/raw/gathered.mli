@@ -25,6 +25,10 @@ val put_text : t -> string -> bytes:int -> bool
 val array : t -> Codec.apart
 (** What it has. Nothing can be put into it after that. *)
 
+val decoded : t -> Bson.t Seq.t
+(** The documents themselves, to be gone through once: each is made when it is asked for, and its memory is given back when all that lie there with it
+    have been. *)
+
 val copy : Codec.memory -> Bytes.t -> int -> int -> unit
 (** So many of its bytes, the last number, to that place. Nobody looks whether they are there. *)
 

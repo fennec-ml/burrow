@@ -8,6 +8,9 @@ val find : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -
 val found : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> Raw.t list Seq.t
 (** The same in batches, each read when it is asked for, and without scores. *)
 
+val copied : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t Seq.t
+(** The same for who goes through them once: all are copied now, and each is made when it is asked for, whether the transaction has ended by then or not. *)
+
 val all : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t list
 (** What it finds, as its projection wants it. In a time series these are the measurements, and not the buckets as in the others. *)
 

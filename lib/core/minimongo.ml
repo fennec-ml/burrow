@@ -372,7 +372,7 @@ let on_drained t k = Fanout.on_drained (Live.fan t.live) k
 let follow cur ?settled ?alone tell =
   let read asked =
     let q = prepared (state cur) asked in
-    fun () -> let s = state cur in (s.version, List.of_seq (placed s q))
+    fun () -> let s = state cur in (s.version, placed s q)
   in
   let text () = Option.bind (state cur).indexes Indexes.text in
   { stop = Live.observe cur.coll.live ~text ?settled ?alone ~read (Observer.said (state cur).collation cur.asked) tell }
@@ -386,7 +386,7 @@ let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fu
 let observe_count t ?collation selector tell =
   let counter = Observer.counter ?collation selector tell in
   let cur = of_query t counter.asked in
-  let alone () = let s = state cur in counter.begin_with (counted s cur.query.selector); (s.version, []) in
+  let alone () = let s = state cur in counter.begin_with (counted s cur.query.selector); (s.version, Seq.empty) in
   follow cur ~settled:counter.settled ~alone counter.move
 
 (* ---- pipelines ----------------------------------------------------------------------------- *)

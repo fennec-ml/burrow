@@ -996,13 +996,17 @@ let observing t c ?settled ?count q tell =
   in
   let read asked =
     let q = Observer.query asked in
-    let give = Reader.with_beside ?only:(Query.Projection.paths q.projection) q in
-    reading (fun w c -> List.map (fun doc -> (Observer.nowhere, doc)) (Reader.find ?most:t.most w c q ~give))
+    let only = Query.Projection.paths q.projection in
+    let found =
+      if only = None && not (Observer.looks_beside q) then fun w c -> Reader.copied ?most:t.most w c q
+      else let give = Reader.with_beside ?only q in fun w c -> List.to_seq (Reader.find ?most:t.most w c q ~give)
+    in
+    reading (fun w c -> Seq.map (fun doc -> (Observer.nowhere, doc)) (found w c))
   in
   let alone =
     Option.bind count (fun count ->
         let selector = (Observer.query q).selector in
-        if Option.is_some (Query.Matcher.near selector) then None else Some (reading (fun w c -> count (Reader.count w c selector); [])))
+        if Option.is_some (Query.Matcher.near selector) then None else Some (reading (fun w c -> count (Reader.count w c selector); Seq.empty)))
   in
   let text () = List.find_map (fun (i : Catalog.index) -> if i.ready then i.spec.text else None) c.indexes in
   while_observed t c (fun () -> Live.observe c.live ~text ?settled ?alone ~read q tell)

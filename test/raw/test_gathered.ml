@@ -40,6 +40,19 @@ let%test_unit "it is the array of these documents, however large they are" =
             [ Gathered.array there; Gathered.array texts ]))
     [ []; any 1; any 300; any 12_000; List.map of_size [ 0; 65_000; 600; 70_000; 1; 5_000_000; 300_000; 2 ]; List.map of_size [ 3_000_000; 1 ] ]
 
+let%test_unit "or each of them when it is asked for, and then the memory is given back" =
+  Random.init 7;
+  let any n = List.init n (fun _ -> Codec.encode (Random_bson.document 3)) in
+  List.iter
+    (fun docs ->
+      with_documents docs (fun found ->
+          let all = Gathered.create () in
+          ignore (put all ~most:max_int ~bytes:max_int found);
+          let pieces = (Gathered.array all).pieces in
+          check "the same documents" (List.equal Bson.same (List.map Codec.decode docs) (List.of_seq (Gathered.decoded all)));
+          check "and nothing is held" (List.for_all (fun (piece, _) -> Bigarray.Array1.dim piece = 0) pieces)))
+    [ []; any 1; any 300; any 5000; List.map of_size [ 0; 65_000; 600; 70_000; 1; 5_000_000; 300_000; 2 ] ]
+
 let shown projection = Option.get (Shown.of_query (Observer.query (Backend.query ~fields:projection ())))
 let picking shown all = Gathered.pick all shown
 

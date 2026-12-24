@@ -5,7 +5,7 @@ let written ?(place = Observer.nowhere) ?before ?after () =
   let id = match after with Some _ -> after | None -> before in
   { id = Option.value ~default:Bson.Null (Option.bind id (fun doc -> Bson.get doc "_id")); place; is_new = before = None; before; after }
 
-type found = int * (int * Bson.t) list
+type found = int * (int * Bson.t) Seq.t
 
 module Numbers = Map.Make (Int)
 
@@ -97,13 +97,15 @@ let tell listeners told = if not (List.is_empty told.moves) then Numbers.iter (f
 (* Whoever begins to observe finds what was shown and hears of the moves, or finds what is shown now. *)
 let becomes t g shown change = tell (locked t (fun () -> change (); g.shown <- Some shown; g.listeners))
 
+let read_all g = let at, found = g.read () in (at, List.of_seq (Seq.map (Observer.row g.query) found))
+
 let rec read_again t g =
   locked t (fun () -> g.behind <- true; t.tardy <- Numbers.add g.number g t.tardy);
   Option.iter (renew g) (other_words g);
-  match g.read () with
+  match read_all g with
   | exception e when g.members > 0 && t.failed e -> read_again t g
-  | at, found ->
-    let was = Option.get g.shown and now = Observer.show g.query ~remember:g.kept (List.map (Observer.row g.query) found) in
+  | at, rows ->
+    let was = Option.get g.shown and now = Observer.show g.query ~remember:g.kept rows in
     let change () =
       g.at <- at;
       g.behind <- false;
@@ -275,20 +277,18 @@ let find t g l ~known ~alone =
         | _ -> None)
   in
   match others_know with
-  | Some shown -> Observer.rows g.query shown
+  | Some shown -> List.to_seq (Observer.rows g.query shown)
+  | None when g.kept ->
+    let at, rows = read_all g in
+    let own = Observer.show g.query ~remember:true rows in
+    let shown, first = locked t (fun () -> begin_with t g l ~at ~known own) in
+    if first then Hearer.ready g.news;
+    List.to_seq (Observer.rows g.query shown)
   | None ->
-    let at, found = (if g.kept then g.read else alone g.read) () in
-    let rows = List.map (Observer.row g.query) found in
-    if not g.kept then begin
-      l.seen <- at;
-      rows
-    end
-    else begin
-      let own = Observer.show g.query ~remember:true rows in
-      let shown, first = locked t (fun () -> begin_with t g l ~at ~known own) in
-      if first then Hearer.ready g.news;
-      Observer.rows g.query shown
-    end
+    (* each is told before the next one is there *)
+    let at, found = alone g.read () in
+    l.seen <- at;
+    Seq.map (Observer.row g.query) found
 
 let observe t ?(known = fun _ -> Fanout.is_quiet t.fan) ?(text = Fun.const None) ?(settled = ignore) ?alone ~read asked tell =
   let alone read = Option.value alone ~default:read in
@@ -305,7 +305,7 @@ let observe t ?(known = fun _ -> Fanout.is_quiet t.fan) ?(text = Fun.const None)
         (g, Lazy.force l))
   in
   let stop () = Hearer.leave l.hearer; locked t (fun () -> leave t g l) in
-  match List.iter (fun r -> tell (Observer.added r)) (find t g l ~known ~alone); settled () with
+  match Seq.iter (fun r -> tell (Observer.added r)) (find t g l ~known ~alone); settled () with
   | () -> Hearer.ready l.hearer; stop
   | exception e -> stop (); raise e
 

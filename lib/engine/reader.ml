@@ -536,6 +536,12 @@ let next_raw w (c : Catalog.collection) series q ~from ~docs ~bytes =
   let found, rest = next w c q ~from ~docs ~bytes ~give:(fun ?score:_ bucket -> Unpacked.raw w series ?collation:c.collation bucket) ~size in
   (List.concat found, rest)
 
+let copied ?most w c q =
+  let copies = Gathered.create () in
+  match take ~docs:max_int ~put:(Gathered.put copies ~bytes:max_int) (found ?most w c q) with
+  | (_ : _ taken) -> Gathered.decoded copies
+  | exception e -> Gathered.drop copies; raise e
+
 let all ?most w c (q : Observer.query) =
   match Catalog.series w c with
   | None -> find ?most w c q ~give:(project q)

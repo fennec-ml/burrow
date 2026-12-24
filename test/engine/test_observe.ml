@@ -49,6 +49,35 @@ let%test_unit "a window" =
       ignore (Engine.remove db c (d [ ("n", d [ ("$gte", i 4) ]) ]));
       is "and others come up" [ "+2 {n: 2}"; "+3 {n: 3}" ] (List.sort compare (List.filter (fun e -> e.[0] = '+') (heard ()))))
 
+let%test_unit "whoever begins gets one document after the other, and not all of them at once" =
+  let docs = 400 in
+  with_docs (List.init docs (fun n -> doc n [ ("l", l (List.init 100 (fun k -> d [ ("k", i k); ("t", Bson.str "some text") ]))) ])) (fun db c ->
+      let live () = Gc.full_major (); (Gc.stat ()).live_words in
+      let all = let before = live () in let all = Engine.find db c (d []) in let words = live () - before in ignore (Sys.opaque_identity all); words in
+      let told = ref 0 and most = ref 0 and before = live () in
+      let tell _ = incr told; if !told mod 100 = 0 then most := Int.max !most (live () - before) in
+      let stop = Engine.observe db c (Backend.query ()) tell in
+      check_eq "told of all" ~show:string_of_int ~expected:docs ~got:!told;
+      check (Printf.sprintf "%d words at most, where all are %d" !most all) (!most < all / 20);
+      stop ())
+
+let%test_unit "they are what a find gives, however large they are" =
+  let sizes = List.init 300 Fun.id @ [ 65_000; 600; 300_000; 1; 2_000_000; 70_000 ] in
+  with_docs (List.mapi (fun n size -> doc n [ ("size", i size); ("t", Bson.str (String.make size 'x')) ]) sizes) (fun db c ->
+      let told query =
+        let all = ref [] in
+        let stop = Engine.observe db c query (Observer.by_document ~added:(fun doc -> all := doc :: !all) ~changed:(fun _ _ -> ()) ~removed:ignore) in
+        stop ();
+        List.rev !all
+      in
+      List.iter
+        (fun (what, (query : Backend.query)) ->
+          let expected = Engine.find db c ~sort:query.sort ~limit:query.limit ~fields:query.fields query.selector in
+          check what (List.equal Bson.same expected (told query)))
+        [ ("all", Backend.query ()); ("some", Backend.query ~selector:(d [ ("_id", d [ ("$gt", i 250) ]) ]) ()); ("none", Backend.query ~selector:(d [ ("_id", i (-1)) ]) ());
+          ("without a field", Backend.query ~fields:(d [ ("t", i 0) ]) ()); ("with one", Backend.query ~fields:(d [ ("t", i 1) ]) ());
+          ("a window", Backend.query ~sort:(d [ ("_id", down) ]) ~limit:9 ()) ])
+
 let%test_unit "a session is heard of when it is committed" =
   with_db (fun db ->
       let c = Engine.collection db "t" in
