@@ -375,7 +375,9 @@ static int come_back(burrow_env *b, int data, const char run[BURROW_RUN]) {
   atomic_store(&s->ready, 0);
   for (int n = 0; n < BURROW_NOTES; n++) atomic_store(&s->prepared[n], 0);
   if (k < 0) {
-    last.state.id = UINT64_MAX; /* there is no way back from what the file has */
+    /* There is no way back from what the file has. If only the disk has failed there may be one forward: all that was written is there, and with it a state that
+       was decided and not put in place yet. After a power failure nobody knows how much of that there is. */
+    last.state.id = has_failed ? burrow_state_newest(data) : UINT64_MAX;
     if (has_failed) rc = write_again(data);
     if (!rc) rc = forget(b, data);
   } else {
@@ -383,9 +385,10 @@ static int come_back(burrow_env *b, int data, const char run[BURROW_RUN]) {
     if (is_new) atomic_store(&s->synced, last.state.id); /* it was read from the disk */
     else rc = make_certain(b, &last, k); /* or somebody was killed before the disk had it, or that has failed; and not every system says when it was started */
   }
+  const uint64_t known = last.state.id;
   if (!rc) rc = burrow_decided(b, data, &last.state);
   if (!rc && k >= 0) rc = record_state(b, &last);
-  if (!rc && k >= 0) rc = burrow_state_restore(data, &last.state, has_failed);
+  if (!rc && (k >= 0 || last.state.id != known)) rc = burrow_state_restore(data, &last.state, has_failed);
   if (rc) return rc;
   burrow_settle(b, data, last.state.id, 1);
   atomic_compare_exchange_strong(&s->error, &here, 0);

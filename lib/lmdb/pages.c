@@ -447,6 +447,11 @@ static int last_meta(int data, MDB_meta *last) {
   return a->mm_psize == b->mm_psize;
 }
 
+uint64_t burrow_state_newest(int data) {
+  MDB_meta m;
+  return last_meta(data, &m) ? m.mm_txnid : UINT64_MAX;
+}
+
 /* LMDB finds itself whether the file is one of its own, and of which version. */
 int burrow_state_look(int data, size_t most) {
   MDB_metabuf first;

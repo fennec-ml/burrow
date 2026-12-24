@@ -58,6 +58,7 @@ static char watched[PATH_MAX], run[BURROW_RUN];
 static unsigned slow; /* microseconds that the disk may take */
 static int broken, saving, changes; /* how often another directory was watched */
 static int fails, in_a_row;         /* so many times until the disk fails, or 0, and how often then */
+static int there = -1, go_on;       /* whoever waits for the disk next says so there, and has his answer when he hears of the other one */
 
 static int number_of(const char *name) {
   for (int k = all->names - 1; k >= 0; k--) if (strcmp(all->name[k], name) == 0) return k;
@@ -232,6 +233,13 @@ int burrow_disk_publish(burrow_disk *d, const void *meta, size_t size, off_t at)
 /* The system asks the disk for nothing if there is no such file. */
 static int is_open(int fd) { return fcntl(fd, F_GETFD) != -1; }
 
+static void wait_for_others(void) {
+  char any = 0;
+  const int to = there;
+  there = -1;
+  if (to >= 0 && (write(to, &any, 1) != 1 || read(go_on, &any, 1) != 1)) { perror("others"); abort(); }
+}
+
 /* Several may be at it at the same time, and each end says which beginning is its own. */
 static int take_time(int fd, int begun, int done) {
   if (!is_open(fd)) return EBADF;
@@ -243,6 +251,7 @@ static int take_time(int fd, int begun, int done) {
   const unsigned time = slow ? (unsigned)rand() % slow : 0;
   leave();
   usleep(time);
+  wait_for_others();
   enter();
   const int rc = has_failed(file) ? EIO : 0;
   if (change == changes) note(rc ? FAILED : done, file, (off_t)from, NULL, 0);
@@ -393,6 +402,7 @@ value power_asked(value unit) {
 value power_broken(value yes) { broken = Bool_val(yes); return Val_unit; }
 value power_fail_after(value n, value times) { fails = Int_val(n); in_a_row = Int_val(times); return Val_unit; }
 value power_slow(value most) { slow = (unsigned)Int_val(most); return Val_unit; }
+value power_meanwhile(value to, value from) { there = Int_val(to); go_on = Int_val(from); return Val_unit; }
 
 value power_watch(value dir) {
   strncpy(watched, String_val(dir), sizeof watched - 1);

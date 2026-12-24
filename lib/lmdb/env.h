@@ -173,6 +173,7 @@ void burrow_pin(MDB_txn *, uint64_t id);
 void burrow_state_of(MDB_txn *reader, burrow_state *);
 int burrow_state_fits(int data, const burrow_state *);
 int burrow_state_restore(int data, const burrow_state *, int again); /* also if it is there already */
+uint64_t burrow_state_newest(int data); /* the number of the one that the file has */
 
 /* The first state of a new file; and whether one has none yet. */
 int burrow_state_begin(int data);

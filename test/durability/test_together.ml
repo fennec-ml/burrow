@@ -173,10 +173,12 @@ let watched files =
   dir
 
 (* What was written before it is not on the disk yet, or just comes there. *)
-let one step dbs =
+let one_that ~waits step dbs =
   List.iter (fun (_, db) -> write_alone db) dbs;
   Recorder.kill_after step;
-  safe_commit 2 dbs
+  safe_commit 2 dbs ~waits:(Fun.const waits)
+
+let one = one_that ~waits:true
 
 (* None of them waits until its databases have saved the last one. So these have the notes of two, and not each the same ones. *)
 let one_after_the_other step dbs =
@@ -693,7 +695,8 @@ let%test_unit "the disk fails for the one that is to be safe" =
     check "it takes many steps" (List.length (List.filter is_killed (List.init steps (fun n -> 1 + (n * 30 / steps)))) > steps / 3)
   in
   every [ ("a", Relaxed); ("b", No_sync) ];
-  every [ ("a", No_sync); ("b", Relaxed) ]
+  every [ ("a", No_sync); ("b", Relaxed) ];
+  every [ ("a", Relaxed); ("b", Relaxed) ]
 
 (* The first one is killed in the middle of a commit, and the second one, who has them open, brings that to its end. The disk fails for one of the two, and for
    the first one it does so just before he is killed. The third one comes while the second one is still there. *)
@@ -723,6 +726,41 @@ let%test_unit "the disk fails for who goes on" =
     ignore (go_on_afterwards dir levels files what ~images:3)
   in
   for _ = 1 to or_all 50 15 do one () done
+
+(* While the disk is told to save one that nobody else saves, another process is killed in the middle of a commit, and then the disk fails. Whoever opens it
+   next writes all of it again, and does not forget what was decided. *)
+let%test_unit "the disk fails for one that is not to be safe" =
+  Random.init 24;
+  let every levels =
+    let files = begun levels and decided = ref 0 in
+    let is_unsafe (_, db) = Engine.durability db = No_sync in
+    let rec go step =
+      let dir = watched files and is_there, there = Unix.pipe () and may_go_on, go_on = Unix.pipe () in
+      let fails dbs =
+        Recorder.meanwhile there may_go_on;
+        Recorder.fail_after 2 ~times:1;
+        Engine.sync (snd (List.find is_unsafe dbs))
+      in
+      let saves = in_spite_of_it dir levels fails in
+      wait is_there;
+      let killed = Children.is_killed (snd (Unix.waitpid [] (fork_until step dir levels (one_that ~waits:false)))) in
+      Recorder.kill_after 0;
+      if killed && has_decision dir then incr decided;
+      tell go_on;
+      ends saves;
+      List.iter Unix.close [ is_there; there; may_go_on; go_on ];
+      let events = Recorder.events () in
+      check "the disk has failed" (Array.exists (fun (e : Recorder.event) -> e.what = Failed) events);
+      let what = Printf.sprintf "killed at step %d, and then the disk has failed" step in
+      Recorder.explained_by events (fun () -> look dir levels ~safe:(safe events ~before:[ 1 ]) what);
+      if killed then go (step + 1)
+    in
+    go 1;
+    check "it was decided now and then" (!decided > 3)
+  in
+  every [ ("a", Relaxed); ("b", No_sync) ];
+  every [ ("a", No_sync); ("b", Full) ];
+  every [ ("a", No_sync); ("b", No_sync) ]
 
 (* ---- many at the same time --------------------------------------------------------------------------------------------------------- *)
 

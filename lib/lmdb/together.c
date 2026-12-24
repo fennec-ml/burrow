@@ -341,7 +341,7 @@ int burrow_prepare(MDB_txn **txns, int n, const char *name, int *apart) {
   for (int k = 0; k < safe && !rc; k++) send_older(env_of(txns[k]));
   if (!rc && safe) rc = open_names(path, &names);
   if (!rc) rc = burrow_disk_create(path, &file); /* and not before all notes are in order, for without them nobody would find it */
-  const decision d = decision_of(path, (uint64_t)n, (uint64_t)safe, !rc && safe && safe < n ? run_of(file) : 0);
+  const decision d = decision_of(path, (uint64_t)n, (uint64_t)safe, !rc && safe < n ? run_of(file) : 0);
   if (!rc) rc = burrow_disk_put(file, &d, sizeof d, 0);
   if (rc && file >= 0 && can_be_read(file, &d)) { lost = rc; rc = 0; }
   if (rc) {

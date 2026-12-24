@@ -29,6 +29,9 @@ external run : string -> unit = "power_run"
 external slow : int -> unit = "power_slow"
 (** so many microseconds the disk takes at most *)
 
+external meanwhile : Unix.file_descr -> Unix.file_descr -> unit = "power_meanwhile"
+(** The next time that this process waits for the disk it writes a byte to the first one, and reads one from the second one before that comes to an end. *)
+
 external watch : string -> unit = "power_watch"
 (** only the files in this directory, and those of the databases that lie in it *)
 
