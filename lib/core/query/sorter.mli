@@ -29,6 +29,9 @@ val of_top : ?vars:Vars.t -> Bson.t -> t
 val fields : t -> (string * int) list
 (** Each field with 1 or -1. *)
 
+val before : string -> t -> (t * int) option
+(** The order by the fields in front of this one, and the direction of that. If no two documents have the same there, nothing behind it says more. *)
+
 val paths : t -> Path.t list
 (** Those of the fields. *)
 

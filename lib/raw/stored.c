@@ -47,18 +47,24 @@ static int make_room(stored *t, side *s) {
   return t->keys && t->found && t->items && s->gathering;
 }
 
-/* The documents of these rows. Nobody knows of them whether they count. */
-static int find_documents(stored *t, const uint32_t *rows, uint32_t n) {
-  int rc = need_keys(&t->blocks);
+/* The documents that have the keys of [found]. */
+static int find_them(stored *t, entry *found, uint32_t n, int sure, item *to) {
+  const int rc = find_all(&t->finder, t->blocks.txn, t->documents, found, n);
   if (rc) return rc;
-  for (uint32_t k = 0; k < n; k++) t->found[k].key = key_of_row(&t->blocks, rows[k], t->keys[k]);
-  if ((rc = find_all(&t->finder, t->blocks.txn, t->documents, t->found, n))) return rc;
-  *t->looked_up += n;
   for (uint32_t k = 0; k < n; k++) {
-    if (!t->found[k].data.mv_data) return MDB_CORRUPTED;
-    t->items[k] = (item){ t->found[k].key, t->found[k].data, 0 };
+    if (!found[k].data.mv_data) return MDB_CORRUPTED;
+    to[k] = (item){ found[k].key, found[k].data, sure };
   }
   return MDB_SUCCESS;
+}
+
+/* Those of these rows. Nobody knows of them whether they count. */
+static int find_documents(stored *t, const uint32_t *rows, uint32_t n) {
+  const int rc = need_keys(&t->blocks);
+  if (rc) return rc;
+  for (uint32_t k = 0; k < n; k++) t->found[k].key = key_of_row(&t->blocks, rows[k], t->keys[k]);
+  *t->looked_up += n;
+  return find_them(t, t->found, n, 0, t->items);
 }
 
 /* The slots of this field are its own from now on, for these rows. */
@@ -144,6 +150,31 @@ static int find_document(source *s, uint32_t row, item *to) {
   return rc;
 }
 
+/* ---- some of its rows, once all have been read --------------------------------------------------------------------- */
+
+/* the key of the document, behind how long it is */
+static int keep_key(source *s, uint32_t row, buffer *to) {
+  stored *t = (stored *)s;
+  uint8_t room[LONGEST_ID];
+  const int rc = need_keys(&t->blocks);
+  if (rc) return rc;
+  const MDB_val key = key_of_row(&t->blocks, row, room);
+  const uint32_t size = little32((uint32_t)(sizeof size + key.mv_size));
+  return put(to, &size, sizeof size) && put(to, key.mv_data, key.mv_size) ? MDB_SUCCESS : ENOMEM;
+}
+
+int stored_documents(source *of, const bytes *kept, uint32_t n, int only_keys, item *to) {
+  for (uint32_t k = 0; k < n; k++) to[k] = (item){ .key = { load32(kept[k]) - sizeof(uint32_t), (uint8_t *)kept[k] + sizeof(uint32_t) }, .sure = 1 };
+  for (uint32_t from = 0, some; !only_keys && from < n; from += some) {
+    entry found[MOST_TOGETHER];
+    some = n - from < MOST_TOGETHER ? n - from : MOST_TOGETHER;
+    for (uint32_t k = 0; k < some; k++) found[k].key = to[from + k].key;
+    const int rc = find_them((stored *)of, found, some, 1, to + from);
+    if (rc) return rc;
+  }
+  return MDB_SUCCESS;
+}
+
 /* ---- the whole ----------------------------------------------------------------------------------------------------- */
 
 static int begin_side(stored *t, side *s, value paths, uint32_t first, uint32_t count, const int *numbers) {
@@ -173,7 +204,7 @@ int stored_of(source **to, index_of_columns index, value paths, uint32_t decidin
   const uint32_t fields = (uint32_t)Wosize_val(paths);
   stored *t = allot(all, sizeof(stored));
   if (!t) return ENOMEM;
-  *t = (stored){ .source = { next_batch, fill_batch, find_document }, .documents = index.documents, .looked_up = looked_up, .all = all };
+  *t = (stored){ .source = { next_batch, fill_batch, find_document, keep_key, 0 }, .documents = index.documents, .looked_up = looked_up, .all = all };
   t->columns = allot(all, fields * sizeof(column *));
   t->vectors = allot(all, fields * sizeof(vector));
   t->own = allot(all, fields * sizeof(slot *));

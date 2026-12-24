@@ -178,8 +178,9 @@ static int find_document(source *s, uint32_t row, item *to) {
   return write_one(g, g->rows[row], to);
 }
 
+static int keep_group(source *s, uint32_t row, buffer *to) { return put(to, &((grouped *)s)->rows[row], sizeof(record *)) ? 0 : ENOMEM; }
+
 source *source_of(grouped *g) { return &g->source; }
-const record *const *records_in(const grouped *g) { return g->rows; }
 
 /* ---- the documents ------------------------------------------------------------------------------------------ */
 
@@ -263,7 +264,7 @@ static int read_outputs(grouped *g, value outputs, arena **to) {
 grouped *grouped_of(sequence *groups, uint32_t n_by, value outputs, value paths, uint32_t deciding, arena **to) {
   grouped *g = allot(to, sizeof(grouped));
   if (!g) return NULL;
-  *g = (grouped){ .source = { next_batch, fill_batch, find_document }, .groups = groups, .n_by = n_by, .deciding = deciding };
+  *g = (grouped){ .source = { next_batch, fill_batch, find_document, keep_group, sizeof(record *) }, .groups = groups, .n_by = n_by, .deciding = deciding };
   if (paths) g->n_columns = (uint32_t)Wosize_val(paths);
   if (!read_outputs(g, outputs, to)) return NULL;
   if (!paths) return g;

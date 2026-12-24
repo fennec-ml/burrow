@@ -181,6 +181,8 @@ side. That is Burrow's own: a [mongod] refuses it, and an address of one makes n
   there was no such index.
 - [count], [distinct], and pipelines that come to a [$group] or a [$count] with nothing but [$match], [$set], [$project] and their like before it are answered
   by it, if that is less work than to look up what another index finds. [explain] calls this [COLUMN_SCAN].
+- So is a query with a [sort] and a [limit] by fields that it has, if no other index has that order. Only the documents that are wanted are read then. At the
+  end of the order there may be the [_id] without a word of it in the index, for the documents lie in the order of theirs.
 - It is small, for equal and similar values take few bytes: one with twenty fields is about as large as two or three on a single one.
 - A few hundred thousand documents are read in a second while it is made, and the others go on writing.
 - A write that changes one of its fields has about twice as much to do for it as for an ordinary index on that field. It only notes what has changed, and every

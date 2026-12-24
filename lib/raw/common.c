@@ -64,7 +64,7 @@ value burrow_common_part(value v, value numbers) {
   vector *fields = allot(&c->all, n * sizeof(vector));
   if (!p || !own || !fields) caml_raise_out_of_memory();
   for (uint32_t i = 0; i < n; i++) own[i] = (uint32_t)Long_val(Field(numbers, i));
-  *p = (part){ .source = { next_batch, NULL, NULL }, .of = c, .taken = c->given, .n = n, .numbers = own, .fields = fields };
+  *p = (part){ .source = { next_batch, NULL, NULL, NULL, 0 }, .of = c, .taken = c->given, .n = n, .numbers = own, .fields = fields };
   return caml_copy_nativeint((intnat)p);
 }
 

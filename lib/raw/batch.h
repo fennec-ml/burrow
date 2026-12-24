@@ -4,6 +4,7 @@
 #ifndef BURROW_BATCH_H
 #define BURROW_BATCH_H
 
+#include "buffer.h"
 #include "found.h"
 #include "path.h"
 
@@ -230,6 +231,10 @@ struct source {
   int (*fill)(source *, batch *);
   /* the document of a row of the last batch */
   int (*document)(source *, uint32_t row, item *);
+  /* What stands for such a row once the batch is gone, behind these bytes: [kept] ones, or if that is 0 so many as the first four of them say, themselves among
+     them. NULL if its rows are put in no order. */
+  int (*keep)(source *, uint32_t row, buffer *to);
+  uint32_t kept;
 };
 
 /* a Source.t */

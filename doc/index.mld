@@ -106,8 +106,9 @@ documents side by side. What needs no others is answered out of these alone, whi
     Burrow_db.aggregate places Bson.[ doc [ ("$match", doc [ ("town", str town) ]) ]; doc [ ("$group", group) ] ]
 ]}
 
-No question has to name it: it is used wherever that is less work than to go to the documents. It does not find them, though. For the first page of a list there
-are the other indexes. {{!page-operation} Operation} says more.
+No question has to name it: it is used wherever that is less work than to go to the documents. It also tells which ones are the first in an order that no other
+index has, so a list that can be sorted by any column does not need an index for each. That still takes a look at one or two values of every document: for the
+order in which a list is seen first, and for finding a few, there are the other indexes. {{!page-operation} Operation} says more.
 
 How many there are of each kind and in each range of prices, as beside a list with filters, is one [$facet]. Each of its parts is answered in the way that is
 best for it, by this index or another one, and what several of them have to read is read once for all:

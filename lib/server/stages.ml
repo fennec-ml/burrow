@@ -362,7 +362,8 @@ let searched asked ({ words; others } : Plan.about Plan.searched) work read =
     fetched asked ~filter:(Parsed.by_path (Parsed.together beside)) { read with looked_at = documents; matched = given } (joined "OR" [] (texts :: inputs) ~given)
   | _, (_, conditions) -> with_words asked words conditions read ~matched:(max read.matched (given_of work))
 
-(* An index that has the values of some fields side by side. It has a row for each document, and only some of these are looked at, or none. *)
+(* An index that has the values of some fields side by side. It has a row for each document, and only some of these are looked at, or none. If it tells
+   which ones are the first in an order, those are. *)
 let columns_of (plan : plan) = match plan.scans with [ { source = Entries ({ spec = { kind = Columns; _ }; _ } as index); _ } ] -> Some index | _ -> None
 
 let column_scan asked ({ spec; _ } : Plan.about) read =
@@ -373,6 +374,7 @@ let column_scan asked ({ spec; _ } : Plan.about) read =
 
 let scanned asked (plan : plan) work read =
   match (plan, columns_of plan) with
+  | _, Some index when Plan.sorts_entries plan -> fetched asked read (column_scan asked index { read with looked_at = 0 })
   | _, Some index -> column_scan asked index read
   | { nearest = Some nearest; _ }, _ -> approached asked nearest read
   | { text = Some { words; _ }; _ }, _ when not (Text_index.is_asked_in asked.selector) -> through_all asked words.index read

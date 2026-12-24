@@ -41,8 +41,8 @@ typedef struct {
   uint64_t asked_at, here, there; /* and how long it took here lately, and OCaml to say what only it knows */
   portion portion;
   groups *groups;       /* one of these, */
-  ordered *ordered;     /* whose rows are the groups of another one, */
-  grouped *from;        /* and this has them; or neither */
+  ordered *ordered;     /* or neither, */
+  int are_groups;       /* and the rows of that are the groups of another one, or else documents that an index of columns has */
   many *many;           /* these have done it instead, or NULL */
   unwritten *unwritten; /* what OCaml was asked for last */
   uint32_t sifted;      /* there is room to say of so many whether they count */
@@ -236,12 +236,13 @@ static grouped *found_by(calculation *c, value paths, uint32_t deciding) {
 
 value burrow_calculate_take(value v, value of) {
   calculation *c = Calculation_val(v), *before = Calculation_val(of);
-  c->from = found_by(before, c->asked.fields, c->asked.deciding);
+  grouped *from = found_by(before, c->asked.fields, c->asked.deciding);
   if (c->ordered) {
+    c->are_groups = 1;
     c->n_by = before->n_by;
     c->outputs = before->outputs;
   }
-  return begin_with(c, source_of(c->from), 1);
+  return begin_with(c, source_of(from), 1);
 }
 
 static enum next take_and_go_on(calculation *c, value letters, size_t *steps, int *rc) {
@@ -250,7 +251,7 @@ static enum next take_and_go_on(calculation *c, value letters, size_t *steps, in
     const enum next todo = bring_on(p, letters, steps, rc);
     c->unwritten = &p->keys.unwritten;
     if (todo != TO_GROUP) return todo;
-    if (c->ordered) switch (order_rows(c->ordered, p->ready, p->rows, c->from, letters, rc)) {
+    if (c->ordered) switch (order_rows(c->ordered, p->ready, p->rows, p->from, letters, rc)) {
       case ASKS: return UNSORTED;
       case DONE:
         rows_are_grouped(p);
@@ -378,7 +379,7 @@ value burrow_calculate_unsorted(value v) {
 
 value burrow_calculate_sort(value v, value texts) {
   calculation *c = Calculation_val(v);
-  if (!take_texts(c->ordered, c->portion.ready, c->from, texts)) caml_raise_out_of_memory();
+  raise_if(take_texts(c->ordered, c->portion.ready, c->portion.from, texts));
   return Val_unit;
 }
 
@@ -404,9 +405,20 @@ value burrow_calculate_count(value v) {
   return Val_long(count);
 }
 
-/* The next ones that the groups become; none at the end. */
-value burrow_calculate_documents(value v) {
+/* the next of the documents that are its rows, which lie in the collection */
+static value next_rows_of(calculation *c, int only_keys) {
+  bytes kept[GIVEN];
+  item found[GIVEN];
+  uint32_t n = 0;
+  while (n < GIVEN && (kept[n] = next_kept(c->ordered))) n++;
+  raise_if(stored_documents(c->portion.from, kept, n, only_keys, found));
+  return raw_list(found, n);
+}
+
+/* The next ones that the groups become, or those; none at the end. */
+value burrow_calculate_documents(value v, value only_keys) {
   calculation *c = Calculation_val(v);
+  if (c->ordered && !c->are_groups) return next_rows_of(c, Bool_val(only_keys));
   grouped *of = c->found ? c->found : found_by(c, 0, 0);
   item found[GIVEN];
   uint32_t n;

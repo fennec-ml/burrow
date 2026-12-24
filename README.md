@@ -78,7 +78,7 @@ starts. MongoDB's C driver is built in, so the machine where the program runs ne
 - **Indexes** on several fields, into arrays, on every path with `$**`, unique, sparse, partial and expiring. All but the unique ones are built while others
   write. The planner uses them for ranges, sorting, `$or` and `$in`, and `explain` says how.
 - **Columns.** An index can also have some fields of all documents side by side. Whoever counts, groups or adds up by these needs no document, and is done in a
-  tenth of the time.
+  tenth of the time. The first page of a list in any order of these fields needs only its own documents.
 - **Places**, as GeoJSON or as pairs: the nearest ones, and what is within a distance or inside of a polygon, through `2dsphere` and `2d` indexes, however
   many millions there are.
 - **Texts**, with `$text` through a `text` index: by the stems of their words in fifteen languages, with phrases and a score. A program that searches texts

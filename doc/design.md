@@ -222,7 +222,8 @@ other in the collection. It has a record for each field with their values side b
 bits that say which of a few different ones it is, the distance from the least number, or the values as they are (`packed.h`). What is written is only noted at
 first, and later many notes go into their blocks together (`packing.c`). Whoever reads puts the notes over the blocks and has batches of values, which is what
 a calculation in C works on, wherever they come from (`stored.c`, `batch.h`). `Column_way` says what that costs, with
-the documents that have to be looked up for what is not there.
+the documents that have to be looked up for what is not there. A calculation can also be the first ones in an order (`ordered.c`): it keeps the keys of the best
+so far, and the documents of those are looked up at the end. To `Plan` that is what it is with the entries of another index that have all that a query sorts by.
 
 `Reader` follows the plan. Documents are looked at in their encoded form as long as possible: a filter, a sort and a pipeline decode only the fields they name,
 and of a projection that computes nothing C makes the result by copying (`Shown`), be it one line of an invoice that has a thousand. Those that are equal in an

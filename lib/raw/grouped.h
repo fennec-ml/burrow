@@ -13,8 +13,7 @@ typedef struct grouped grouped;
    Path.t or 0, and the first ones decide. All of this stays where it is, as does [to], an arena of the one who asks. NULL without memory. */
 grouped *grouped_of(sequence *groups, uint32_t n_by, value outputs, value paths, uint32_t deciding, arena **to);
 void forget_grouped(grouped *g);
-source *source_of(grouped *g);
-const record *const *records_in(const grouped *g); /* the groups that are the rows of its last batch */
+source *source_of(grouped *g); /* which keeps where a group is, a record * */
 
 /* Or nothing but the documents, as many as can be read at once and GIVEN at most, which are gone when the next ones come. There are none at the end. It
    answers 0, or what went wrong. */

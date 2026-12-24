@@ -166,8 +166,12 @@ val one_of_each : 'i collection -> ?collation:Collation.t -> ?most:int -> Matche
 val whole_group : string -> 'i t -> 'i t
 (** Of such a plan, what leads to all documents of one group: to the entries that begin with this. *)
 
-val to_read : 'i collection -> 'i t -> int
-(** What it costs to read all documents that a plan leads to, and to sort them if need be. *)
+val to_read : ?wanted:int -> 'i collection -> 'i t -> int
+(** What it costs to read all documents that a plan leads to, and to sort them if need be.
+    @param wanted no more than the first ones of these, so many, are kept by a sort, and read if it sorts entries *)
+
+val to_sort : costs -> wanted:int -> int -> int
+(** What it costs to have the first of so many. *)
 
 val map : ('i -> 'j) -> 'i t -> 'j t
 (** The same with something else for each index. *)

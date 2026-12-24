@@ -12,4 +12,7 @@ typedef struct { MDB_txn *txn; MDB_dbi table, documents; } index_of_columns;
    All of it is in this arena, which stays where it is, and [looked_up] counts the documents that it goes to. ENOMEM, or what went wrong, if not 0. */
 int stored_of(source **to, index_of_columns index, value paths, uint32_t deciding, const int *numbers, uint64_t *looked_up, arena **all);
 
+/* The documents of so many rows, as they were kept, or no more than their keys, which stay where these are. What it answers is the same. */
+int stored_documents(source *of, const bytes *kept, uint32_t n, int only_keys, item *to);
+
 #endif

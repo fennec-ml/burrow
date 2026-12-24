@@ -54,8 +54,13 @@ type result =
       elements : Path.t option;  (** each value at this path is a group: that of the only field, or each element if there are arrays *)
       outputs : (string * output) array;  (** the fields of the document that a group becomes *)
     }
-  | Rows of { order : Sorter.t; places : int array;  (** its fields, one after the other *) skip : int; most : int }
-      (** they stay as they are, in this order and no more than so many of them *)
+  | Rows of {
+      order : Sorter.t;
+      places : int array;  (** its fields, one after the other *)
+      skip : int;
+      most : int;
+      turned : bool;  (** of those that are the same in all of them the last one comes first *)
+    }  (** they stay as they are, in this order and no more than so many of them *)
   | Number  (** nobody asks for more than how many they are *)
 
 (** What a document has somewhere, as OCaml finds it. *)
@@ -89,8 +94,10 @@ val of_grouping : ?collation:Collation.t -> ?test:Selector.test -> ?front:Pipeli
 val gates_before : Pipeline.t -> int list
 (** Of each of the stages in [front], and of the group behind them, how many [$match] a document has to get through to come so far. *)
 
-val of_order : ?collation:Collation.t -> ?test:Selector.test -> Sorter.t -> skip:int -> most:int -> t option
-(** [None] if one of its paths is so long that it is better followed elsewhere. *)
+val of_order : ?collation:Collation.t -> ?test:Selector.test -> ?by_id:bool -> Sorter.t -> skip:int -> most:int -> t option
+(** [None] if one of its paths is so long that it is better followed elsewhere.
+    @param by_id for documents that come in the order of their [_id], which has not to be read then: of two that are the same otherwise it only says which one
+    came first *)
 
 val of_test : ?collation:Collation.t -> Selector.test -> t
 (** How many documents pass. *)
@@ -111,6 +118,7 @@ type wanted =
   | How_many
   | Values of Path.t
   | Grouped of Pipeline.t * Grouping.t  (** with the stages in front *)
+  | First of { order : Sorter.t; by_id : bool; skip : int; most : int }  (** themselves, see {!of_order} *)
 
 val wanted : Aggregate.t -> wanted option
 (** What the first stages of this pipeline want of the documents that come to it. *)

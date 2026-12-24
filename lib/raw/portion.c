@@ -438,7 +438,7 @@ int begin_portion(portion *p, const inquiry *asked, arena **all) {
   p->at_once = p->together = ROWS;
   p->stage = OVER;
   p->keys = (keys){ .by = asked->by, .n_by = asked->n_by, .all = all };
-  p->own.source = (source){ next_batch, fill_batch, NULL };
+  p->own.source = (source){ next_batch, fill_batch, NULL, NULL, 0 };
   if (!(p->own.gathering = gathering_of(asked->fields, asked->deciding, all))) return 0;
   if (asked->formula && !(p->desk = desk_of(asked->formula, all))) return 0;
   if (!(p->closed = allot(all, asked->n_gates * sizeof(size_t)))) return 0;

@@ -99,6 +99,7 @@
 #define read_shown burrow_read_shown
 #define show burrow_show
 /* stored.h */
+#define stored_documents burrow_stored_documents
 #define stored_of burrow_stored_of
 /* total.h */
 #define add_at_once burrow_add_at_once
@@ -121,7 +122,6 @@
 #define grouped_of burrow_grouped_of
 #define have_arrays burrow_have_arrays
 #define next_written burrow_next_written
-#define records_in burrow_records_in
 #define source_of burrow_source_of
 /* helpers.h */
 #define are_too_many burrow_are_too_many
@@ -152,6 +152,7 @@
 #define forget_ordered burrow_forget_ordered
 #define has_enough burrow_has_enough
 #define in_order burrow_in_order
+#define next_kept burrow_next_kept
 #define order_rows burrow_order_rows
 #define ordered_of burrow_ordered_of
 #define pass_over burrow_pass_over

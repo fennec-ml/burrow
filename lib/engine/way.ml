@@ -222,12 +222,12 @@ let toward w (c : Catalog.collection) records ~index selector =
   | None -> Refused.refuse 175 "query plan killed :: index '%s' dropped" index
 
 let explain w c records plan = Plan.explain (collection w c records) plan
-let to_read w c records plan = Plan.to_read (collection w c records) plan
+let to_read ?wanted w c records plan = Plan.to_read ?wanted (collection w c records) plan
 let expected w records (plan : plan) = List.fold_left (fun n scan -> n + estimate w records scan) 0 plan.scans
 
 type weight = { found : int Lazy.t; takes : int Lazy.t }
 
-let weight w c records plan = { found = lazy (expected w records plan); takes = lazy (to_read w c records plan) }
+let weight ?wanted w c records plan = { found = lazy (expected w records plan); takes = lazy (to_read ?wanted w c records plan) }
 
 (* ---- following ---------------------------------------------------------------------------------------- *)
 

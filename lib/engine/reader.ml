@@ -203,10 +203,65 @@ let limited_to most batches =
     let n = ref 0 in
     Seq.map (fun batch -> n := !n + List.length batch; if !n > most then Refused.refuse 292 "more than %d documents for one query" most; batch) batches
 
-let planned choose ?(now = max_int) w c records (q : Observer.query) =
-  choose w c records q.selector q.order ~reading:true ~wanted:(Int.min now (Observer.wanted q))
+let limit_of (q : Observer.query) = if q.limit = 0 then max_int else q.limit
 
-let way ?now w c records q = planned Way.choose ?now w c records q
+let first_ones w (c : Catalog.collection) ?test (q : Observer.query) ~most =
+  let by_id = Place.by_id w c && (not c.long_ids) && Collation.same c.collation q.collation in
+  Calculation.of_ (First { order = q.order; by_id; skip = q.skip; most }) ?collation:q.collation ?test ()
+
+(* In an order that no index has the columns of one can tell which documents are the first ones, and only these are looked up. So they can where the first ones
+   in an index were not enough. *)
+let rec by_columns (w : _ Catalog.work) (c : Catalog.collection) records (q : Observer.query) ~wanted (usual : Way.plan) =
+  let weight = Way.weight ~wanted w c records usual in
+  let choose usual = Column_way.choose w c records q.selector ~usual ~calculation:(fun ?test () -> first_ones w c ?test q ~most:(limit_of q)) in
+  let has_hint = match w.hint with Some { on; _ } -> String.equal on c.name | None -> false in
+  match usual.instead with
+  | None when usual.sorted && not has_hint -> (usual, weight)
+  | Some (most, other) when not has_hint ->
+    let other =
+      match choose { weight with takes = lazy (most * Way.costs.fetched) } with
+      | Some columns -> (columns.takes / Way.costs.fetched, Lazy.from_val columns.plan)
+      | None -> (most, lazy (fst (by_columns w c records q ~wanted (Lazy.force other))))
+    in
+    ({ usual with instead = Some other }, weight)
+  | _ -> (
+    match choose weight with
+    | Some columns -> (columns.plan, { weight with takes = Lazy.from_val columns.takes })
+    | None -> (usual, weight))
+
+let has_columns (c : Catalog.collection) (q : Observer.query) (usual : Way.plan) =
+  match Sorter.fields q.order with
+  | [] -> false
+  | by -> Column_way.are_there c && Matcher.near q.selector = None && Option.is_none usual.text && not (List.mem_assoc Scored.field by)
+
+let planned ?(now = max_int) w c records (q : Observer.query) =
+  let wanted = Int.min now (Observer.wanted q) in
+  let usual = Way.plan w c records q.selector q.order ~reading:true ~wanted in
+  if has_columns c q usual then fst (by_columns w c records q ~wanted usual) else usual
+
+(* the plan for a query, and what that takes *)
+type weighed = { asked : Observer.query; usual : Way.plan; weight : Way.weight }
+
+let weighed w c records (asked : Observer.query) =
+  let wanted = Observer.wanted asked in
+  let usual = Way.plan w c records asked.selector asked.order ~reading:true ~wanted in
+  let usual, weight = if has_columns c asked usual then by_columns w c records asked ~wanted usual else (usual, Way.weight ~wanted w c records usual) in
+  { asked; usual; weight }
+
+let way ?now w c records (q : Observer.query) = Way.followed w c q.selector (planned ?now w c records q)
+
+(* The first ones, as the columns of an index have told them, which are read once somebody asks for these. *)
+let told_by_columns ?(only_keys = ref false) (w : _ Catalog.work) c records (q : Observer.query) (way : Way.t) ~limit () =
+  let asked = Option.get (first_ones w c ?test:(if Matcher.is_all q.selector then None else Some (Raw.test q.selector)) q ~most:limit) in
+  let t, close = begun w ?collation:q.collation ~matches:(matches w q.selector) asked in
+  Column_way.read w records way asked t;
+  let rec go batches () =
+    Catalog.keep_pace w;
+    match batches () with
+    | Seq.Nil -> if not !only_keys then close (); Seq.Nil
+    | Cons (batch, rest) -> if not !only_keys then Way.fetched way (List.length batch); Seq.Cons (batch, go rest)
+  in
+  go (Calculate.documents ~only_keys t) ()
 
 (* from near to far, where no index gives them so *)
 let by_distance ?most w records (q : Observer.query) near way =
@@ -238,7 +293,7 @@ let texts w c records q way = Text_reader.find w records way q ~others:(fun sele
 let one_by_one found = Seq.map (fun it -> [ it ]) found
 
 let rec follow ?most ?only_keys w c records (q : Observer.query) (way : Way.t) =
-  let limit = if q.limit = 0 then max_int else q.limit and any_order = Sorter.fields q.order = [] in
+  let limit = limit_of q and any_order = Sorter.fields q.order = [] in
   limited_to most
     (match Matcher.near q.selector with
      | _ when Option.is_some way.plan.text -> one_by_one (Seq.map (fun (found : Text_reader.found) -> found.raw) (texts w c records q way))
@@ -251,6 +306,7 @@ let rec follow ?most ?only_keys w c records (q : Observer.query) (way : Way.t) =
        let wanted = Num.sum skip limit in
        let sorting ?most () = sorting w records q.selector q.order ~wanted ?most ?only_keys way in
        match way.plan.instead with
+       | None when Option.is_some (Column_way.index way.plan) -> told_by_columns ?only_keys w c records q way ~limit
        | None when in_order -> matching w records q.selector way ~skip ~limit
        | None -> fun () -> some_of w (Option.get (sorting ())) ~skip ~limit ~at_once ()
        | Some (enough, other) -> (
@@ -473,7 +529,7 @@ let next_into ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q
   | None, _ -> None
   | Some records, Some (Texts rest) -> texts_of (Text_reader.go_on w c records rest)
   | Some records, None -> (
-    let left = if q.limit = 0 then max_int else q.limit in
+    let left = limit_of q in
     let way = way w c records q ~now:(if Matcher.near q.selector = None then max_int else Num.sum q.skip docs) in
     (* of the others only the keys are kept *)
     let all way =
@@ -595,7 +651,7 @@ let count (w : _ Catalog.work) c ?(most = max_int) selector =
     let way = Way.followed w c selector (Option.fold ~none:usual ~some:(fun (columns : Column_way.t) -> columns.plan) columns) in
     match (columns, usual.text) with
     | Some columns, _ ->
-      let come = Column_way.read w records columns way and give t ~close:_ = Calculate.arrived t in
+      let come = Column_way.read w records way columns.calculation and give t ~close:_ = Calculate.arrived t in
       calculating w ?collation:(Matcher.collation selector) selector columns.calculation ~come ~give
     | None, Some _ -> (
       match Text_reader.count w records way with
@@ -649,8 +705,8 @@ let columns_for ?wanted w c records (q : Observer.query) usual =
 
 (* The plan to all documents, and the columns that can be read in their place if that takes less. *)
 let plans ?most ?wanted w c records q =
-  let usual = planned Way.plan w c records q in
-  (usual, if most = None then columns_for ?wanted w c records q (Way.weight w c records usual) else None)
+  let { usual; weight; _ } = weighed w c records q in
+  (usual, if most = None then columns_for ?wanted w c records q weight else None)
 
 (* A way was [given_up] before one of these was turned to. *)
 let following ?most ?given_up w c records q (usual, columns) =
@@ -678,7 +734,7 @@ let calculated (w : _ Catalog.work) ?(passing = false) (q : Observer.query) begi
     match Calculation.of_ wanted ?collation:q.collation ?test () with None -> alone (otherwise ()) | Some asked -> calculating asked ~come
   in
   match beginning with
-  | Columns (records, columns, way) -> calculating columns.calculation ~come:(Column_way.read w records columns way)
+  | Columns (records, columns, way) -> calculating columns.calculation ~come:(Column_way.read w records way columns.calculation)
   | Along (records, way) ->
     let test = Way.test way q.selector and scan, close = Way.scan w records way in
     let ends arrived = close (); Way.matched way arrived in
@@ -843,13 +899,13 @@ let distinct w c ?collation selector key =
   let give t ~close:_ = in_order w ?collation (Seq.map value (Chain.decoded (Calculate.documents t))) in
   calculated w ~passing:(series <> None) q beginning ~wanted ~alone ~give
 
-let weighed = 100_000
+let most_weighed = 100_000
 
 let weight (w : _ Catalog.work) c =
   let of_batch = List.fold_left (fun n (raw : Raw.t) -> n + raw.size) in
-  let of_some = Seq.fold_left of_batch 0 (all_matching w c ~limit:weighed Matcher.all) in
+  let of_some = Seq.fold_left of_batch 0 (all_matching w c ~limit:most_weighed Matcher.all) in
   let all = Option.fold ~none:0 ~some:(Store.entries w.txn) (Catalog.table w c) in
-  if all <= weighed then (of_some, true) else (int_of_float (float_of_int of_some /. float_of_int weighed *. float_of_int all), false)
+  if all <= most_weighed then (of_some, true) else (int_of_float (float_of_int of_some /. float_of_int most_weighed *. float_of_int all), false)
 
 let get (w : _ Catalog.work) c id ~give =
   Option.bind (Catalog.table w c) (fun records -> Option.map give (Option.bind (Place.find w c id) (Store.find w.txn records)))
@@ -892,10 +948,6 @@ let sort_of part ~(find : Aggregate.find) ?sort (q : Observer.query) =
 (* what it asks for by itself *)
 let by_itself ~vars ~(find : Aggregate.find) ?sort q part =
   first ~vars ?sort:(sort_of part ~find ?sort q) (fst (Aggregate.split ~conditions:[ find.selector ] part.alone))
-
-type weighed = { asked : Observer.query; usual : Way.plan; weight : Way.weight }
-
-let weighed w c records asked = let usual = planned Way.plan w c records asked in { asked; usual; weight = Way.weight w c records usual }
 
 (* and to read them by itself. To plan that can be a lot of work, and whoever asks for no more than all others has the [same] plan as they. *)
 let to_read_alone (w : _ Catalog.work) c records ~vars ~find ?sort ~same q part =
@@ -1005,7 +1057,7 @@ and by_value w ~(vars : Vars.t) name ~at ?asked conditions =
   let below = Option.map (Views.below w) (Catalog.find w name) in
   match (below, Option.bind below (fun (c, _) -> Catalog.table w c)) with
   | Some (c, []), Some records when Option.is_none (Catalog.series w c) && not (Option.fold ~none:false ~some:(is_known c) own) ->
-    let plan v = planned Way.plan w c records (query (Document [ (at, Document [ ("$eq", v) ]) ] :: conditions)) in
+    let plan v = planned w c records (query (Document [ (at, Document [ ("$eq", v) ]) ] :: conditions)) in
     let alone values = List.concat (List.of_seq (found w c (query (Aggregate.who_has at values :: conditions)))) in
     Some (By_value.make w c records ?collation:vars.collation ?only:asked ?meets:(Option.map (meets w) own) ~plan (), alone)
   | _ -> None
@@ -1058,7 +1110,7 @@ and in_one_pass (w : _ Catalog.work) ~(vars : Vars.t) ~passing batches parts ~ot
       { next = (fun ?steps most -> Sort.next sort None ~most ?steps); pass = Some (fun most -> Sort.skip sort ~most); far = None;
         at_end = (fun () -> Sort.at_end sort); documents = Fun.const 0; spent = Fun.const 0; foretells = false; close }
     in
-    let limit = if q.limit = 0 then max_int else q.limit in
+    let limit = limit_of q in
     let found () = run rest (Chain.decoded ?only:(Aggregate.paths rest) (some_of w source ~skip:q.skip ~limit ~at_once)) in
     ((fun batch -> List.iter take batch; true), found)
   in
@@ -1217,13 +1269,13 @@ let asked w c (q : Observer.query) =
 let plan w c ?single ?wanted (q : Observer.query) =
   let q = asked w c q in
   let of_ records =
-    let usual = planned Way.plan w c records q in
+    let { usual; weight; _ } = weighed w c records q in
     if Catalog.series w c <> None then usual
     else
       let columns =
         match (wanted : Calculation.wanted option) with
         | Some How_many -> columns_to_count w c records q.selector usual ~most:(Observer.wanted q)
-        | _ -> columns_for ?wanted w c records q (Way.weight w c records usual)
+        | _ -> columns_for ?wanted w c records q weight
       in
       match Option.bind single (Way.one_of_each w c records ?collation:q.collation ?most:(takes columns) q.selector ~other:usual) with
       | Some plan -> plan
@@ -1244,4 +1296,4 @@ let plan_facets w c ~vars ~find q facets =
 let explain w c q =
   match table w c q with
   | None -> Bson.doc [ ("stage", Bson.str "EOF") ]
-  | Some records -> Way.explain w c records (planned Way.plan w c records (asked w c q))
+  | Some records -> Way.explain w c records (planned w c records (asked w c q))

@@ -205,6 +205,9 @@ let%test_unit "columns" =
         [ ("count", s "c"); ("query", d [ ("t", d [ ("$gt", s "") ]) ]) ];
       shows "different values" "COLUMN_SCAN beside {n: {$gte: 5}} 2000 keys 0 docs" [ ("distinct", s "c"); ("key", s "n"); ("query", d [ ("n", d [ ("$gte", i 5) ]) ]) ];
       shows "what it does not have" {|COUNT 2000 counted (COLLSCAN {x: {$eq: "x"}} 2000 docs)|} [ ("count", s "c"); ("query", d [ ("x", s "x") ]) ];
+      let first_ones more = [ ("find", s "c"); ("filter", d [ ("n", d [ ("$gte", i 5) ]) ]); ("sort", d [ ("o.p", i (-1)) ]) ] @ more in
+      shows "the first ones in an order" "FETCH 3 docs (SORT 3 default (COLUMN_SCAN beside {n: {$gte: 5}} 2000 keys 0 docs))" (first_ones [ ("limit", i 3) ]);
+      shows "and those behind them" "FETCH 3 docs (SKIP 4 (SORT 7 default (COLUMN_SCAN beside {n: {$gte: 5}} 2000 keys 0 docs)))" (first_ones [ ("skip", i 4); ("limit", i 3) ]);
       let planned = run [ ("explain", d (pipeline [ above; ("$count", s "n") ])); ("verbosity", s "queryPlanner") ] in
       check "counted by a pipeline" (contains (Bson.to_string planned) "COLUMN_SCAN");
       let first = "stages.0.$cursor.executionStats." in

@@ -26,7 +26,7 @@ val one_of_each :
 val costs : Query.Plan.costs
 (** Of a collection that is no time series. *)
 
-val to_read : _ Catalog.work -> Catalog.collection -> Store.db -> plan -> int
+val to_read : ?wanted:int -> _ Catalog.work -> Catalog.collection -> Store.db -> plan -> int
 (** See {!Query.Plan.to_read}. *)
 
 val expected : _ Catalog.work -> Store.db -> plan -> int
@@ -34,7 +34,7 @@ val expected : _ Catalog.work -> Store.db -> plan -> int
 
 type weight = { found : int Lazy.t; takes : int Lazy.t }
 
-val weight : _ Catalog.work -> Catalog.collection -> Store.db -> plan -> weight
+val weight : ?wanted:int -> _ Catalog.work -> Catalog.collection -> Store.db -> plan -> weight
 (** {!expected} and {!to_read}, for who asks for them several times. With many ranges each is a lot of work. *)
 
 val again : _ Catalog.work -> Catalog.collection -> plan -> t

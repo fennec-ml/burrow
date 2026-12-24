@@ -169,7 +169,7 @@ static inline int has_room_behind(bytes end) { return ((uintptr_t)end & (PAGE - 
 static const uint8_t bits_here[256] = { [DOUBLE] = 64, [INT64] = 64, [DATE] = 64, [INT32] = 32, [BOOL] = 8 };
 
 /* [first] are the first eight bytes from there on. */
-static inline void put(const wanted *w, turn *d, int type, uint32_t size, bytes at, uint64_t first) {
+static inline void put_slot(const wanted *w, turn *d, int type, uint32_t size, bytes at, uint64_t first) {
   slot *to = &w->found[d->row], s = { .type = (uint8_t)type, .size = size, .at = at };
   if (to->type != ABSENT) return;
   const int bits = bits_here[type], others = -bits & 63;
@@ -183,7 +183,7 @@ static inline void put(const wanted *w, turn *d, int type, uint32_t size, bytes 
 static __attribute__((noinline)) void put_to_other(const wanted *all, uint32_t n, turn *d, uint64_t start, bytes name, uint32_t name_size, uint32_t size,
                                                    bytes at) {
   while (n && !is_name(&all[n], start, name, name_size)) n = all[n].next;
-  if (n) put(&all[n], d, name[-1], size, at, load64(at));
+  if (n) put_slot(&all[n], d, name[-1], size, at, load64(at));
 }
 
 static __attribute__((noinline)) uint32_t size_of_long_name(bytes name, bytes end) { return (uint32_t)(zero(name + 16, end) - name); }
@@ -212,7 +212,7 @@ static __attribute__((noinline)) int step_with_care(const level *l, turn *d, uin
   while (n && !is_name(&l->wanted[n], start, f.name, f.name_size)) n = l->wanted[n].next;
   if (!n) return 1;
   if (is_here(f.value.type)) memcpy(first, f.value.at, f.value.size);
-  put(&l->wanted[n], d, f.value.type, f.value.size, f.value.at, load64(first));
+  put_slot(&l->wanted[n], d, f.value.type, f.value.size, f.value.at, load64(first));
   return 1;
 }
 
@@ -260,7 +260,7 @@ static __attribute__((noinline)) uint64_t go_through(const level *l, uint32_t n,
           d->at = at + size;
           const uint32_t w = places[start * many >> shift];
           if (w == 0) continue;
-          if (__builtin_expect(is_name(&all[w], start, name, name_size), 1)) put(&all[w], d, type, (uint32_t)size, at, load64(at));
+          if (__builtin_expect(is_name(&all[w], start, name, name_size), 1)) put_slot(&all[w], d, type, (uint32_t)size, at, load64(at));
           else put_to_other(all, all[w].next, d, start, name, name_size, (uint32_t)size, at);
           continue;
         }

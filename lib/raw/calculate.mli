@@ -30,7 +30,7 @@ val read : t -> Source.t -> unit
 
 val columns : t -> Burrow_lmdb.txn -> index:Burrow_lmdb.dbi -> documents:Burrow_lmdb.dbi -> int array -> int
 (** The same with all documents of a collection that has an index of columns: with its {!Blocks.numbers} of the fields of the calculation. What it does not
-    have is read out of the documents, and it says how many have been looked up. *)
+    have is read out of the documents, and it says how many have been looked up. If [Rows] are asked for, they are these documents. *)
 
 val give : ?times:int -> ?passing:bool -> t -> Raw.t list -> unit
 (** The same with these, but nobody asks about those that are [sure] already.
@@ -39,7 +39,8 @@ val give : ?times:int -> ?passing:bool -> t -> Raw.t list -> unit
 
 val take : t -> t -> unit
 (** [take t before] is the same with the documents that the groups of [before] become, without making more of them than somebody asks for. If [t] makes
-    groups these have all that is theirs then, and [before] can be closed; but [Rows], which can come from nowhere else, are where [before] has them. *)
+    groups these have all that is theirs then, and [before] can be closed; but [Rows] are where [before] has them. They can come from nowhere else, but
+    for {!columns}. *)
 
 val sift : t -> Raw.t list -> Raw.t list
 (** Those of these documents that count: the ones that are [sure], and whichever a {!Burrow_core.Query.Calculation.of_test} lets through. It can be asked
@@ -61,6 +62,7 @@ val count : t -> int
 val are_few : t -> int -> bool
 (** Whether they are so many at most, and have gathered no more than ten times as many values in arrays. *)
 
-val documents : t -> Raw.t list Seq.t
+val documents : ?only_keys:bool ref -> t -> Raw.t list Seq.t
 (** Those that the groups become, in the order in which these were found, or that of the [Rows]: so many of them as can be read at once, which are gone when the
-    next ones come. *)
+    next ones come. But [Rows] out of {!columns} are documents of the collection, and stay.
+    @param only_keys of these nobody needs more than the {!Raw.val-key} from when on this is true, so they are not looked up. They are there until {!close}. *)

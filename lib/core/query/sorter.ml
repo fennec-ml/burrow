@@ -55,6 +55,15 @@ let of_find ?vars (spec : Bson.t) =
   | _ -> refuse 14 "Expected field sort to be of type object"
 
 let fields t = List.map (fun f -> (f.name, f.dir)) t.fields
+
+let before name t =
+  let rec go front = function
+    | [] -> None
+    | f :: _ when String.equal f.name name -> Some (make ?collation:t.collation (List.rev front), f.dir)
+    | f :: rest -> go (f :: front) rest
+  in
+  go [] t.fields
+
 let paths t = t.paths
 let takes_all t = match t.paths with [] -> true | [ path ] -> not (Path.has_number path) | _ -> false
 let backwards t = t.backwards

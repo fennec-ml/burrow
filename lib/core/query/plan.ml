@@ -639,7 +639,7 @@ let entering ~wanted n =
   let first = float_of_int (Int.max 1 wanted) and all = float_of_int n in
   if wanted < n then int_of_float (first *. (1. +. log (all /. first))) else n
 
-let to_sort t ~wanted n = (n * t.costs.compared) + (entering ~wanted n * t.costs.sorted)
+let to_sort (costs : costs) ~wanted n = (n * costs.compared) + (entering ~wanted n * costs.sorted)
 
 let part_of n ~wanted ~all = int_of_float (float_of_int n *. float_of_int wanted /. float_of_int (Int.max 1 all))
 
@@ -651,7 +651,7 @@ let costs t (sort : order) reads ~reading ways =
   let known = match List.filter knows ways with [] -> 0 | sure -> least_of (sum (fun _ -> Once.get)) sure in
   let fit scan entries = (reads scan entries).fit in
   let matching = Int.max known (least_of (sum fit) ways) in
-  let in_order = if sort.by <> [] then to_sort t ~wanted:sort.wanted matching else if reading then matching * t.costs.placed else 0 in
+  let in_order = if sort.by <> [] then to_sort t.costs ~wanted:sort.wanted matching else if reading then matching * t.costs.placed else 0 in
   let of_way (w : _ way) =
     let entries, documents = spent t reads ~reading ~known w and found = if w.exact then matching else Int.max matching (sum fit w) in
     (* All the others can come before those that are wanted. How many these are is only about right. *)
@@ -1040,10 +1040,15 @@ and by_text t selector text sort ~reading =
   in
   searched words (Option.map (fun _ -> others ()) text.around) sort
 
-let to_read t (plan : _ t) =
+let to_read ?(wanted = max_int) t (plan : _ t) =
+  let documents = function
+    | Records -> fun n -> n * t.costs.lying
+    | Entries _ when sorts_entries plan -> fun n -> n + ((if plan.exact then Int.min wanted n else entering ~wanted n) * t.costs.fetched)
+    | Entries _ -> fun n -> n * t.costs.fetched
+  in
   let read scan =
     let n = t.estimate scan in
-    (n * match scan.source with Records -> t.costs.lying | Entries _ -> t.costs.fetched) + if plan.sorted then 0 else to_sort t ~wanted:max_int n
+    documents scan.source n + if plan.sorted then 0 else to_sort t.costs ~wanted n
   in
   List.fold_left (fun n scan -> n + read scan) 0 plan.scans
 
@@ -1186,8 +1191,9 @@ let rec explain t { scans; nearest; text; merged; each; _ } : Bson.t =
     | Records -> Document [ ("stage", String "IDHACK") ]
     | Entries i ->
       let { spec; arrays; _ } = t.about i in
+      let name = if each > 0 then "DISTINCT_SCAN" else if spec.kind = Columns then "COLUMN_SCAN" else "IXSCAN" in
       Document
-        [ ("stage", String (if each > 0 then "DISTINCT_SCAN" else "IXSCAN")); ("keyPattern", spec.keys); ("indexName", String spec.name);
+        [ ("stage", String name); ("keyPattern", spec.keys); ("indexName", String spec.name);
           ("isMultiKey", Bool (List.exists (( <> ) 0) arrays)); ("isUnique", Bool (Key.is_unique spec)); ("isSparse", Bool spec.sparse);
           ("isPartial", Bool (spec.partial <> None)); ("direction", direction) ]
   in

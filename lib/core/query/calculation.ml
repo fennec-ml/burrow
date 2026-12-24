@@ -23,7 +23,7 @@ type output =
 
 type result =
   | Groups of { by : int array; folds : fold array; elements : Path.t option; outputs : (string * output) array }
-  | Rows of { order : Sorter.t; places : int array; skip : int; most : int }
+  | Rows of { order : Sorter.t; places : int array; skip : int; most : int; turned : bool }
   | Number
 
 type column = { reads : string list option; value : Bson.t -> Bson.t }
@@ -213,10 +213,11 @@ let of_fields ?collation test result =
   let made (_, computed) = { fields = Fields.all fields; deciding; test; own = gates_of own; computed; result } in
   Option.map made (formula_of ?collation number ~own [||])
 
-let of_order ?collation ?test order ~skip ~most =
+let of_order ?collation ?test ?(by_id = false) order ~skip ~most =
+  let order, turned = match if by_id then Sorter.before "_id" order else None with Some (order, dir) -> (order, dir < 0) | None -> (order, false) in
   let paths = Sorter.paths order in
   if List.exists Formula.is_long paths then None
-  else of_fields ?collation test (fun number -> Rows { order; places = Array.of_list (List.map number paths); skip; most })
+  else of_fields ?collation test (fun number -> Rows { order; places = Array.of_list (List.map number paths); skip; most; turned })
 
 let of_test ?collation test = Option.get (of_fields ?collation (Some test) (Fun.const Number))
 
@@ -252,7 +253,7 @@ let of_values ?collation ?test path =
 
 (* ---- whatever is done with those that a query finds ------------------------------------------------------- *)
 
-type wanted = How_many | Values of Path.t | Grouped of Pipeline.t * Grouping.t
+type wanted = How_many | Values of Path.t | Grouped of Pipeline.t * Grouping.t | First of { order : Sorter.t; by_id : bool; skip : int; most : int }
 
 let wanted pipeline =
   match Aggregate.counting pipeline with
@@ -264,3 +265,4 @@ let of_ wanted ?collation ?test () =
   | How_many -> Option.map (of_test ?collation) test
   | Values path -> of_values ?collation ?test path
   | Grouped (front, grouping) -> of_grouping ?collation ?test ~front grouping
+  | First { order; by_id; skip; most } -> of_order ?collation ?test ~by_id order ~skip ~most
