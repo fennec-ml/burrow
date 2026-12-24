@@ -310,7 +310,19 @@ let%test_unit "a document comes once, also if some of its keys were cut" =
         check_eq what ~expected:(List.length expected) ~got:(Engine.count db c q)
       in
       finds "a short value beside a long one" (i 2) [ "1"; "2" ];
-      finds "one of several long ones" (s (long "y")) [ "3" ])
+      finds "one of several long ones" (s (long "y")) [ "3" ]);
+  let beside_paths what docs expected =
+    with_docs docs (fun db c ->
+        index db c [ ("a", up); ("b.$**", up) ];
+        let q = d [ ("a", d [ ("$exists", Bool true) ]); ("b.k", d [ ("$gt", i 2) ]); ("c", Null) ] in
+        explained db c q "a_1_b.$**_1";
+        check_ids what expected (Engine.find db c q);
+        check_eq what ~expected:(List.length expected) ~got:(Engine.count db c q))
+  in
+  let cut_behind = doc 1 [ ("a", i 1); ("b", d [ ("k", i 4); ("m", s (long "x")) ]) ] in
+  let cut_before = doc 2 [ ("a", s (long "x")); ("b", d [ ("k", i 4); ("m", i 4) ]) ] in
+  beside_paths "a long value at another path" [ cut_behind; doc 3 [ ("a", i 1); ("b", d [ ("k", i 4) ]) ] ] [ "1"; "3" ];
+  beside_paths "a long value before the path" [ cut_behind; cut_before ] [ "1"; "2" ]
 
 (* behind the back of the engine *)
 let damage dir f =

@@ -312,10 +312,11 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
   let once = List.exists (fun (c, known) -> c.arrays <> 0 && (cut || match known with One _ -> false | _ -> true)) columns in
   let exact, once =
     match (part, spec.wildcard) with
-    | Some { view = Values name; at = [ _ ]; _ }, Some { paths; _ } ->
+    | Some { view = Values name; at = [ _ ]; _ }, Some { paths; before; _ } ->
       (* an object of which the index leaves out all that is in it is there as an empty one *)
       let is_empty = function _, Some (ranges, _) -> has_objects ranges | _, None -> false in
-      (exact && (Wildcard.has_all_below paths name || not (List.exists is_empty bounds)), once)
+      (* behind a long value the path is lost as well, and then all that a document has there look alike *)
+      (exact && (Wildcard.has_all_below paths name || not (List.exists is_empty bounds)), once || (cut && before > 0))
     | Some { view = Below _; at = [ _ ]; _ }, _ | Some { view = Beginning; _ }, _ -> (exact, true)
     | Some _, _ -> (false, true)
     | None, _ -> (exact, once)

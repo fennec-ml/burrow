@@ -94,16 +94,39 @@ static answer is_there(const located *l, bytes p, bytes end) {
   return all;
 }
 
+/* the first range that does not end before the value, or that where there is none */
+static inline uint32_t range_of(const questions *q, const asked *a, bytes value, size_t size) {
+  uint32_t in = a->at;
+  for (uint32_t n = a->end - a->at; n > 0;) {
+    const MDB_val *hi = &q->ranges[in + n / 2].hi;
+    if (hi->mv_data && is_before(hi, value, size)) in += n / 2 + 1, n -= n / 2 + 1;
+    else n /= 2;
+  }
+  return in;
+}
+
+/* whether a value can be it that goes on behind these bytes */
+static answer can_be(const questions *q, const asked *a, bytes value, size_t size) {
+  if (a->place || a->at == a->end) return MAYBE;
+  const uint32_t in = range_of(q, a, value, size);
+  if (in == a->end) return NO;
+  const MDB_val *lo = &q->ranges[in].lo;
+  return is_before(lo, value, size) || (lo->mv_size > size && memcmp(lo->mv_data, value, size) == 0) ? MAYBE : NO;
+}
+
 answer fits(const questions *q, uint32_t first, uint32_t last, MDB_val values, int backwards, border *to) {
-  bytes start = values.mv_data, end = start + values.mv_size, p = start, next;
+  const int is_cut = values.mv_size >= q->whole;
+  bytes start = values.mv_data, end = start + (is_cut ? q->whole : values.mv_size), p = start, next;
   answer all = YES;
   int cells = 0;
   *to = (border){ 0, NULL, 1 };
-  if (values.mv_size >= q->whole) return MAYBE;
   for (const asked *a = &q->values[first]; a < &q->values[last]; a++, p = next) {
     /* what comes behind the last one makes no difference to what is before or behind it, for no value begins another */
-    if (a + 1 == &q->values[last] && !a->place) next = end;
-    else if (!(next = behind(p, end, a->turn))) return MAYBE;
+    if (a + 1 == &q->values[last] && !a->place && !is_cut) next = end;
+    else if (!(next = behind(p, end, a->turn))) {
+      *to = (border){ 0, NULL, 1 };
+      return is_cut ? can_be(q, a, p, end - p) : MAYBE;
+    }
     if (a->place) {
       answer b = is_there(a->place, p, next);
       cells = 1;
@@ -111,13 +134,7 @@ answer fits(const questions *q, uint32_t first, uint32_t last, MDB_val values, i
       if (b == MAYBE) all = MAYBE;
     }
     if (a->at == a->end) continue;
-    /* the first range that does not end before the value */
-    uint32_t in = a->at;
-    for (uint32_t n = a->end - a->at; n > 0;) {
-      const MDB_val *hi = &q->ranges[in + n / 2].hi;
-      if (hi->mv_data && is_before(hi, p, next - p)) in += n / 2 + 1, n -= n / 2 + 1;
-      else n /= 2;
-    }
+    const uint32_t in = range_of(q, a, p, next - p);
     const range *r = &q->ranges[in];
     int is_in = in < a->end && is_before(&r->lo, p, next - p);
     *to = (border){ p - start, NULL, is_in && cells };
