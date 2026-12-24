@@ -361,7 +361,7 @@ static int is_time_to_look(finder *f) {
 
 /* To the pages that were found, so high above the leaves. */
 static int go_down(finder *f, search *s, uint32_t n, int height) {
-  const MDB_cursor *c = Cursor(f);
+  MDB_cursor *c = Cursor(f);
   const MDB_env *env = c->mc_txn->mt_env;
   const int far = n > 1 && is_far(env, height), looks = !far && height == LEAVES && n >= 8 && is_time_to_look(f);
   const trust there = looks ? trusted(n) : (trust){ 0, 0 };
