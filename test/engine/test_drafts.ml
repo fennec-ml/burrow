@@ -211,6 +211,20 @@ let%test_unit "what is done to a whole collection does not go with others" =
       commit draft;
       check "what is there already may be made, and a pipeline can merge" (Engine.indexes c = snd was && v_of db c 1 = Some 5 && v_of db (Engine.collection db "u") 1 = Some 5))
 
+(* Its catalog says nothing of where things lie in the files now. *)
+let%test_unit "it is a transaction, and has none" =
+  with_docs [ doc 1 [] ] (fun db c ->
+      let draft, mine = begun db in
+      let is_misused what f = check_raises what (function Invalid_argument _ -> true | _ -> false) (fun () -> ignore (f ())) in
+      is_misused "one" (fun () -> Engine.begin_txn draft);
+      is_misused "a snapshot" (fun () -> Engine.begin_txn ~snapshot:true draft);
+      is_misused "one of several databases" (fun () -> Engine.in_all [ draft ] ignore);
+      is_misused "another draft" (fun () -> Engine.draft draft);
+      is_misused "a note, which would be lost" (fun () -> Engine.note draft "key" (Some "value"));
+      Engine.together draft (fun tx -> List.iter (fun n -> ignore (Engine.insert draft ~tx mine (doc n []))) [ 2; 3 ]);
+      commit draft;
+      count "a function is a part of it" 3 (Engine.count db c all))
+
 let%test_unit "a collection that has changed is read as it was, and not written" =
   with_docs [ doc 1 [ ("v", i 1) ] ] (fun db c ->
       let after name what =

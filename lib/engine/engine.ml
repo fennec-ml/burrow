@@ -423,7 +423,12 @@ let begin_snapshot t =
   let at, catalog = begin_reading t (fun () -> Store.begin_read (store t)) ~read:( |> ) ~end_:(Store.end_read t.store) in
   Reading { at; catalog }
 
-let begin_txn ?(snapshot = false) ?(awaited = false) t = if snapshot then begin_snapshot t else begin_writing t ~awaited
+(* Its catalog is that of the state it began in, and says nothing of where things lie in the files now. *)
+let is_no_draft t = if Option.is_some t.draft then invalid_arg "Engine: a draft is a transaction, and has none"
+
+let begin_txn ?(snapshot = false) ?(awaited = false) t =
+  is_no_draft t;
+  if snapshot then begin_snapshot t else begin_writing t ~awaited
 
 (* a large one waits while it is written, and is not given up any more *)
 let end_txn t f =
@@ -528,6 +533,7 @@ let told { there; read; lost; apart } =
   (!failed, List.fold_left (fun time (_, it) -> max time it.time) Clock.none there)
 
 let in_all ts ?by f =
+  List.iter is_no_draft ts;
   all_open ts;
   let body works = let v = f (fun t -> session t (List.assq t works)) in seal_all ?by (its ts works); v in
   let v, outcome = locked ts (fun () -> at_once ts body) in
@@ -575,6 +581,7 @@ let rec now ts =
 let rec change_list list f = let l = Atomic.get list in if not (Atomic.compare_and_set list l (f l)) then change_list list f
 
 let draft ?at t =
+  is_no_draft t;
   let state = match at with Some state -> state | None -> ( match now [ t ] with _, [ (_, state) ] -> state | _ -> raise Closed) in
   match Draft.begin_ ~name:t.name t.write t.claims state with
   | exception e -> Snapshot.release state; raise e
@@ -1414,7 +1421,9 @@ let write_note (w : Write.work) t key v =
   let notes = Lazy.force t.write.notes in
   match v with Some v -> Store.put w.txn notes key v | None -> ignore (Store.del w.txn notes key)
 
-let note t ?tx key v = match tx with Some tx -> write_note (to_write tx).work t key v | None -> submit t ~alone:false (fun w -> write_note w t key v)
+let note t ?tx key v =
+  if Option.is_some t.draft then invalid_arg "Engine: a draft has the function [note] of its commit for that";
+  match tx with Some tx -> write_note (to_write tx).work t key v | None -> submit t ~alone:false (fun w -> write_note w t key v)
 let noted t ?tx key = in_state t ?tx (fun w -> Store.get w.txn (Lazy.force t.write.notes) key)
 let notes t f = in_state t (fun w -> List.of_seq (Seq.filter_map (fun (key, v) -> f key v) (Store.entries_of w.txn (Lazy.force t.write.notes) Store.everything)))
 
