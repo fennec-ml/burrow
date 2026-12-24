@@ -105,8 +105,9 @@ val aggregate :
     write into what is read, nor may that have been written before: the documents are read where they lie
     @param written takes them in batches, if they come out of C as bytes. Then nothing is in the list, and the next batch is where the last one was *)
 
-val first : vars:Query.Vars.t -> ?sort:Bson.t -> Query.Aggregate.find -> Observer.query
-(** What {!aggregate} begins with. *)
+val first : ?unique:(unit -> bool) -> vars:Query.Vars.t -> ?sort:Bson.t -> Query.Aggregate.find -> Observer.query
+(** What {!aggregate} begins with.
+    @param unique as for {!Observer.query} *)
 
 val aggregate_over : ?most:int -> ?into:Query.Output.writing -> _ Catalog.work -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
 (** The same over documents that are in no collection. *)

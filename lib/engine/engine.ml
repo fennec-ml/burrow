@@ -714,19 +714,23 @@ let remove t ?tx ?pace ?effort ?hint ?(multi = true) ?vars c selector =
       | None -> Write.remove t.write w c ~multi ?vars selector
       | Some series -> Packing.remove t.write w c series ~multi (Query.Matcher.compile ~vars:(vars_in w c vars) selector))
 
-let vars t ?tx (c : collection) vars =
-  match if tx = None then at_hand t (fun () -> let c = Catalog.at_rest c in Views.vars c.kind c vars) else None with
-  | Some vars -> vars
-  | None -> reading t ?tx c (fun w c -> Views.vars (Catalog.kind w c) c vars)
+let known t ?tx (c : collection) f =
+  match if tx = None then at_hand t (fun () -> let c = Catalog.at_rest c in f c.kind c) else None with
+  | Some found -> found
+  | None -> reading t ?tx c (fun w c -> f (Catalog.kind w c) c)
 
+let vars t ?tx c vars = known t ?tx c (fun kind c -> Views.vars kind c vars)
 let vars_of t ?tx c given = vars t ?tx c (Option.value ~default:Query.Vars.none given)
 
-let query ~vars ?sort ?skip ?limit ?fields selector = Observer.query ~vars (Backend.query ~selector ?sort ?skip ?limit ?fields ())
+(* Several measurements can have the same _id. *)
+let is_unique kind = not (Kind.is_series kind)
+
+let query ~unique ~vars ?sort ?skip ?limit ?fields selector = Observer.query ~vars ~unique (Backend.query ~selector ?sort ?skip ?limit ?fields ())
 
 let find_and_modify t ?tx ?pace ?effort ?hint ?sort ?fields ?(upsert = false) ?filters ?vars ?make_id c selector what =
   writing t ?tx ?pace ?effort ?hint:(index_of c hint) c (fun w c ->
       let vars = { (vars_in w c vars) with meta = Query.Scored.lost } in
-      let q = query ~vars ?sort ?fields selector in
+      let q = query ~unique:(fun () -> is_unique (Catalog.kind w c)) ~vars ?sort ?fields selector in
       match Catalog.series w c with
       | None -> Write.find_and_modify t.write w c q ~upsert ?filters ~vars ?make_id what
       | Some series -> Packing.find_and_modify t.write w c series q what)
@@ -755,7 +759,7 @@ let find t ?tx ?pace ?effort ?hint ?vars ?sort ?skip ?limit ?fields c selector =
   reading t ?tx ?pace ?effort ?hint:(index_of c hint) c (fun w c ->
       let vars = vars_in w c vars in
       if Views.is_one w c then from_view t w ~vars ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector)
-      else Reader.all ?most:t.most w c (query ~vars ?sort ?skip ?limit ?fields selector))
+      else Reader.all ?most:t.most w c (query ~unique:(fun () -> is_unique (Catalog.kind w c)) ~vars ?sort ?skip ?limit ?fields selector))
 
 let find_one t ?tx ?vars ?sort ?skip ?fields c selector =
   match find t ?tx ?vars ?sort ?skip ?fields ~limit:1 c selector with [] -> None | d :: _ -> Some d
@@ -765,7 +769,7 @@ let get t ?tx c id =
       match Catalog.series w c with
       | None -> Reader.get w c id ~give:Raw.document
       | Some series ->
-        let q = query ~vars:(vars_in w c None) ~limit:1 (Bson.doc [ ("_id", id) ]) in
+        let q = query ~unique:(fun () -> is_unique (Catalog.kind w c)) ~vars:(vars_in w c None) ~limit:1 (Bson.doc [ ("_id", Bson.doc [ ("$eq", id) ]) ]) in
         List.nth_opt (fst (Reader.next_measured w c series q ~from:None ~docs:1 ~bytes:max_int)) 0)
 
 let count t ?tx ?pace ?effort ?hint ?most ?vars c selector =
@@ -833,7 +837,7 @@ let aggregate_over t ?tx ?pace ?effort ?(vars = Query.Vars.none) ?behind docs st
 
 let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?single ?wanted ?facets c selector =
   let vars = vars_of t ?tx c vars in
-  let q = query ~vars ?sort ?skip ?limit selector in
+  let q = query ~unique:(fun () -> known t ?tx c (fun kind _ -> is_unique kind)) ~vars ?sort ?skip ?limit selector in
   reading t ?tx ?hint:(index_of ?min ?max ?collation:vars.collation c hint) c (fun w c ->
       Views.refuse w c;
       match facets with
@@ -845,10 +849,11 @@ let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?single ?wanted ?facets 
 let explain t ?vars ?sort ?limit c selector =
   reading t c (fun w c ->
       let vars = vars_in w c vars in
+      let unique c () = is_unique (Catalog.kind w c) in
       if Views.is_one w c then
         let c, pipeline = unfolded w ~vars c (stages_of ?sort ?limit selector) in
-        Reader.explain w c (Reader.first ~vars ?sort:(Option.bind sort natural) (fst (Query.Aggregate.split pipeline)))
-      else Reader.explain w c (query ~vars ?sort ?limit selector))
+        Reader.explain w c (Reader.first ~unique:(unique c) ~vars ?sort:(Option.bind sort natural) (fst (Query.Aggregate.split pipeline)))
+      else Reader.explain w c (query ~unique:(unique c) ~vars ?sort ?limit selector))
 
 (* ---- reading in parts -------------------------------------------------------------------------------------- *)
 
@@ -870,7 +875,7 @@ type cursor = {
 
 let cursor engine ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?fields ?only ?(tail = false) ?through c selector =
   let vars = vars_of engine ?tx c vars in
-  let q = query ~vars ?sort ?skip ?limit ?fields selector in
+  let q = query ~unique:(fun () -> known engine ?tx c (fun kind _ -> is_unique kind)) ~vars ?sort ?skip ?limit ?fields selector in
   let from_view w c = from_view engine w ~vars ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector) in
   let hint = index_of ?min ?max ?collation:vars.collation c hint in
   let q =

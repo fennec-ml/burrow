@@ -913,9 +913,9 @@ let indexes w (c : Catalog.collection) =
   List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i && i.shown.name <> Key.id.name then Some i.shown else None) c.indexes
 
 (* the first stages as a query of the collection *)
-let first ~vars ?(sort = Bson.Document []) (find : Aggregate.find) =
+let first ?unique ~vars ?(sort = Bson.Document []) (find : Aggregate.find) =
   let sort = if find.sort = Bson.Document [] then sort else find.sort in
-  Observer.query ~vars (Backend.query ~selector:find.selector ~sort ~skip:find.skip ?limit:find.limit ())
+  Observer.query ~vars ?unique (Backend.query ~selector:find.selector ~sort ~skip:find.skip ?limit:find.limit ())
 
 (* ---- the parts of a [$facet] ---------------------------------------------------------------------------------- *)
 
@@ -1202,7 +1202,7 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into ?written (w
   (* the stages that are counted are those of the whole *)
   let effort = if is_part then None else w.effort in
   let rest = Option.fold ~none:rest ~some:(fun effort -> Effort.through effort rest) effort in
-  let q = first ~vars ?sort find in
+  let q = first ~unique:(fun () -> series = None) ~vars ?sort find in
   let q = { q with scored = q.scored || Aggregate.scored rest; beside = Aggregate.beside rest } in
   only_first w c q;
   let run stages docs = aggregate_over ?most ?into w docs stages in

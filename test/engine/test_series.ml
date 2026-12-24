@@ -173,6 +173,38 @@ let%test_unit "what comes back: the time, the meta and then the rest, with an _i
       check "found by its id" (by_id (s "x") = Some first && by_id (s "y") = None);
       number "in one bucket for each meta" 2 (buckets db c))
 
+let%test_unit "several with one _id come in the order that is asked for" =
+  with_series (fun db c ->
+      let one k = measured (at (day + k)) [ ("_id", i 1); ("v", i (7 * k mod 5)) ] in
+      insert_all db c (List.map one [ 3; 1; 4; 0; 2 ]);
+      let view = Engine.collection db "view" and others = Engine.collection db "others" in
+      Engine.create_collection db view ~kind:(Kind.view ~on:"s" []) ();
+      ignore (Engine.insert db others (d [ ("_id", i 1); ("v", i 9) ]));
+      let its = d [ ("_id", i 1) ] and by way = d [ ("v", way) ] in
+      let shown = String.concat " " and v doc = Option.fold ~none:"none" ~some:string_of_int (Bson.get_int doc "v") in
+      let are what expected docs = check_eq what ~show:shown ~expected:(List.map string_of_int expected) ~got:(List.map v docs) in
+      let sorted way = [ d [ ("$match", its) ]; d [ ("$sort", by way) ] ] in
+      are "up" [ 0; 1; 2; 3; 4 ] (Engine.find db ~sort:(by up) c its);
+      are "the first ones, down" [ 4; 3 ] (Engine.find db ~sort:(by down) ~limit:2 c its);
+      let cursor = Engine.cursor db ~sort:(by up) c its in
+      are "in parts" [ 0; 1; 2; 3; 4 ] (List.concat (List.init 3 (fun _ -> Engine.next cursor 2)));
+      are "through a view" [ 4; 3; 2; 1; 0 ] (Engine.find db ~sort:(by down) view its);
+      are "in a pipeline" [ 0; 1; 2; 3; 4 ] (Engine.aggregate db c (sorted up));
+      are "beside others" [ 9; 4; 3; 2; 1; 0 ] (Engine.aggregate db others [ d [ ("$unionWith", d [ ("coll", s "s"); ("pipeline", l (sorted down)) ]) ] ]);
+      let join = d [ ("$lookup", d [ ("from", s "s"); ("pipeline", l (sorted down)); ("as", s "found") ]) ] in
+      let alone = [ d [ ("$unwind", s "$found") ]; d [ ("$replaceRoot", d [ ("newRoot", s "$found") ]) ] ] in
+      are "joined to others" [ 4; 3; 2; 1; 0 ] (Engine.aggregate db others (join :: alone));
+      let least = d [ ("$group", d [ ("_id", Bson.Null); ("v", d [ ("$first", s "$v") ]) ]) ] in
+      are "the first of all" [ 0 ] (Engine.aggregate db c (sorted up @ [ least ])))
+
+let%test_unit "an _id that looks like a condition is none" =
+  with_series (fun db c ->
+      let ids = [ i 5; d [ ("$gt", i 3) ]; Regex { pattern = "a"; options = "" }; s "xay"; d [ ("$in", l [ i 5 ]) ] ] in
+      insert_all db c (List.mapi (fun n id -> measured (at (day + n)) [ ("_id", id); ("v", i n) ]) ids);
+      let v_of id = Option.bind (Engine.get db c id) (fun doc -> Bson.get_int (Codec.decode doc) "v") in
+      let found n id = check_eq (Bson.to_string id) ~expected:(Some n) ~got:(v_of id) in
+      List.iteri found ids)
+
 let%test_unit "what is refused leaves the others there" =
   with_series (fun db c ->
       index db c [ ("v.x", up) ];

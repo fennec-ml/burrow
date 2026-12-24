@@ -23,9 +23,15 @@ type query = {
 }
 
 val query :
-  ?vars:Query.Vars.t -> ?collation:Query.Collation.t -> ?text:(Query.Text_index.asked -> Query.Text_index.search) -> Backend.query -> query
+  ?vars:Query.Vars.t ->
+  ?collation:Query.Collation.t ->
+  ?text:(Query.Text_index.asked -> Query.Text_index.search) ->
+  ?unique:(unit -> bool) ->
+  Backend.query ->
+  query
 (** @param collation the default one of the collection
     @param text the text index of the collection, for who asks single documents whether they match and has no other use for it
+    @param unique whether no two documents have the same [_id], as is so but in a time series. It is asked only where that decides whether an order is needed.
     @raise Query.Refused.Refused *)
 
 val said : Query.Collation.t option -> Backend.query -> Backend.query

@@ -27,7 +27,7 @@ let remembering score =
       found
     end
 
-let query ?vars ?collation ?text (q : Backend.query) =
+let query ?vars ?collation ?text ?(unique = Fun.const true) (q : Backend.query) =
   let vars = match vars with Some vars -> vars | None -> Vars.(scripted none) in
   let vars = Vars.within collation (Vars.collated q.collation vars) in
   let selector = Matcher.compile ~vars q.selector in
@@ -43,9 +43,9 @@ let query ?vars ?collation ?text (q : Backend.query) =
   let order = Sorter.of_find ~vars q.sort in
   if Sorter.natural order && (can_be_scored || Option.is_some near) then
     Refused.refuse 2 "%s expression not allowed with $natural sort order" (if can_be_scored then "text" else "geoNear");
-  let order =
-    if (asks && Scored.is_beside known) || Option.is_none (Matcher.id ?collation selector) || Sorter.natural order then order else Sorter.none
-  in
+  let is_one () = Option.is_some (Matcher.id ?collation selector) && unique () in
+  let is_sorted = not (List.is_empty (Sorter.paths order)) in
+  let order = if is_sorted && (not (asks && Scored.is_beside known)) && is_one () then Sorter.none else order in
   let scored = asks && Option.is_some asked && (Scored.is_asked q.fields || Scored.is_asked q.sort) in
   let selector, tell =
     match (asked, text, near) with
