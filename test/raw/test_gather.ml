@@ -28,8 +28,8 @@ let at path doc =
 let read (kind, names, at, size) =
   match kind with
   | 0 -> Absent
-  | 0x81 -> Inside (names, Raw.value ~at ~size ~kind:4)
-  | 0x82 -> Odd
+  | 0xa0 -> Inside (names, Raw.value ~at ~size ~kind:4)
+  | 0xa1 -> Odd
   | kind -> Value (Raw.value ~at ~size ~kind)
 
 (* [each]: only so many are asked for the fields that do not decide *)

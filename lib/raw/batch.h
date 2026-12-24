@@ -13,8 +13,8 @@ enum { ROWS = 1024, WORDS = ROWS / 64 };
 /* ---- one value ------------------------------------------------------------------------------------------ */
 
 /* Types of what is no value, beside ABSENT. INSIDE: there is an array on the way, and more of the path to go in it. ODD: only OCaml can say, from the
-   document, for that is broken or has a DBPointer on the way. */
-enum { INSIDE = 0x81, ODD };
+   document, for that is broken or has a DBPointer on the way. Their last six bits are those of no other type, as ONE_TYPE needs it. */
+enum { INSIDE = 0xa0, ODD };
 
 /* What it is of numbers, dates and bools, and of all others where it lies, as in a raw. */
 typedef struct slot {
@@ -27,6 +27,9 @@ typedef struct slot {
 /* whether it is all in the slot: a double, or a whole number, date or bool */
 static inline int is_whole(int type) { return type == INT32 || type == INT64 || type == DATE || type == BOOL; }
 static inline int is_here(int type) { return type == DOUBLE || is_whole(type); }
+
+/* of a double or an int32, without a branch */
+static inline double real_in(const slot *s) { return s->type == DOUBLE ? s->real : (double)s->whole; }
 
 static inline slot as_slot(raw v) {
   slot s = { .type = v.type, .size = v.size };
@@ -70,6 +73,34 @@ static inline void set_all(uint64_t *bits, uint32_t rows) {
   memset(bits, 255, rows / 64 * 8);
   if (rows % 64) bits[rows / 64] = (1ull << rows % 64) - 1;
 }
+
+/* ---- the types of values ----------------------------------------------------------------------------------- */
+
+/* A field can have values of several types in any order, and to guess the next one wrongly costs a processor more time than a value takes. So 64 rows at
+   once are parted by types first, and then each loop does the same with all that it gets. A set of types has a bit for each; the least and the greatest
+   key of all share one. */
+#define ONE_TYPE(type) (1ull << ((type) & 63))
+#define NOTHINGS (ONE_TYPE(ABSENT) | ONE_TYPE(NOTHING) | ONE_TYPE(UNDEFINED))
+
+/* those of these slots, 64 at most */
+static inline uint64_t types_of(const slot *s, uint32_t n) {
+  uint64_t types = 0;
+  for (uint32_t i = 0; i < n; i++) types |= ONE_TYPE(s[i].type);
+  return types;
+}
+
+/* a bit for each of them whose type is one of the [types] */
+static inline uint64_t of_types(uint64_t types, const slot *s, uint32_t n) {
+  uint64_t bits = 0;
+  for (uint32_t i = 0; i < n; i++) bits |= (types >> (s[i].type & 63) & 1) << i;
+  return bits;
+}
+
+/* the rows of one word, from the first to the last */
+#define for_each_bit(i, bits) for (uint64_t left_##i = (bits), i; left_##i && (i = (uint64_t)__builtin_ctzll(left_##i), 1); left_##i &= left_##i - 1)
+
+/* so many rows are in the word with this number */
+static inline uint32_t rows_in(uint32_t w, uint32_t rows) { return rows - 64 * w < 64 ? rows - 64 * w : 64; }
 
 /* ---- the values of one field ------------------------------------------------------------------------------- */
 

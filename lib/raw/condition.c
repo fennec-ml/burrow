@@ -20,6 +20,7 @@ struct condition {
   int field;
   value test;
   enum { ASKED, RANGE, ONE_OF } quick;
+  int without;      /* whether a row passes that has no such field */
   int of_dates;     /* RANGE: of these, or of numbers */
   double least, most;
   int64_t from, to; /* the same for whole numbers and dates; there are none if [to] comes before [from] */
@@ -134,6 +135,8 @@ static inline int is_among(const condition *c, const slot *key) {
 
 static void begin_quickly(condition *c, arena **all) {
   const value asked = Field(c->test, Tag_val(c->test) == At ? AT_CONDITION : VALUE_CONDITION);
+  size_t work = 0;
+  c->without = passes_with(c->test, &(slot){ .type = ABSENT }, &work) == YES;
   c->quick = ASKED;
   if (Is_long(asked) || Tag_val(asked) > In) return;
   const value x = Argument(asked);
@@ -172,15 +175,18 @@ const condition *condition_of(value test, arena **all) {
 
 /* ---- asking -------------------------------------------------------------------------------------------------------------------------- */
 
-/* What is several values, or none, or not to be known here is left to filter.c, and all that is of another type than what is asked for does not pass. */
+/* What is several values, or not to be known here is left to filter.c, and all that is of another type than what is asked for does not pass. */
+#define FOR_FILTER (ONE_TYPE(INSIDE) | ONE_TYPE(ODD) | ONE_TYPE(ARRAY) | ONE_TYPE(DECIMAL))
+
 static inline enum answer answer_of(const condition *c, const slot *s, size_t *work) {
-  if (c->quick != ASKED) switch (s->type) {
-    case DOUBLE: if (c->quick == RANGE) return !c->of_dates && s->real >= c->least && s->real <= c->most ? YES : NO; break;
-    case INT32: case INT64: if (c->quick == RANGE) return !c->of_dates && s->whole >= c->from && s->whole <= c->to ? YES : NO; break;
-    case DATE: if (c->quick == RANGE) return c->of_dates && s->whole >= c->from && s->whole <= c->to ? YES : NO; break;
-    case ABSENT: case INSIDE: case ODD: case ARRAY: case DECIMAL: return passes_with(c->test, s, work);
-  } else return passes_with(c->test, s, work);
-  if (c->quick == RANGE) return NO;
+  if (s->type == ABSENT) return c->without ? YES : NO;
+  if (c->quick == ASKED || FOR_FILTER & ONE_TYPE(s->type)) return passes_with(c->test, s, work);
+  if (c->quick == RANGE) switch (s->type) {
+    case DOUBLE: return !c->of_dates && s->real >= c->least && s->real <= c->most ? YES : NO;
+    case INT32: case INT64: return !c->of_dates && s->whole >= c->from && s->whole <= c->to ? YES : NO;
+    case DATE: return c->of_dates && s->whole >= c->from && s->whole <= c->to ? YES : NO;
+    default: return NO;
+  }
   slot key = *s;
   return as_key(&key, 0) && is_among(c, &key) ? YES : NO;
 }
@@ -203,6 +209,26 @@ static uint64_t longs_between(const int64_t *x, uint32_t n, int64_t from, int64_
   return bits;
 }
 
+/* The same with values of any types. [others]: whom to ask filter.c about. */
+static uint64_t slots_between(const condition *c, const slot *s, uint32_t n, uint64_t *others) {
+  const uint64_t reals = c->of_dates ? 0 : ONE_TYPE(DOUBLE), wholes = c->of_dates ? ONE_TYPE(DATE) : ONE_TYPE(INT32) | ONE_TYPE(INT64);
+  const uint64_t always = c->without ? ONE_TYPE(ABSENT) : 0;
+  const double least = c->least, most = c->most;
+  const int64_t from = c->from, to = c->to;
+  uint64_t bits = 0, left = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    const int type = s[i].type & 63;
+    const uint64_t real = (s[i].real >= least) & (s[i].real <= most), whole = (s[i].whole >= from) & (s[i].whole <= to);
+    bits |= ((real & reals >> type) | (whole & wholes >> type) | (always >> type & 1)) << i;
+    left |= (FOR_FILTER >> type & 1) << i;
+  }
+  *others = left;
+  return bits;
+}
+
+/* a value by itself takes about four times as long as one of 64 */
+static inline int is_most(uint64_t bits) { return __builtin_popcountll(bits) > 16; }
+
 static void of_field(const condition *c, const vector *v, uint32_t rows, const uint64_t *open, uint64_t *passed, uint64_t *maybe, size_t *work) {
   memset(passed, 0, words(rows) * 8);
   memset(maybe, 0, words(rows) * 8);
@@ -215,21 +241,21 @@ static void of_field(const condition *c, const vector *v, uint32_t rows, const u
       if (known[code] == 255) known[code] = answer_of(c, &v->slots[code], work);
       put_answer(known[code], row, passed, maybe);
     }
-  } else if (v->form == SLOTS || c->quick != RANGE) {
-    for_each_row(row, open, rows) {
-      const slot s = slot_at(v, row);
-      put_answer(answer_of(c, &s, work), row, passed, maybe);
-    }
   } else {
     const int fits = c->of_dates == (v->form == LONGS && v->type == DATE) && !(v->form == LONGS && v->type == BOOL);
     for (uint32_t w = 0; w < words(rows); w++) {
-      const uint32_t n = rows - 64 * w < 64 ? rows - 64 * w : 64;
-      const uint64_t others = v->others ? v->others[w] & open[w] : 0;
-      if (fits && open[w])
-        passed[w] = open[w] & ~others & (v->form == DOUBLES ? doubles_between(v->doubles + 64 * w, n, c->least, c->most) : longs_between(v->longs + 64 * w, n, c->from, c->to));
-      for (uint64_t left = others; left; left &= left - 1) {
-        const uint32_t row = 64 * w + (uint32_t)__builtin_ctzll(left);
-        put_answer(answer_of(c, &v->slots[row], work), row, passed, maybe);
+      const uint32_t n = rows_in(w, rows);
+      uint64_t others = open[w];
+      if (c->quick == RANGE && v->form == SLOTS) {
+        if (is_most(open[w])) { passed[w] = open[w] & slots_between(c, v->slots + 64 * w, n, &others); others &= open[w]; }
+      } else if (c->quick == RANGE) {
+        others = v->others ? v->others[w] & open[w] : 0;
+        if (fits && open[w])
+          passed[w] = open[w] & ~others & (v->form == DOUBLES ? doubles_between(v->doubles + 64 * w, n, c->least, c->most) : longs_between(v->longs + 64 * w, n, c->from, c->to));
+      }
+      for_each_bit(i, others) {
+        const slot s = slot_at(v, 64 * w + (uint32_t)i);
+        put_answer(answer_of(c, &s, work), 64 * w + (uint32_t)i, passed, maybe);
       }
     }
   }

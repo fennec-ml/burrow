@@ -317,11 +317,35 @@ static enum outcome find_groups(groups *g, const batch *b, const uint64_t *rows,
 
 #define INLINE static inline __attribute__((always_inline))
 
+/* what a double is, and what is more, or may be */
+#define REALS (ONE_TYPE(DOUBLE) | ONE_TYPE(INT32))
+#define OTHERS (ONE_TYPE(INT64) | ONE_TYPE(DECIMAL) | ONE_TYPE(ODD))
+
+/* Where there are only those that a double is, none is asked for its type. All go in their order: that counts, see total.h. */
+INLINE int add_slots(const slot *s, uint64_t rows, uint32_t n, record **of, total *one, size_t at) {
+  const uint64_t types = types_of(s, n);
+  if (types & OTHERS && rows & of_types(OTHERS, s, n)) {
+    for_each_bit(i, rows) if (!add_slot(one ? one : (total *)((uint8_t *)of[i] + at), &s[i])) return 0;
+    return 1;
+  }
+  if (types & ~REALS) rows &= of_types(REALS, s, n);
+  for_each_bit(i, rows) {
+    total *t = one ? one : (total *)((uint8_t *)of[i] + at);
+    add_double(t, real_in(&s[i]));
+    t->numbers++;
+    t->doubles |= s[i].type == DOUBLE;
+  }
+  return 1;
+}
+
 /* One loop for each form, and for one group or for many: of one the sum is not written into memory for each row. */
 INLINE int add_as(enum form form, const vector *v, const uint64_t *rows, uint32_t n, record **of, total *one, size_t at) {
   total sum = { 0 };
   if (one) sum = *one;
-  for_each_row(row, rows, n) {
+  if (form == SLOTS)
+    for (uint32_t w = 0; w < words(n); w++)
+      if (!add_slots(v->slots + 64 * w, rows[w], rows_in(w, n), of + 64 * w, one ? &sum : NULL, at)) return 0;
+  if (form != SLOTS) for_each_row(row, rows, n) {
     total *t = one ? &sum : (total *)((uint8_t *)of[row] + at);
     if ((form != DOUBLES && form != LONGS) || (v->others && has_bit(v->others, row))) {
       const slot s = slot_at(v, row);
@@ -348,12 +372,18 @@ static int add_up(const vector *v, const uint64_t *rows, uint32_t n, record **of
   }
 }
 
+#define NUMBERS (ONE_TYPE(DOUBLE) | ONE_TYPE(INT32) | ONE_TYPE(INT64))
+
+static inline int compare_numbers(const slot *a, const slot *b) {
+  if (a->type == DOUBLE) return b->type == DOUBLE ? compare_double(a->real, b->real) : -compare_long_double(b->whole, a->real);
+  return b->type == DOUBLE ? compare_long_double(a->whole, b->real) : compare_long(a->whole, b->whole);
+}
+
 /* less than 0 if a comes first; the common types without a detour */
 static int compare_slots(groups *g, const slot *a, const slot *b, value letters, int *c) {
-  if (a->type == b->type) switch (a->type) {
-    case INT32: case INT64: case DATE: *c = compare_long(a->whole, b->whole); return 1;
-    case DOUBLE: *c = compare_double(a->real, b->real); return 1;
-  }
+  if (NUMBERS & ONE_TYPE(a->type) && NUMBERS & ONE_TYPE(b->type)) { *c = compare_numbers(a, b); return 1; }
+  if ((*c = raw_rank(a->type) - raw_rank(b->type))) return 1;
+  if (a->type == DATE) { *c = compare_long(a->whole, b->whole); return 1; }
   uint8_t rooms[2][8];
   const raw x = as_raw(a, rooms[0]), y = as_raw(b, rooms[1]);
   if (x.type == STRING && y.type == STRING && !letters) {
@@ -386,13 +416,19 @@ static inline slot whole_document(const batch *b, uint32_t row) { return as_slot
 
 static enum outcome take(groups *g, const batch *b, const uint64_t *rows, record **of, record *one, const fold *f, size_t at, value letters) {
   const vector *v = f->field == WHOLE ? NULL : &b->fields[f->field];
+  const int is_end = f->kind == LEAST || f->kind == GREATEST;
+  uint64_t values[WORDS];
+  if (is_end && v && v->form == SLOTS) {
+    for (uint32_t w = 0; w < words(b->rows); w++) values[w] = rows[w] ? rows[w] & ~of_types(NOTHINGS, v->slots + 64 * w, rows_in(w, b->rows)) : 0;
+    rows = values;
+  }
   for_each_row(row, rows, b->rows) {
     state *s = (state *)((uint8_t *)(one ? one : of[row]) + at);
     if (f->kind == FIRST && s->value.type != ABSENT) continue;
     slot x = v ? slot_at(v, row) : whole_document(b, row);
     if (x.type == ODD || x.type == INSIDE) return NOT_KNOWN;
     if (x.type == ABSENT) x.type = NOTHING;
-    if (f->kind == LEAST || f->kind == GREATEST) {
+    if (is_end) {
       int c;
       if (x.type == NOTHING || x.type == UNDEFINED) continue;
       if (s->value.type != ABSENT) {

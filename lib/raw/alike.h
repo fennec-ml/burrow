@@ -11,24 +11,30 @@
 #include "hash.h"
 
 /* The type of a key that lies elsewhere: what encode of key.h makes of a document or an array, and with a collation of a text. */
-enum { WRITTEN = 0x90 };
+enum { WRITTEN = 0xb0 };
 /* and what stays in the [names] of a key is the type that the value had, or one of these: a zero below zero, and not a number */
 enum { MINUS_ZERO = 0x91, NO_NUMBER };
+
+/* The key of a double or an int32 in its place. */
+static inline void number_as_key(slot *s) {
+  const double x = real_in(s);
+  s->names = s->type;
+  s->type = DOUBLE;
+  s->real = x;
+  if (__builtin_expect(s->whole == INT64_MIN, 0)) { s->names = MINUS_ZERO; s->whole = 0; }
+  if (__builtin_expect(x != x, 0)) { s->names = NO_NUMBER; s->size = (uint32_t)((uint64_t)s->whole >> 32); s->real = NAN; }
+}
 
 /* The key of a value in its place. 0 if it has to be written, or is nothing that C knows. */
 static inline int as_key(slot *s, value letters) {
   s->names = s->type;
   switch (s->type) {
-    case INT32: s->type = DOUBLE; s->real = (double)s->whole; return 1;
+    case DOUBLE: case INT32: number_as_key(s); return 1;
     case INT64: {
       const double f = (double)s->whole;
       if (compare_long_double(s->whole, f) == 0) { s->type = DOUBLE; s->real = f; }
       return 1;
     }
-    case DOUBLE:
-      if (s->real == 0) { if (signbit(s->real)) s->names = MINUS_ZERO; s->whole = 0; }
-      else if (s->real != s->real) { s->names = NO_NUMBER; s->size = (uint32_t)((uint64_t)s->whole >> 32); s->real = NAN; }
-      return 1;
     case BOOL: s->whole = s->whole != 0; return 1;
     case TIMESTAMP: s->whole = (int64_t)load64(s->at); return 1;
     case UNDEFINED: s->type = NOTHING; s->whole = 0; return 1;
