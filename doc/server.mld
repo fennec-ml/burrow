@@ -84,7 +84,9 @@ All commands about users and roles are there, with MongoDB's built-in roles. Of 
 
 Whoever may read can also have functions in JavaScript called, with [$where], [$function], [$accumulator] and [mapReduce]. They know nothing but the
 documents of their query, and those of [$where] and [mapReduce] what lies in [system.js] of its database: there is no way from them to files, to the network
-or to other data. Those of one command may have 100 MB of memory, and end with it. With [--noscripting] there are none.
+or to other data. Those of one command may have 100 MB of memory, and end with it. One that goes on for ever lets others read, but as the condition of an
+update or a delete it holds up all who want to write to its database: give such a command a [maxTimeMS], or end it with [killOp]. With [--noscripting] there
+are none.
 
 For TLS the certificate and its private key are together in one file. Who has none yet can make one for the name by which clients call the server:
 
