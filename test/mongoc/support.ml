@@ -13,8 +13,14 @@ let may_listen () =
 let need_ports () = if Sys.getenv_opt "OPAM_PACKAGE_NAME" <> None && not (may_listen ()) then skip "needs a port"
 let need_mongod () = if Mongod.find () = None then skip "needs mongod" else need_ports ()
 
-(* one server for all tests of a program, each with a database of its own. It can be told to fail *)
-let server = lazy (Mongod.start ~arguments:[ "--setParameter"; "enableTestCommands=1" ] ())
+(* One server for all tests of a program, each with a database of its own. It can be told to fail. The program waits for its end, so that nobody writes into
+   the folder of the tests any more when that is removed. *)
+let server =
+  lazy
+    (let server = Mongod.start ~arguments:[ "--setParameter"; "enableTestCommands=1" ] () in
+     at_exit (fun () -> Mongod.stop server);
+     server)
+
 let databases = ref 0
 
 type here = { env : Eio_unix.Stdenv.base; sw : Eio.Switch.t; uri : string; name : string; db : Burrow_db.t; client : Client.t; admin : (string * Bson.t) list -> Bson.t }
@@ -69,6 +75,8 @@ let i = Bson.int
 let s = Bson.str
 let set fields = d [ ("$set", d fields) ]
 let refused n f = check_raises (Printf.sprintf "refused with %d" n) (function Query.Refused.Refused (m, _) -> m = n | _ -> false) f
+
+let rec wait pid = try ignore (Unix.waitpid [] pid) with Unix.Unix_error (EINTR, _, _) -> wait pid
 
 (* changes arrive over the network *)
 let settle until =

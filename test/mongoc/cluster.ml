@@ -3,7 +3,7 @@
 module Client = Burrow_mongoc.Client
 module Mongod = Burrow_mongoc.Mongod
 
-type member = { port : int; data : string; mutable pid : int; mutable life : Unix.file_descr }
+type member = { port : int; data : string; mutable pid : int; mutable keeper : int; mutable life : Unix.file_descr option (* while it runs *) }
 type t = { dir : string; members : member list }
 
 let d = Bson.doc
@@ -22,17 +22,22 @@ let run m =
       "127.0.0.1"; "--nounixsocket"; "--replSet"; "three"; "--wiredTigerCacheSizeGB"; "0.25"; "--setParameter"; "diagnosticDataCollectionEnabled=false";
       "--setParameter"; "enableTestCommands=1" ]
   in
-  ignore (Unix.create_process "/bin/sh" (Array.of_list args) ours said Unix.stderr);
+  m.keeper <- Unix.create_process "/bin/sh" (Array.of_list args) ours said Unix.stderr;
   List.iter Unix.close [ ours; said ];
   let from = Unix.in_channel_of_descr answer in
   m.pid <- int_of_string (input_line from);
   close_in from;
-  m.life <- life
+  m.life <- Some life
 
 let signal m signal = try Unix.kill m.pid signal with Unix.Unix_error (ESRCH, _, _) -> ()
 let freeze m = signal m Sys.sigstop
 let thaw m = signal m Sys.sigcont
-let kill m = signal m Sys.sigkill; Unix.close m.life
+
+(* it writes nothing any more when this returns *)
+let kill m =
+  let over life = signal m Sys.sigkill; Unix.close life; Support.wait m.keeper in
+  Option.iter over m.life;
+  m.life <- None
 
 let uri ?(options = "") t db =
   Printf.sprintf "mongodb://%s/%s?replicaSet=three&w=majority&heartbeatFrequencyMS=500&connectTimeoutMS=1000%s"
@@ -74,7 +79,7 @@ let start () =
   Random.self_init ();
   let dir = temp_dir () in
   let member port =
-    let m = { port; data = Filename.concat dir (string_of_int port); pid = 0; life = Unix.stdin } in
+    let m = { port; data = Filename.concat dir (string_of_int port); pid = 0; keeper = 0; life = None } in
     Unix.mkdir m.data 0o700;
     run m;
     m
@@ -93,5 +98,5 @@ let start () =
   t
 
 let stop t =
-  List.iter (fun m -> thaw m; signal m Sys.sigkill; try Unix.close m.life with Unix.Unix_error _ -> ()) t.members;
-  ignore (Sys.command ("sleep 0.2; rm -rf " ^ Filename.quote t.dir))
+  List.iter kill t.members;
+  ignore (Sys.command ("rm -rf " ^ Filename.quote t.dir))

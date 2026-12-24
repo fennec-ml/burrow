@@ -44,15 +44,18 @@ let%test_unit "one that cannot start says why" =
   check_raises "with its log" (function Failure why -> contains why "did not start" && contains why "in use" | _ -> false) (fun () -> Mongod.start ~port ());
   Unix.close taken
 
-let%test_unit "it does not outlive a program that is killed" =
+let%test_unit "it does not outlive a program that is killed, and leaves no files" =
   need_mongod ();
   let read, write = Unix.pipe ~cloexec:true () in
-  let child = Filename.concat (Filename.dirname Sys.executable_name) "orphan.exe" in
-  let pid = Unix.create_process child [| child |] Unix.stdin write Unix.stderr in
+  let child = Filename.concat (Filename.dirname Sys.executable_name) "orphan.exe" and dir = Filename.temp_dir "orphan" "" in
+  let others = List.filter (fun v -> not (String.starts_with ~prefix:"TMPDIR=" v)) (Array.to_list (Unix.environment ())) in
+  let pid = Unix.create_process_env child [| child |] (Array.of_list (("TMPDIR=" ^ dir) :: others)) Unix.stdin write Unix.stderr in
   Unix.close write;
   let port = port_of (In_channel.input_line (Unix.in_channel_of_descr read) |> Option.get) in
   check "runs" (connects port);
   Unix.kill pid Sys.sigkill;
-  let rec wait () = try ignore (Unix.waitpid [] pid) with Unix.Unix_error (EINTR, _, _) -> wait () in
-  wait ();
-  check "ends with it" (gone port)
+  wait pid;
+  check "ends with it" (gone port);
+  let rec is_empty n = Sys.readdir dir = [||] || (n > 0 && (Unix.sleepf 0.02; is_empty (n - 1))) in
+  check "and so do its files" (is_empty 250);
+  Unix.rmdir dir
