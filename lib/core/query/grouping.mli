@@ -24,6 +24,7 @@ type id =
   | Constant of Bson.t  (** there are none *)
   | Itself  (** the only one *)
   | Fields of string list  (** a document with these fields. Of several, what is missing is left out. *)
+  | Left_out  (** there are none, and the group has no [_id] *)
 
 type t = private {
   by : Expr.t list;  (** those whose values make a group *)
@@ -35,6 +36,9 @@ type t = private {
 
 val of_group : Group.t -> t option
 (** [None] if one of its accumulators is [Other], or if it has very many. *)
+
+val of_count : string -> t
+(** What a [$count] makes of all: one group, if there is any document, with this field alone. *)
 
 val count : fold -> int option
 (** That much for each document. *)

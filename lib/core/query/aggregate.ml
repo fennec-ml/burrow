@@ -250,6 +250,7 @@ let grouping t =
   let rec go front = function
     | { kind = Group group; spec; _ } :: rest when not (Scored.is_asked spec) ->
       Option.map (fun grouping -> (List.rev front, grouping, with_stages t rest)) (Grouping.of_group group)
+    | { name = "$count"; spec = String name; _ } :: rest -> Some (List.rev front, Grouping.of_count name, with_stages t rest)
     | ({ kind = Match _ | Change (Some _); _ } as stage) :: rest when not t.scored -> go (stage :: front) rest
     | _ -> None
   in

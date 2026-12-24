@@ -96,8 +96,8 @@ val fields : t -> string list option
 (** The top-level fields among it. *)
 
 val grouping : t -> (stage list * Grouping.t * t) option
-(** If there is a [$group] that can be done where the documents lie, and nothing before it but stages that let a document through or make another
-    one of it: these, the group, and the stages after it. *)
+(** If there is a [$group] or a [$count] that can be done where the documents lie, and nothing before it but stages that let a document through or make
+    another one of it: these, the group, and the stages after it. *)
 
 val single : t -> Sorter.t -> (Grouping.single * [ `First | `Last ]) option
 (** If it begins with a [$group] for which one document of each group does, given the order in which all come to it: see {!Grouping.val-single}. *)

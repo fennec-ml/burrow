@@ -1,5 +1,5 @@
 type fold = Accumulator.what = Sum of Expr.t | Average of Expr.t | Min of Expr.t | Max of Expr.t | First of Expr.t | Last of Expr.t | Other
-type id = Constant of Bson.t | Itself | Fields of string list
+type id = Constant of Bson.t | Itself | Fields of string list | Left_out
 type t = { by : Expr.t list; folds : fold list; id : id; names : string list }
 
 let count = function
@@ -19,6 +19,8 @@ let of_group (group : Group.t) =
   let folds = List.map (fun (_, (a : Accumulator.t)) -> a.what) outputs in
   let is_other = function Other -> true | _ -> false in
   if few outputs && few by && not (List.exists is_other folds) then Some { by; folds; id; names = List.map fst outputs } else None
+
+let of_count name = { by = []; folds = [ Sum (Expr.compile (Int 1)) ]; id = Left_out; names = [ name ] }
 
 (* ---- one document of each group ---------------------------------------------------------------------- *)
 

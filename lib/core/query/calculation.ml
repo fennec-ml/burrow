@@ -170,11 +170,12 @@ let of_grouping ?collation ?test ?(front = []) (g : Grouping.t) =
     in
     let id =
       match g.id with
-      | Constant v -> Constant (Codec.encode (Document [ ("", v) ]))
-      | Itself -> Key 0
-      | Fields names -> Keys (List.mapi (fun n name -> (name, n)) names)
+      | Constant v -> [ ("_id", Constant (Codec.encode (Document [ ("", v) ]))) ]
+      | Itself -> [ ("_id", Key 0) ]
+      | Fields names -> [ ("_id", Keys (List.mapi (fun n name -> (name, n)) names)) ]
+      | Left_out -> []
     in
-    let outputs = Array.of_list (("_id", id) :: List.combine g.names (List.map2 output g.folds folds)) in
+    let outputs = Array.of_list (id @ List.combine g.names (List.map2 output g.folds folds)) in
     let result = Groups { by = Array.of_list (List.map place by); folds = Folds.all all; elements = None; outputs } in
     { fields = Fields.all fields; deciding; test; own = gates_of own; computed; result }
   in

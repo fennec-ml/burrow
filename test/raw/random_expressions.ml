@@ -277,7 +277,8 @@ let stage vars =
     (stage, [ ("CURRENT.p", Number); ("CURRENT.q", Number); ("CURRENT.t", Text) ])
   | _ -> (alone "$match" (if Random.int 4 = 0 then alone "$expr" (one_of Truth vars) else selector vars 2), vars)
 
-(* a group, and what is done with a document before *)
+(* a group or a number, and what is done with a document before *)
 let stages () =
-  let rec go vars n = if n = 0 then [ group ~vars () ] else let stage, vars = stage vars in stage :: go vars (n - 1) in
+  let last vars = if Random.int 6 = 0 then alone "$count" (Bson.str "n") else group ~vars () in
+  let rec go vars n = if n = 0 then [ last vars ] else let stage, vars = stage vars in stage :: go vars (n - 1) in
   go [] (1 + Random.int 3)

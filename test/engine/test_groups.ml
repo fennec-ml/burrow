@@ -54,7 +54,7 @@ let%test_unit "whatever is read, as values and as bytes" =
             check_docs what expected (Engine.aggregate db c stages);
             check (what ^ ", as bytes") (List.map Codec.encode expected = Engine.aggregate_encoded db c stages)
           in
-          List.iter (fun before -> List.iter (fun behind -> same (before @ (by_a :: behind))) behind) before)
+          List.iter (fun before -> List.iter same (List.map (fun behind -> before @ (by_a :: behind)) behind @ [ before @ [ count ] ])) before)
         [ (c, []); (c, some); (view, []); (view, [ ("m", i 2) ]); (series, []); (series, some) ])
 
 (* It takes longer to begin a calculation in C than to go from one to the next, and which of both it is nobody sees. *)
@@ -86,6 +86,7 @@ let%test_unit "few documents, or some more" =
               let what = Engine.name c ^ " " ^ Bson.to_string (d q) in
               List.iter (fun behind -> same what (fun effort -> Engine.aggregate db ~effort c (match_ q :: by_a :: behind))) behind;
               List.iter (fun before -> same what (fun effort -> Engine.aggregate db ~effort c ((match_ q :: before) @ [ by_a; count ]))) before;
+              List.iter (fun before -> same what (fun effort -> Engine.aggregate db ~effort c ((match_ q :: before) @ [ count ]))) before;
               same what (fun effort -> Engine.aggregate db ~effort c [ match_ q; sort [ ("b", down) ]; limit 4; by_a ]);
               same what (fun effort -> Engine.distinct db ~effort c "b" (d q)))
             (List.init 12 below @ asked))
@@ -112,6 +113,9 @@ let%test_unit "each stage has its documents counted, if somebody asks for that" 
       let some = [ stage "$set" (d [ ("x", twice) ]); stage "$match" (d [ ("$expr", d [ ("$gt", l [ s "$x"; i 20 ]) ]) ]) ] in
       let passing = List.length (Engine.find db c (d [ ("b", d [ ("$gt", i 10) ]) ])) in
       all "also before a group" [ n; n; passing; groups some; above some; 5 ] (counted some ~stages:true);
+      let looks, stages = all_counted (some @ [ count ]) in
+      all "and before a number of documents" [ n; n; passing ] stages;
+      all "all were looked for" [ n ] looks;
       (* who does not meet what the first condition computes is none of those that were found *)
       let first = match_ [ ("a", d [ ("$gte", i 0) ]); expr "$gt" twice (i 20) ] in
       let looks, stages = all_counted [ first; by_a ] in
