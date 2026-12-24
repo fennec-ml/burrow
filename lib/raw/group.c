@@ -34,15 +34,24 @@ struct groups {
   arena *kept;
   buffer written; /* the keys of this batch that had to be */
   buffer compared;
-  uint32_t rows;    /* of so many there is room for the hashes, and behind them for the keys of one field after the other */
+  uint32_t rows;    /* of so many there is room for the hashes, their groups, and behind them for the keys of one field after the other */
   uint64_t *hashes;
+  record **of, *one; /* the group of each row, or that of all */
   slot *keys;
+  int is_found;     /* the groups are, and then this fold is the next one, from this row on */
+  uint32_t fold, row;
+  buffer asked, answers; /* the values that OCaml is asked for, and the keys that it has written of them */
+  uint32_t answered, turn; /* so many have one, and here is the next one that is wanted */
   uint32_t given_chunk; /* what OCaml gets next */
   size_t given;
 };
 
-/* No document has so much for its _id. But [by] can name the same large value many times. */
-enum { LARGE = 1 << 24 };
+/* A value whose key only OCaml can write, and where that is among the answers. */
+typedef struct { slot value; size_t at, size; } question;
+
+/* The keys of some rows have at most so many bytes, for they are made in one call, and those of one row alone as many as MongoDB has room for: [by] can name the
+   same large value many times. */
+enum { LARGE = 1 << 22, LARGEST = 125 << 20 };
 
 static inline record *record_at(const groups *g, uint32_t place) {
   return (record *)(g->chunks[place >> IN_CHUNK].at + 8 * (size_t)(place & ((1u << IN_CHUNK) - 1)));
@@ -65,9 +74,10 @@ static int room_for_keys(groups *g, uint32_t rows) {
   if (rows <= g->rows) return 1;
   free(g->hashes);
   g->rows = 0;
-  g->hashes = malloc(rows * (sizeof(uint64_t) + g->n_by * sizeof(slot)));
+  g->hashes = malloc(rows * (sizeof(uint64_t) + sizeof(record *) + g->n_by * sizeof(slot)));
   if (!g->hashes) return 0;
-  g->keys = (slot *)(g->hashes + rows);
+  g->of = (record **)(g->hashes + rows);
+  g->keys = (slot *)(g->of + rows);
   g->rows = rows;
   return 1;
 }
@@ -80,6 +90,8 @@ void forget_groups(groups *g) {
   free(g->before);
   free(g->written.at);
   free(g->compared.at);
+  free(g->asked.at);
+  free(g->answers.at);
   free(g->hashes);
   forget(g->kept);
   free(g);
@@ -144,6 +156,39 @@ static record *new_record(groups *g, size_t bytes, uint32_t *place) {
   return r;
 }
 
+/* ---- what OCaml writes ------------------------------------------------------------------------------------------- */
+
+/* Code with a scope, a very long text under a collation, or a letter there that C has not seen yet: hardly any value is one of these. So all goes on as if there
+   were none, and then once more with the keys that OCaml has written. */
+
+static inline uint32_t n_asked(const groups *g) { return (uint32_t)(g->asked.size / sizeof(question)); }
+static inline const question *questions(const groups *g) { return (const question *)g->asked.at; }
+static void forget_answers(groups *g) { g->asked.size = g->answers.size = g->answered = g->turn = 0; }
+static int ask(groups *g, const slot *v) { return put(&g->asked, &(question){ .value = *v }, sizeof(question)); }
+
+/* where something was not known, or there was no memory to ask for it */
+static inline enum outcome wait_for_ocaml(const groups *g) { return n_asked(g) > g->answered ? ASKS : NO_MEMORY; }
+
+/* The answer for this value; or NULL, and it is asked for. They come in the order in which they were asked for, but for some that C knows by now. */
+static const question *answer_to(groups *g, const slot *v) {
+  while (g->turn < g->answered) {
+    const question *q = &questions(g)[g->turn++];
+    if (q->value.at == v->at && q->value.size == v->size && q->value.type == v->type) return q;
+  }
+  ask(g, v);
+  return NULL;
+}
+
+int write_them(groups *g, value keys) {
+  for (; g->answered < n_asked(g); g->answered++, keys = Field(keys, 1)) {
+    question *q = (question *)g->asked.at + g->answered;
+    q->at = g->answers.size;
+    q->size = caml_string_length(Field(keys, 0));
+    if (!put(&g->answers, String_val(Field(keys, 0)), q->size)) return 0;
+  }
+  return 1;
+}
+
 /* ---- keys ------------------------------------------------------------------------------------------------------- */
 
 /* of a decimal, whose digits say more than how much it is */
@@ -153,7 +198,12 @@ enum { ITS_BYTES = 16 };
 static int write_key(groups *g, slot *s, slot was, value letters) {
   uint8_t room[8];
   const size_t at = g->written.size;
-  if (!put(&g->written, &was, sizeof(slot)) || !encode(&g->written, as_raw(&was, room), letters)) return 0;
+  if (!put(&g->written, &was, sizeof(slot))) return 0;
+  if (!encode(&g->written, as_raw(&was, room), letters)) {
+    const question *q = answer_to(g, &was);
+    g->written.size = at + sizeof(slot);
+    if (!q || !put(&g->written, g->answers.at + q->at, q->size)) return 0;
+  }
   s->type = WRITTEN;
   s->size = (uint32_t)(g->written.size - at - sizeof(slot));
   s->whole = (int64_t)(at + sizeof(slot));
@@ -177,8 +227,11 @@ static inline int key_of(groups *g, slot *s, uint64_t *h, value letters) {
 
 /* the keys of these rows, and one hash for all that a row has */
 static enum outcome keys_of(groups *g, const batch *b, const uint64_t *rows, value letters) {
+  const size_t most = count_bits(rows, b->rows) > 1 ? LARGE : LARGEST;
   size_t all = 0;
+  int known = 1;
   g->written.size = 0;
+  g->turn = 0;
   for (uint32_t k = 0; k < g->n_by; k++) {
     const vector *v = &b->fields[g->by[k]];
     const int again = v->form == SAME || v->form == CODES; /* the same slots, of which each is made a key once */
@@ -190,19 +243,20 @@ static enum outcome keys_of(groups *g, const batch *b, const uint64_t *rows, val
         const uint8_t code = v->form == CODES ? v->codes[row] : 0;
         if (!has_bit(is_made, code)) {
           made[code] = v->slots[code];
-          if (!key_of(g, &made[code], &made_hash[code], letters)) return NOT_KNOWN;
+          known &= key_of(g, &made[code], &made_hash[code], letters);
           set_bit(is_made, code);
         }
         to[row] = made[code];
         h = made_hash[code];
       } else {
         to[row] = slot_at(v, row);
-        if (!key_of(g, &to[row], &h, letters)) return NOT_KNOWN;
+        known &= key_of(g, &to[row], &h, letters);
       }
       g->hashes[row] = k == 0 ? h : mix(g->hashes[row] ^ h, 0x9e3779b97f4a7c15ull);
-      if (!is_short(to[row].type) && (all += to[row].size) > 2 * LARGE) return NOT_KNOWN;
+      if (!is_short(to[row].type) && (all += to[row].size) > most) return TOO_LARGE;
     }
   }
+  if (!known) return wait_for_ocaml(g);
   if (g->written.size > 0)
     for (uint32_t k = 0; k < g->n_by; k++)
       for_each_row(row, rows, b->rows) {
@@ -252,7 +306,7 @@ static record *make_group(groups *g, const batch *b, uint32_t row, uint32_t *pla
   for (uint32_t k = 0; k < g->n_by; k++) {
     const slot was = slot_at(&b->fields[g->by[k]], row);
     r->keys[k] = g->keys[(size_t)k * g->rows + row];
-    if (!keep_key(g, r, &r->keys[k], &was, &behind, b->passing)) return NULL;
+    if (!keep_key(g, r, &r->keys[k], &was, &behind, goes_by(b, &b->fields[g->by[k]]))) return NULL;
   }
   g->count++;
   return r;
@@ -295,23 +349,24 @@ static record *only_one(record **of, const uint64_t *rows, uint32_t n) {
   return one;
 }
 
-/* The group of each row; or [one], if they have the same. */
-static enum outcome find_groups(groups *g, const batch *b, const uint64_t *rows, value letters, record **of, record **one) {
+/* The group of each row; or that of all, if they have the same. */
+static enum outcome find_groups(groups *g, const batch *b, const uint64_t *rows, value letters) {
   const uint32_t first = first_of(rows, b->rows);
   int all_same = 1;
   for (uint32_t k = 0; k < g->n_by; k++) all_same &= b->fields[g->by[k]].form == SAME;
-  *one = NULL;
+  g->one = NULL;
   if (!room_for_keys(g, b->rows) || !make_room(g, all_same ? 1 : count_bits(rows, b->rows))) return NO_MEMORY;
   if (all_same) {
     uint64_t this_one[WORDS] = { 0 };
     set_bit(this_one, first);
     const enum outcome o = keys_of(g, b, this_one, letters);
     if (o != DONE) return o;
-    *one = group_with(g, g->n_by ? g->hashes[first] : 1, b, first);
-    return *one ? DONE : NO_MEMORY;
+    g->one = group_with(g, g->n_by ? g->hashes[first] : 1, b, first);
+    return g->one ? DONE : NO_MEMORY;
   }
   const enum outcome o = keys_of(g, b, rows, letters);
   if (o != DONE) return o;
+  record **of = g->of;
   if (g->n_by == 1 && b->fields[g->by[0]].form == CODES) {
     const uint8_t *codes = b->fields[g->by[0]].codes;
     record *of_code[256] = { NULL };
@@ -331,40 +386,34 @@ static enum outcome find_groups(groups *g, const batch *b, const uint64_t *rows,
   }
   for_each_row(row, rows, b->rows)
     if (!(of[row] = group_with(g, g->hashes[row], b, row))) return NO_MEMORY;
-  *one = only_one(of, rows, b->rows);
+  g->one = only_one(of, rows, b->rows);
   return DONE;
 }
 
 /* ---- folds ------------------------------------------------------------------------------------------------------------ */
 
 /* Decimals have a sum of their own, so that those of a word can go before its other numbers. */
-static enum outcome take_decimals(groups *g, const slot *s, uint64_t rows, uint32_t n, record **of, record *one, size_t at) {
-  if (rows & of_types(ONE_TYPE(ODD), s, n)) return NOT_KNOWN;
+static int take_decimals(groups *g, const slot *s, uint64_t rows, uint32_t n, record **of, record *one, size_t at) {
   rows &= of_types(ONE_TYPE(DECIMAL), s, n);
   for_each_bit(i, rows) {
     total *t = (total *)((uint8_t *)(one ? one : of[i]) + at);
     if (!t->decimals) {
-      if (!(t->decimals = allot(&g->kept, sizeof(decimals)))) return NO_MEMORY;
+      if (!(t->decimals = allot(&g->kept, sizeof(decimals)))) return 0;
       memset(t->decimals, 0, sizeof(decimals));
     }
     t->decimals->sum = add_decimals(t->decimals->sum, decimal_at(s[i].at));
     t->decimals->numbers++;
   }
-  return DONE;
+  return 1;
 }
 
-#define APART (ONE_TYPE(DECIMAL) | ONE_TYPE(ODD))
-
 /* Where there are only those that a double is, none is asked for its type. All go in their order: that counts, see total.h. */
-static enum outcome add_slots(groups *g, const slot *s, uint64_t rows, uint32_t n, record **of, size_t at) {
+static int add_slots(groups *g, const slot *s, uint64_t rows, uint32_t n, record **of, size_t at) {
   const uint64_t types = types_of(s, n);
-  if (types & APART) {
-    const enum outcome o = take_decimals(g, s, rows, n, of, NULL, at);
-    if (o != DONE) return o;
-  }
+  if (types & ONE_TYPE(DECIMAL) && !take_decimals(g, s, rows, n, of, NULL, at)) return 0;
   if (types & ONE_TYPE(INT64) && rows & of_types(ONE_TYPE(INT64), s, n)) {
     for_each_bit(i, rows) add_number((total *)((uint8_t *)of[i] + at), &s[i]);
-    return DONE;
+    return 1;
   }
   if (types & ~REALS) rows &= of_types(REALS, s, n);
   for_each_bit(i, rows) {
@@ -373,17 +422,14 @@ static enum outcome add_slots(groups *g, const slot *s, uint64_t rows, uint32_t 
     t->numbers++;
     t->doubles |= s[i].type == DOUBLE;
   }
-  return DONE;
+  return 1;
 }
 
-static enum outcome add_up(groups *g, const vector *v, const uint64_t *rows, uint32_t n, record **of, size_t at) {
+static int add_up(groups *g, const vector *v, const uint64_t *rows, uint32_t n, record **of, size_t at) {
   slot made[64];
-  for (uint32_t w = 0; w < words(n); w++) {
-    if (!rows[w]) continue;
-    const enum outcome o = add_slots(g, word_of(v, w, rows[w], made), rows[w], rows_in(w, n), of + 64 * w, at);
-    if (o != DONE) return o;
-  }
-  return DONE;
+  for (uint32_t w = 0; w < words(n); w++)
+    if (rows[w] && !add_slots(g, word_of(v, w, rows[w], made), rows[w], rows_in(w, n), of + 64 * w, at)) return 0;
+  return 1;
 }
 
 /* The numbers of one word for the same total, but for decimals: they come to [x], in their order, and are counted. */
@@ -403,7 +449,7 @@ static double *numbers_of(const slot *s, uint64_t rows, uint32_t n, uint64_t typ
   return x;
 }
 
-static enum outcome add_to_one(groups *g, const vector *v, const uint64_t *rows, uint32_t n, record *one, size_t at) {
+static int add_to_one(groups *g, const vector *v, const uint64_t *rows, uint32_t n, record *one, size_t at) {
   total *t = (total *)((uint8_t *)one + at);
   double numbers[AT_ONCE], *x = numbers;
   slot made[64];
@@ -411,77 +457,99 @@ static enum outcome add_to_one(groups *g, const vector *v, const uint64_t *rows,
     if (!rows[w]) continue;
     const slot *s = word_of(v, w, rows[w], made);
     const uint64_t types = types_of(s, rows_in(w, n));
-    if (types & APART) {
-      const enum outcome o = take_decimals(g, s, rows[w], rows_in(w, n), NULL, one, at);
-      if (o != DONE) return o;
-    }
+    if (types & ONE_TYPE(DECIMAL) && !take_decimals(g, s, rows[w], rows_in(w, n), NULL, one, at)) return 0;
     x = numbers_of(s, rows[w], rows_in(w, n), types, x, t);
     /* the next ones can be 128 */
     if (x - numbers > AT_ONCE - 128) { add_doubles(t, numbers, (uint32_t)(x - numbers)); x = numbers; }
   }
   add_doubles(t, numbers, (uint32_t)(x - numbers));
-  return DONE;
+  return 1;
 }
 
 /* Of a value that passes by only a copy can be kept, and the next one takes its place. */
-static enum outcome keep_value(groups *g, state *s, slot v, int passing) {
+static int keep_value(groups *g, state *s, slot v, int passing) {
   if (passing && !is_here(v.type) && v.size > 0) {
     if (v.size > s->room) {
       const uint32_t room = v.size < 16 ? 16 : v.size < UINT32_MAX / 2 ? 2 * v.size : v.size;
-      if (!(s->own = allot(&g->kept, room))) return NO_MEMORY;
+      if (!(s->own = allot(&g->kept, room))) return 0;
       s->room = room;
     }
     v.at = memcpy(s->own, v.at, v.size);
   }
   s->value = v;
-  return DONE;
+  return 1;
 }
 
 static inline slot whole_document(const batch *b, uint32_t row) { return as_slot(document(&b->documents[row])); }
 
-static enum outcome take(groups *g, const batch *b, const uint64_t *rows, record **of, record *one, const fold *f, size_t at, value letters) {
+/* Less than 0 if the first of the two comes before the other. */
+static int compare_answers(const groups *g) {
+  const question *q = questions(g);
+  return compare_text(g->answers.at + q[0].at, q[0].size, g->answers.at + q[1].at, q[1].size);
+}
+
+/* The rows from g->row on. If only OCaml can compare one, or they had many bytes to look at, all goes on there the next time. */
+static enum outcome take(groups *g, const batch *b, const uint64_t *rows, const fold *f, size_t at, value letters) {
   const vector *v = f->field == WHOLE ? NULL : &b->fields[f->field];
-  const int is_end = f->kind == LEAST || f->kind == GREATEST;
-  uint64_t values[WORDS];
-  if (is_end && v && v->form == SLOTS) {
-    for (uint32_t w = 0; w < words(b->rows); w++) values[w] = rows[w] ? rows[w] & ~of_types(NOTHINGS, v->slots + 64 * w, rows_in(w, b->rows)) : 0;
-    rows = values;
+  const int is_end = f->kind == LEAST || f->kind == GREATEST, passing = v ? goes_by(b, v) : b->passing;
+  uint8_t *const one = g->one ? (uint8_t *)g->one + at : NULL;
+  size_t looked_at = 0;
+  uint64_t left[WORDS];
+  for (uint32_t w = 0; w < words(b->rows); w++) {
+    left[w] = 64 * w + 64 <= g->row ? 0 : rows[w];
+    if (is_end && v && v->form == SLOTS && left[w]) left[w] &= ~of_types(NOTHINGS, v->slots + 64 * w, rows_in(w, b->rows));
   }
-  for_each_row(row, rows, b->rows) {
-    state *s = (state *)((uint8_t *)(one ? one : of[row]) + at);
+  left[g->row / 64] &= ~0ull << g->row % 64;
+  for_each_row(row, left, b->rows) {
+    if (looked_at > BYTES) { g->row = row; return PAUSE; }
+    state *s = (state *)(one ? one : (uint8_t *)g->of[row] + at);
     if (f->kind == FIRST && s->value.type != ABSENT) continue;
     slot x = v ? slot_at(v, row) : whole_document(b, row);
-    if (x.type == ODD || x.type == INSIDE) return NOT_KNOWN;
     if (x.type == ABSENT) x.type = NOTHING;
     if (is_end) {
-      int c;
+      int c = 0;
       if (x.type == NOTHING || x.type == UNDEFINED) continue;
       if (s->value.type != ABSENT) {
-        if (!compare_slots(&x, &s->value, letters, &g->compared, &c)) return NOT_KNOWN;
+        if (are_numbers(&x, &s->value)) c = compare_numbers(&x, &s->value);
+        else {
+          looked_at += (size_t)x.size + s->value.size;
+          if (!compare_others(&x, &s->value, letters, &g->compared, &c)) {
+            if (!g->answered) { g->row = row; return ask(g, &x) && ask(g, &s->value) ? ASKS : NO_MEMORY; }
+            c = compare_answers(g);
+          }
+          if (g->answered) forget_answers(g);
+        }
         if (f->kind == LEAST ? c >= 0 : c <= 0) continue;
       }
     }
-    const enum outcome o = keep_value(g, s, x, b->passing);
-    if (o != DONE) return o;
+    if (passing) looked_at += x.size;
+    if (!keep_value(g, s, x, passing)) return NO_MEMORY;
   }
+  g->row = 0;
   return DONE;
 }
 
 enum outcome group_rows(groups *g, const batch *b, const uint64_t *rows, int64_t times, value letters) {
-  record *of[ROWS], *one;
   const uint32_t n = count_bits(rows, b->rows);
   if (n == 0) return DONE;
-  enum outcome o = find_groups(g, b, rows, letters, of, &one);
-  if (o != DONE) return o;
-  if (one) one->documents += times * n;
-  else for_each_row(row, rows, b->rows) of[row]->documents += times;
-  size_t at = g->states;
-  for (const fold *f = g->folds; f < g->folds + g->n_folds; f++, at += sizeof(state)) {
-    if (f->kind != TOTAL) o = take(g, b, rows, of, one, f, at, letters);
-    else if (one) o = add_to_one(g, &b->fields[f->field], rows, b->rows, one, at);
-    else o = add_up(g, &b->fields[f->field], rows, b->rows, of, at);
+  if (!g->is_found) {
+    const enum outcome o = find_groups(g, b, rows, letters);
     if (o != DONE) return o;
+    if (g->one) g->one->documents += times * n;
+    else for_each_row(row, rows, b->rows) g->of[row]->documents += times;
+    forget_answers(g);
+    g->is_found = 1;
+    g->fold = 0;
   }
+  for (; g->fold < g->n_folds; g->fold++) {
+    const fold *f = &g->folds[g->fold];
+    const size_t at = g->states + g->fold * sizeof(state);
+    if (f->kind != TOTAL) {
+      const enum outcome o = take(g, b, rows, f, at, letters);
+      if (o != DONE) return o;
+    } else if (g->one ? !add_to_one(g, &b->fields[f->field], rows, b->rows, g->one, at) : !add_up(g, &b->fields[f->field], rows, b->rows, g->of, at)) return NO_MEMORY;
+  }
+  g->is_found = 0;
   return DONE;
 }
 
@@ -520,6 +588,18 @@ static raw shown_key(record *r, slot *key) {
   else if (is_short(key->type) && key->names == DECIMAL) return (raw){ (bytes)r + key->size, ITS_BYTES, DECIMAL };
   else return shown(key);
   return in_place(key);
+}
+
+value unwritten(groups *g) {
+  CAMLparam0();
+  CAMLlocal1(list);
+  heap h = { NULL, NULL, NULL };
+  list = Val_emptylist;
+  for (uint32_t i = n_asked(g); i-- > g->answered;) {
+    room(&h, OF_VALUE, (size_t)(i - g->answered + 1) * OF_VALUE);
+    list = block2(&h, 0, place_of(&h, in_place((slot *)&questions(g)[i].value)), list);
+  }
+  CAMLreturn(list);
 }
 
 static record *next_group(groups *g) {

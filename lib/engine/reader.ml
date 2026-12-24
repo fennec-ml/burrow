@@ -511,28 +511,24 @@ let is_plain (q : Observer.query) (way : Way.t) =
 let following ?most w c records q way = if most = None && is_plain q way then Along (records, way) else each (follow ?most w c records q way)
 let batches w c q = function Along (records, way) -> follow w c records q way | Batches batches -> Seq.map snd batches
 
-(* Where the documents lie. [asked] makes a calculation of what is to be asked of them, and how to read what comes of it; [None] if it cannot, or if one of the
-   documents has something that only OCaml knows. *)
+(* Where the documents lie. [asked] makes a calculation of what is to be asked of them, and how to read what comes of it; [None] if it cannot. *)
 let calculated (w : _ Catalog.work) ?collation ?passing selector beginning ~asked ~give =
   let test = match beginning with Along (_, way) -> Way.test way selector | Batches _ -> None in
   let calculate (asked, result) =
     let t = Calculate.begin_ ?collation ~pace:(fun () -> Catalog.keep_pace w) ~matches:(matches w selector) asked in
     let close = Store.hold w.txn (fun () -> Calculate.close t) in
-    let all =
-      match beginning with
-      | Batches batches -> Seq.for_all (fun (times, batch) -> Calculate.give t ~times ?passing batch) batches
-      | Along (records, way) ->
-        let scan, close = Way.scan w records way in
-        let all = Calculate.follow t scan in
-        close ();
-        if all then Way.matched way (Calculate.arrived t);
-        all
-    in
-    let found = if all then Some (give (Calculate.arrived t) (result t)) else None in
+    (match beginning with
+     | Batches batches -> Seq.iter (fun (times, batch) -> Calculate.give t ~times ?passing batch) batches
+     | Along (records, way) ->
+       let scan, close = Way.scan w records way in
+       Calculate.follow t scan;
+       close ();
+       Way.matched way (Calculate.arrived t));
+    let found = give (Calculate.arrived t) (result t) in
     close ();
     found
   in
-  Option.bind (asked ?test ()) calculate
+  Option.map calculate (asked ?test ())
 
 let grouped w ?(collation : Collation.t option) ?passing selector by beginning ~give =
   let asked ?test () =

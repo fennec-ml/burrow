@@ -56,6 +56,10 @@ val of_grouping : ?collation:Collation.t -> ?test:Selector.test -> Grouping.t ->
 val result : documents:int -> total:(int -> Total.t) -> value:(int -> Bson.t) -> output -> Bson.t
 (** For a group of so many documents. *)
 
+val value : t -> int -> Bson.t -> Bson.t
+(** What a document has in the field with this number, as an expression finds it: an array on the way makes one of all that is in it, and {!Fold.missing}
+    is for nothing. With [elements] it is an array of all these. *)
+
 (** {2 A distinct} *)
 
 val of_values : ?collation:Collation.t -> ?test:Selector.test -> Path.t -> t option

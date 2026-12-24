@@ -9,6 +9,9 @@ let kinds = 13
 let wide = [ 9007199254740991L; 9007199254740992L; 9007199254740993L; 9007199254740995L; 5L; -9007199254740995L; Int64.min_int; Int64.max_int ]
 let wide_floats = [ 9007199254740992.; 9007199254740994.; 9007199254740996.; -9007199254740996.; 9223372036854775808.; -9223372036854775808. ]
 
+(* a group does not have them beside its other values *)
+let long = List.map (String.make 400) [ 'c'; 'd' ]
+
 (* numbers of one kind, a few texts, or anything *)
 let value = function
   | 0 -> Bson.Float (float_of_int (Random.int 9) /. 2.)
@@ -16,7 +19,7 @@ let value = function
   | 2 -> if Random.int 5 = 0 then Float (pick [ 0.; -0.; nan; 2.; infinity; neg_infinity; 1e300; 0.1 ]) else Int (Random.int 9)
   | 3 -> if Random.int 4 = 0 then Float (pick wide_floats) else Int64 (pick wide)
   | 4 -> Date (Int64.of_int (Random.int 9))
-  | 5 -> String (pick [ "a"; "b"; "a longer one, of more than eight" ])
+  | 5 -> String (pick [ "a"; "b"; "a longer one, of more than eight"; pick long ])
   | 6 -> Bool (Random.bool ())
   | 7 -> Decimal128 (pick [ "19.99"; "5"; "5.00"; "0.1"; "-0.00"; "1E+3"; "-4.50"; "0.5" ])
   | 8 -> Random_numbers.(decimal (any_decimal ()))

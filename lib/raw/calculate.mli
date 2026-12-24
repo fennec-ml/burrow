@@ -1,4 +1,5 @@
-(** Calculating where the documents lie, many of them at once. *)
+(** Calculating where the documents lie, many of them at once. What only OCaml knows of a value it is asked for, and then all goes on with that: what a
+    DBPointer on the way to a field has there, or what a letter is to a collation that has not been met before. *)
 
 type t
 
@@ -11,22 +12,24 @@ val close : t -> unit
 
 (** {2 What comes to it}
 
-    Each of these can come after the other. They are [false] if there is something that only OCaml knows, like the values of an array on the way to a field
-    that is grouped by, or with a collation a letter that is not an English one: then all has to begin again there. *)
+    Each of these can come after the other. *)
 
-val follow : t -> Scan.t -> bool
+val follow : t -> Scan.t -> unit
 (** All documents that this scan leads to, and that pass the test if there is one. *)
 
-val read : t -> Source.t -> bool
+val read : t -> Source.t -> unit
 (** The same with all of a source, which has the fields of {!Burrow_core.Query.Calculation.t} in the same order. *)
 
-val give : ?times:int -> ?passing:bool -> t -> Raw.t list -> bool
+val give : ?times:int -> ?passing:bool -> t -> Raw.t list -> unit
 (** The same with these, but nobody asks about those that are [sure] already.
     @param times for how many documents each of them stands, whose number is all that an output wants of them
     @param passing they are gone when the next ones come, as {!Columns.documents} are *)
 
 val arrived : t -> int
 (** How many documents have counted. *)
+
+val odd : t -> int
+(** How many values C has asked OCaml for. *)
 
 (** {2 What comes of it}
 

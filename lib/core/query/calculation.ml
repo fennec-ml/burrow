@@ -105,6 +105,15 @@ let result ~documents ~total ~value = function
 
 (* ---- the values of a field ------------------------------------------------------------------------------ *)
 
+let value t n =
+  match t.elements with
+  | Some path when Array.mem n t.by ->
+    fun doc ->
+      let all = ref [] in
+      Path.keys path doc (function Some v when v != Path.empty -> all := v :: !all | _ -> ());
+      Bson.Array (List.rev !all)
+  | _ -> Expr.run (Expr.compile (String ("$" ^ Path.to_string t.fields.(n))))
+
 let of_values ?collation ?test path =
   if is_long path then None
   else

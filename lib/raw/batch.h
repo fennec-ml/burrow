@@ -114,6 +114,7 @@ typedef struct {
     LONGS    /* whole numbers or dates, all of one type */
   } form;
   uint8_t type;       /* LONGS: that one */
+  uint8_t passing;    /* what the slots point to goes with the batch, though its documents stay */
   uint32_t count;     /* CODES: so many slots, 256 at most, which can be equal */
   const slot *slots;
   const uint8_t *codes;
@@ -178,6 +179,7 @@ static inline uint64_t types_in(const vector *v, const uint64_t *rows, uint32_t 
 typedef struct {
   uint32_t rows;
   int passing;
+  int plain;              /* none of the values is INSIDE or ODD, so nobody has to look for them */
   size_t size;            /* about how many bytes all values have together at most, for a call should not take long */
   uint64_t first;         /* The place of the first row among all, and the others follow it. So they come in one order, in which numbers are added. */
   const uint64_t *chosen; /* a bit for each row that counts, or NULL for all */
@@ -185,6 +187,9 @@ typedef struct {
   const vector *fields;   /* in the order in which they are asked for */
   const item *documents;  /* of each row; or NULL, and then its source finds one that is wanted */
 } batch;
+
+/* whether what this field points to has to be copied, if it is kept for longer */
+static inline int goes_by(const batch *b, const vector *v) { return b->passing || v->passing; }
 
 /* Who gives them, one after the other. No call takes long, for other domains wait: so there can be no rows in one before the end. What these answer is
    0, MDB_NOTFOUND at the end, or what went wrong. They raise nothing and touch no value of OCaml, so that a thread of C can call them. */

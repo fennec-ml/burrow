@@ -2,7 +2,7 @@
    may be. C has the stack of its thread for them, and that of a domain is small. *)
 open Support
 
-let int32 n = let b = Bytes.create 4 in Bytes.set_int32_le b 0 (Int32.of_int n); Bytes.to_string b
+let int32 = By_hand.int32
 
 (* So many levels: {a: {a: ...}}, or {a: [[...]]} where the elements are documents or arrays, whatever they are called. *)
 let nested ~kind n =
@@ -74,13 +74,26 @@ let%test_unit "orders, groups and entries of too many levels are left to OCaml" 
         scanned (fun scan ->
             let left = Filling.take filling scan (Query.Key.spec ~name:"i" spec) Own in
             check "entries, or given back" (Filling.count filling + List.length left >= List.length raws));
-        let grouping, _ = Option.get (Query.Aggregate.grouping (Query.Aggregate.compile [ d [ ("$group", d [ ("_id", name); ("most", d [ ("$max", name) ]) ]) ] ])) in
-        let one_by_one asked =
-          let given raw = let t = Calculate.begin_ ~matches:(fun _ -> true) asked in Fun.protect ~finally:(fun () -> Calculate.close t) (fun () -> Calculate.give t [ raw ]) in
-          List.map given raws
+        let pipeline = Query.Aggregate.compile [ d [ ("$group", d [ ("_id", name); ("most", d [ ("$max", name) ]) ]) ] ] in
+        let grouping, _ = Option.get (Query.Aggregate.grouping pipeline) in
+        let compare_all asked expected got =
+          let calculated raw =
+            let t = Calculate.begin_ ~matches:(fun _ -> true) asked in
+            Fun.protect ~finally:(fun () -> Calculate.close t) (fun () -> Calculate.give t [ raw ]; List.of_seq (got t))
+          in
+          let one (raw, doc) =
+            match (doc, answer (fun () -> calculated raw)) with
+            | Some doc, Some got -> same ("grouped by " ^ field) ~expected:(Array (expected doc)) ~got:(Array got)
+            | Some _, None -> fail "it is not too deep"
+            (* without the document around it, what is there can be no deeper than is allowed *)
+            | None, _ -> ()
+          in
+          List.iter one docs
         in
-        let read grouped = List.iter2 (fun (_, doc) grouped -> check "not what no one can read" (doc <> None || field <> "a" || not grouped)) docs grouped in
-        Option.iter (fun (asked, _) -> read (one_by_one asked)) (Query.Calculation.of_grouping grouping);
-        Option.iter (fun asked -> ignore (one_by_one asked)) (Query.Calculation.of_values (Query.Path.parse field))
+        Option.iter
+          (fun (asked, outputs) -> compare_all asked (fun doc -> Query.Aggregate.run pipeline (Seq.return doc)) (fun t -> Calculate.groups t grouping outputs))
+          (Query.Calculation.of_grouping grouping);
+        let path = Query.Path.parse field in
+        Option.iter (fun asked -> compare_all asked (fun doc -> Query.Distinct.values path (Seq.return doc)) Calculate.values) (Query.Calculation.of_values path)
       in
       List.iter by [ "a"; path "a" 100; path "a" 199; path "0" 60 ])

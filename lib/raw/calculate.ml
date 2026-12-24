@@ -1,6 +1,14 @@
 open Query
 
-type t = { handle : nativeint; collation : Collation.t option; pace : unit -> unit; matches : Raw.t -> bool }
+type t = {
+  handle : nativeint;
+  asked : Calculation.t;
+  collation : Collation.t option;
+  pace : unit -> unit;
+  matches : Raw.t -> bool;
+  value : (Bson.t -> Bson.t) Lazy.t array;  (* of each field *)
+  mutable odd : int;
+}
 
 (* which only C makes: a value, and a sum *)
 type state =
@@ -9,7 +17,7 @@ type state =
 [@@warning "-unused-constructor"]
 
 type group = { documents : int; by : state list; states : state list }
-type stage = At_end | More | In_doubt | Given_up [@@warning "-unused-constructor"]
+type stage = At_end | More | In_doubt | Odd_values | Unwritten | Too_much_for_one [@@warning "-unused-constructor"]
 
 external begin_ : Calculation.t -> Collation.t option -> nativeint = "burrow_calculate_begin"
 external close : nativeint -> unit = "burrow_calculate_close" [@@noalloc]
@@ -19,22 +27,54 @@ external give : nativeint -> int -> bool -> Raw.t list -> unit = "burrow_calcula
 external go_on : nativeint -> Collation.t option -> stage = "burrow_calculate_go_on"
 external doubted : nativeint -> Raw.t list = "burrow_calculate_doubted"
 external let_in : nativeint -> int -> unit = "burrow_calculate_let_in" [@@noalloc]
+external odd : nativeint -> Raw.t list * int list list = "burrow_calculate_odd"
+external known : nativeint -> string list -> unit = "burrow_calculate_known"
+external unwritten : nativeint -> state list = "burrow_calculate_unwritten"
+external write : nativeint -> string list -> unit = "burrow_calculate_write"
 external arrived : nativeint -> int = "burrow_calculate_arrived" [@@noalloc]
 external next : nativeint -> group list = "burrow_calculate_next"
 
-let begin_ ?collation ?(pace = Pace.now) ~matches asked = { handle = begin_ asked collation; collation; pace; matches }
+let begin_ ?collation ?(pace = Pace.now) ~matches (asked : Calculation.t) =
+  let value = Array.init (Array.length asked.fields) (fun n -> lazy (Calculation.value asked n)) in
+  { handle = begin_ asked collation; asked; collation; pace; matches; value; odd = 0 }
+
 let close t = close t.handle
 let arrived t = arrived t.handle
+let odd_values = odd
+let odd t = t.odd
+let missing = function Place { kind = 0; _ } -> true | _ -> false
+let value = function Place { at; size; kind } -> Raw.value ~at ~size ~kind | Total _ -> Null
+
+(* What each of them has in its fields, one behind the other as C reads it: what has a name is no value. *)
+let of_odd t (raws, fields) =
+  let last = ref ([], Raw.decode ~only:[]) in
+  let of_one raw fields =
+    if fst !last != fields then last := (fields, Raw.decode ~only:(List.map (fun n -> Path.to_string t.asked.fields.(n)) fields));
+    let doc = snd !last raw in
+    t.odd <- t.odd + List.length fields;
+    List.map (fun n -> match Lazy.force t.value.(n) doc with v when v == Fold.missing -> ("missing", Bson.Null) | v -> ("", v)) fields
+  in
+  let all = List.concat (List.map2 of_one raws fields) in
+  (* together they can have more bytes than one document can *)
+  try [ Codec.encode (Document all) ] with Refused.Refused (10334, _) -> List.map (fun field -> Codec.encode (Document [ field ])) all
 
 let rec go t =
   t.pace ();
   match go_on t.handle t.collation with
-  | At_end -> true
-  | Given_up -> false
+  | At_end -> ()
   | More -> go t
   | In_doubt ->
     List.iteri (fun n raw -> if t.matches raw then let_in t.handle n) (doubted t.handle);
     go t
+  | Odd_values ->
+    known t.handle (of_odd t (odd_values t.handle));
+    go t
+  | Unwritten ->
+    let all = unwritten t.handle in
+    t.odd <- t.odd + List.length all;
+    write t.handle (List.map (fun v -> Key_codec.encode (Collation.value t.collation (value v))) all);
+    go t
+  | Too_much_for_one -> Refused.refuse 13548 "a document has more than 125 MB in the fields that it is grouped by"
 
 let follow t scan = follow t.handle scan; go t
 let read t source = read t.handle source; go t
@@ -42,8 +82,6 @@ let give ?(times = 1) ?(passing = false) t raws = give t.handle times passing ra
 
 (* ---- what comes of it ----------------------------------------------------------------------------------- *)
 
-let missing = function Place { kind = 0; _ } -> true | _ -> false
-let value = function Place { at; size; kind } -> Raw.value ~at ~size ~kind | Total _ -> Null
 let decimal at = Bson.decimal (Raw.value ~at ~size:16 ~kind:0x13)
 
 let total = function

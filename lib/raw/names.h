@@ -84,6 +84,8 @@
 #define group_rows burrow_group_rows
 #define groups_of burrow_groups_of
 #define next_groups burrow_next_groups
+#define unwritten burrow_unwritten
+#define write_them burrow_write_them
 /* key.h */
 #define behind_any burrow_behind_any
 #define encode burrow_encode
@@ -97,6 +99,7 @@
 #define value_at burrow_value_at
 #define values_at burrow_values_at
 #define values_in_part burrow_values_in_part
+#define values_inside burrow_values_inside
 /* scan.h */
 #define items_of burrow_items_of
 #define next_documents burrow_next_documents

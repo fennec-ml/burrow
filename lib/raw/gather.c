@@ -28,6 +28,7 @@ struct level {
   uint32_t count, shift;
   uint32_t *places;     /* by the start of a name: who it can be, or 0 */
   document_in *documents;
+  int *plain;           /* that of the gathering */
 };
 
 typedef struct { level top; uint32_t *under; int planted; } tree;
@@ -41,6 +42,7 @@ struct gathering {
   value paths;
   uint32_t fields, first; /* so many of them decide */
   int lazily;             /* the others come when that is done */
+  int plain;              /* as in the batch */
   uint64_t batches, many;
   double costs[PASSES], chosen; /* of a document, and how many of them count: as it was the last time */
   vector *vectors;
@@ -79,6 +81,7 @@ static int make_room(gathering *g, level *l) {
   l->places = places;
   l->wanted = more;
   l->shift = 64 - bits;
+  l->plain = &g->plain;
   for (uint32_t n = 1; n <= l->count; n++) put_in_place(l, n, g->many);
   return l->documents || (l->documents = allot(g->all, g->room * sizeof(document_in)));
 }
@@ -194,6 +197,7 @@ static inline uint32_t size_of_name(bytes name, bytes end, uint64_t zeros_in_sta
 }
 
 static void only_ocaml_knows(const level *l, uint32_t row) {
+  *l->plain = 0;
   for (uint32_t n = 1; n <= l->count; n++) if (l->wanted[n].found[row].type == ABSENT) l->wanted[n].found[row].type = ODD;
 }
 
@@ -279,7 +283,8 @@ static void clear(const level *l, const document_in *documents, uint32_t n) {
   }
 }
 
-static inline void put_under(gathering *g, const tree *t, const wanted *w, uint32_t row, slot s) {
+static void put_under(gathering *g, const tree *t, const wanted *w, uint32_t row, slot s) {
+  g->plain = 0;
   for (uint32_t i = w->under; i < w->end; i++) g->slots[(size_t)t->under[i] * g->room + row] = s;
 }
 
@@ -321,8 +326,9 @@ static int gather(gathering *g, int which, const item *documents, const uint64_t
   uint32_t whole = 0;
   for_each_row(row, rows, n) {
     const raw doc = document(&documents[row]);
-    if (is_whole_document(doc.at, doc.size)) in[whole++] = (document_in){ doc.at + 4, doc.at + doc.size - 1, row };
-    else for (uint32_t f = 0; f < g->fields; f++) g->slots[(size_t)f * g->room + row] = (slot){ .type = ODD, .at = nothing.at };
+    if (is_whole_document(doc.at, doc.size)) { in[whole++] = (document_in){ doc.at + 4, doc.at + doc.size - 1, row }; continue; }
+    g->plain = 0;
+    for (uint32_t f = 0; f < g->fields; f++) g->slots[(size_t)f * g->room + row] = (slot){ .type = ODD, .at = nothing.at };
   }
   if (whole == 0) return 1;
   clear(&t->top, in, whole);
@@ -340,15 +346,20 @@ int gather_rows(gathering *g, const item *documents, uint32_t rows, batch *b) {
   for (uint32_t i = 0; i < rows; i++) b->size += documents[i].document.mv_size;
   b->fields = g->vectors;
   b->documents = documents;
+  b->plain = g->plain = 1;
   g->lazily = 0;
   if (rows == 0) return 1;
   turn = g->batches++ % NOW_AND_THEN;
   g->lazily = g->first > 0 && g->first < g->fields && turn != 1 && (turn == 0 || g->costs[DECIDING] + g->chosen * g->costs[OTHERS] < g->costs[ALL]);
   set_all(all, rows);
-  return (rows <= g->room || make_room_for(g, rows)) && gather(g, g->lazily ? DECIDING : ALL, documents, all, rows);
+  if ((rows > g->room && !make_room_for(g, rows)) || !gather(g, g->lazily ? DECIDING : ALL, documents, all, rows)) return 0;
+  b->plain = g->plain;
+  return 1;
 }
 
 int gather_others(gathering *g, batch *b) {
   if (g->first > 0 && b->rows > 0) g->chosen = (double)count_bits(b->chosen, b->rows) / b->rows;
-  return !g->lazily || gather(g, OTHERS, b->documents, b->chosen, b->rows);
+  if (g->lazily && !gather(g, OTHERS, b->documents, b->chosen, b->rows)) return 0;
+  b->plain = g->plain;
+  return 1;
 }

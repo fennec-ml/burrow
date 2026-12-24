@@ -7,6 +7,7 @@
 #include <errno.h>
 
 #include "arena.h"
+#include "buffer.h"
 #include "collate.h"
 #include "condition.h"
 #include "gather.h"
@@ -30,32 +31,57 @@ typedef struct {
   uint64_t first, sure[WORDS];
 } documents;
 
-/* what is to be done next, with all rows of the batch or with those from [done] on */
-enum stage { READ, DECIDE, FILL, GROUP, OVER };
+/* What is to be done next, with all rows of the batch or with those from [done] on. LOOK: for values that only OCaml knows. UNWIND: the next values of a distinct,
+   of which a row can have many. */
+enum stage { READ, DECIDE, FILL, LOOK, UNWIND, GROUP, OVER };
+
+/* What the groups need to know of a field: its values, and also what it is where there is an array on the way. */
+enum { VALUES = 1, OF_ARRAYS = 2 };
+
+/* For a distinct: each value at the path is a row, and so many of them are [grouped]. */
+typedef struct {
+  value path;
+  int field;
+  trail *trail; /* through the arrays of row [done] if [is_open] */
+  int is_open;
+  slot *slots; /* ROWS of them, once a row has more than one */
+  vector values;
+  batch rows;
+  uint32_t grouped;
+  uint64_t all[WORDS];
+} each;
+
+/* The rows of a field of which only OCaml knows what they have there. */
+typedef struct { uint32_t field; uint64_t rows[WORDS]; } odd_ones;
 
 typedef struct {
   arena *asked;
   const condition *condition; /* or NULL: every row counts */
   value letters;              /* of the collation, or 0: good for the call that has set it */
   value *of_test;             /* and where the test has them */
-  value elements;             /* a path, or 0, and its field */
-  int of_elements;
+  uint32_t fields;
+  value *paths;
+  uint8_t *needs;             /* of each field */
   documents own;
   source *from;               /* that, or one that somebody else has */
   item *found;                /* the documents of a batch, ROWS of them, if somebody asks for them who has none */
   int whole;                  /* there are folds of them */
   groups *groups;
-  uint32_t folds;             /* and fields to group by */
+  each *each;                 /* or NULL */
   int64_t times;
   enum stage stage;
   batch now;
-  uint32_t done, at_once;
-  size_t in_row;              /* what is done of a row with many elements, see values_in_part */
-  slot *values;               /* ROWS of them, once there are such rows */
-  uint32_t n_values;
-  enum outcome of_values;
+  uint32_t done, at_once, together; /* so many rows are decided at once at most, and grouped */
   uint64_t chosen[WORDS], doubted[WORDS];
   size_t arrived;
+  int is_known;               /* OCaml has said all of the batch that only it knows */
+  odd_ones *odd;              /* that of each field that has some, */
+  uint32_t n_odd;
+  uint64_t asking[WORDS];     /* and the rows of which it is asked */
+  vector *vectors;            /* those of the batch, with [slots] of fields of which OCaml has said something */
+  slot **slots;
+  arena *made;                /* what these have, for this batch */
+  buffer room;
 } calculation;
 
 #define Calculation_val(v) ((calculation *)Nativeint_val(v))
@@ -92,21 +118,36 @@ static int fill_batch(source *s, batch *b) { return gather_others(((documents *)
 
 /* ---- one batch --------------------------------------------------------------------------------------------- */
 
-/* the documents of these rows, each in its place, from the batch or from its source */
-static int find_documents(calculation *c, const uint64_t *rows) {
+/* The documents of these rows, each in its place, from the batch or from its source. Once they have [most] bytes the others leave the rows. */
+static int find_documents(calculation *c, uint64_t *rows, size_t most) {
+  size_t size = 0;
   if (!c->found && !(c->found = malloc(ROWS * sizeof(item)))) return ENOMEM;
   for_each_row(row, rows, c->now.rows) {
-    if (c->now.documents) { c->found[row] = c->now.documents[row]; continue; }
-    const int rc = c->from->document(c->from, row, &c->found[row]);
-    if (rc != MDB_SUCCESS) return rc;
+    if (size >= most) { rows[row / 64] &= ~(1ull << row % 64); continue; }
+    if (c->now.documents) c->found[row] = c->now.documents[row];
+    else {
+      const int rc = c->from->document(c->from, row, &c->found[row]);
+      if (rc != MDB_SUCCESS) return rc;
+    }
+    size += c->found[row].document.mv_size;
   }
   return MDB_SUCCESS;
 }
 
-/* the rows from [done] on, so many at most, of those that have a bit */
-static void window(const calculation *c, uint32_t some, const uint64_t *of, uint64_t *rows) {
-  const uint32_t from = c->done, to = from + some;
-  for (uint32_t w = 0; w < words(c->now.rows); w++) {
+/* Those of the rows, one after the other. */
+static value list_of_documents(calculation *c, uint64_t *rows, size_t most) {
+  uint32_t n = 0;
+  const int rc = find_documents(c, rows, most);
+  if (rc == ENOMEM) caml_raise_out_of_memory();
+  check(rc);
+  for_each_row(row, rows, c->now.rows) c->found[n++] = c->found[row];
+  return raw_list(c->found, n);
+}
+
+/* some of these [n] rows, from this one on, of those that have a bit */
+static void window(uint32_t from, uint32_t some, uint32_t n, const uint64_t *of, uint64_t *rows) {
+  const uint32_t to = from + some;
+  for (uint32_t w = 0; w < words(n); w++) {
     const uint32_t first = 64 * w;
     uint64_t in = to <= first || from >= first + 64 ? 0 : ~0ull;
     if (in && from > first) in &= ~0ull << (from - first);
@@ -121,7 +162,7 @@ static size_t decide(calculation *c) {
   uint64_t open[WORDS], passed[WORDS], maybe[WORDS];
   size_t work = 0;
   const uint32_t left = c->now.rows - c->done, some = c->at_once < left ? c->at_once : left;
-  window(c, some, c->chosen, open);
+  window(c->done, some, c->now.rows, c->chosen, open);
   for (uint32_t w = 0; w < words(c->now.rows); w++) if (c->now.sure) open[w] &= ~c->now.sure[w];
   ask_rows(c->condition, c->now.fields, c->now.rows, open, passed, maybe, &work);
   if (work > TOO_MUCH / 2) c->at_once = some / 8 + 1;
@@ -135,88 +176,172 @@ static size_t decide(calculation *c) {
   return work;
 }
 
-/* These rows of a batch with one field, in which the values of a distinct are. */
-static enum outcome group_these(calculation *c, const vector *v, const uint64_t *rows, uint32_t n) {
-  const batch b = { .rows = n, .passing = c->now.passing, .fields = v };
-  return group_rows(c->groups, &b, rows, 1, c->letters);
+/* ---- what only OCaml knows ------------------------------------------------------------------------------------ */
+
+static const slot nothing = { .type = ABSENT, .at = (bytes) "" };
+
+/* The slots of a field in which something else can be put than its source has there, for as long as the batch is there. NULL without memory. */
+static slot *own_slots(calculation *c, uint32_t field) {
+  if (!c->slots) {
+    const size_t size = c->fields * sizeof(slot *);
+    if (!(c->vectors = allot(&c->asked, c->fields * sizeof(vector))) || !(c->slots = allot(&c->asked, size))) return NULL;
+    memset(c->slots, 0, size);
+  }
+  if (!c->slots[field] && !(c->slots[field] = allot(&c->asked, ROWS * sizeof(slot)))) return NULL;
+  if (c->now.fields != c->vectors) c->now.fields = memcpy(c->vectors, c->now.fields, c->fields * sizeof(vector));
+  vector *v = &c->vectors[field];
+  slot *own = c->slots[field];
+  if (v->slots == own) return own;
+  for_each_row(row, c->chosen, c->now.rows) own[row] = slot_at(v, row);
+  *v = (vector){ .form = SLOTS, .passing = 1, .slots = own };
+  return own;
 }
 
-static enum outcome group_values(calculation *c) {
-  const vector v = { .form = SLOTS, .slots = c->values };
-  const uint32_t n = c->n_values;
-  uint64_t all[WORDS];
-  set_all(all, n);
-  c->n_values = 0;
-  return group_these(c, &v, all, n);
+/* Where there is an array on the way to a field, that has one with all that is in it at the rest of the path. PAUSE: there are more of them. */
+static enum outcome make_arrays(calculation *c, uint32_t field, size_t *work) {
+  slot *own = own_slots(c, field);
+  if (!own) return NO_MEMORY;
+  for_each_row(row, c->chosen, c->now.rows) {
+    slot *s = &own[row];
+    value path = c->paths[field];
+    if (s->type != INSIDE) continue;
+    if (*work > BYTES) return PAUSE;
+    *work += s->size;
+    for (uint32_t names = s->names; names > 0; names--) path = rest_of(path);
+    c->room.size = 0;
+    if (!more(&c->room, s->size)) return NO_MEMORY;
+    const uint32_t size = values_inside(path, (raw){ s->at, s->size, ARRAY }, c->room.at);
+    const uint8_t *at = size ? keep(&c->made, c->room.at, size) : nothing.at;
+    if (!at) return NO_MEMORY;
+    *s = (slot){ .type = size ? ARRAY : ODD, .size = size, .at = at };
+  }
+  return DONE;
 }
 
-static int visit(void *context, raw v) {
-  calculation *c = context;
-  if (v.type == ABSENT || v.type == EMPTY) return 1;
-  c->values[c->n_values++] = as_slot(v);
-  return c->n_values < ROWS || (c->of_values = group_values(c)) == DONE;
+/* What only OCaml knows, of all fields at once, for it is slow to read a document and is to do it once. */
+static enum outcome look(calculation *c) {
+  const uint32_t n = c->now.rows;
+  size_t work = 0;
+  c->n_odd = 0;
+  memset(c->asking, 0, sizeof c->asking);
+  for (uint32_t i = 0; i < c->fields; i++) {
+    uint64_t any = 0, types = c->needs[i] ? types_in(&c->now.fields[i], c->chosen, n) : 0;
+    if (c->needs[i] & OF_ARRAYS && types & ONE_TYPE(INSIDE)) {
+      const enum outcome o = make_arrays(c, i, &work);
+      if (o != DONE) return o;
+      types = types_in(&c->now.fields[i], c->chosen, n);
+    }
+    if (!(types & ONE_TYPE(ODD))) continue;
+    if (!c->odd && !(c->odd = allot(&c->asked, c->fields * sizeof(odd_ones)))) return NO_MEMORY;
+    odd_ones *o = &c->odd[c->n_odd];
+    for (uint32_t w = 0; w < words(n); w++) {
+      slot made[64];
+      o->rows[w] = c->chosen[w] ? c->chosen[w] & of_types(ONE_TYPE(ODD), word_of(&c->now.fields[i], w, c->chosen[w], made), rows_in(w, n)) : 0;
+      c->asking[w] |= o->rows[w];
+      any |= o->rows[w];
+    }
+    if (!any) continue;
+    o->field = i;
+    c->n_odd++;
+  }
+  return c->n_odd > 0 ? ASKS : DONE;
 }
 
-/* All values that the rows have, in their order. Mostly each has one. But some can have an array with up to a million of them, and then all values become rows
-   of batches of their own. */
-static enum outcome group_elements(calculation *c) {
-  const vector *v = &c->now.fields[c->of_elements];
-  size_t size = 0;
-  if (c->done == 0 && !c->in_row) {
-    const uint64_t types = types_in(v, c->chosen, c->now.rows);
-    if (!(types & (ONE_TYPE(ARRAY) | ONE_TYPE(INSIDE) | ONE_TYPE(ODD)))) {
-      uint64_t rows[WORDS], here = ~ONE_TYPE(ABSENT);
-      for (uint32_t w = 0; w < words(c->now.rows); w++) {
-        slot made[64];
-        rows[w] = types & ~here && c->chosen[w] ? c->chosen[w] & of_types(here, word_of(v, w, c->chosen[w], made), rows_in(w, c->now.rows)) : c->chosen[w];
+static int have_the_same_odd(const calculation *c, uint32_t a, uint32_t b) {
+  for (uint32_t i = 0; i < c->n_odd; i++) if (has_bit(c->odd[i].rows, a) != has_bit(c->odd[i].rows, b)) return 0;
+  return 1;
+}
+
+/* ---- the values of a distinct ----------------------------------------------------------------------------------- */
+
+/* Mostly each row has one value, and then they are it already, but for the rows that have none. */
+static void begin_each(calculation *c) {
+  each *e = c->each;
+  const vector *v = &c->now.fields[e->field];
+  const uint64_t types = types_in(v, c->chosen, c->now.rows);
+  e->rows = (batch){ .rows = 0 };
+  e->grouped = 0;
+  e->is_open = 0;
+  if (types & (ONE_TYPE(ARRAY) | ONE_TYPE(INSIDE))) return;
+  for (uint32_t w = 0; w < words(c->now.rows); w++) {
+    slot made[64];
+    e->all[w] = c->chosen[w];
+    if (types & ONE_TYPE(ABSENT) && e->all[w]) e->all[w] &= ~of_types(ONE_TYPE(ABSENT), word_of(v, w, e->all[w], made), rows_in(w, c->now.rows));
+  }
+  e->rows = (batch){ .rows = c->now.rows, .passing = c->now.passing, .fields = v };
+  c->done = c->now.rows;
+}
+
+/* The next ones, as many as there is room for. ASKS: only OCaml knows what is in row [done]. */
+static enum outcome next_ones(calculation *c) {
+  each *e = c->each;
+  uint32_t n = 0;
+  if (!e->slots && !(e->slots = allot(&c->asked, ROWS * sizeof(slot)))) return NO_MEMORY;
+  for (uint32_t steps = 0; steps < STEPS && n < ROWS && c->done < c->now.rows; steps++) {
+    raw v;
+    if (!e->is_open) {
+      const slot s = has_bit(c->chosen, c->done) ? slot_at(&c->now.fields[e->field], c->done) : nothing;
+      value path = 0;
+      if (s.type == ODD) { if (n > 0) break; return ASKS; }
+      if (s.type != INSIDE && s.type != ARRAY) {
+        if (s.type != ABSENT) e->slots[n++] = s;
+        c->done++;
+        continue;
       }
-      c->done = c->now.rows;
-      return group_these(c, v, rows, c->now.rows);
+      if (s.type == INSIDE) {
+        path = e->path;
+        for (uint32_t names = s.names; names > 0; names--) path = rest_of(path);
+      }
+      begin_trail(e->trail, path, (raw){ s.at, s.size, ARRAY });
+      e->is_open = 1;
     }
-  }
-  if (!c->values && !(c->values = malloc(ROWS * sizeof(slot)))) return NO_MEMORY;
-  c->of_values = DONE;
-  for (; c->done < c->now.rows && size < PART; c->done++) {
-    if (!has_bit(c->chosen, c->done)) continue;
-    const slot s = slot_at(v, c->done);
-    uint8_t room[8];
-    value path = 0;
-    if (s.type == ODD) return NOT_KNOWN;
-    if (s.type == INSIDE) {
-      path = c->elements;
-      for (uint32_t names = s.names; names > 0; names--) path = rest_of(path);
+    const int found = next_value(e->trail, &v);
+    if (found == FOUND) {
+      if (v.type != ABSENT) e->slots[n++] = as_slot(v);
+      continue;
     }
-    if (s.type != INSIDE && s.type != ARRAY) { if (!visit(c, as_raw(&s, room))) return c->of_values; continue; }
-    if (!values_in_part(path, (raw){ s.at, s.size, ARRAY }, &c->in_row, visit, c)) return c->of_values == DONE ? NOT_KNOWN : c->of_values;
-    if (c->in_row) break;
-    size += s.size;
+    e->is_open = 0;
+    if (found == END) { c->done++; continue; }
+    slot *own = own_slots(c, (uint32_t)e->field);
+    if (!own) return NO_MEMORY;
+    own[c->done].type = ODD;
   }
-  return c->n_values ? group_values(c) : DONE;
+  e->values = (vector){ .form = SLOTS, .passing = c->now.fields[e->field].passing, .slots = e->slots };
+  e->rows = (batch){ .rows = n, .passing = c->now.passing, .fields = &e->values };
+  e->grouped = 0;
+  set_all(e->all, n);
+  return DONE;
 }
 
-static enum outcome group_some(calculation *c) {
+/* ---- the groups --------------------------------------------------------------------------------------------------- */
+
+/* The next rows of a batch from [*done] on. */
+static enum outcome group_some(calculation *c, const batch *b, const uint64_t *chosen, uint32_t *done) {
   uint64_t rows[WORDS];
-  if (c->elements) return group_elements(c);
-  const size_t each = (c->now.size / c->now.rows + 1) * (c->folds + 1), most = 4 * (size_t)BYTES / each + 1;
-  const uint32_t left = c->now.rows - c->done, some = most < left ? (uint32_t)most : left;
-  window(c, some, c->chosen, rows);
-  c->done += some;
-  return group_rows(c->groups, &c->now, rows, c->times, c->letters);
+  const uint32_t left = b->rows - *done, some = c->together < left ? c->together : left;
+  window(*done, some, b->rows, chosen, rows);
+  const enum outcome o = group_rows(c->groups, b, rows, c->times, c->letters);
+  if (o == DONE) *done += some;
+  if (o == TOO_LARGE) c->together = some / 2;
+  return o;
 }
 
 /* ---- the whole ----------------------------------------------------------------------------------------------- */
 
-/* for OCaml: all is done, there is more to do, it is to say which of the doubted documents count, or it has to do it all */
-enum { AT_END, MORE, IN_DOUBT, GIVEN_UP };
+/* For OCaml: all is done, there is more to do, or it is to say which of the doubted documents count, what the odd rows have, or what the keys of some values are.
+   Or the keys of one row are larger than any document. */
+enum { AT_END, MORE, IN_DOUBT, ODD_VALUES, UNWRITTEN, TOO_MUCH_FOR_ONE };
 
 static int go_on(calculation *c, int *rc) {
   source *from = c->from;
   size_t steps = 0;
   while (steps < STEPS) switch (c->stage) {
     case READ:
+      forget(c->made);
+      c->made = NULL;
       *rc = from->next(from, &c->now);
       if (*rc == MDB_NOTFOUND) { *rc = MDB_SUCCESS; c->stage = OVER; break; }
-      if (*rc != MDB_SUCCESS) return GIVEN_UP;
+      if (*rc != MDB_SUCCESS) return MORE;
       steps += c->now.rows + c->now.size / (BYTES / STEPS) + 1;
       if (c->now.rows == 0) break;
       if (c->now.chosen) memcpy(c->chosen, c->now.chosen, words(c->now.rows) * 8);
@@ -234,21 +359,48 @@ static int go_on(calculation *c, int *rc) {
     case FILL:
       c->now.chosen = c->chosen;
       c->arrived += count_bits(c->chosen, c->now.rows);
-      if (from->fill && (*rc = from->fill(from, &c->now)) != MDB_SUCCESS) return GIVEN_UP;
+      if (from->fill && (*rc = from->fill(from, &c->now)) != MDB_SUCCESS) return MORE;
+      c->done = 0;
+      c->is_known = c->now.plain;
+      if (c->together < ROWS) c->together += c->together / 4 + 1;
+      c->stage = LOOK;
+      break;
+    case LOOK:
+      if (!c->is_known) switch (look(c)) {
+        case ASKS: return ODD_VALUES;
+        case NO_MEMORY: *rc = ENOMEM; return MORE;
+        case PAUSE: return MORE;
+        default: break;
+      }
       if (c->whole && !c->now.documents) {
-        if ((*rc = find_documents(c, c->chosen)) != MDB_SUCCESS) return GIVEN_UP;
+        if ((*rc = find_documents(c, c->chosen, SIZE_MAX)) != MDB_SUCCESS) return MORE;
         c->now.documents = c->found;
       }
-      c->done = 0;
-      c->in_row = 0;
-      c->stage = GROUP;
+      if (c->each) begin_each(c);
+      c->stage = c->done < c->now.rows && c->each ? UNWIND : GROUP;
       break;
+    case UNWIND: {
+      const enum outcome o = next_ones(c);
+      steps += ROWS / 4;
+      if (o == NO_MEMORY) { *rc = ENOMEM; return MORE; }
+      if (o == ASKS) { c->is_known = 0; c->stage = LOOK; }
+      else if (c->each->rows.rows > 0) c->stage = GROUP;
+      else if (c->done == c->now.rows) c->stage = READ;
+      break;
+    }
     case GROUP: {
-      const enum outcome o = group_some(c);
-      if (o != DONE) { if (o == NO_MEMORY) *rc = ENOMEM; return GIVEN_UP; }
-      steps += c->now.rows / 4;
-      if (c->in_row) return MORE;
-      if (c->done == c->now.rows) c->stage = READ;
+      each *e = c->each;
+      const batch *b = e ? &e->rows : &c->now;
+      uint32_t *done = e ? &e->grouped : &c->done;
+      switch (group_some(c, b, e ? e->all : c->chosen, done)) {
+        case DONE: break;
+        case PAUSE: return MORE;
+        case ASKS: return UNWRITTEN;
+        case TOO_LARGE: return c->together > 0 ? MORE : TOO_MUCH_FOR_ONE;
+        case NO_MEMORY: *rc = ENOMEM; return MORE;
+      }
+      steps += b->rows / 4;
+      if (*done == b->rows) c->stage = !e || c->done == c->now.rows ? READ : UNWIND;
       break;
     }
     case OVER: return AT_END;
@@ -261,10 +413,21 @@ static int go_on(calculation *c, int *rc) {
 static void forget_calculation(calculation *c) {
   free(c->own.given);
   free(c->found);
-  free(c->values);
   forget_groups(c->groups);
+  forget(c->made);
+  free(c->room.at);
   forget(c->asked);
   free(c);
+}
+
+/* its values go to the groups by themselves, as the only field of their rows */
+static each *each_of(calculation *c, value path, int *by) {
+  each *e = allot(&c->asked, sizeof(each));
+  if (!e) return NULL;
+  *e = (each){ .path = path, .field = by[0], .trail = allot(&c->asked, size_of_trail(path)) };
+  c->needs[by[0]] = VALUES;
+  by[0] = 0;
+  return e->trail ? e : NULL;
 }
 
 static int begin(calculation *c, value asked, value collation) {
@@ -283,18 +446,21 @@ static int begin(calculation *c, value asked, value collation) {
   const uint32_t n_by = (uint32_t)Wosize_val(keys), n_folds = (uint32_t)Wosize_val(folds);
   int *by_fields = allot(&c->asked, n_by * sizeof(int) + 1);
   fold *all = allot(&c->asked, n_folds * sizeof(fold) + 1);
-  if (!by_fields || !all) return 0;
-  for (uint32_t i = 0; i < n_by; i++) by_fields[i] = Int_val(Field(keys, i));
+  c->fields = (uint32_t)Wosize_val(fields);
+  c->paths = Op_val(fields);
+  c->needs = allot(&c->asked, c->fields + 1);
+  if (!by_fields || !all || !c->needs) return 0;
+  memset(c->needs, 0, c->fields);
+  for (uint32_t i = 0; i < n_by; i++) {
+    by_fields[i] = Int_val(Field(keys, i));
+    c->needs[by_fields[i]] = VALUES | OF_ARRAYS;
+  }
   for (uint32_t i = 0; i < n_folds; i++) {
     all[i] = (fold){ Int_val(Field(Field(folds, i), 0)), Int_val(Field(Field(folds, i), 1)) };
-    c->whole |= all[i].field == WHOLE;
+    if (all[i].field == WHOLE) c->whole = 1;
+    else c->needs[all[i].field] |= all[i].kind == TOTAL ? VALUES : VALUES | OF_ARRAYS;
   }
-  c->folds = n_by + n_folds;
-  if (Is_some(Field(asked, ELEMENTS))) {
-    c->elements = Some_val(Field(asked, ELEMENTS));
-    c->of_elements = by_fields[0];
-    by_fields[0] = 0; /* see group_these */
-  }
+  if (Is_some(Field(asked, ELEMENTS)) && !(c->each = each_of(c, Some_val(Field(asked, ELEMENTS)), by_fields))) return 0;
   if (Is_some(Field(asked, TEST)) && !(c->condition = condition_of(Some_val(Field(asked, TEST)), &c->asked))) return 0;
   c->own.source = (source){ next_batch, fill_batch, NULL };
   c->own.gathering = gathering_of(fields, Int_val(Field(asked, DECIDING)), &c->asked);
@@ -306,7 +472,7 @@ value burrow_calculate_begin(value asked, value collation) {
   calculation *c = calloc(1, sizeof(calculation));
   if (!c) caml_raise_out_of_memory();
   c->stage = OVER;
-  c->at_once = ROWS;
+  c->at_once = c->together = ROWS;
   if (!begin(c, asked, collation)) { forget_calculation(c); caml_raise_out_of_memory(); }
   return caml_copy_nativeint((intnat)c);
 }
@@ -361,20 +527,68 @@ value burrow_calculate_go_on(value v, value collation) {
 }
 
 /* the documents that are in doubt, and that the one with this number among them counts */
-value burrow_calculate_doubted(value v) {
-  calculation *c = Calculation_val(v);
-  uint32_t n = 0;
-  const int rc = find_documents(c, c->doubted);
-  if (rc == ENOMEM) caml_raise_out_of_memory();
-  check(rc);
-  for_each_row(row, c->doubted, c->now.rows) c->found[n++] = c->found[row];
-  return raw_list(c->found, n);
-}
+value burrow_calculate_doubted(value v) { calculation *c = Calculation_val(v); return list_of_documents(c, c->doubted, SIZE_MAX); }
 
 value burrow_calculate_let_in(value v, value number) {
   calculation *c = Calculation_val(v);
   intnat left = Long_val(number);
   for_each_row(row, c->doubted, c->now.rows) if (left-- == 0) { set_bit(c->chosen, row); return Val_unit; }
+  return Val_unit;
+}
+
+static value pair(value a, value b) {
+  CAMLparam2(a, b);
+  value p = caml_alloc_small(2, 0);
+  Field(p, 0) = a;
+  Field(p, 1) = b;
+  CAMLreturn(p);
+}
+
+/* The documents of which only OCaml knows something, as many as can be read at once, and of each the numbers of the fields where that is: the same list if
+   those are the same as in the next one. */
+value burrow_calculate_odd(value v) {
+  CAMLparam0();
+  CAMLlocal3(documents, fields, of_one);
+  calculation *c = Calculation_val(v);
+  uint32_t rows[ROWS], n = 0;
+  const uint32_t all = count_bits(c->asking, c->now.rows);
+  documents = list_of_documents(c, c->asking, BYTES);
+  fields = of_one = Val_emptylist;
+  for_each_row(row, c->asking, c->now.rows) rows[n++] = row;
+  c->is_known = n == all;
+  for (uint32_t k = n; k-- > 0; fields = pair(of_one, fields)) {
+    if (k + 1 < n && have_the_same_odd(c, rows[k], rows[k + 1])) continue;
+    of_one = Val_emptylist;
+    for (uint32_t i = c->n_odd; i-- > 0;) if (has_bit(c->odd[i].rows, rows[k])) of_one = pair(Val_long(c->odd[i].field), of_one);
+  }
+  CAMLreturn(pair(documents, fields));
+}
+
+/* What they have there, one after the other: the fields of these documents. One that has a name is no value. */
+value burrow_calculate_known(value v, value written) {
+  calculation *c = Calculation_val(v);
+  rest r = inside((raw){ (bytes) "\5\0\0\0", 5, DOCUMENT });
+  for (uint32_t i = 0; i < c->n_odd; i++) if (!own_slots(c, c->odd[i].field)) caml_raise_out_of_memory();
+  for_each_row(row, c->asking, c->now.rows)
+    for (uint32_t i = 0; i < c->n_odd; i++) {
+      field f = { .name_size = 1 };
+      if (!has_bit(c->odd[i].rows, row)) continue;
+      while (next(&r, &f) != FOUND && Is_block(written)) {
+        const size_t size = string_size(Field(written, 0));
+        uint8_t *kept = allot(&c->made, size);
+        if (!kept) caml_raise_out_of_memory();
+        r = inside((raw){ memcpy(kept, String_val(Field(written, 0)), size), (uint32_t)size, DOCUMENT });
+        written = Field(written, 1);
+      }
+      c->slots[c->odd[i].field][row] = f.name_size == 0 ? as_slot(f.value) : nothing;
+    }
+  return Val_unit;
+}
+
+value burrow_calculate_unwritten(value v) { return unwritten(Calculation_val(v)->groups); }
+
+value burrow_calculate_write(value v, value keys) {
+  if (!write_them(Calculation_val(v)->groups, keys)) caml_raise_out_of_memory();
   return Val_unit;
 }
 
