@@ -99,3 +99,14 @@ let again name child =
 let patience = 120.
 
 let rec ended pid = match Unix.waitpid [] pid with _, status -> status | exception Unix.Unix_error (EINTR, _, _) -> ended pid
+
+(* for one that may never end *)
+let ended_in_time pid =
+  let limit = Unix.gettimeofday () +. patience in
+  let rec look () =
+    match Unix.waitpid [ WNOHANG ] pid with
+    | 0, _ when Unix.gettimeofday () > limit -> Unix.kill pid Sys.sigkill; ignore (ended pid); fail "it does not end"
+    | 0, _ | (exception Unix.Unix_error (EINTR, _, _)) -> Unix.sleepf 0.002; look ()
+    | _, status -> status
+  in
+  look ()

@@ -240,8 +240,13 @@ let run_alone t (Job { body; reply; _ }) =
   | exception e -> give_up w; (None, (fun () -> reply (Error e)), [])
   | v -> let committed = commit t w in (Some committed, (fun () -> reply (Ok (v, committed.time))), [])
 
-(* with the lock held, which it gives back before it waits for the disk *)
-let rec run t jobs =
+(* that nothing of a write was done, since the fiber has ended that takes them from the queue *)
+exception Not_begun
+
+let refuse e (Job { reply; _ }) = reply (Error e)
+
+(* With the lock held, which it gives back before it waits for the disk. Those that it says are to be done again, each by itself. *)
+let run t jobs =
   match
     let ((committed, _, _) as result) =
       Fun.protect ~finally:(fun () -> unlock t) (fun () -> match jobs with [ job ] -> run_alone t job | _ -> run_together t ~how:beside jobs)
@@ -249,14 +254,13 @@ let rec run t jobs =
     Option.iter (after t) committed;
     result
   with
-  | exception e -> List.iter (fun (Job { reply; _ }) -> reply (Error e)) jobs
-  | _, answer, again ->
-    answer ();
-    List.iter (fun job -> lock t; run t [ job ]) again
+  | exception e -> List.iter (refuse e) jobs; []
+  | _, answer, again -> answer (); again
 
 let most_together = 1000
 
-(* What is in the queue once the lock is there is one batch: the longer the disk took for the last one, the more it is. *)
+(* What is in the queue once the lock is there is one batch: the longer the disk took for the last one, the more it is. When the switch is over, what was
+   begun is done to its end. *)
 let rec write_all t =
   let rec take jobs n =
     match if n = most_together then None else Eio.Stream.take_nonblocking t.queue with
@@ -265,14 +269,16 @@ let rec write_all t =
     | Some (Some (Job { alone = true; _ } as job)) -> (List.rev jobs, Some job, false)
     | Some (Some job) -> take (job :: jobs) (n + 1)
   in
+  let to_the_end jobs = Eio.Cancel.protect (fun () -> run t jobs) in
+  let by_itself job = match lock t with () -> ignore (to_the_end [ job ]) | exception _ -> refuse Not_begun job in
   match Eio.Stream.take t.queue with
   | None -> ()
   | Some (Job { alone; _ } as job) ->
-    lock t;
+    (try lock t with e -> refuse Not_begun job; raise e);
     let jobs, next, last = if alone then ([ job ], None, false) else take [ job ] 1 in
     t.crowded <- List.compare_length_with jobs 1 > 0 || next <> None;
-    run t jobs;
-    Option.iter (fun job -> lock t; run t [ job ]) next;
+    List.iter by_itself (to_the_end jobs);
+    Option.iter by_itself next;
     (* those who have waited for the disk together may have more to write, and wait together again *)
     if t.crowded then Eio.Fiber.yield ();
     if not last then write_all t
@@ -283,22 +289,25 @@ let is_closed t = Atomic.get t.closed || Store.is_of_parent t.store
 (* what comes when nobody takes it any more *)
 let rec refuse_rest t =
   match Eio.Stream.take_nonblocking t.queue with
-  | Some job -> Option.iter (fun (Job { reply; _ }) -> reply (Error Closed)) job; refuse_rest t
+  | Some job -> Option.iter (refuse Not_begun) job; refuse_rest t
   | None -> ()
 
 let written : Clock.time ref Eio.Fiber.key = Eio.Fiber.create_key ()
 let at time = if time > Clock.none && Waiting.in_fiber () then Option.iter (fun last -> last := time) (Eio.Fiber.get written)
 
 (* Whoever finds nobody else writing does it at once, which saves the way through the queue. Where many write they all go
-   through it, and so do those who come while somebody waits for the disk: they will wait for it together. *)
-let to_the_file t ~alone body =
+   through it, and so do those who come while somebody waits for the disk: they will wait for it together. Nobody takes them
+   from there any more when the switch has failed. Then whoever has to write something at its end does it without the queue. *)
+let rec to_the_file t ~alone body =
   if is_closed t then raise Closed;
-  let free () = Domain.self () = t.domain && (not t.crowded) && Eio.Stream.length t.queue = 0 && not (Store.saving t.store) in
+  let is_here = Domain.self () = t.domain && Waiting.in_fiber () and has_ended () = Eio.Promise.is_resolved t.ended in
+  let is_free () = (not t.crowded) && Eio.Stream.length t.queue = 0 && not (Store.saving t.store) in
+  let has_lock () = if has_ended () then begin lock t; true end else is_free () && Eio.Mutex.try_lock t.lock in
   let result =
-    if free () && Waiting.in_fiber () && Eio.Mutex.try_lock t.lock then begin
+    if is_here && has_lock () then begin
       let result = ref (Error Closed) in
       Eio.Cancel.protect (fun () ->
-          run t [ Job { alone; body; reply = (fun r -> result := r) } ];
+          ignore (run t [ Job { alone; body; reply = (fun r -> result := r) } ]);
           (* without a disk to wait for, a loop of writes would keep all others waiting *)
           t.at_once <- (t.at_once + 1) mod 32;
           if t.at_once = 0 then Eio.Fiber.yield ());
@@ -307,11 +316,14 @@ let to_the_file t ~alone body =
     else begin
       let promise, resolver = Eio.Promise.create () in
       Eio.Stream.add t.queue (Some (Job { alone; body = Turns.lent body; reply = Eio.Promise.resolve resolver }));
-      if Atomic.get t.closed then begin Waiting.await t.ended; refuse_rest t end;
+      if Atomic.get t.closed || has_ended () then begin Waiting.await t.ended; refuse_rest t end;
       Waiting.await promise
     end
   in
-  match result with Ok (v, time) -> at time; v | Error e -> raise e
+  match result with
+  | Ok (v, time) -> at time; v
+  | Error Not_begun -> if is_here then to_the_file t ~alone body else raise Closed
+  | Error e -> raise e
 
 let submit t ~alone body = match t.draft with Some (draft, _) -> Draft.write draft body | None -> to_the_file t ~alone body
 
@@ -1506,7 +1518,7 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
         claims = Claims.none (); drafts = Atomic.make []; latest = Atomic.make None; states = Atomic.make 0; draft = None }
     in
     heard := Hearer.contained (fun () -> catch_up t);
-    in_background ~sw (fun () -> Fun.protect (fun () -> write_all t) ~finally:(Eio.Promise.resolve ending));
+    in_background ~sw (fun () -> Fun.protect (fun () -> write_all t) ~finally:(fun () -> Eio.Promise.resolve ending (); refuse_rest t));
     watch_expiry t;
     (* Indexes that were being built when the process ended. A copy hears of them when the other database has them. *)
     let is_logged () = not (Oplog.follows t.log) in

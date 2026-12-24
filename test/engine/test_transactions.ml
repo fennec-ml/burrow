@@ -372,6 +372,34 @@ let%test_unit "variables, and which one is updated" =
 
 (* ---- other processes ------------------------------------------------------------------------------- *)
 
+(* Its switch fails when several have just written together, so that the next ones would have gone the same way, or while they do. Some of its fibers have a
+   last word, and another domain writes on. *)
+let failing dir how =
+  let other = ref None in
+  let work sw =
+    let db = Engine.open_ ~sw ~durability:No_sync dir in
+    let c = Engine.collection db "t" in
+    let insert n () = ignore (Engine.insert db c (doc n [])) in
+    let last_word n () = try Eio.Fiber.await_cancel () with e -> Eio.Cancel.protect (insert n); raise e in
+    let rec until_closed n = match insert n () with () -> until_closed (n + 1) | exception Engine.Closed -> () in
+    if how = "with another domain" then other := Some (Domain.spawn (fun () -> until_closed 10000));
+    (* so many that they are committed in another thread *)
+    let fail_in_the_middle () =
+      Engine.together db (fun tx -> for n = 2000 to 3999 do ignore (Engine.insert db ~tx c (doc n [])) done; Eio.Switch.fail sw Exit)
+    in
+    let together () =
+      let tx = Engine.begin_txn db in
+      let inserts = List.init 5 insert @ if how = "in the middle" then [ fail_in_the_middle ] else [] in
+      Eio.Fiber.both (fun () -> Eio.Fiber.all inserts) (fun () -> Eio.Fiber.yield (); Engine.commit_txn db tx);
+      Eio.Switch.fail sw Exit
+    in
+    Eio.Fiber.all (together :: List.init 5 (fun n -> last_word (100 + n)))
+  in
+  (match eio work with () -> failwith "it did not fail" | exception Exit -> ());
+  Option.iter Domain.join !other
+
+let spawn_failing = again "failing" failing
+
 let child dir what =
   eio (fun sw ->
       let db = Engine.open_ ~sw ~durability:(if what = "killed" then Full else No_sync) dir in
@@ -428,6 +456,21 @@ let%test_unit "a killed process loses nothing that it was told is written" =
       let all_docs = Engine.find db c all in
       count "and the index has them all" (List.length all_docs) (Engine.count db c (d [ ("n", d [ ("$gte", i 0) ]) ]));
       count "as has the log" (List.length all_docs) (List.length (List.filter (fun (e : Oplog.entry) -> match e.what with Inserted _ -> true | _ -> false) (tail db))))
+
+let%test_unit "whoever has to write something when its switch has failed still can" =
+  let one how =
+    let dir = directory () in
+    check "it ended well" (ended_in_time (spawn_failing dir how) = WEXITED 0);
+    with_db ~dir (fun db ->
+        let c = Engine.collection db "t" in
+        let are_there what expected ~from ~until =
+          count (how ^ ": " ^ what) expected (Engine.count db c (d [ ("_id", d [ ("$gte", i from); ("$lt", i until) ]) ]))
+        in
+        are_there "those that wrote together" 5 ~from:0 ~until:100;
+        are_there "the last words" 5 ~from:100 ~until:200;
+        are_there "what was begun" (if how = "in the middle" then 2000 else 0) ~from:2000 ~until:4000)
+  in
+  List.iter one [ "alone"; "with another domain"; "in the middle" ]
 
 let%test_unit "two processes write to one database" =
   let dir = directory () in

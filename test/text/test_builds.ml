@@ -136,6 +136,22 @@ let give_up place name ~turns engine c =
   | () -> if Engine.index_names c <> [ name ] then failwith "it is said to be there, and is not"
   | exception Query.Refused.Refused (50, _) -> ()
 
+(* Something else fails in the middle of it, when several have just written together. *)
+let fail_beside_others dir =
+  let failing sw =
+    let engine = Engine.open_ ~sw ~durability:No_sync dir in
+    let c = Engine.collection engine "t" and is_made = ref false in
+    let insert n () = ignore (Engine.insert engine c (doc (many + n))) in
+    (* they come while somebody else has the lock *)
+    let rec others n =
+      let tx = Engine.begin_txn engine in
+      Eio.Fiber.both (fun () -> Eio.Fiber.all (List.init 5 (fun k -> insert (n + k)))) (fun () -> Eio.Fiber.yield (); Engine.commit_txn engine tx);
+      if is_begun c then Eio.Switch.fail sw Exit else if not !is_made then others (n + 5)
+    in
+    Eio.Fiber.both (fun () -> Burrow.Turns.taking Eio.Fiber.yield (fun () -> Engine.create_indexes engine c kinds); is_made := true) (fun () -> others 0)
+  in
+  match Eio_main.run (fun _ -> Eio.Switch.run failing) with () -> failwith "it was made before" | exception Exit -> ()
+
 let () =
   match Option.map (String.split_on_char ':') (Sys.getenv_opt "BURROW_BUILDS") with
   | Some (dir :: what) ->
@@ -146,7 +162,7 @@ let () =
      | [ "second"; name; writes; stops ] -> opened one (come_second place name ~writes:(writes = "writes") ~stops:(int_of_string stops))
      | [ "look"; turns ] -> look one ~turns:(int_of_string turns)
      | [ "give up"; name; turns ] -> opened one (give_up place name ~turns:(int_of_string turns))
-     | _ -> exit 1);
+     | _ -> fail_beside_others one);
     exit 0
   | _ -> ()
 
@@ -225,3 +241,9 @@ let%test_unit "one that another process makes does not go with whoever only look
       ~begun:(fun place other -> tell place "begun"; ends_well other)
   in
   List.iter (fun turns -> List.iter (one turns) kinds) [ 0; 1; 2; 4; 8 ]
+
+let%test_unit "a program ends that fails while it makes one, and the next goes on" =
+  in_directory @@ fun place ->
+  filled (place "one");
+  ends_well (spawn place "fail");
+  opened (place "one") (fun engine c -> Engine.create_indexes engine c kinds; right "in the end" engine c)
