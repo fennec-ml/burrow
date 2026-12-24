@@ -10,12 +10,16 @@
 
 /* so they are called in the program, which can have functions with such names of its own */
 #define check burrow_check
+#define expect_twigs burrow_expect_twigs
 #define find_all burrow_find_all
+#define leaves_are_far burrow_leaves_are_far
 #define walk_around burrow_walk_around
 #define walk_estimate burrow_walk_estimate
 #define walk_between burrow_walk_between
 #define walk_is_over burrow_walk_is_over
+#define walk_leap burrow_walk_leap
 #define walk_next burrow_walk_next
+#define walk_ready burrow_walk_ready
 #define walk_skip burrow_walk_skip
 #define walk_spread burrow_walk_spread
 #define walk_start burrow_walk_start
@@ -66,6 +70,23 @@ int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n
 
 /* The same, and as many ways into the range: the first begins at its beginning, and the others behind equal parts of it. If it is empty there are none. */
 int walk_spread(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards, walk *ways, uint32_t n, size_t *all);
+
+/* The pages to which so many nodes of one branch lead: leaves, or the branches above them. */
+typedef struct { const void *branch; uint32_t at, n; } twig;
+
+/* For several threads that go through one range together. [walk_leap] goes on over so many leaves, or fewer, without a look at any of them, and says from
+   which key on the others are; backwards they are before it. No key.mv_data: these were the last ones, and the way is over. So who has begun a way where the
+   last leap has begun, and up to there, has all of it between them. A way that has leapt reads nothing any more. The first twig has the leaves, and the
+   second one some branches that come later, each of them once. */
+int walk_leap(walk *w, uint32_t leaves, MDB_val *key, twig over[2]);
+
+/* Whether leaves had to come from the disk the last time. Then those that are needed soon are to be asked for, and nobody waits here. */
+int leaves_are_far(const MDB_txn *txn);
+void expect_twigs(const MDB_txn *txn, const twig *twigs, uint32_t n);
+
+/* Several threads can read this table with this transaction from now on: what it writes down when it comes to a table for the first time is there.
+   MDB_INCOMPATIBLE if it writes. [leaves] are as many as have about so many entries together. */
+int walk_ready(MDB_txn *txn, MDB_dbi table, size_t entries, uint32_t *leaves);
 
 /* About how many entries there are between two places of one way, with leaps or without. It must have begun somewhere, and not be over. */
 size_t walk_between(const walk *start, const walk *w);

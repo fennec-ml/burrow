@@ -113,7 +113,8 @@ static int want_path(gathering *g, level *l, value path, int field) {
 
 /* The fields of each level lie one after the other, with those that are further inside among them. */
 static int number_fields(gathering *g, tree *t, level *l, uint32_t *n) {
-  for (wanted *w = l->wanted + 1; w <= l->wanted + l->count; w++) {
+  for (uint32_t i = 1; i <= l->count; i++) {
+    wanted *w = &l->wanted[i];
     w->under = *n;
     if (w->inside && !number_fields(g, t, w->inside, n)) return 0;
     w->end = *n;

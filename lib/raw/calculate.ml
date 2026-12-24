@@ -21,9 +21,11 @@ type stage = At_end | More | In_doubt | Odd_values | Unwritten | Too_much_for_on
 
 external begin_ : Calculation.t -> Collation.t option -> nativeint = "burrow_calculate_begin"
 external close : nativeint -> unit = "burrow_calculate_close" [@@noalloc]
-external follow : nativeint -> Scan.t -> unit = "burrow_calculate_follow" [@@noalloc]
+external follow : nativeint -> Scan.t -> int -> unit = "burrow_calculate_follow" [@@noalloc]
 external read : nativeint -> Source.t -> unit = "burrow_calculate_read" [@@noalloc]
 external give : nativeint -> int -> bool -> Raw.t list -> unit = "burrow_calculate_give"
+external rest : nativeint -> unit = "burrow_calculate_rest"
+external was_shared : nativeint -> bool = "burrow_calculate_was_shared" [@@noalloc]
 external go_on : nativeint -> Collation.t option -> stage = "burrow_calculate_go_on"
 external doubted : nativeint -> Raw.t list = "burrow_calculate_doubted"
 external let_in : nativeint -> int -> unit = "burrow_calculate_let_in" [@@noalloc]
@@ -42,6 +44,7 @@ let close t = close t.handle
 let arrived t = arrived t.handle
 let odd_values = odd
 let odd t = t.odd
+let was_shared t = was_shared t.handle
 let missing = function Place { kind = 0; _ } -> true | _ -> false
 let value = function Place { at; size; kind } -> Raw.value ~at ~size ~kind | Total _ -> Null
 
@@ -58,25 +61,24 @@ let of_odd t (raws, fields) =
   (* together they can have more bytes than one document can *)
   try [ Codec.encode (Document all) ] with Refused.Refused (10334, _) -> List.map (fun field -> Codec.encode (Document [ field ])) all
 
-let rec go t =
-  t.pace ();
-  match go_on t.handle t.collation with
-  | At_end -> ()
-  | More -> go t
-  | In_doubt ->
-    List.iteri (fun n raw -> if t.matches raw then let_in t.handle n) (doubted t.handle);
-    go t
-  | Odd_values ->
-    known t.handle (of_odd t (odd_values t.handle));
-    go t
+let answer t = function
+  | At_end | More -> ()
+  | In_doubt -> List.iteri (fun n raw -> if t.matches raw then let_in t.handle n) (doubted t.handle)
+  | Odd_values -> known t.handle (of_odd t (odd_values t.handle))
   | Unwritten ->
     let all = unwritten t.handle in
     t.odd <- t.odd + List.length all;
-    write t.handle (List.map (fun v -> Key_codec.encode (Collation.value t.collation (value v))) all);
-    go t
+    write t.handle (List.map (fun v -> Key_codec.encode (Collation.value t.collation (value v))) all)
   | Too_much_for_one -> Refused.refuse 13548 "a document has more than 125 MB in the fields that it is grouped by"
 
-let follow t scan = follow t.handle scan; go t
+let rec go t =
+  t.pace ();
+  match go_on t.handle t.collation with At_end -> () | next -> answer t next; go t
+
+let follow ?helpers t scan =
+  follow t.handle scan (match helpers with Some n -> n | None -> Helpers.most ());
+  Fun.protect ~finally:(fun () -> rest t.handle) (fun () -> go t)
+
 let read t source = read t.handle source; go t
 let give ?(times = 1) ?(passing = false) t raws = give t.handle times passing raws; go t
 

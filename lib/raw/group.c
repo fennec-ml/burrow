@@ -36,7 +36,9 @@ struct groups {
   int is_found;      /* the groups are, and then this fold is the next one, from this row on */
   uint32_t fold, row;
   unwritten unwritten; /* values to be compared */
-  uint32_t given_chunk; /* what OCaml gets next */
+  int others;        /* have some of the groups, */
+  buffer firsts;     /* and then this is where the first row of each of them was */
+  uint32_t n_given, given_chunk; /* what OCaml gets next */
   size_t given;
 };
 
@@ -45,13 +47,14 @@ static inline record *record_at(const groups *g, uint32_t place) {
 }
 static inline state *states_of(const groups *g, record *r) { return (state *)((uint8_t *)r + g->states); }
 
-groups *groups_of(const int *by, uint32_t n_by, const fold *folds, uint32_t n_folds) {
+groups *groups_of(const int *by, uint32_t n_by, const fold *folds, uint32_t n_folds, int others) {
   groups *g = calloc(1, sizeof(groups));
   if (!g) return NULL;
   g->by = by;
   g->n_by = n_by;
   g->folds = folds;
   g->n_folds = n_folds;
+  g->others = others;
   g->states = sizeof(record) + n_by * sizeof(slot);
   g->size = g->states + n_folds * sizeof(state);
   g->of = g->few;
@@ -66,6 +69,7 @@ void forget_groups(groups *g) {
   free(g->all);
   free(g->before);
   free(g->compared.at);
+  free(g->firsts.at);
   if (g->of != g->few) free(g->of);
   forget_unwritten(&g->unwritten);
   forget(g->kept);
@@ -142,13 +146,13 @@ static inline size_t in_record(const slot *s) {
   return size <= FEW_BYTES ? (size + 7) & ~(size_t)7 : 0;
 }
 
-/* Its own bytes, or those of the document if that stays, and with a written key the value that it stands for. A short key that [was] a decimal says where that
-   is in its record. */
-static int keep_key(groups *g, record *r, slot *s, const slot *was, uint8_t **behind, int passing) {
+/* Its own bytes, or those of the document if that stays, and with a written key the value that it stands for. A short key that was a decimal, which the row still
+   has in this vector, says where that is in its record. */
+static int keep_key(groups *g, record *r, slot *s, const vector *of, uint32_t row, uint8_t **behind, int passing) {
   if (is_short(s->type)) {
     if (s->names != DECIMAL) return 1;
     s->size = (uint32_t)(*behind - (uint8_t *)r);
-    memcpy(*behind, was->at, ITS_BYTES);
+    memcpy(*behind, slot_at(of, row).at, ITS_BYTES);
     *behind += ITS_BYTES;
     return 1;
   }
@@ -175,9 +179,13 @@ static record *make_group(groups *g, const batch *b, const keys *made, uint32_t 
   if (!r) return NULL;
   uint8_t *behind = (uint8_t *)r + g->size;
   for (uint32_t k = 0; k < g->n_by; k++) {
-    const slot was = slot_at(&b->fields[g->by[k]], row);
+    const vector *of = &b->fields[g->by[k]];
     r->keys[k] = *key_of(made, k, row);
-    if (!keep_key(g, r, &r->keys[k], &was, &behind, goes_by(b, &b->fields[g->by[k]]))) return NULL;
+    if (!keep_key(g, r, &r->keys[k], of, row, &behind, goes_by(b, of))) return NULL;
+  }
+  if (g->others) {
+    const uint64_t at = b->first + (b->places ? b->places[row] : row);
+    if (!put(&g->firsts, &at, sizeof at)) return NULL;
   }
   g->count++;
   return r;
@@ -450,24 +458,38 @@ static raw shown_key(record *r, slot *key) {
 unwritten *unwritten_in(groups *g) { return &g->unwritten; }
 
 static record *next_group(groups *g) {
-  for (; g->given_chunk < g->n_chunks; g->given_chunk++, g->given = 0) {
+  for (;; g->given_chunk++, g->given = 0) {
     const chunk *c = &g->chunks[g->given_chunk];
     if (g->given == 0) g->given = 8;
     if (g->given >= c->used) continue;
     record *r = (record *)(c->at + g->given);
     g->given += r->size;
+    g->n_given++;
     return r;
   }
-  return NULL;
+}
+
+/* of all that have one left, those whose next group came before the others; or NULL */
+static groups *earliest(groups *const *all, uint32_t n) {
+  groups *found = NULL;
+  uint64_t first = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    groups *g = all[i];
+    if (g->n_given == g->count) continue;
+    const uint64_t at = g->others ? ((const uint64_t *)g->firsts.at)[g->n_given] : 0;
+    if (!found || at < first) { found = g; first = at; }
+  }
+  return found;
 }
 
 /* One can be larger than a piece of the heap, so there is room for one part after the other. */
-value next_groups(groups *g) {
+value next_groups(groups *const *all, uint32_t n_all) {
   CAMLparam0();
   CAMLlocal3(list, keys, states);
+  const groups *g = all[0]; /* in all of them a record is made alike */
   record *next[GIVEN];
   uint32_t n = 0;
-  while (n < GIVEN && (next[n] = next_group(g))) n++;
+  for (groups *from; n < GIVEN && (from = earliest(all, n_all)); n++) next[n] = next_group(from);
   size_t left = n * (OF_GROUP + (size_t)g->n_by * OF_VALUE + (size_t)g->n_folds * OF_STATE);
   heap h = { NULL, NULL, NULL };
   list = Val_emptylist;

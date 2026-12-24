@@ -6,18 +6,18 @@
 #include <errno.h>
 #include <stddef.h>
 
-#include "asked.h"
 #include "beside.h"
 #include "held.h"
 #include "key.h"
 #include "queue.h"
 #include "seen.h"
 
-/* The ranges at..end one after the other. The first [ask] is of the values in their keys, and the second one of those in a range that is inside of the
+/* Its [ranges] at..end one after the other. The first [ask] is of the values in their keys, and the second one of those in a range that is inside of the
    areas, as [inside] says of the one that is being read. Of the entries that were read first..last are still to come; [stride] is how many are read
    before the next look at whether they fit, and [passed] how many were read at all. */
 typedef struct {
   walk walk;
+  const range *ranges;
   entry *entries;
   MDB_dbi table;
   int index, backwards, inside;
@@ -126,7 +126,7 @@ static int fitting(scan *s, run *r, entry *read, uint32_t *n) {
 /* the next range of the run, or MDB_NOTFOUND */
 static int next_range(scan *s, run *r) {
   if (r->at >= r->end) return MDB_NOTFOUND;
-  range *in = &s->asked.ranges[r->at++];
+  const range *in = &r->ranges[r->at++];
   r->inside = in->inside;
   s->steps++;
   return walk_start(&r->walk, s->txn, r->table, in->lo, in->hi, r->backwards);
@@ -141,7 +141,7 @@ static int is_one(const range *in) {
 /* such ranges are looked up together */
 static int read_single(scan *s, run *r, entry *into, uint32_t most, uint32_t *n) {
   uint32_t m = 0;
-  while (m < most && r->at < r->end && is_one(&s->asked.ranges[r->at])) into[m++].key = s->asked.ranges[r->at++].lo;
+  while (m < most && r->at < r->end && is_one(&r->ranges[r->at])) into[m++].key = r->ranges[r->at++].lo;
   finder f = { 0 };
   int rc = find_all(&f, s->txn, r->table, into, m);
   *n = 0;
@@ -168,7 +168,7 @@ static int read_on(scan *s, run *r, entry *into, uint32_t most, uint32_t *n) {
     for (uint32_t i = 0; i < m; i++) to[i].sure = s->part->certain;
     if (rc == MDB_SUCCESS) {
       if (m > 0) rc = is_asked(r) ? fitting(s, r, to, &m) : MDB_SUCCESS;
-      else if (r->at < r->end && is_one(&s->asked.ranges[r->at])) rc = read_single(s, r, to, most - *n, &m);
+      else if (r->at < r->end && is_one(&r->ranges[r->at])) rc = read_single(s, r, to, most - *n, &m);
       else rc = next_range(s, r);
     }
     if (rc == MDB_NOTFOUND && *n > 0) return MDB_SUCCESS;
@@ -382,6 +382,102 @@ int next_entries(scan *s, value test, uint32_t wanted, size_t steps, taker *by) 
   return go_on(s, test, wanted < s->found->room ? wanted : s->found->room, NULL, by);
 }
 
+/* ---- in pieces ----------------------------------------------------------------------------------------- */
+
+/* About how many entries it has, or some more than enough. */
+enum { ENOUGH = 1024 /* pieces */, LOOKS = 32 };
+static size_t entries_of(scan *s, size_t enough) {
+  const run *r = s->runs;
+  size_t all = 0, n;
+  uint32_t i = 0;
+  for (int looks = 0; i < r->end && all < enough && looks < LOOKS; i++) {
+    const range *in = &r->ranges[i];
+    if (is_one(in)) { all++; continue; }
+    if (walk_estimate(s->txn, r->table, in->lo, in->hi, &n) != MDB_SUCCESS) return 0;
+    all += n;
+    looks++;
+  }
+  return i > 0 ? all / i * r->end : 0;
+}
+
+int begin_cuts(cuts *c, scan *of, size_t *pieces) {
+  const part *p = of->part;
+  const size_t quarter = of->runs->passed / 4, entries = quarter > 0 ? quarter : 1;
+  uint32_t leaves;
+  int rc;
+  *c = (cuts){ .of = of, .entries = (uint32_t)entries };
+  if (of->ended || of->runs_end - of->runs != 1 || p->end - p->at != 1 || of->once || of->each || of->asked.n_places) return MDB_INCOMPATIBLE;
+  if ((rc = walk_ready(of->txn, of->records, 1, &leaves)) != MDB_SUCCESS) return rc;
+  if ((rc = walk_ready(of->txn, of->runs->table, c->entries, &c->leaves)) != MDB_SUCCESS) return rc;
+  *pieces = entries_of(of, ENOUGH * entries) / entries;
+  if (*pieces < WORTH_IT) return MDB_INCOMPATIBLE;
+  of->steps = of->documents = of->runs->passed = 0;
+  return MDB_SUCCESS;
+}
+
+scan *scan_of_pieces(const scan *of, uint32_t at_once) {
+  const run *r = of->runs;
+  scan *s = malloc(sizeof(scan) + sizeof(items) + at_once * sizeof(item) + sizeof(run) + sizeof(part));
+  if (!s) return NULL;
+  memset(s, 0, offsetof(scan, ahead));
+  s->txn = of->txn;
+  s->records = of->records;
+  s->asked = of->asked;
+  s->together = AT_FIRST;
+  s->ended = 1;
+  s->found = (items *)(s + 1);
+  *s->found = (items){ 0, at_once };
+  s->runs = (run *)&s->found->items[at_once];
+  s->runs_end = s->runs + 1;
+  *s->runs = (run){ .table = r->table, .index = r->index, .backwards = r->backwards, .stride = 1, .ask = { r->ask[0], r->ask[1] } };
+  s->part = (part *)s->runs_end;
+  s->parts_end = s->part + 1;
+  *s->part = (part){ of->part->index, of->part->certain, 0, 1 };
+  return s;
+}
+
+void begin_slice(scan *s, const slice *next) {
+  s->runs->ranges = next->ranges ? next->ranges : &next->between;
+  s->runs->at = next->at;
+  s->runs->end = next->end;
+  s->part = s->parts_end - 1;
+  s->ended = 0;
+}
+
+int next_slice(cuts *c, slice *next) {
+  const run *r = c->of->runs;
+  const range *ranges = r->ranges;
+  for (int rc; c->range < r->end; c->range++) {
+    const range *in = &ranges[c->range];
+    const uint32_t first = c->range;
+    while (!c->is_open && c->range < r->end && c->range - first < c->entries && is_one(&ranges[c->range])) c->range++;
+    if (c->range > first) { *next = (slice){ .ranges = ranges, .at = first, .end = c->range }; return MDB_SUCCESS; }
+    if (!c->is_open) {
+      if ((rc = walk_start(&c->way, c->of->txn, r->table, in->lo, in->hi, r->backwards)) != MDB_SUCCESS) return rc;
+      if (walk_is_over(&c->way)) continue;
+      c->is_open = 1;
+      c->from = r->backwards ? in->hi : in->lo;
+    }
+    MDB_val to;
+    *next = (slice){ .end = 1 };
+    if ((rc = walk_leap(&c->way, c->leaves, &to, next->lies)) != MDB_SUCCESS) return rc;
+    const int is_last = !to.mv_data;
+    next->between = r->backwards ? (range){ is_last ? in->lo : to, c->from, in->inside } : (range){ c->from, is_last ? in->hi : to, in->inside };
+    c->from = to;
+    if (is_last) { c->is_open = 0; c->range++; }
+    return MDB_SUCCESS;
+  }
+  return MDB_NOTFOUND;
+}
+
+void forget_scan_of_pieces(scan *s, scan *of) {
+  if (!s) return;
+  of->steps += s->steps;
+  of->documents += s->documents;
+  of->runs->passed += s->runs->passed;
+  free(s);
+}
+
 value burrow_scan_skip(value v, value most) {
   scan *s = Scan_val(v);
   size_t all = Long_val(most) < PASSED * STEPS ? Long_val(most) : PASSED * STEPS, passed = 0;
@@ -474,7 +570,7 @@ value burrow_scan_try(value v, value most) {
   enum { PLACES = 4 };
   scan *s = Scan_val(v);
   run *r = s->runs;
-  const range *in = &s->asked.ranges[r->at];
+  const range *in = &r->ranges[r->at];
   r->inside = in->inside;
   walk ways[PLACES];
   size_t all, asked = 0;
@@ -616,6 +712,7 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
       of->index = Bool_val(Field(r, 1));
       of->backwards = Bool_val(Field(p, 0));
       of->entries = entries;
+      of->ranges = s->asked.ranges;
       of->prefix = (uint32_t)Long_val(Field(r, 2));
       of->stride = 1;
       entries += room;

@@ -42,6 +42,20 @@ static int are_missing(const MDB_env *env, const stretch *s, uint32_t n, uint32_
   return 0;
 }
 
+/* The pages of a tree by how high they are above the leaves, and the documents that have pages of their own. */
+enum { LEAVES = 0, VALUES = 31 };
+
+static _Atomic unsigned *far_ones(const MDB_env *env) { return &((burrow_env *)env->me_userctx)->far; }
+
+/* What was far the last time is taken to be so again. */
+static inline int is_far(const MDB_env *env, int what) { return atomic_load_explicit(far_ones(env), memory_order_relaxed) >> what & 1; }
+
+/* They are of a kind that is far: all are asked for before somebody waits for the first one. If they are there after all, their kind is far no more. */
+static void bring(const MDB_env *env, int what, stretch *s, uint32_t n) {
+  if (are_missing(env, s, n, LOOKS)) ask_for(env, s, n);
+  else atomic_fetch_and_explicit(far_ones(env), ~(1u << what), memory_order_relaxed);
+}
+
 /* ---- a way through a table ------------------------------------------------------------------------------------------------------------------- */
 
 /* so many nodes of the branch at this level come behind the one where the way is */
@@ -94,6 +108,7 @@ static __attribute__((noinline)) void look_ahead(walk *w) {
     const uint32_t n = leaves_behind(w, a->leaves, next, least(least(4 * passed, WINDOW) - a->leaves, AT_ONCE), &branches);
     if (n == 0) return;
     if (are_missing(env, next, n, a->leaves > 0 ? LOOKS : least(1 + took / 100000, LOOKS))) { /* it costs a hundredth of the time that went by */
+      atomic_fetch_or_explicit(far_ones(env), 1u << LEAVES, memory_order_relaxed);
       ask_for(env, next, n + branches);
       a->leaves += n;
       a->pace = (a->leaves + 1) / 2;
@@ -103,20 +118,19 @@ static __attribute__((noinline)) void look_ahead(walk *w) {
   a->look = w->left - a->pace;
 }
 
-/* ---- pages that are needed now ---------------------------------------------------------------------------------------------------------------- */
+/* ---- pages that are needed now, or soon ------------------------------------------------------------------------------------------------------- */
 
-/* The pages of a tree by how high they are above the leaves, and the documents that have pages of their own. */
-enum { LEAVES = 0, VALUES = 31 };
+int leaves_are_far(const MDB_txn *txn) { return is_far(txn->mt_env, LEAVES); }
 
-static _Atomic unsigned *far_ones(const MDB_env *env) { return &((burrow_env *)env->me_userctx)->far; }
-
-/* What was far the last time is taken to be so again. */
-static inline int is_far(const MDB_env *env, int what) { return atomic_load_explicit(far_ones(env), memory_order_relaxed) >> what & 1; }
-
-/* They are of a kind that is far: all are asked for before somebody waits for the first one. If they are there after all, their kind is far no more. */
-static void bring(const MDB_env *env, int what, stretch *s, uint32_t n) {
-  if (are_missing(env, s, n, LOOKS)) ask_for(env, s, n);
-  else atomic_fetch_and_explicit(far_ones(env), ~(1u << what), memory_order_relaxed);
+void expect_twigs(const MDB_txn *txn, const twig *twigs, uint32_t n) {
+  stretch next[AT_ONCE];
+  uint32_t k = 0;
+  for (const twig *t = twigs; t < twigs + n; t++)
+    for (uint32_t i = 0; i < t->n; i++) {
+      next[k++] = (stretch){ NODEPGNO(NODEPTR(t->branch, t->at + i)), 1 };
+      if (k == AT_ONCE) { bring(txn->mt_env, LEAVES, next, k); k = 0; }
+    }
+  if (k > 0) bring(txn->mt_env, LEAVES, next, k);
 }
 
 /* They are taken to be in memory. How long the [first] few of them take shows whether that is right. */

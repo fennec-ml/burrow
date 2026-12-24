@@ -8,6 +8,7 @@ module Databases = Databases
 module Effort = Effort
 module Elsewhere = Elsewhere
 module Gathered = Gathered
+module Helpers = Helpers
 module Kind = Kind
 module Oplog = Oplog
 module Replica = Replica

@@ -57,7 +57,8 @@ typedef struct { uint32_t field; uint64_t rows[WORDS]; } odd_ones;
 typedef struct {
   const inquiry *asked;
   arena **all;    /* what stays from one batch to the next */
-  arena *made;    /* and what does not */
+  arena *made;    /* and what does not, */
+  arena **kept;   /* unless it is to go there when the next one comes */
   documents own;
   source *from;   /* that, or one that somebody else has */
   item *found;    /* the documents of a batch, ROWS of them, if somebody asks for them who has none */

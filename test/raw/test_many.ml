@@ -1,0 +1,182 @@
+(* A calculation that several threads do comes to what it would be with one: the same groups in the same order, to the last bit. *)
+open Support
+open By_hand
+
+let helpers = 5
+
+(* What was written before stays while it is read. *)
+let with_tables fill f =
+  let dir = Filename.temp_dir "burrow-many" "" in
+  let env = L.env_open dir ~map_size:(1 lsl 32) ~max_dbs:4 ~max_readers:10 ~syncs:false in
+  let txn = Option.get (L.write env) in
+  let table name = Option.get (L.dbi_open txn name ~create:true) in
+  let records = table "t" and index = table "i" in
+  fill txn records index;
+  ignore (L.commit txn);
+  let txn = L.read env in
+  Fun.protect (fun () -> f txn records index) ~finally:(fun () ->
+      L.abort txn;
+      L.env_close env;
+      Array.iter (fun name -> Sys.remove (Filename.concat dir name)) (Sys.readdir dir);
+      Unix.rmdir dir)
+
+let fill encoded txn records _ = List.iteri (fun n doc -> L.put txn records (key n) doc) encoded
+
+type outcome = Groups of string | Raised of exn
+
+(* what comes of it, whether others helped, and how many documents were let through *)
+let calculated ?test ?matches ?pace ?(once = how Never) txn records parts by ~helpers =
+  let asked, outputs = Option.get (Query.Calculation.of_grouping ?test by) in
+  let t = Calculate.begin_ ?pace ~matches:(Option.value matches ~default:(fun _ -> true)) asked in
+  Fun.protect ~finally:(fun () -> Calculate.close t) (fun () ->
+      let scan = Scan.open_ txn ~records once ~at_once:256 parts in
+      let found =
+        match Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> Calculate.follow ~helpers t scan; Scan.documents scan) with
+        | read -> Groups (Codec.encode (d [ ("all", Array (List.of_seq (Calculate.groups t by outputs))); ("arrived", Bson.int (Calculate.arrived t)); ("read", Bson.int read) ]))
+        | exception ((Codec.Malformed _ | Query.Refused.Refused _ | L.Error _ | Exit) as e) -> Raised e
+      in
+      (found, Calculate.was_shared t))
+
+let compiled stage = Option.map fst (Query.Aggregate.grouping (Query.Aggregate.compile [ stage ]))
+
+(* both ways, and says whether others helped *)
+let same_both what calculated =
+  let alone, _ = calculated ~helpers:0 and shared, others_helped = calculated ~helpers in
+  check what (alone = shared);
+  others_helped
+
+let selected docs =
+  if Random.int 3 = 0 then None else
+    match Query.Matcher.compile (Random_rows.selector docs) with m -> Some m | exception Query.Refused.Refused _ -> None
+
+let random_ranges n =
+  let at () = Random.int (n + 1) in
+  match Random.int 5 with
+  | 0 | 1 -> [ everything ]
+  | 2 -> let a = at () in [ { Scan.lo = key a; hi = Some (key (a + at ())) } ]
+  | 3 -> List.init 7 (fun k -> { Scan.lo = key (k * n / 7); hi = Some (key ((k * n / 7) + (n / 9))) })
+  | _ -> List.init n (fun k -> if k mod 2 = 0 then Some { Scan.lo = key k; hi = Some (key k ^ "\000") } else None) |> List.filter_map Fun.id
+
+(* a group of what a test makes up, in both ways; whether others helped is counted *)
+let helped = ref 0 and asked = ref 0
+let same_group ?test ?matches ?once txn records parts stage =
+  Option.iter (fun by ->
+      incr asked;
+      if same_both (show stage) (calculated ?test ?matches ?once txn records parts by) then incr helped)
+    (compiled stage)
+
+let counted f =
+  helped := 0;
+  asked := 0;
+  f ();
+  check (Printf.sprintf "others helped with %d of %d" !helped !asked) (!helped * 2 > !asked)
+
+let%test_unit "random groups of random rows" =
+  Random.init 11;
+  counted @@ fun () ->
+  let n = 30_000 in
+  for _ = 1 to 4 do
+    let docs = Random_rows.documents n in
+    let some = List.filteri (fun k _ -> k mod 100 = 0) docs in
+    with_tables (fill (List.map Codec.encode docs)) (fun txn records _ ->
+        for _ = 1 to 15 do
+          let m = selected some and parts = [ Support.records ~backwards:(Random.bool ()) records (random_ranges n) ] in
+          let matches raw = Query.Matcher.matches (Option.get m) (Raw.decode raw) in
+          same_group ?test:(Option.map Raw.test m) ~matches txn records parts (Random_rows.group ())
+        done)
+  done
+
+let%test_unit "the same through an index" =
+  Random.init 12;
+  counted @@ fun () ->
+  let n = 24_000 in
+  let number v = Query.Key_codec.encode (Bson.Int v) in
+  let entries = List.sort compare (List.init n (fun k -> (number (k * 31 mod 50) ^ number (k * 7919 mod 1000), key k))) in
+  let fill txn records index =
+    fill (List.map Codec.encode (Random_rows.documents n)) txn records index;
+    put_entries txn index entries
+  in
+  let rec ranges : string list -> Scan.range list = function lo :: hi :: rest -> { lo; hi = Some hi } :: ranges rest | _ -> [] in
+  let some times most = ranges (List.sort_uniq compare (List.init (2 * times) (fun _ -> number (Random.int most)))) in
+  with_tables fill (fun txn records index ->
+      for _ = 1 to 60 do
+        let whole = if Random.int 3 = 0 then some 2 50 else [ everything ] and within = some (Random.int 3) 1000 and backwards = Random.bool () in
+        let values : Scan.value list = if within = [] then [] else [ { turned = false; within = []; place = None }; { turned = false; within; place = None } ] in
+        let run : Scan.run = { table = index; index = true; prefix = 0; ranges = nowhere_inside (if backwards then List.rev whole else whole); values; inside = [] } in
+        let once = how (if Random.int 9 = 0 then Always else Never) in
+        same_group ~once txn records [ { backwards; runs = [ run ]; certain = true; key = None } ] (Random_rows.group ())
+      done)
+
+(* so large that a thousand of them are much *)
+let large elements = document (elements @ [ of_value (Bson.str (String.make 6000 '.')) "filler" ])
+
+let%test_unit "values that only OCaml knows" =
+  Random.init 13;
+  counted @@ fun () ->
+  for _ = 1 to 8 do
+    with_tables (fill (List.init 1200 (fun _ -> large [ Test_calculate.odd_one () "a"; Test_calculate.odd_one () "b" ]))) (fun txn records _ ->
+        for _ = 1 to 12 do same_group txn records [ Support.records records [ everything ] ] (Test_calculate.odd_group ()) done)
+  done
+
+let%test_unit "documents that only OCaml can tell of" =
+  Random.init 14;
+  counted @@ fun () ->
+  let docs = Random_rows.documents 20_000 in
+  let m = Query.Matcher.compile (d [ ("$or", Bson.array [ d [ ("b", d [ ("$regex", Bson.str "a.*l") ]) ]; d [ ("a", d [ ("$gt", Bson.int 2) ]) ] ]) ]) in
+  with_tables (fill (List.map (fun doc -> Codec.encode (d (("b", Bson.str (Random_bson.text ())) :: List.remove_assoc "b" (Bson.fields doc)))) docs)) (fun txn records _ ->
+      for _ = 1 to 10 do
+        same_group ~test:(Raw.test m) ~matches:(fun raw -> Query.Matcher.matches m (Raw.decode raw)) txn records [ Support.records records [ everything ] ] (Random_rows.group ())
+      done)
+
+(* ---- what does not come to an end ------------------------------------------------------------------------------------ *)
+
+let one_group = Option.get (compiled (d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", d [ ("$sum", Bson.str "$b") ]) ]) ]))
+
+let%test_unit "of several mistakes the first one is told" =
+  Random.init 15;
+  let good n = [ of_value (Bson.int (n mod 7)) "a"; of_value (Bson.int n) "b" ] in
+  let broken n = element 0x02 "b" (int32 (50_000 + n) ^ "text\000") in
+  for _ = 1 to 30 do
+    let bad = List.init (1 + Random.int 4) (fun _ -> Random.int 1500) in
+    let one n = if List.mem n bad then large [ of_value (Bson.int 1) "a"; broken n ] else large (good n) in
+    with_tables (fill (List.init 1500 one)) (fun txn records _ ->
+        let calculated = calculated txn records [ Support.records ~backwards:(Random.bool ()) records [ everything ] ] one_group in
+        let alone, _ = calculated ~helpers:0 in
+        check "there is one" (match alone with Raised _ -> true | Groups _ -> false);
+        ignore (same_both "the same" calculated))
+  done
+
+let%test_unit "whoever gives up leaves nobody behind" =
+  let docs = List.init 40_000 (fun n -> Codec.encode (d [ ("a", Bson.int (n mod 9000)); ("b", Bson.Float (float_of_int n /. 7.)) ])) in
+  with_tables (fill docs) (fun txn records _ ->
+      let calculated pace = calculated ~pace ~helpers txn records [ Support.records records [ everything ] ] one_group in
+      let whole, others_helped = calculated ignore in
+      check "others have helped" others_helped;
+      for n = 1 to 200 do
+        let left = ref (n mod 12) in
+        let found, _ = calculated (fun () -> if !left = 0 then raise Exit; decr left) in
+        check "it is given up, or it was over by then" (found = Raised Exit || found = whole)
+      done;
+      let again, _ = calculated ignore in
+      check "and it can be done again" (again = whole))
+
+(* each who reads one needs as much memory for its keys as is allowed, so there is one only to help *)
+let%test_unit "a group that nobody has room for" =
+  let text = String.make 900_000 'a' in
+  let by n = Option.get (compiled (d [ ("$group", d [ ("_id", d (List.init n (fun k -> (Printf.sprintf "k%d" k, Bson.str "$t")))); ("sum", d [ ("$sum", Bson.str "$c") ]) ]) ])) in
+  let docs = List.init 40 (fun k -> Codec.encode (d [ ("t", Bson.str (text ^ string_of_int (k mod 2))); ("c", Bson.int k) ])) in
+  with_tables (fill docs) (fun txn records _ ->
+      let calculated by = calculated txn records [ Support.records records [ everything ] ] by ~helpers:1 in
+      check "others have helped" (snd (calculated (by 9)));
+      match calculated (by 150) with
+      | Raised (Query.Refused.Refused (code, _)), _ -> check "too large" (code = 13548)
+      | _ -> fail "there is no room for so much")
+
+let%test_unit "several at the same time" =
+  let docs = List.init 60_000 (fun n -> Codec.encode (d [ ("a", Bson.int (n * 7919 mod 9000)); ("b", Bson.Float (float_of_int n /. 7.)) ])) in
+  with_tables (fill docs) (fun txn records _ ->
+      let calculated ~helpers = let found, _ = calculated txn records [ Support.records records [ everything ] ] one_group ~helpers in found in
+      let expected = calculated ~helpers:0 in
+      let others = List.init 3 (fun _ -> Domain.spawn (fun () -> List.init 20 (fun _ -> calculated ~helpers))) in
+      let mine = List.init 20 (fun _ -> calculated ~helpers) in
+      check "each has the same" (List.for_all (fun found -> found = expected) (mine @ List.concat_map Domain.join others)))

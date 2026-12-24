@@ -1,15 +1,15 @@
 /* A Calculation.t: batch after batch from its source, the rows that count, and the groups that they come to. What it asks is copied out of the heap when it
-   begins. */
+   begins, so that several threads can go by it. */
 
 #include <caml/alloc.h>
 #include <caml/fail.h>
 #include <caml/memory.h>
+#include <caml/signals.h>
 #include <errno.h>
 
 #include "collate.h"
-#include "group.h"
+#include "many.h"
 #include "outside.h"
-#include "portion.h"
 
 /* the parts of a Calculation.t, and of a Collation.t */
 enum { FIELDS, DECIDING, TEST, BY, FOLDS, ELEMENTS };
@@ -20,14 +20,21 @@ typedef struct {
   inquiry asked;
   value *letters;       /* where the test has those of the collation, which are good for the call that has set them, or NULL */
   int64_t times;
+  fold *folds;
+  uint32_t n_folds;
+  int is_used;          /* something has come to it, */
+  uint32_t helpers;     /* and so many can help with that */
+  size_t steps;         /* what was done alone */
   portion portion;
   groups *groups;
+  many *many;           /* these have done it instead, or NULL */
   unwritten *unwritten; /* what OCaml was asked for last */
 } calculation;
 
 #define Calculation_val(v) ((calculation *)Nativeint_val(v))
 
 static void forget_calculation(calculation *c) {
+  forget_many(c->many);
   forget_portion(&c->portion);
   forget_groups(c->groups);
   forget(c->all);
@@ -48,8 +55,8 @@ static int begin(calculation *c, value asked, value collation) {
   asked = outside(asked, Is_some(collation) ? Some_val(collation) : 0, (value)by, &c->all);
   if (!asked) return 0;
   const value keys = Field(asked, BY), folds = Field(asked, FOLDS), elements = Field(asked, ELEMENTS), test = Field(asked, TEST);
-  const uint32_t n_folds = (uint32_t)Wosize_val(folds);
-  fold *all = allot(&c->all, n_folds * sizeof(fold) + 1);
+  const uint32_t n_folds = c->n_folds = (uint32_t)Wosize_val(folds);
+  fold *all = c->folds = allot(&c->all, n_folds * sizeof(fold) + 1);
   q->fields = Field(asked, FIELDS);
   q->n_fields = (uint32_t)Wosize_val(q->fields);
   q->deciding = (uint32_t)Int_val(Field(asked, DECIDING));
@@ -75,7 +82,7 @@ static int begin(calculation *c, value asked, value collation) {
     q->by[0] = 0;
   }
   if (Is_some(test) && !(q->condition = condition_of(Some_val(test), &c->all))) return 0;
-  c->groups = groups_of(q->by, q->n_by, all, n_folds);
+  c->groups = groups_of(q->by, q->n_by, all, n_folds, 0);
   return c->groups && begin_portion(&c->portion, q, &c->all);
 }
 
@@ -89,17 +96,23 @@ value burrow_calculate_begin(value asked, value collation) {
 value burrow_calculate_close(value v) { forget_calculation(Calculation_val(v)); return Val_unit; }
 
 static value begin_with(calculation *c, source *from, int64_t times) {
+  c->is_used = 1;
+  c->helpers = 0;
   c->times = times;
   read_from(&c->portion, from);
   return Val_unit;
 }
 
 /* What comes next: all documents that a scan leads to, or the rows of somebody else, or the documents of a list. */
-value burrow_calculate_follow(value v, value scan) {
-  documents *d = &Calculation_val(v)->portion.own;
+value burrow_calculate_follow(value v, value scan, value helpers) {
+  calculation *c = Calculation_val(v);
+  documents *d = &c->portion.own;
+  const int is_first = !c->is_used;
   d->scan = scan_of(scan);
   d->passing = 0;
-  return begin_with(Calculation_val(v), &d->source, 1);
+  begin_with(c, &d->source, 1);
+  if (is_first && !c->letters) c->helpers = (uint32_t)Long_val(helpers);
+  return Val_unit;
 }
 
 value burrow_calculate_read(value v, value from) { return begin_with(Calculation_val(v), Source_val(from), 1); }
@@ -121,39 +134,73 @@ value burrow_calculate_give(value v, value times, value passing, value raws) {
   return begin_with(Calculation_val(v), &d->source, Long_val(times));
 }
 
-static enum next take_and_go_on(calculation *c, value letters, int *rc) {
+static enum next take_and_go_on(calculation *c, value letters, size_t *steps, int *rc) {
   portion *p = &c->portion;
-  size_t steps = 0;
   for (;;) {
-    const enum next todo = bring_on(p, letters, &steps, rc);
+    const enum next todo = bring_on(p, letters, steps, rc);
     c->unwritten = &p->keys.unwritten;
     if (todo != TO_GROUP) return todo;
     switch (group_rows(c->groups, p->ready, &p->keys, p->rows, c->times, letters)) {
       case ASKS: c->unwritten = unwritten_in(c->groups); return UNWRITTEN;
       case NO_MEMORY: *rc = ENOMEM; return MORE;
-      case DONE: rows_are_grouped(p); steps += p->ready->rows / 4; break;
+      case DONE: rows_are_grouped(p); *steps += p->ready->rows / 4; break;
       default: return MORE;
     }
   }
 }
 
-value burrow_calculate_go_on(value v, value collation) {
-  calculation *c = Calculation_val(v);
+/* So much is done that the others are called if there is much more. They begin anew: what one alone has found by now is little. */
+static void share(calculation *c) {
+  c->many = many_of(&c->asked, c->folds, c->n_folds, c->portion.own.scan, c->helpers);
+  c->helpers = 0;
+}
+
+/* Nobody else is at it any more. */
+value burrow_calculate_rest(value v) {
+  if (Calculation_val(v)->many) end_reading(Calculation_val(v)->many);
+  return Val_unit;
+}
+
+value burrow_calculate_was_shared(value v) { return Val_bool(Calculation_val(v)->many != NULL); }
+
+static enum next go_on(calculation *c, value collation, int *rc) {
   const value letters = letters_of(collation);
-  int rc = MDB_SUCCESS;
+  enum next todo;
   if (c->letters) *c->letters = letters;
-  const enum next todo = take_and_go_on(c, letters, &rc);
+  if (c->helpers > 0 && c->steps >= STEPS) share(c);
+  if (!c->many) {
+    size_t steps = 0;
+    todo = take_and_go_on(c, letters, &steps, rc);
+    c->steps += steps;
+    return todo;
+  }
+  caml_enter_blocking_section();
+  todo = go_on_with_many(c->many, rc);
+  caml_leave_blocking_section();
+  if (todo == UNWRITTEN) c->unwritten = unwritten_in_question(c->many);
+  return todo;
+}
+
+value burrow_calculate_go_on(value v, value collation) {
+  int rc = MDB_SUCCESS;
+  const enum next todo = go_on(Calculation_val(v), collation, &rc);
   if (rc == ENOMEM) caml_raise_out_of_memory();
   check(rc);
   return Val_int(todo);
 }
 
-value burrow_calculate_doubted(value v) { return list_doubted(&Calculation_val(v)->portion); }
-value burrow_calculate_let_in(value v, value number) { let_in(&Calculation_val(v)->portion, Long_val(number)); return Val_unit; }
-value burrow_calculate_odd(value v) { return list_odd(&Calculation_val(v)->portion); }
+/* of which something is asked */
+static portion *portion_of(value v) {
+  calculation *c = Calculation_val(v);
+  return c->many ? portion_in_question(c->many) : &c->portion;
+}
+
+value burrow_calculate_doubted(value v) { return list_doubted(portion_of(v)); }
+value burrow_calculate_let_in(value v, value number) { let_in(portion_of(v), Long_val(number)); return Val_unit; }
+value burrow_calculate_odd(value v) { return list_odd(portion_of(v)); }
 
 value burrow_calculate_known(value v, value written) {
-  if (!take_known(&Calculation_val(v)->portion, written)) caml_raise_out_of_memory();
+  if (!take_known(portion_of(v), written)) caml_raise_out_of_memory();
   return Val_unit;
 }
 
@@ -164,5 +211,14 @@ value burrow_calculate_write(value v, value keys) {
   return Val_unit;
 }
 
-value burrow_calculate_arrived(value v) { return Val_long(Calculation_val(v)->portion.arrived); }
-value burrow_calculate_next(value v) { return next_groups(Calculation_val(v)->groups); }
+value burrow_calculate_arrived(value v) {
+  const calculation *c = Calculation_val(v);
+  return Val_long(c->many ? arrived_in(c->many) : c->portion.arrived);
+}
+
+value burrow_calculate_next(value v) {
+  const calculation *c = Calculation_val(v);
+  uint32_t n = 1;
+  groups *const *all = c->many ? groups_in(c->many, &n) : &c->groups;
+  return next_groups(all, n);
+}

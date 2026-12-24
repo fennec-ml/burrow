@@ -182,6 +182,7 @@ typedef struct {
   int plain;              /* none of the values is INSIDE or ODD, so nobody has to look for them */
   size_t size;            /* about how many bytes all values have together at most, for a call should not take long */
   uint64_t first;         /* The place of the first row among all, and the others follow it. So they come in one order, in which numbers are added. */
+  const uint16_t *places; /* how far behind it each of them is, if there are others between them; or NULL */
   const uint64_t *chosen; /* a bit for each row that counts, or NULL for all */
   const uint64_t *sure;   /* and for each that nobody has to ask whether it does, or NULL for none */
   const vector *fields;   /* in the order in which they are asked for */

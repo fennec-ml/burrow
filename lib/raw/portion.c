@@ -251,6 +251,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
   source *from = p->from;
   while (*steps < STEPS) switch (p->stage) {
     case READ:
+      if (p->kept) hand_over(&p->made, p->kept);
       forget(p->made);
       p->made = NULL;
       *rc = from->next(from, &p->now);

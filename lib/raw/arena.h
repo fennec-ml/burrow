@@ -31,6 +31,17 @@ static inline void *keep(arena **all, const void *p, size_t size) {
   return to ? memcpy(to, p, size) : NULL;
 }
 
+/* All of one goes to another, behind the piece in which that has room. */
+static inline void hand_over(arena **from, arena **to) {
+  arena **last = from;
+  while (*last) last = &(*last)->next;
+  if (last == from) return;
+  arena **behind = *to ? &(*to)->next : to;
+  *last = *behind;
+  *behind = *from;
+  *from = NULL;
+}
+
 static inline void forget(arena *a) {
   while (a) { arena *next = a->next; free(a); a = next; }
 }

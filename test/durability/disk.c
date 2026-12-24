@@ -262,21 +262,28 @@ static int reading, requests, looks;
 
 void burrow_disk_expect(int fd, off_t at, size_t size) {
   (void)fd;
-  if (reading == QUICK || requests == sizeof asked / sizeof *asked) return;
-  asked[requests].at = at;
-  asked[requests++].size = size;
+  if (reading == QUICK) return;
+  enter();
+  if (requests < (int)(sizeof asked / sizeof *asked)) {
+    asked[requests].at = at;
+    asked[requests++].size = size;
+  }
+  leave();
 }
 
 int burrow_disk_is_near(const void *map, off_t at) {
   (void)map;
   if (reading == QUICK) return 1;
+  int is_near = reading == BUSY;
+  enter();
   looks++;
-  for (int k = 0; reading == FAR && k < requests; k++) if (at >= asked[k].at && at < asked[k].at + (off_t)asked[k].size) return 1;
-  return reading == BUSY;
+  for (int k = 0; reading == FAR && !is_near && k < requests; k++) is_near = at >= asked[k].at && at < asked[k].at + (off_t)asked[k].size;
+  leave();
+  return is_near;
 }
 
 uint64_t burrow_disk_clock(void) {
-  static uint64_t time = 1;
+  static _Atomic uint64_t time = 1;
   return reading == QUICK ? 1 : (time += 100000000);
 }
 

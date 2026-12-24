@@ -123,19 +123,20 @@ let rec odd_one () : string -> string =
   | 7 -> of_value (String (String.make (300 + Random.int 9) (Random_bson.pick [ 'a'; 'b'; 'c' ]) ^ Random_bson.pick [ "a"; "A"; "b" ]))
   | _ -> of_value (Random_bson.pick [ Bson.int 1; Bson.int 2; Bson.float 1.; Bson.str "a"; Bson.str "A"; Null ])
 
+let odd_field () = Random_bson.pick [ "a"; "a.p"; "a.n"; "a.p.p"; "b"; "b.p"; "a.$id"; "b.p.$ref" ]
+
+let odd_group () =
+  let named () = Bson.str ("$" ^ odd_field ()) in
+  let id = match Random.int 4 with 0 -> Bson.Null | 1 -> d [ ("x", named ()); ("y", named ()) ] | _ -> named () in
+  let fold n =
+    let op = Random_bson.pick [ "$sum"; "$min"; "$max"; "$max"; "$first"; "$last" ] in
+    (Printf.sprintf "f%d" n, d [ (op, if op <> "$sum" && Random.int 9 = 0 then Bson.str "$$ROOT" else named ()) ])
+  in
+  d [ ("$group", d (("_id", id) :: List.init (1 + Random.int 4) fold)) ]
+
 let%test_unit "values that only OCaml knows, in the same groups as others" =
   Random.init 6;
   odd := 0;
-  let field () = Random_bson.pick [ "a"; "a.p"; "a.n"; "a.p.p"; "b"; "b.p"; "a.$id"; "b.p.$ref" ] in
-  let stage () =
-    let named () = Bson.str ("$" ^ field ()) in
-    let id = match Random.int 4 with 0 -> Bson.Null | 1 -> d [ ("x", named ()); ("y", named ()) ] | _ -> named () in
-    let fold n =
-      let op = Random_bson.pick [ "$sum"; "$min"; "$max"; "$max"; "$first"; "$last" ] in
-      (Printf.sprintf "f%d" n, d [ (op, if op <> "$sum" && Random.int 9 = 0 then Bson.str "$$ROOT" else named ()) ])
-    in
-    d [ ("$group", d (("_id", id) :: List.init (1 + Random.int 4) fold)) ]
-  in
   with_table (fun txn table ->
       for round = 1 to 300 do
         let vars = vars (Random_bson.pick (None :: collations)) in
@@ -147,7 +148,7 @@ let%test_unit "values that only OCaml knows, in the same groups as others" =
         let docs = List.map Raw.decode raws in
         for _ = 1 to 10 do
           let from t = match Random.int 3 with 0 -> given raws t | 1 -> passing txn encoded t | _ -> scanned txn table t in
-          let stage = stage () and path = Random_bson.pick [ field (); "a.0"; "a.1.p"; "a.p.0" ] in
+          let stage = odd_group () and path = Random_bson.pick [ odd_field (); "a.0"; "a.1.p"; "a.p.0" ] in
           let pipeline, by = surely (compiled ~vars [ stage ]) in
           same (show stage) ~expected:(Array (Query.Aggregate.run pipeline (List.to_seq docs))) ~got:(Array (grouped ?collation from by));
           same_values path ?collation docs path (values ?collation from (Query.Path.parse path))

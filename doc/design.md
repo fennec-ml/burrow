@@ -287,6 +287,12 @@ What a pipeline or a `distinct` asks of very many documents is such data as well
 after the other is tested and calculated with (`condition.c`, `group.c`). Between the two there are only columns of values (`batch.h`), so whoever calculates
 does not know where they come from.
 
+If they are very many, threads of C help (`many.c`). The documents are cut into pieces, and the groups are in 16 parts, by the hash of their key. Whoever reads
+a piece leaves its rows bound together by parts, and each part takes what is bound for it from one piece after the other. So every group gets its rows in the
+order in which one thread alone would have given them to it, and what comes of it is the same to the last digit with any number of threads. They are no
+domains and touch no value of OCaml (`helpers.c`), so nobody waits for them. All calculations that go on at the same time share them, and they are gone some
+seconds after the last one.
+
 - A pointer into the map is good until the transaction ends, but into what that has written itself only until its next write. `Store.hold` ties the
   memory of C to it.
 - A pointer into a value of OCaml does not outlive the call, for the collector moves values.

@@ -3,6 +3,7 @@
 #ifndef BURROW_SCAN_H
 #define BURROW_SCAN_H
 
+#include "asked.h"
 #include "found.h"
 
 typedef struct scan scan;
@@ -36,5 +37,29 @@ struct taker {
 int next_entries(scan *s, value test, uint32_t wanted, size_t steps, taker *by);
 void records_of(const scan *s, MDB_txn **txn, MDB_dbi *records);
 const sort_key *sort_key_of(const scan *s); /* that of the entries which come next, or NULL */
+
+/* ---- in pieces, for several threads ----------------------------------------------------------------------
+
+   Each thread has a scan of its own, which reads one piece of the whole after the other. Who puts together what they find in the order of the pieces has
+   what one scan would have found alone. */
+
+typedef struct { scan *of; walk way; MDB_val from; uint32_t range, leaves, entries; int is_open; } cuts;
+
+/* One piece: the ranges at..end, or only what is between two keys, and the pages where it lies. */
+typedef struct { const range *ranges; uint32_t at, end; range between; twig lies[2]; } slice;
+
+/* All that the scan leads to is cut, from the beginning on. It has gone on once already, and that counts for nothing any more, but a piece is a quarter of it.
+   So a piece takes about as long whatever the documents are. MDB_INCOMPATIBLE if there are less than WORTH_IT [pieces], or if it cannot be cut: when it needs
+   what came before to say whether an entry counts, or the transaction writes. */
+enum { WORTH_IT = 16 };
+int begin_cuts(cuts *c, scan *of, size_t *pieces);
+
+/* The next piece; MDB_NOTFOUND if there is none. One thread at a time cuts. */
+int next_slice(cuts *c, slice *next);
+
+/* One that has nothing to read yet, or NULL without memory. It gives so many documents at once. */
+scan *scan_of_pieces(const scan *of, uint32_t at_once);
+void begin_slice(scan *s, const slice *next); /* which stays where it is as long as it is read */
+void forget_scan_of_pieces(scan *s, scan *of); /* what it has looked at counts for the whole */
 
 #endif

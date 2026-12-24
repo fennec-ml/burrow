@@ -134,6 +134,26 @@ let%test_unit "documents that are looked up: each of them" =
                   check_asked (Printf.sprintf "documents of %d bytes" size) ~size ~few:3 ~more:(3 * found) ~wanted (file ()) asked))))
     [ (100_000, 200); (10_000, 6_000) ]
 
+(* Each of them reads a piece somewhere, and so the leaves are asked for by whoever knows where the next pieces are. One alone has begun it, and what has been
+   asked for by then is asked for again. *)
+let%test_unit "a calculation that is shared out: the leaves of all pieces, once" =
+  let n = 200_000 and size = 100 and k = 7 in
+  let doc n = Bson.doc [ ("_id", Bson.int n); ("a", Bson.int (n mod k)); ("text", Bson.str (record size n)) ] in
+  let count = Bson.doc [ ("$group", Bson.doc [ ("_id", Bson.str "$a"); ("n", Bson.doc [ ("$sum", Bson.int 1) ]) ]) ] in
+  let most = Helpers.most () in
+  Fun.protect ~finally:(fun () -> Helpers.use most) @@ fun () ->
+  Helpers.use 3;
+  with_directory (fun dir file ->
+      Eio_main.run (fun _ ->
+          Eio.Switch.run (fun sw ->
+              let db = Engine.open_ ~sw ~durability:No_sync dir in
+              let c = Engine.collection db "c" in
+              ignore (Engine.insert_many db c (List.init n doc));
+              let found, asked, _ = with_disk Far (fun () -> Engine.aggregate db c [ count ]) in
+              let all g = List.length (List.filter (fun n -> n mod k = g) (List.init n Fun.id)) in
+              check "how many of each" (found = List.init k (fun g -> Bson.doc [ ("_id", Bson.int g); ("n", Bson.int (all g)) ]));
+              check_asked "by several" ~size ~few:0 ~more:260 ~wanted:(Fun.const true) (file ()) asked)))
+
 let%test_unit "nobody looks often for what is in memory" =
   with_store (fun store _ ->
       let small = table store "small" 60 (Array.init 60_000 Fun.id) and large = table store "large" 6_000 (Array.init 2_000 Fun.id) in

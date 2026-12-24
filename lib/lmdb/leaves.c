@@ -298,6 +298,69 @@ int walk_spread(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwar
   return MDB_SUCCESS;
 }
 
+/* ---- one range for several threads -------------------------------------------------------- */
+
+/* the first key of the page to which the way leads at this level: a branch above has it, unless there is nothing before it */
+static MDB_node *key_before(const MDB_cursor *c, int level) {
+  while (level >= 0 && c->mc_ki[level] == 0) level--;
+  return level < 0 ? NULL : NODEPTR(c->mc_pg[level], c->mc_ki[level]);
+}
+
+static int leapt(walk *w, const MDB_node *node, MDB_val *key) {
+  if (node && (w->backwards ? !w->lo.mv_size || compare(&w->lo, node) < 0 : !w->hi.mv_data || compare(&w->hi, node) > 0)) *key = key_of(node);
+  else w->at = w->end = w->more = 0;
+  return MDB_SUCCESS;
+}
+
+/* Of the next few branches behind the one of this level those that no twig has had. A way that leaps has no leaves on their way: it counts these there. */
+static twig branches_behind(walk *w, int level) {
+  const MDB_cursor *c = Cursor(w);
+  const uint32_t n = least(nodes_behind(w, c, level), BRANCHES), known = least(w->ahead.leaves, n);
+  w->ahead.leaves = n;
+  return (twig){ c->mc_pg[level], w->backwards ? c->mc_ki[level] - n : c->mc_ki[level] + 1u + known, n - known };
+}
+
+/* Never farther than to the end of a branch, whose nodes lie side by side. */
+int walk_leap(walk *w, uint32_t leaves, MDB_val *key, twig over[2]) {
+  MDB_cursor *c = Cursor(w);
+  const int above = c->mc_top - 1;
+  *key = (MDB_val){ 0, NULL };
+  over[0] = over[1] = (twig){ NULL, 0, 0 };
+  if (walk_is_over(w) || above < 0) return leapt(w, NULL, key);
+  const uint32_t at = c->mc_ki[above], n = least(leaves, nodes_behind(w, c, above) + 1), first = w->backwards ? at + 1 - n : at;
+  const int is_last = n == nodes_behind(w, c, above) + 1; /* of this branch */
+  int rc = MDB_SUCCESS;
+  over[0] = (twig){ c->mc_pg[above], first, n };
+  if (above > 0) over[1] = branches_behind(w, above - 1);
+  if (is_last && w->ahead.leaves > 0) w->ahead.leaves--;
+  if (w->backwards) {
+    c->mc_ki[above] = first;
+    leapt(w, key_before(c, above), key);
+    if (!key->mv_data) return MDB_SUCCESS;
+    if (!is_last) c->mc_ki[above]--;
+    else rc = beside(c, above, 1);
+    return rc == MDB_NOTFOUND ? MDB_CORRUPTED : rc;
+  }
+  if (is_last) rc = beside(c, above, 0);
+  else c->mc_ki[above] = at + n;
+  if (rc == MDB_NOTFOUND) return leapt(w, NULL, key);
+  return rc == MDB_SUCCESS ? leapt(w, key_before(c, above), key) : rc;
+}
+
+int walk_ready(MDB_txn *txn, MDB_dbi table, size_t entries, uint32_t *leaves) {
+  MDB_cursor c;
+  int rc = usable(txn, table);
+  *leaves = 1;
+  if (rc != MDB_SUCCESS) return rc;
+  if (!(txn->mt_flags & MDB_TXN_RDONLY)) return MDB_INCOMPATIBLE;
+  mdb_cursor_init(&c, txn, table, NULL);
+  rc = mdb_page_search(&c, NULL, MDB_PS_ROOTONLY);
+  if (rc != MDB_SUCCESS) return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
+  const double each = (double)c.mc_db->md_leaf_pages / c.mc_db->md_entries * entries;
+  *leaves = each < 1 ? 1 : each < UINT16_MAX ? (uint32_t)each : UINT16_MAX;
+  return MDB_SUCCESS;
+}
+
 int walk_is_over(const walk *w) { return w->at >= w->end && !w->more; }
 
 size_t walk_between(const walk *start, const walk *w) {

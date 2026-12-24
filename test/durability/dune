@@ -49,6 +49,16 @@
  (preprocess
   (pps hunt.ppx)))
 
+(test
+ (name test_forks)
+ (modules test_forks)
+ (package burrow)
+ (flags
+  (:standard -open Burrow_core -open Burrow_raw))
+ (libraries burrow_lmdb burrow_raw burrow.core burrow.system hunt.unit threads.posix unix)
+ (preprocess
+  (pps hunt.ppx)))
+
 (tests
  (names test_damaged test_pages test_processes)
  (modules test_damaged test_pages test_processes)

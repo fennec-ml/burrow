@@ -27,6 +27,7 @@ module Check = Check
 
 module Effort = Effort
 module Elsewhere = Elsewhere
+module Helpers = Helpers
 module Turns = Turns
 module Bell = Bell
 module Clock = Clock
