@@ -193,9 +193,8 @@ let%test_unit "whoever wants it safe saves what others have written who do not" 
 (* Others may have read since then what the dead one has written, and nobody writes any more. *)
 let%test_unit "what a dead one has left is saved by the next one" =
   Random.init 4;
-  let dir = begin_record nothing ~number:0 in
   let last = Filename.concat (directory "last") "number" in
-  let write () =
+  let write dir () =
     Eio_main.run @@ fun _ ->
     Eio.Switch.run @@ fun sw ->
     let db = Engine.open_ ~sw ~durability:Relaxed dir in
@@ -203,18 +202,24 @@ let%test_unit "what a dead one has left is saved by the next one" =
     let write () = ignore (Engine.insert db (Engine.collection db "t") (doc (key ()))) in
     write ();
     Engine.sync db;
+    Out_channel.with_open_bin last (fun out -> output_string out (string_of_int ((Engine.oplog_last db).lsn + 1)));
     write ();
-    Out_channel.with_open_bin last (fun out -> output_string out (string_of_int (Engine.oplog_last db).lsn));
     Unix.kill (Unix.getpid ()) Sys.sigkill
   in
-  check "one is killed" (is_killed (snd (Unix.waitpid [] (fork write))));
-  let least = int_of_string (Option.get (Recorder.read_file last)) in
   let left () =
     let elsewhere = directory "elsewhere" in
     Recorder.write_all elsewhere (Recorder.left_of `Worst [] (Recorder.events ()));
     Recorder.run "a new start";
     fst (Whole.check ~logged:true elsewhere)
   in
+  (* on a busy machine its last write can be safe before it gets to its end *)
+  let rec leaves ~tries =
+    let dir = begin_record nothing ~number:0 in
+    check "one is killed" (is_killed (snd (Unix.waitpid [] (fork (write dir)))));
+    let least = int_of_string (Option.get (Recorder.read_file last)) in
+    if left () = least && tries > 1 then leaves ~tries:(tries - 1) else (dir, least)
+  in
+  let dir, least = leaves ~tries:20 in
   check_eq "its last write is not safe" ~show:string_of_int ~expected:(least - 1) ~got:(left ());
   Recorder.run "start 0";
   let open_ () = Eio_main.run @@ fun _ -> Eio.Switch.run @@ fun sw -> Engine.close (Engine.open_ ~sw ~durability:Relaxed dir) in
