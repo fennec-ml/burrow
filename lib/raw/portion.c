@@ -203,9 +203,11 @@ static void close_gates(portion *p) {
     uint64_t open = p->rows[w], doubted = 0;
     for (uint32_t i = 0; i < q->n_gates && open; i++) {
       const slot *v = p->vectors[q->n_fields + i].slots + 64 * w;
+      const uint64_t odd = open & of_types(ONE_TYPE(ODD), v, n);
       uint64_t yes = 0;
       for_each_bit(k, open) yes |= (uint64_t)(v[k].type == BOOL && v[k].whole) << k;
-      doubted |= open & of_types(ONE_TYPE(ODD), v, n);
+      if (i < q->n_own) p->arrived -= (size_t)__builtin_popcountll(open & ~yes & ~odd);
+      doubted |= odd;
       open &= yes;
     }
     p->chosen[w] &= ~p->rows[w] | open | doubted;
@@ -312,11 +314,19 @@ static enum stage after_rows(const portion *p) {
 }
 
 /* The rows of a batch are grouped, all or some at once, as far as they have all that is asked for. */
-static enum stage begin_rows(portion *p, const batch *b) {
+static enum stage begin_rows(portion *p, const batch *b, uint32_t until) {
   p->ready = b;
   p->grouped = 0;
-  p->until = p->desk ? 0 : b->rows;
+  p->until = until;
   return after_rows(p);
+}
+
+/* Which rows count and what they have is known of all of them. */
+static enum stage begin_known(portion *p) {
+  if (p->each) begin_each(p);
+  else p->done = p->now.rows;
+  const batch *b = p->each ? &p->each->rows : &p->now;
+  return begin_rows(p, b, b->rows);
 }
 
 void rows_are_grouped(portion *p) {
@@ -354,7 +364,8 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
     case FILL:
       p->now.chosen = p->chosen;
       p->arrived += count_bits(p->chosen, p->now.rows);
-      if (p->asked->is_number) { p->stage = READ; break; }
+      p->is_computed = !p->desk;
+      if (p->asked->is_number && p->is_computed) { p->stage = READ; break; }
       if (from->fill && (*rc = from->fill(from, &p->now)) != MDB_SUCCESS) return MORE;
       p->came = p->now.fields;
       p->is_known = p->now.plain;
@@ -370,10 +381,10 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
         default: break;
       }
       if (p->asked->whole && !p->now.documents && (*rc = find_documents(p)) != MDB_SUCCESS) return MORE;
-      if (p->each) begin_each(p);
-      else p->done = p->now.rows;
-      if (p->desk && !begin_computing(p)) { *rc = ENOMEM; return MORE; }
-      p->stage = begin_rows(p, p->each ? &p->each->rows : &p->now);
+      if (p->is_computed) { p->stage = begin_known(p); break; }
+      if (!begin_computing(p)) { *rc = ENOMEM; return MORE; }
+      if (!p->each) p->done = p->now.rows;
+      p->stage = begin_rows(p, &p->now, 0);
       break;
     case COMPUTE: {
       const enum outcome o = compute(p->desk, letters, &p->until, steps);
@@ -392,14 +403,17 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
         default: break;
       }
       if ((*rc = leave_documents(p, p->rows)) != MDB_SUCCESS) return MORE;
-      p->stage = after_rows(p);
+      p->is_computed = p->until == p->now.rows;
+      /* nothing else is done with them, or not before that is known of all */
+      if (p->asked->is_number || p->each) p->grouped = p->until;
+      p->stage = p->each && p->is_computed ? begin_known(p) : after_rows(p);
       break;
     case UNWIND: {
       const enum outcome o = next_ones(p);
       *steps += ROWS / 4;
       if (o == NO_MEMORY) { *rc = ENOMEM; return MORE; }
       if (o == ASKS) { p->is_known = 0; p->stage = LOOK; }
-      else p->stage = begin_rows(p, &p->each->rows);
+      else p->stage = begin_rows(p, &p->each->rows, p->each->rows.rows);
       break;
     }
     case KEYS: {

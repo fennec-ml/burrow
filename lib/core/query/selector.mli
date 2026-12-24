@@ -92,6 +92,9 @@ val missing : condition -> bool
 val opens : condition -> bool
 (** Whether the elements of an array are asked too. *)
 
+val computes : test -> bool
+(** Whether there is an [Asks] in it. That can fail, so what does not compute is asked before it. *)
+
 val truncated : Bson.t -> int64 option
 (** The whole number that a [Mod] sees. *)
 

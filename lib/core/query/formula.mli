@@ -94,6 +94,7 @@ type over = { level : int; walk : int; steps : step array; value : int }
 
 type node =
   | Unknown  (** nobody but {!Expr.run} knows *)
+  | Seldom  (** the same, but it is seldom asked: who comes here has made a mistake, or has an array on the way to what others have in documents *)
   | Constant of string  (** a document that has only this, and its name is empty; nothing for {!Term.missing} *)
   | Field of int * int  (** of this level, what is at its path with this number, as an expression finds it. -1 is the whole row. *)
   | Place of int  (** the number of the element in its array *)
@@ -131,19 +132,31 @@ type t = {
   gates : int;  (** So many of the results, the first ones, have to be true for a row that counts. The later ones are not asked where one is not. *)
 }
 
-val compile : field:(Path.t -> int) -> ?collation:Collation.t -> ?front:Pipeline.t -> ?is_told:(int -> bool) -> Expr.t list -> t option
+val compile :
+  field:(Path.t -> int) -> ?collation:Collation.t -> ?test:Selector.test -> ?front:Pipeline.t -> ?is_told:(int -> bool) -> Expr.t list -> t option
 (** @param field gives a number to each field of the documents that is needed, always the same for the same path
     @param collation the one by which all has been compiled
+    @param test what has to hold for a document before all else: the first gate
     @param front
       Stages through which each document goes before anything is computed of it: they let it through, or make another one of it. What they compute
       are nodes like all others, each [$match] is a gate, and so is one more if something can fail behind the last of them.
     @param is_told
       whether somebody asks {!Expr.run} for the value of this expression wherever the formula has none, for each document that counts. Then no gate
       is needed for what only it can fail in.
-    @return [None] if a stage does something of which only {!Expr.run} knows *)
+    @return [None] if the test asks or a stage does something of which only {!Expr.run} knows *)
+
+val reads_only_fields : t -> bool
+(** Whether that is all that has to be known of a document, but for single ones of which only {!Expr.run} knows something. lib/raw leaves loops to that as
+    well for now. *)
 
 val is_by : Collation.t option -> Selector.condition -> bool
 (** Whether it says of texts nothing but what this collation does, for who has the letters of one only. *)
+
+val each_condition : others:bool -> (Selector.condition -> bool) -> Selector.test -> bool
+(** Whether this holds for each condition of a test, and [others] for what asks the document as a whole. *)
+
+val is_asked_there : Selector.condition -> bool
+(** Whether lib/raw knows what it says of most values. If not, {!Matcher.matches} is asked for nearly every document. *)
 
 val is_long : Path.t -> bool
 (** Whether it has more names than {!longest}: who follows it calls itself for each, and can have a small stack. *)

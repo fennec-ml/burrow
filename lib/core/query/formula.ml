@@ -71,6 +71,7 @@ type over = { level : int; walk : int; steps : step array; value : int }
 
 type node =
   | Unknown
+  | Seldom
   | Constant of string
   | Field of int * int
   | Place of int
@@ -157,7 +158,7 @@ let look b =
   b.looks <- b.looks + 1;
   if b.looks > most_looks then raise_notrace Too_large
 
-let is_unknown made = match made.it with Is Unknown -> true | _ -> false
+let is_unknown made = match made.it with Is (Unknown | Seldom) -> true | _ -> false
 let mix hash n = (31 * hash) + n
 
 (* Names are short, and nobody else is to be called for them. *)
@@ -200,6 +201,7 @@ let add b ?(walks = []) ?(fails = false) ?(height = 1) level it =
   find b.known.(place)
 
 let unknown b = add b anywhere (Is Unknown) ~fails:true
+let seldom b = add b anywhere (Is Seldom) ~fails:true
 let field b level path = add b level (At path)
 
 let constant b v =
@@ -310,7 +312,7 @@ let rec failing_in b made =
    behind a path there can be an array between them, and what comes then depends on where one begins. *)
 let rec along b names made =
   match (names, made.it) with
-  | [], _ | _, Is Unknown -> made
+  | [], _ | _, Is (Unknown | Seldom) -> made
   | _, Is (Field (level, _)) -> field b level (path_of names)
   | _, At { name; rest = None; _ } -> field b made.level (path_of (name :: names))
   | name :: behind, Is (Object (all, parts)) -> (
@@ -345,7 +347,7 @@ let rec at b root names =
    is left to OCaml: one question about the whole way is enough for that. *)
 and at_part b from ~others parts ~before names =
   let name = List.hd names and behind = List.tl names in
-  let of_one made = if before = [] then made else call b Choose [ call b Is_array [ at b from before ]; unknown b; made ] in
+  let of_one made = if before = [] then made else call b Choose [ call b Is_array [ at b from before ]; seldom b; made ] in
   match find_part b name parts with
   | Some Kept -> at b from (before @ names)
   | None when others -> at b from (before @ names)
@@ -375,7 +377,7 @@ and whole_part b from ~others parts ~before =
     let there = at b from before in
     let is kind = call b Equal [ call b Type_of [ there ]; constant b (String kind) ] in
     let of_nothing = if made <> [] then object_of b (List.map value made) else if others then there else constant b missing in
-    call b Choose ([ is "array"; unknown b ] @ (if of_document == of_nothing then [] else [ is "object"; of_document ]) @ [ of_nothing ])
+    call b Choose ([ is "array"; seldom b ] @ (if of_document == of_nothing then [] else [ is "object"; of_document ]) @ [ of_nothing ])
 
 let whole b = function
   | Came -> add b 0 (Is (Field (0, -1)))
@@ -395,7 +397,6 @@ let rec is_by collation : Selector.condition -> bool = function
   | Element { inner = Within test; _ } -> each_condition ~others:true (is_by collation) test
   | _ -> true
 
-(* Whether lib/raw/filter.c knows what it says of most values. If not, there is no use in asking that. *)
 let rec is_asked_there : Selector.condition -> bool = function
   | Eq _ | Lt _ | Lte _ | Gt _ | Gte _ | Exists | Type _ | Size _ | Never | Beyond _ -> true
   | In (_, patterns) -> List.for_all Pattern.is_text patterns
@@ -435,7 +436,7 @@ let rec met b root (path : Path.t) c =
 (* In an array each document has these parts, and only OCaml knows what that means for the condition, unless it finds the same as before or nothing. But for
    one that holds where there is nothing it matters how many documents there are, and a number in the path can be that of one of them. *)
 and met_in_part b from ~others parts ~before (path : Path.t) c =
-  let of_one made = if before = [] then made else call b Choose [ call b Is_array [ at b from before ]; unknown b; made ] in
+  let of_one made = if before = [] then made else call b Choose [ call b Is_array [ at b from before ]; seldom b; made ] in
   let of_all made = if c.missing || path.index >= 0 then of_one made else made in
   match find_part b path.name parts with
   | Some Kept -> of_all (met b from (under before (Some path)) c)
@@ -558,7 +559,7 @@ let rec node b env (t : Term.t) =
   match t with
   | Constant v | Computed { form = Always v; _ } -> constant b v
   | Computed { form = Along (names, Computed { form = Root; _ }); _ } -> at b env.root names
-  | t when is_fixed b t -> ( match value (nowhere ()) t with v -> constant b v | exception Refused.Refused _ -> unknown b)
+  | t when is_fixed b t -> ( match value (nowhere ()) t with v -> constant b v | exception Refused.Refused _ -> seldom b)
   | Computed { form; _ } -> (
     match form with
     | Root -> whole b env.root
@@ -585,7 +586,7 @@ and operator b env (op : operator) (l : Term.t list) =
     let first = node b env first in
     let others = lazily others in
     (* it fails if no test holds and there is nothing for that *)
-    call b op ((first :: others) @ if List.length l land 1 = 0 then [ unknown b ] else [])
+    call b op ((first :: others) @ if List.length l land 1 = 0 then [ seldom b ] else [])
   | Field_of, [ name; input ] ->
     let input = node b env input in
     field_of b (node b env name) input
@@ -674,7 +675,7 @@ let look_at b ~node ~level =
     node o.value
   in
   function
-  | Unknown | Constant _ | Field _ | Place _ | So_far _ -> ()
+  | Unknown | Seldom | Constant _ | Field _ | Place _ | So_far _ -> ()
   | Outer (_, n) | Along (_, n) -> node n
   | Object (_, parts) | Call (_, parts) -> Array.iter node parts
   | Over (_, o) -> over o
@@ -718,7 +719,7 @@ let finish b ~field ~gates results : t =
   let node made =
     match made.it with
     | At path -> let level = levels.(made.level) in Field (level, field_of level path)
-    | Is ((Unknown | Constant _) as node) -> node
+    | Is ((Unknown | Seldom | Constant _) as node) -> node
     | Is (Field (level, k)) -> Field (levels.(level), k)
     | Is (Place level) -> Place levels.(level)
     | Is (So_far level) -> So_far levels.(level)
@@ -802,14 +803,15 @@ let through b collation { root; gates; failing } (stage : Pipeline.stage) =
     { root = Changed { from = root; others = Projection.fate p "" = Stays; parts }; gates; failing = failing @ List.concat_map (failing_in b) (all_made parts) }
   | Change (Some (Root e)) ->
     let made = known b root e in
-    let is_document () = call b Choose [ call b Equal [ call b Type_of [ made ]; constant b (String "object") ]; constant b (Bool true); unknown b ] in
+    let is_document () = call b Choose [ call b Equal [ call b Type_of [ made ]; constant b (String "object") ]; constant b (Bool true); seldom b ] in
     { root = Replaced made; gates; failing = (failing @ match made.it with Is (Object _) -> failing_in b made | _ -> [ is_document () ]) }
   | _ -> raise_notrace Not_known
 
-let compile ~field ?collation ?(front = []) ?(is_told = Fun.const true) exprs =
+let compile ~field ?collation ?test ?(front = []) ?(is_told = Fun.const true) exprs =
   let b = begin_ () in
   let made () =
-    let { root; gates; failing } = List.fold_left (through b collation) { root = Came; gates = []; failing = [] } front in
+    let gates = Option.to_list (Option.map (holds b collation Came) test) in
+    let { root; gates; failing } = List.fold_left (through b collation) { root = Came; gates; failing = [] } front in
     let results = List.map (one b root) exprs in
     let told = List.filteri (fun k _ -> is_told k) results in
     let failing = List.filter (fun made -> not (List.memq made (List.filter_map Fun.id told))) failing in
@@ -817,3 +819,10 @@ let compile ~field ?collation ?(front = []) ?(is_told = Fun.const true) exprs =
     finish b ~field ~gates:(List.length gates) (List.rev_append (List.map Option.some gates) results)
   in
   match made () with made -> Some made | exception (Too_large | Not_known) -> None
+
+let reads_only_fields t =
+  let is_enough = function
+    | Unknown | Field (0, -1) | Place _ | So_far _ | Outer _ | Over _ | Reduce _ -> false
+    | Seldom | Constant _ | Field _ | Along _ | Object _ | Call _ | Meets _ -> true
+  in
+  Array.for_all (fun n -> n >= 0) t.results && Array.for_all is_enough t.nodes

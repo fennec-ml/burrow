@@ -29,7 +29,11 @@ let stage docs =
   | 3 ->
     let id = if Random.bool () then computed () else d [ ("p", computed ()); ("q", Bson.str ("$" ^ field ())) ] in
     d [ ("$group", d [ ("_id", id); ("n", d [ ("$sum", Bson.str "$n") ]); ("f0", d [ (pick [ "$max"; "$first"; "$last" ], computed ()) ]) ]) ]
-  | 4 | 5 | 6 -> d [ ("$match", Random_rows.selector ~fields docs) ]
+  | 4 | 5 -> d [ ("$match", Random_rows.selector ~fields docs) ]
+  | 6 ->
+    let asks = ("$expr", d [ (pick [ "$lte"; "$ne" ], Bson.array [ computed (); Bson.str ("$" ^ field ()) ]) ]) in
+    let either () = ("$or", Bson.array (List.init 2 (fun _ -> Random_rows.selector ~fields docs))) in
+    d [ ("$match", d (asks :: (if Random.bool () then [] else [ either () ]))) ]
   | 7 | 8 ->
     let by = List.init (1 + Random.int 3) (fun _ -> (field (), Bson.Int (pick [ 1; -1 ]))) in
     d [ ("$sort", d (List.sort_uniq (fun (a, _) (b, _) -> compare a b) by)) ]

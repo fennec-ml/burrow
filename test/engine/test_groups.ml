@@ -23,8 +23,11 @@ let behind =
 
 (* that C does, that it asks OCaml about for some of them, and that it leaves alone *)
 let twice = d [ ("$multiply", l [ s "$b"; i 2 ]) ]
+let expr op a b = ("$expr", d [ (op, l [ a; b ]) ])
 let before =
-  [ []; [ stage "$set" (d [ ("b", twice); ("x", s "$a") ]); stage "$match" (d [ ("$expr", d [ ("$lt", l [ s "$x"; s "$b" ]) ]) ]) ];
+  [ []; [ match_ [ expr "$lt" (s "$b") (d [ ("$mod", l [ s "$a"; i 25 ]) ]) ] ];
+    [ match_ [ ("b", d [ ("$gt", i 3) ]); expr "$ne" (d [ ("$toInt", s "$b") ]) (s "$m") ]; stage "$set" (d [ ("b", twice) ]) ];
+    [ stage "$set" (d [ ("b", twice); ("x", s "$a") ]); match_ [ expr "$lt" (s "$x") (s "$b") ] ];
     [ stage "$project"
         (d [ ("a", d [ ("$mod", l [ s "$a"; i 50 ]) ]);
              ("b", d [ ("$cond", l [ d [ ("$gt", l [ s "$b"; i 20 ]) ]; twice; d [ ("$strLenCP", d [ ("$toString", s "$a") ]) ] ]) ]) ]) ];
@@ -68,7 +71,8 @@ let%test_unit "few documents, or some more" =
       let below k = [ ("_id", d [ ("$lt", i k) ]) ] and some = d [ ("$in", l [ i 0; i 2 ]) ] in
       let of_text = ("b", d [ ("$regex", s "x") ]) in
       let either = [ ("$or", l [ d (below 4); d [ of_text ] ]) ] and with_test = ("a", d [ ("$lt", i 300) ]) :: below 30 in
-      let asked = [ [ ("_id", i 5) ]; [ ("_id", i 99) ]; [ ("m", i 7) ]; [ ("m", some) ]; with_test; either ] in
+      let computed = expr "$lt" (s "$b") (s "$_id") :: below 40 in
+      let asked = [ [ ("_id", i 5) ]; [ ("_id", i 99) ]; [ ("m", i 7) ]; [ ("m", some) ]; with_test; either; computed; [ List.hd computed ] ] in
       let looked effort = List.map (fun (look : Effort.look) -> look.matched) (Effort.looks effort) in
       let ask few f = Reader.few := few; let effort = Effort.make () in let found = f effort in (found, looked effort) in
       let same what f =
@@ -89,6 +93,11 @@ let%test_unit "few documents, or some more" =
 
 let%test_unit "each stage has its documents counted, if somebody asks for that" =
   with_docs docs (fun db c ->
+      let all_counted stages =
+        let effort = Effort.make ~stages:true () in
+        ignore (Engine.aggregate db ~effort c stages);
+        (List.map (fun (look : Effort.look) -> look.matched) (Effort.looks effort), List.map snd (Effort.stages effort))
+      in
       let counted before ~stages =
         let effort = Effort.make ~stages () in
         ignore (Engine.aggregate db ~effort c (before @ [ by_a; above 40; sort [ ("b", down) ]; limit 5 ]));
@@ -102,7 +111,12 @@ let%test_unit "each stage has its documents counted, if somebody asks for that" 
       check "or none" (List.for_all (fun k -> k = 0 || k = n) (counted [] ~stages:false));
       let some = [ stage "$set" (d [ ("x", twice) ]); stage "$match" (d [ ("$expr", d [ ("$gt", l [ s "$x"; i 20 ]) ]) ]) ] in
       let passing = List.length (Engine.find db c (d [ ("b", d [ ("$gt", i 10) ]) ])) in
-      all "also before a group" [ n; n; passing; groups some; above some; 5 ] (counted some ~stages:true))
+      all "also before a group" [ n; n; passing; groups some; above some; 5 ] (counted some ~stages:true);
+      (* who does not meet what the first condition computes is none of those that were found *)
+      let first = match_ [ ("a", d [ ("$gte", i 0) ]); expr "$gt" twice (i 20) ] in
+      let looks, stages = all_counted [ first; by_a ] in
+      all "those that get through the first condition" [ passing ] stages;
+      all "are those that it has found" [ passing ] looks)
 
 let%test_unit "groups that are written into a collection" =
   with_docs docs (fun db c ->

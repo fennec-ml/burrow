@@ -19,6 +19,9 @@ val compile : ?vars:Vars.t -> Bson.t -> t
 
 val matches : t -> Bson.t -> bool
 
+val passes : Selector.test -> Bson.t -> bool
+(** The same for a part of a {!test}. *)
+
 val all : t
 (** Matches everything, as [{}] does. *)
 

@@ -129,6 +129,12 @@ let rec missing = function
 
 let opens = function Exists | Size _ | Element _ | Place _ | Near _ -> false | _ -> true
 
+(* What is computed can fail, so MongoDB asks for it last, wherever it is written: the other conditions can say which documents it is made for. *)
+let rec computes = function
+  | Asks _ -> true
+  | All l | Any l | Not_all l | None_of l -> List.exists computes l
+  | At _ | Value _ | Whole _ -> false
+
 (* ---- texts in the order of a collation ------------------------------------------- *)
 
 let equal v = Eq v

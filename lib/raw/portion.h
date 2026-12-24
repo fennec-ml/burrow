@@ -21,7 +21,8 @@ typedef struct {
   uint32_t n_fields, deciding;
   const formula *formula; /* what is computed of them, or NULL */
   uint32_t n_columns; /* its results have the numbers behind those of the fields: so many are both together, */
-  uint32_t n_gates;   /* and so many of the results, the first ones, have to be true for a row that counts */
+  uint32_t n_gates;   /* and so many of the results, the first ones, have to be true for a row that counts. */
+  uint32_t n_own;     /* So many of those, the first ones, belong to the condition: who does not get through one has not arrived. */
   uint8_t *needs; /* of each of these */
   const condition *condition; /* or NULL: every row counts */
   int whole;      /* somebody asks for the documents themselves */
@@ -79,7 +80,8 @@ typedef struct {
   uint64_t chosen[WORDS], doubted[WORDS];
   int is_wrong;   /* and it is the last one, for OCaml has come to a mistake in it */
   size_t arrived; /* so many have counted, in all batches */
-  int is_known;   /* OCaml has said all of the batch that only it knows */
+  int is_known;   /* OCaml has said all of the batch that only it knows, */
+  int is_computed; /* and all of it is computed */
   odd_ones *odd;  /* that of each column that has some, */
   uint32_t n_odd;
   uint64_t asking[WORDS]; /* and the rows of which it is asked */

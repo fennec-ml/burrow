@@ -41,7 +41,7 @@ let%test_unit "one that nobody but OCaml knows harms no other" =
   is [ Printf.sprintf {|{"$ifNull": ["$a", %s]}|} unknown ] ~fields:[ "a" ] ~results:[ 2 ] [ Field (0, 0); Unknown; Call (First_there, [| 0; 1 |]) ];
   (* and one with neither a test that holds nor a default is an error *)
   is [ {|{"$switch": {"branches": [{"case": "$a", "then": "$b"}]}}|} ] ~fields:[ "a"; "b" ] ~results:[ 3 ]
-    [ Field (0, 0); Field (0, 1); Unknown; Call (Choose, [| 0; 1; 2 |]) ]
+    [ Field (0, 0); Field (0, 1); Seldom; Call (Choose, [| 0; 1; 2 |]) ]
 
 let%test_unit "what is the same for all elements is computed once for each document" =
   is [ {|{"$map": {"input": "$items", "in": {"$multiply": ["$$this.p", {"$add": ["$a", "$b"]}]}}}|} ]
@@ -188,3 +188,35 @@ let%test_unit "with one stage that only OCaml knows there is no formula" =
   check "this one is known" (is_known {|{"$set": {"x": {"$abs": "$a"}}}|});
   check "a text of a date" (not (is_known {|{"$set": {"x": {"$dateToString": {"date": "$a"}}}}|}));
   check "whoever asks for it" (not (is_known {|{"$set": {"y": {"$mergeObjects": ["$a", "$b"]}}}|}))
+
+let%test_unit "whether the fields are all that has to be known" =
+  let of_group ?(test = "{}") stages =
+    let front, by, _ = Option.get (Query.Aggregate.grouping (Query.Aggregate.compile (List.map Ejson.of_string stages))) in
+    Option.get (Query.Calculation.of_grouping ~test:(Query.Matcher.test (Query.Matcher.compile (Ejson.of_string test))) ~front by)
+  in
+  let is expected ?test stages =
+    let what = String.concat ", " (Option.to_list test @ stages) in
+    check_eq what ~show:string_of_bool ~expected ~got:(Query.Calculation.reads_only_fields (of_group ?test stages))
+  in
+  let by_key fold = Printf.sprintf {|{"$group": {"_id": "$k", "v": %s}}|} fold in
+  let day = {|{"$dateToString": {"date": "$t"}}|} in
+  List.iter (fun fold -> is true [ by_key fold ])
+    [ {|{"$sum": 1}|}; {|{"$first": "$a"}|}; {|{"$sum": {"$multiply": ["$a", "$b"]}}|}; {|{"$sum": {"$switch": {"branches": [{"case": "$a", "then": 1}]}}}|} ];
+  List.iter (fun fold -> is false [ by_key fold ])
+    [ {|{"$first": "$$ROOT"}|}; {|{"$sum": {"$bsonSize": "$$ROOT"}}|}; {|{"$sum": {"$sum": {"$map": {"input": "$items", "in": "$$this.n"}}}}|};
+      Printf.sprintf {|{"$max": %s}|} day; Printf.sprintf {|{"$max": {"$ifNull": ["$a", %s]}}|} day ];
+  is false [ {|{"$group": {"_id": "$$ROOT"}}|} ];
+  let count = by_key {|{"$sum": 1}|} in
+  List.iter (fun test -> is true ~test [ count ])
+    [ {|{"a": {"$gt": 5}, "b.c": null}|}; {|{"$expr": {"$gt": ["$a", "$b"]}}|}; {|{"$or": [{"a": 5}, {"$expr": {"$lt": [{"$add": ["$a", 1]}, "$b"]}}]}|} ];
+  List.iter (fun test -> is false ~test [ count ])
+    [ {|{"a": {"$mod": [5, 0]}}|}; {|{"a": 5, "b": {"$not": {"$regex": "a.*b"}}}|}; {|{"$jsonSchema": {"required": ["a"]}}|};
+      Printf.sprintf {|{"$expr": {"$eq": ["$a", %s]}}|} day; {|{"$expr": {"$gt": [{"$bsonSize": "$$ROOT"}, 100]}}|} ];
+  is true [ {|{"$set": {"o.x": {"$multiply": ["$a", 2]}}}|}; {|{"$match": {"o.x": {"$gt": 5}, "o.y": 3}}|}; count ];
+  is true [ {|{"$replaceRoot": {"newRoot": "$o"}}|}; count ];
+  is false [ {|{"$set": {"x": "$$ROOT"}}|}; {|{"$group": {"_id": "$x"}}|} ];
+  let is what expected asked = check what (Query.Calculation.reads_only_fields asked = expected) in
+  is "a distinct" true (Option.get (Query.Calculation.of_values (path "a.b")));
+  let is_number json expected = is json expected (Query.Calculation.of_test (Query.Matcher.test (Query.Matcher.compile (Ejson.of_string json)))) in
+  is_number {|{"a": 5}|} true;
+  is_number {|{"a": {"$bitsAllSet": 5}}|} false

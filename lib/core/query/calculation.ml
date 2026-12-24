@@ -17,7 +17,7 @@ type result =
   | Number
 
 type column = { reads : string list option; value : Bson.t -> Bson.t }
-type t = { fields : Path.t array; deciding : int; test : test option; computed : (Formula.t * (int -> column)) option; result : result }
+type t = { fields : Path.t array; deciding : int; test : test option; own : int; computed : (Formula.t * (int -> column)) option; result : result }
 
 (* Each has the number in the order in which they came first. *)
 module Numbered (Of : Map.OrderedType) = struct
@@ -61,6 +61,16 @@ let beginning ?collation test =
   let test = Option.map (of_test ?collation number) test in
   (test, fields.next, number, fields)
 
+(* What a test computes is asked where all else is computed, of the documents that pass the rest of it: [make] gets both. If that cannot be done there it gets
+   the test as it is. *)
+let in_two make test =
+  let rec parts : Selector.test -> Selector.test list = function All l -> List.concat_map parts l | test -> [ test ] in
+  match test with
+  | Some whole when Selector.computes whole -> (
+    let own, others = List.partition Selector.computes (parts whole) in
+    match make ~own:(Some (Selector.All own)) (if others = [] then None else Some (Selector.All others)) with None -> make ~own:None test | made -> made)
+  | _ -> make ~own:None test
+
 (* ---- what is computed --------------------------------------------------------------------------------- *)
 
 (* What a group needs of a document: a field, or all of it, or the expression with this number. *)
@@ -68,9 +78,19 @@ type part = Field_ of int | Computed of int
 
 type wanted = { expr : Expr.t; is_told : bool  (* its value, for each document that counts *); is_whole : bool  (* it may be the document itself *) }
 
-(* What the stages in front make of a document, and how many of those that ask something let it through. All that is asked of it is asked at once,
-   so the last one is kept. *)
-let going_through front =
+let all_of reads =
+  let add all reads = match (all, reads) with Some all, Some reads -> Some (List.rev_append reads all) | _ -> None in
+  List.fold_left add (Some []) reads
+
+let rec read_by : Selector.test -> string list option = function
+  | At { path; _ } | Value { path; _ } -> Some [ Path.to_string path ]
+  | Asks e -> Expr.reads e
+  | All l | Any l | Not_all l | None_of l -> all_of (List.map read_by l)
+  | Whole _ -> None
+
+(* What the stages in front make of a document, and how many of those that ask something let it through, first of all the test. All that is asked of it is
+   asked at once, so the last one is kept. *)
+let going_through own front =
   let last = ref (Bson.Null, (0, Bson.Null)) in
   let rec go passed doc : Pipeline.t -> int * Bson.t = function
     | { kind = Match { asks; _ }; _ } :: _ when not (Matcher.matches asks doc) -> (passed, doc)
@@ -78,13 +98,14 @@ let going_through front =
     | { kind = Change (Some how); _ } :: rest -> go passed (Stage.apply how doc) rest
     | _ -> (max_int, doc)
   in
+  let begun doc = match own with None -> go 0 doc front | Some test -> if Matcher.passes test doc then go 1 doc front else (0, doc) in
   fun doc ->
-    if fst !last != doc then last := (doc, go 0 doc front);
+    if fst !last != doc then last := (doc, begun doc);
     snd !last
 
 (* The results of the formula begin with the gates, and those of the expressions that come to the same are one. Of what nobody knows but [Expr.run]
    that is not said. With where each expression has its value, and what each result is. *)
-let formula_of ?collation number front wanted =
+let formula_of ?collation number ~own ?(front = []) wanted =
   let is_told k = wanted.(k).is_told in
   let of_all (made : Formula.t) =
     let results = Results.none () and node k = made.results.(made.gates + k) in
@@ -96,23 +117,27 @@ let formula_of ?collation number front wanted =
     let places = Array.init (Array.length wanted) place in
     let nodes = Results.all results in
     let expr n = wanted.(if n < 0 then -1 - n else Option.get (List.find_opt (fun k -> node k = n) (List.init (Array.length wanted) Fun.id))).expr in
-    let through = going_through front in
+    let through = going_through own front and reads asked = all_of [ Option.fold ~none:(Some []) ~some:read_by own; Pipeline.paths ?asked front ] in
     let column n =
-      if n < made.gates then { reads = Pipeline.paths ~asked:[] front; value = (fun doc -> Bool (fst (through doc) > n)) }
+      if n < made.gates then { reads = reads (Some []); value = (fun doc -> Bool (fst (through doc) > n)) }
       else
         let e = expr nodes.(n - made.gates) in
         let value doc = let passed, made = through doc in if passed = max_int then Expr.run e made else Fold.missing in
-        { reads = Pipeline.paths ?asked:(Expr.reads e) front; value }
+        { reads = reads (Expr.reads e); value }
     in
     let results = Array.append (Array.sub made.results 0 made.gates) (Array.map (Int.max (-1)) nodes) in
     let places = Array.map (function Computed n -> Computed (made.gates + n) | field -> field) places in
     (places, if results = [||] then None else Some ({ made with results }, column))
   in
-  Option.map of_all (Formula.compile ~field:number ?collation ~front ~is_told (List.map (fun wanted -> wanted.expr) (Array.to_list wanted)))
+  if Option.is_none own && List.is_empty front && wanted = [||] then Some ([||], None)
+  else Option.map of_all (Formula.compile ~field:number ?collation ?test:own ~front ~is_told (List.map (fun wanted -> wanted.expr) (Array.to_list wanted)))
+
+let gates_of own = if Option.is_none own then 0 else 1
 
 (* ---- a group ------------------------------------------------------------------------------------------ *)
 
 let of_grouping ?collation ?test ?(front = []) (g : Grouping.t) =
+  test |> in_two @@ fun ~own test ->
   let test, deciding, number, fields = beginning ?collation test in
   let wanted = Dynarray.create () in
   let part ?(is_told = true) ?(is_whole = false) expr =
@@ -151,22 +176,36 @@ let of_grouping ?collation ?test ?(front = []) (g : Grouping.t) =
     in
     let outputs = Array.of_list (("_id", id) :: List.combine g.names (List.map2 output g.folds folds)) in
     let result = Groups { by = Array.of_list (List.map place by); folds = Folds.all all; elements = None; outputs } in
-    { fields = Fields.all fields; deciding; test; computed; result }
+    { fields = Fields.all fields; deciding; test; own = gates_of own; computed; result }
   in
-  let is_plain = Dynarray.length wanted = 0 && List.is_empty front in
-  Option.map make (if is_plain then Some ([||], None) else formula_of ?collation number front (Dynarray.to_array wanted))
+  Option.map make (formula_of ?collation number ~own ~front (Dynarray.to_array wanted))
+
+(* for who asks for nothing that has to be computed, but in the test *)
+let of_fields ?collation test result =
+  test |> in_two @@ fun ~own test ->
+  let test, deciding, number, fields = beginning ?collation test in
+  let result = result number in
+  let made (_, computed) = { fields = Fields.all fields; deciding; test; own = gates_of own; computed; result } in
+  Option.map made (formula_of ?collation number ~own [||])
 
 let of_order ?collation ?test order ~skip ~most =
   let paths = Sorter.paths order in
   if List.exists Formula.is_long paths then None
-  else
-    let test, deciding, number, fields = beginning ?collation test in
-    let places = Array.of_list (List.map number paths) in
-    Some { fields = Fields.all fields; deciding; test; computed = None; result = Rows { order; places; skip; most } }
+  else of_fields ?collation test (fun number -> Rows { order; places = Array.of_list (List.map number paths); skip; most })
 
-let of_test ?collation test =
-  let test, deciding, _, fields = beginning ?collation (Some test) in
-  { fields = Fields.all fields; deciding; test; computed = None; result = Number }
+let of_test ?collation test = Option.get (of_fields ?collation (Some test) (Fun.const Number))
+
+(* ---- what it reads ---------------------------------------------------------------------------------------- *)
+
+let rec is_sure = function
+  | Field (_, test) -> Formula.each_condition ~others:false Formula.is_asked_there test
+  | All l | Any l | Not_all l | None_of l -> List.for_all is_sure l
+  | Unsure -> false
+
+let reads_only_fields t =
+  Option.fold ~none:true ~some:is_sure t.test
+  && Option.fold ~none:true ~some:(fun (formula, _) -> Formula.reads_only_fields formula) t.computed
+  && match t.result with Groups { folds; _ } -> Array.for_all (fun fold -> fold.field >= 0) folds | Rows _ | Number -> true
 
 (* ---- the values of a field ------------------------------------------------------------------------------ *)
 
@@ -184,8 +223,4 @@ let column t n =
 
 let of_values ?collation ?test path =
   if Formula.is_long path then None
-  else
-    let test, deciding, number, fields = beginning ?collation test in
-    let by = [| number path |] in
-    let result = Groups { by; folds = [||]; elements = Some path; outputs = [| ("_id", Key 0) |] } in
-    Some { fields = Fields.all fields; deciding; test; computed = None; result }
+  else of_fields ?collation test (fun number -> Groups { by = [| number path |]; folds = [||]; elements = Some path; outputs = [| ("_id", Key 0) |] })

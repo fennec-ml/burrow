@@ -59,12 +59,17 @@ type t = {
   fields : Path.t array;  (** through documents only: a number in a path is the name of a field *)
   deciding : int;  (** so many of the fields, the first ones, are those of the test *)
   test : test option;  (** which documents count *)
+  own : int;  (** so many of the gates, the first ones, are also part of that: what it computes *)
   computed : (Formula.t * (int -> column)) option;
       (** What is computed of the fields. The results of the formula are more fields, with the numbers behind those of the others, and each is also there as it is
           for one document. A document counts only if the gates among them are true. *)
   result : result;
 }
 (** @canonical Burrow_core.Query.Calculation.t *)
+
+val reads_only_fields : t -> bool
+(** Whether the [fields] are all that has to be known of a document, but for single values that only OCaml knows. So who has them in some other place, as an
+    index has, can do without the documents. *)
 
 (** {2 A group} *)
 

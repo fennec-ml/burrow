@@ -26,14 +26,16 @@ let fill encoded txn records _ = List.iteri (fun n doc -> L.put txn records (key
 type outcome = Groups of string | Raised of exn
 
 (* what comes of it, whether others helped, and how many documents were let through *)
-let calculated ?test ?matches ?pace ?(once = how Never) txn records parts asked ~helpers =
+let calculated ?test ?matches ?pace ?(once = how Never) txn records parts (asked : Query.Calculation.t) ~helpers =
   let helpers = if helpers = if_worth_it then None else Some helpers in
   let t = Calculate.begin_ ?pace ~matches:(Option.value matches ~default:(fun _ -> true)) asked in
   Fun.protect ~finally:(fun () -> Calculate.close t) (fun () ->
       let scan = Scan.open_ txn ~records once ~at_once:256 parts in
       let found =
         match Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> follow ?helpers ?test t scan; Scan.documents scan) with
-        | read -> Groups (Codec.encode (d [ ("all", Array (documents_of t)); ("arrived", Bson.int (Calculate.arrived t)); ("read", Bson.int read) ]))
+        | read ->
+          let all = match asked.result with Number -> [] | _ -> documents_of t in
+          Groups (Codec.encode (d [ ("all", Array all); ("arrived", Bson.int (Calculate.arrived t)); ("read", Bson.int read) ]))
         | exception ((Codec.Malformed _ | Query.Refused.Refused _ | L.Error _ | Exit) as e) -> Raised e
       in
       (found, Calculate.was_shared t))
@@ -152,6 +154,32 @@ let%test_unit "what is computed, or fails" =
     done
   done;
   check (Printf.sprintf "%d fail" !failed) (!failed > 10 && !failed < 40)
+
+(* None of them is grouped, but for that others help just as well. *)
+let%test_unit "how many get through" =
+  Random.init 20;
+  counted @@ fun () ->
+  let some = ref 0 and failed = ref 0 in
+  for _ = 1 to 3 do
+    let docs = List.filter (fun doc -> String.length (Codec.encode doc) < 4000) (Random_expressions.documents 10_000) in
+    let left = ref 16 in
+    while !left > 0 do
+      match Query.Matcher.compile (Random_expressions.selector [] 2) with
+      | exception Query.Refused.Refused _ -> ()
+      | m when not (Query.Selector.computes (Raw.test m)) -> ()
+      | m ->
+        let fails doc = match Query.Matcher.matches m doc with _ -> false | exception Query.Refused.Refused _ -> true in
+        let docs = List.filteri (fun n doc -> n > 6000 || not (fails doc)) docs in
+        let test = Raw.test m and matches raw = Query.Matcher.matches m (Raw.decode raw) in
+        decr left;
+        incr asked;
+        with_tables (fill (List.map Codec.encode docs)) (fun txn records _ ->
+            let of_all = calculated ~test ~matches txn records [ Support.records records [ everything ] ] (Query.Calculation.of_test test) in
+            (match of_all ~helpers:0 with Groups _, _ -> incr some | Raised _, _ -> incr failed);
+            if same_both (show (Query.Matcher.source m)) of_all then incr helped)
+    done
+  done;
+  check (Printf.sprintf "%d have a number, %d fail" !some !failed) (!some > 20 && !failed > 3)
 
 let%test_unit "stages in front of a group" =
   Random.init 19;

@@ -15,7 +15,7 @@
 #include "stored.h"
 
 /* the parts of a Calculation.t, of its result, and of a Collation.t */
-enum { FIELDS, DECIDING, TEST, COMPUTED, RESULT };
+enum { FIELDS, DECIDING, TEST, OWN, COMPUTED, RESULT };
 enum { GROUPS, SOME_ROWS };
 enum { BY, FOLDS, ELEMENTS, OUTPUTS };
 enum { LETTERS = 2, COLLATION = 3 };
@@ -113,6 +113,7 @@ static int begin(calculation *c, value asked, value collation) {
   if (Is_some(made) && !(q->formula = formula_of(Field(Some_val(made), 0), q->fields, &c->all))) return 0;
   q->n_columns = q->n_fields + (q->formula ? count_results(q->formula) : 0);
   q->n_gates = q->formula ? count_gates(q->formula) : 0;
+  q->n_own = (uint32_t)Int_val(Field(asked, OWN));
   q->whole = q->formula && needs_documents(q->formula);
   if (!(q->needs = allot(&c->all, q->n_columns))) return 0;
   memset(q->needs, 0, q->n_columns);
