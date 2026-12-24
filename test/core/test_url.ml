@@ -42,9 +42,14 @@ let%test_unit "tls names its files" =
 let%test_unit "a mistake is refused, not guessed at" =
   List.iter
     (fun a -> if not (refused a) then failwith a)
-    [ ""; "/var/lib/app"; "burow:///x"; "burrow://"; "burrow:///"; "burrow://host"; "burrow://h:port/x"; "burrow://h:99999/x";
+    [ ""; "/var/lib/app"; "burow:///x"; "burrow://"; "burrow:///"; "burrow://h:1"; "burrow://h:port/x"; "burrow://h:99999/x";
       "burrow://user@h/x"; "burrow:///x?readnoly"; "burrow:///x?nosync=maybe"; "burrow:///x?sync"; "burrow:///x?sync=often"; "burrow:///x?sync=full&nosync";
-      "burrow://h/x?tls"; "burrow:///x?readonly"; "burrow://h/x?replicaset"; "burrow://h/x?replicaset="; "burrow:///x?replicaset=main" ]
+      "burrow://h:1/x?tls"; "burrow:///x?readonly"; "burrow://h:1/x?replicaset"; "burrow://h:1/x?replicaset="; "burrow:///x?replicaset=main" ]
+
+let%test_unit "a path that lacks a slash is no host" =
+  match parse "burrow://tmp/shop/main?nosync" with
+  | Error why -> Hunt_unit.check why (Hunt_unit.contains why "burrow:///tmp/shop/main.")
+  | Ok _ -> failwith "it would listen at a host called tmp"
 
 let%test_unit "a server's database is in its address, or it is test" =
   is (Ok (Mongo { uri = "mongodb://a:b@h1,h2/shop?w=1"; db = "shop" })) "mongodb://a:b@h1,h2/shop?w=1";

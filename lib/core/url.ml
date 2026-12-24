@@ -124,6 +124,12 @@ let parse_burrow rest =
       Error "a burrow:// address ends in an absolute path, the last part of it the database: burrow:///var/lib/app/main"
     else Ok ()
   in
+  let is_plain = function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' -> true | _ -> false in
+  let* () =
+    if authority <> "" && authority <> "localhost" && String.for_all is_plain authority then
+      Error (Printf.sprintf "%S would be a host here. A path on this disk has a third slash: burrow:///%s. A host is named with its port" authority rest)
+    else Ok ()
+  in
   let* tls =
     match (p.cert, p.key) with
     | Some cert, Some key -> Ok (Some (cert, key))
@@ -193,4 +199,4 @@ let parse s =
   | _, Some rest, _ | _, _, Some rest -> parse_mongo s rest
   | None, None, None ->
     if s = ":memory:" then Ok Memory
-    else Error "a database address starts with burrow:// or mongodb://, or it is :memory:"
+    else Error "a database address is one like burrow:///var/lib/app/main, one that starts with mongodb://, or :memory:"

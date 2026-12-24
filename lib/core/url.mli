@@ -1,7 +1,8 @@
 (** Where a database is, in one string.
 
     - [:memory:] keeps it in memory, and it is gone with the process.
-    - [burrow:///var/lib/app/main] keeps it on disk in this process. The last part of the path is the name of the database.
+    - [burrow:///var/lib/app/main] keeps it on disk in this process. The last part of the path is the name of the database, and has no dots and spaces, as in
+      MongoDB.
     - [burrow://user:password@127.0.0.1:27017/var/lib/app/main] does the same and lets mongosh and drivers in on that port.
     - [mongodb://…] and [mongodb+srv://…] are a MongoDB server.
 

@@ -27,7 +27,11 @@ let connect_to ~sw ?net (url : Url.t) =
   | Mongo { uri; db } -> Remote (Driver.connect ~sw ~uri ~db)
   | Burrow { dir; db; endpoint; durability } ->
     let databases = Burrow.Databases.at ~sw ~durability dir in
-    let engine = Burrow.Databases.get databases db in
+    let engine =
+      try Burrow.Databases.get databases db
+      with Burrow.Databases.Invalid_name name ->
+        invalid_arg (Printf.sprintf "Burrow_db.connect: the last part of the address names the database, and %S cannot be one: as in MongoDB it has no dots, spaces, quotes and dollar signs" name)
+    in
     (match (endpoint, net) with
      | Some e, Some net -> Burrow_server.serve_endpoint ~sw ~net e databases
      | _ -> ());

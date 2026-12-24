@@ -140,6 +140,7 @@ let%test_unit "an address with a mistake, or a server without its driver, is ref
   Eio.Switch.run @@ fun sw ->
   let why address = match connect ~sw address with _ -> "" | exception (Invalid_argument why | Failure why) -> why in
   equal "a mistake" true (Hunt_unit.contains (why "burow:///x") "burrow://");
+  equal "a file as SQLite has it" true (Hunt_unit.contains (why ("burrow://" ^ Filename.get_temp_dir_name () ^ "/shop.db")) "\"shop.db\" cannot be one");
   equal "a port without a network" true (Hunt_unit.contains (why "burrow://:0/tmp/x/main") "~net");
   equal "no driver" true (Hunt_unit.contains (why "mongodb://localhost") "burrow-mongoc")
 
