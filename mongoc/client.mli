@@ -100,7 +100,7 @@ val stamp : Bson.t -> string -> time
 (** From a field with a [Timestamp]. For a write it is [operationTime] in the answer. *)
 
 val told : Bson.t -> time
-(** Up to when somebody with this answer knows of everything: of what he has read, or that he has to read beside the new change stream. *)
+(** Up to when somebody with this answer knows of everything: of what they have read, or what they have to read beside the new change stream. *)
 
 val time_of_token : Bson.t option -> time
 (** Of the last event before it. *)

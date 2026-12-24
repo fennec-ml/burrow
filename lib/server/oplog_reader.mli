@@ -23,7 +23,7 @@ val await : t -> seconds:float -> (unit -> 'a option) -> 'a option
 (** Looks, and again after each write, until there is something or so much time has passed. *)
 
 val since : Bson.t -> Clock.time
-(** What a selector as [{ts: {$gt: Timestamp(...)}}] says, with which every reader goes on: so he need not look at all that is before. *)
+(** What a selector as [{ts: {$gt: Timestamp(...)}}] says, with which every reader goes on: so nobody has to look at all that is before. *)
 
 val size : Databases.t -> Engine.sizes
 (** Of all these logs. *)

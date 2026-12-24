@@ -21,7 +21,7 @@ type t = private {
 (** {1 Names} *)
 
 val owner : string option -> string
-(** A user can use only sessions of his own, for his name is part of theirs. *)
+(** A user can use only their own sessions, for the name of the user is a part of each. *)
 
 val key : owner:string -> Bson.t -> string
 (** By the [id] of an [lsid].

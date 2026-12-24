@@ -134,7 +134,9 @@ collection has no more than one, and a [$text] is refused without it (27).
 {- A document has at most 16 MB, as in MongoDB. {!Burrow_db.Files} is for more.}
 {- A database has at most 4096 collections and indexes, and 64 terabytes. [max_dbs] and [map_size] of {!Burrow.Engine.open_} change that. One more
    collection is refused with 264. A single collection has at most 64 indexes, as in MongoDB (67).}
-{- One write happens at a time. Hundreds of small ones that wait share a trip to the disk, but one that changes a million documents makes the others wait.}
+{- One write happens at a time. Hundreds of small ones that wait share a trip to the disk, but one that changes a million documents makes the others wait, and
+   a transaction does until it ends. For one that takes its time there is {!Burrow.Engine.draft}, which holds up nobody: of two that change the same document,
+   the second is refused (112).}
 {- So does a unique index of a large collection while it is built. All others are built while others write. Until one is done no query uses it, whoever wants
    the same one waits for it, and the collection cannot be renamed, capped or given other rules (12587). It can be dropped at any time.}
 {- A database has places for 1024 who read at a time, of all processes together, and {!Burrow.Engine.begin_txn} with [~snapshot:true] keeps one. Without a

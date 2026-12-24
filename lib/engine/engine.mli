@@ -1,14 +1,15 @@
 (** A database in a directory.
 
     {[
+      let db = Engine.open_ ~sw "/var/lib/app/main" in
       let people = Engine.collection db "people" in
       let _id = Engine.insert db people (Bson.doc [ ("name", Bson.str "ada") ]) in
       Engine.find db people ~sort:(Bson.doc [ ("name", Bson.int 1) ]) (Bson.doc [])
     ]}
 
     Reading takes no lock and sees the state of one moment, from any domain. Writes are done one after the other, and those that
-    come at a time are one transaction of the file, and wait for the disk together. What a write that has returned is safe from
-    is said by the [durability] that the database was opened with, see {!Url.durability}; {!sync} waits for the disk whatever
+    come at the same time are one transaction of the file, and wait for the disk together. What a write that has returned is safe
+    from is said by the [durability] that the database was opened with, see {!Url.durability}; {!sync} waits for the disk whatever
     that is. Others can read a write a moment before it is on the disk.
 
     What MongoDB refuses raises {!Query.Refused.Refused}, a full disk {!Store.Full_disk}, and a damaged file {!Store.Damaged}; nothing
@@ -113,8 +114,8 @@ val verbatim : session -> (session -> 'a) -> 'a
 
 (** {3 Many at a time}
 
-    Who takes his time between one write and the next must not have all others wait. For him there is a database of his own, which begins as
-    this one is now, and whose changes come into this one at the end.
+    Whoever takes their time between one write and the next must not make all others wait. A draft is for that: a database of one's own, which
+    begins as this one is now, and whose changes come into this one at the end.
 
     {[
       let move db amount ~from ~into =

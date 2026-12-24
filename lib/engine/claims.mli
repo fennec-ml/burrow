@@ -15,7 +15,7 @@ type owner
 (** A transaction. *)
 
 exception Held of owner
-(** Who writes outside of transactions, and heeds them, finds something in his way. *)
+(** Who writes outside of transactions, and heeds them, finds something in the way. *)
 
 val none : unit -> t
 val owner : unit -> owner
@@ -34,7 +34,7 @@ val is_empty : t -> bool
 val holder : t -> string -> owner option
 
 val release : t -> owner -> unit
-(** All that is his: the transaction is over. *)
+(** All that this one has: the transaction is over. *)
 
 val await : owner -> unit
 (** Until then. *)

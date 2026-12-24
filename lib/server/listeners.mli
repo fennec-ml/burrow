@@ -24,20 +24,20 @@ val make : ?patience:float -> sw:Eio.Switch.t -> unit -> t
     @param patience for so many seconds one can be away, which is a minute if nothing is said *)
 
 val join : t -> collection:string option -> Change_event.options -> Change_stages.t -> listener
-(** One who wants to hear of this collection, or of all, if the stages let the event pass that the options make of an entry. He
-    also gets some that they do not. *)
+(** One who wants to hear of this collection, or of all, if the stages let the event pass that the options make of an entry. Some that
+    they do not let pass come as well. *)
 
 val hear : listener -> db:string -> Burrow.Engine.t -> Logs.way
-(** To read what is for him in the log of this database. It is all on the disk, for a change stream tells nothing that could be lost. *)
+(** To read what is for this one in the log of the database. It is all on the disk, for a change stream tells nothing that could be lost. *)
 
 val present : listener -> (unit -> 'a) -> 'a
-(** To read is to be done in this, for as long as it takes he is not away. *)
+(** To read is to be done in this: as long as it takes, the listener is not away. *)
 
 val await : listener -> seconds:float -> (unit -> 'a option) -> 'a option
-(** Looks, and again whenever there is something for him, until there is something or so much time has passed. *)
+(** Looks, and again whenever there is something for this one, until there is something or so much time has passed. *)
 
 val wake : listener -> unit
-(** He looks once more, if he waits. *)
+(** It looks once more, if it waits. *)
 
 val leave : listener -> unit
 

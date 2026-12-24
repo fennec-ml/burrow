@@ -5,7 +5,7 @@
       Snapshots.reading snapshots state (fun () -> Engine.find shop ?tx:(Snapshots.tx state) orders selector)
     ]}
 
-    Who reads with the level [snapshot] is told the time of what he saw, and gets the same again by asking for that time. MongoDB
+    Who reads with the level [snapshot] is told the time of what was seen, and gets the same again by asking for that time. MongoDB
     keeps what was for five minutes. Here the file of a database grows with all that is written as long as somebody may still
     ask for a state of it, so one that nobody has asked for during a minute is given up earlier.
 

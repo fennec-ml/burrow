@@ -155,7 +155,7 @@ val to_read : _ work -> index -> Store.db
 (** Raises [Invalid_argument] if some still wait. *)
 
 val to_write : index -> Store.db
-(** For whoever puts entries there himself. None may be waiting. *)
+(** For whoever puts entries there directly. None may be waiting. *)
 
 val fresh : t -> _ Store.txn -> bool
 (** Whether the catalog is still as this one, or another process has changed it. *)

@@ -56,7 +56,7 @@ val observe :
     [read query ()] reads. It runs outside of all locks, and its first argument alone may prepare it.
 
     A query that others observe already need not be read, if they know all that this one has to see: what the caller has
-    written himself above all. [known at] says so, where they read at [at] and have heard of everything since that was told. Without
+    written, above all. [known at] says so, where they read at [at] and have heard of everything since that was told. Without
     it that is when nothing waits in the {!fan}. The collation of the collection has to be {!Observer.said} in the query.
 
     [text] is the index of the texts, as the collection has it now: by it a [$text] is asked of each document that changes, and if there is another one

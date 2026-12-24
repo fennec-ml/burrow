@@ -48,9 +48,10 @@ makes none does not load any of this.
 
 One LMDB file for a database. Each collection is a table from the encoded `_id` to the BSON of the document, exactly as it goes over the wire.
 Each index is a table whose keys are the encoded values followed by the encoded `_id`. `Key_codec` encodes values so that bytes sort as MongoDB
-sorts values, across all types, which makes every range of values a range of bytes. Keys that are too long are cut and end in a hash; the catalog
-remembers that, because such an index still finds, but no longer sorts. The catalog and the log are tables too, so whatever changes them commits
-with the documents, or not at all.
+sorts values, across all types, which makes every range of values a range of bytes. Numbers that are equal have the same bytes whatever their type, and small
+ones take few of them: two for 7, three for 30 000, and nine at most for any number but a decimal. Keys that are too long are cut and end in a hash; the
+catalog remembers that, because such an index still finds, but no longer sorts. The catalog and the log are tables too, so whatever changes them commits with
+the documents, or not at all.
 
 Vendored LMDB is 1.0, as it was released but for a few lines, which `lib/lmdb/mdb.awk` puts in and explains. `lmdb.c` takes it in as a whole and gives
 other answers to some of what it asks the system for: `disk.c` writes its pages, and its locks among processes are those of `lock.c`, which are free again
@@ -224,6 +225,11 @@ what is to be done, and C reads them. When it comes to something that it does no
 not sure, and OCaml decides about that document, or does the whole of it. So a new operator is written once, and told to C when it is worth it.
 `test/raw` gives both the same random documents and selectors and compares.
 
+What a pipeline or a `distinct` asks of very many documents is such data as well: the fields, the test, what makes a group, and what is calculated for each
+(`Calculation.t`). A scan hands over up to 256 documents at once. One pass through each of them finds all of these fields (`gather.c`), and then one field
+after the other is tested and calculated with (`condition.c`, `group.c`). Between the two there are only columns of values (`batch.h`), so whoever calculates
+does not know where they come from.
+
 - A pointer into the map is good until the transaction ends, but into what that has written itself only until its next write. `Store.hold` ties the
   memory of C to it.
 - A pointer into a value of OCaml does not outlive the call, for the collector moves values.
@@ -238,8 +244,8 @@ table of all commands, with their fields, whether they write, and what they are 
 called after what they are about. They only turn a question into one to the engine, and its answer into MongoDB's: what a query means is not decided here.
 
 - Documents go from the map of the file to the socket as the bytes that they are, with all their fields or without some of them, unless a projection or a
-  stage makes others of them. C copies those of an answer into the array that is sent (`Gathered`), and the socket reads them there. OCaml's collector knows nothing of that memory, so whoever has such an
-  answer gives it back.
+  stage makes others of them. C copies those of an answer into the array that is sent (`Gathered`), and the socket reads them there. OCaml's collector knows
+  nothing of that memory, so whoever has such an answer gives it back.
 - A transaction of a client has a draft, and its statements are the ordinary commands, done there (`Transaction`). A write outside of transactions waits
   for those that have changed the same, and so does who changes a collection that they use (`Heed`). A client may never come back, so there is a most of
   the memory for all drafts together, and of many that each keep an old state the one that was silent for the longest time ends.
@@ -267,7 +273,7 @@ has become too old or too much.
 All that a transaction has written has one time, later than all before it. This time and the place in the transaction are the token of a change stream. So
 tokens sort like what they stand for, are good after a restart as well, and the server has to remember nothing of who has one.
 
-- **Everybody reads for himself.** `Logs` goes through the log from where a stream was, and `Changes` makes the events of it that the stream asks for. So one
+- **Each stream reads for itself.** `Logs` goes through the log from where a stream was, and `Changes` makes the events of it that the stream asks for. So one
   who is slow holds up nobody and takes no memory, and hears it if the log does not reach back that far any more.
 - **Nobody looks for nothing.** Of hundreds of streams one or two want to hear of a write. So `Listeners` reads each entry once for all who wait, finds those
   that it can concern by the values that their conditions ask for, as `Live` does it for live queries, and wakes them. This is no more than a hint: what a
@@ -354,7 +360,7 @@ That makes it a quarter smaller than a page of OCaml with the same.
 | `test/contract` | What every kind of database can do, as one program that runs on all of them: memory, disk, `mongod`, and the driver against our own server. |
 | `test/core`, `test/text` | The parts of `lib/core` and `lib/text`, one by one. |
 | `test/raw` | C against OCaml. |
-| `test/places` | No tests: it makes places by chance, for `test/raw` and `test/engine`. |
+| `test/places`, `test/numbers` | No tests: they make places and numbers by chance, for the others. |
 | `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. And processes are killed while they write. |
 | `test/engine` | The rest of the engine: it is killed while it writes, read while its indexes change, given random queries, and compared to the memory. |
 | `test/db` | An address, and transactions among fibers and threads. |

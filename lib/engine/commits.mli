@@ -61,7 +61,7 @@ val observe : t -> refresh:(unit -> unit) -> news
 (** Somebody does, from now on. *)
 
 val read : t -> ([ `R ] Store.txn -> 'a) -> 'a
-(** In the state that is known here, for whoever observes: he will hear of what changes after it. *)
+(** In the state that is known here, for whoever observes, and will hear of what changes after it. *)
 
 val leave : t -> Catalog.collection -> unit
 (** One who has observed this collection does not any more. *)
