@@ -14,7 +14,9 @@
 
 /* Its [ranges] at..end one after the other. The first [ask] is of the values in their keys, and the second one of those in a range that is inside of the
    areas, as [inside] says of the one that is being read. Of the entries that were read first..last are still to come; [stride] is how many are read
-   before the next look at whether they fit, and [passed] how many were read at all. */
+   before the next look at whether they fit, and [passed] how many were read at all. If it has [groups] they come from there, and its own walk goes through
+   those that are large. */
+typedef struct groups groups;
 typedef struct {
   walk walk;
   const range *ranges;
@@ -24,7 +26,20 @@ typedef struct {
   uint32_t prefix, at, end, first, last, stride;
   struct { uint32_t at, end; } ask[2];
   size_t passed;
+  groups *groups;
 } run;
+
+/* Entries that go down by their first values and up by the others, or the other way around. Those with the same [n] first values, which are [turned] in the
+   keys as this says, are a group. The run [way] goes from one to the next, and what it has read is kept until the group is whole, and is turned around then:
+   that is what is [ready]. A [large] one is not kept: it is gone through from its other end. */
+enum { KEPT = 64 };
+struct groups {
+  run way;
+  uint32_t n, ready;
+  range large; /* no lo.mv_data if there is none */
+  uint8_t turned[MOST_VALUES], end[LONGEST_KEY];
+  entry kept[KEPT];
+};
 
 /* The runs at..end merged. [certain]: what they lead to is let through, unless a key is in doubt about its place. The [key] has no fields if there is none,
    as where not all of them are of the same index. */
@@ -79,6 +94,8 @@ static enum answer fits_in(const scan *s, const run *r, const entry *e, border *
   return fits(&s->asked, r->ask[r->inside].at, r->ask[r->inside].end, e->key, id_of(e).mv_size, r->backwards, to);
 }
 
+static void end_way(run *r) { r->walk.at = r->walk.end = r->walk.more = 0; }
+
 /* On from the key to what is behind [shared] bytes of it and the bound, or behind all that begins so. */
 static int go_to(scan *s, run *r, const MDB_val *key, size_t shared, const MDB_val *bound, int *far) {
   size_t n = shared, more = bound ? bound->mv_size : 0;
@@ -91,7 +108,7 @@ static int go_to(scan *s, run *r, const MDB_val *key, size_t shared, const MDB_v
   n += more;
   if (n > s->asked.whole) n = r->backwards ? successor(to, s->asked.whole) : s->asked.whole;
   if (n == 0) {
-    r->walk.at = r->walk.end = r->walk.more = 0;
+    end_way(r);
     return MDB_SUCCESS;
   }
   /* what was cut must not lead back */
@@ -170,6 +187,9 @@ static int read_single(scan *s, run *r, entry *into, uint32_t most, uint32_t *n)
   return rc;
 }
 
+static int next_groups(scan *s, run *r, entry *into, uint32_t most, uint32_t *n);
+static int next_of_large(scan *s, run *r);
+
 /* some entries, or MDB_NOTFOUND at the end; none if there were too many that do not fit */
 static int read_on(scan *s, run *r, entry *into, uint32_t most, uint32_t *n) {
   *n = 0;
@@ -183,6 +203,7 @@ static int read_on(scan *s, run *r, entry *into, uint32_t most, uint32_t *n) {
     for (uint32_t i = 0; i < m; i++) to[i].sure = s->part->certain;
     if (rc == MDB_SUCCESS) {
       if (m > 0) rc = is_asked(r) ? fitting(s, r, to, &m) : MDB_SUCCESS;
+      else if (r->groups) rc = r->at < r->end ? next_of_large(s, r) : next_groups(s, r, to, most - *n, &m);
       else if (r->at < r->end && is_one(&r->ranges[r->at])) rc = read_single(s, r, to, most - *n, &m);
       else rc = next_range(s, r);
     }
@@ -190,6 +211,137 @@ static int read_on(scan *s, run *r, entry *into, uint32_t most, uint32_t *n) {
     if (rc != MDB_SUCCESS) return rc;
     *n += m;
   }
+  return MDB_SUCCESS;
+}
+
+/* ---- groups, each of them the other way around ------------------------------------------------------ */
+
+/* the first values of a key, which all of its group have */
+static MDB_val group_of(const groups *g, const MDB_val *key) {
+  bytes start = key->mv_data, p = start;
+  for (uint32_t i = 0; i < g->n && p; i++) p = behind(p, start + key->mv_size, g->turned[i]);
+  return (MDB_val){ p ? (size_t)(p - start) : key->mv_size, key->mv_data };
+}
+
+static int is_of(const MDB_val *group, const MDB_val *key) {
+  return key->mv_size >= group->mv_size && memcmp(key->mv_data, group->mv_data, group->mv_size) == 0;
+}
+
+static void turn_entries(entry *first, entry *end) {
+  while (first < --end) {
+    const entry e = *first;
+    *first++ = *end;
+    *end = e;
+  }
+}
+
+static int is_empty(const range *r) {
+  return r->hi.mv_data && compare_text(r->lo.mv_data, r->lo.mv_size, r->hi.mv_data, r->hi.mv_size) >= 0;
+}
+
+static int is_in(const range *r, const MDB_val *key) {
+  return compare_text(r->lo.mv_data, r->lo.mv_size, key->mv_data, key->mv_size) <= 0
+    && (!r->hi.mv_data || compare_text(key->mv_data, key->mv_size, r->hi.mv_data, r->hi.mv_size) < 0);
+}
+
+/* what two ranges have in common */
+static range both(const range *a, const range *b) {
+  range r = *a;
+  if (compare_text(b->lo.mv_data, b->lo.mv_size, a->lo.mv_data, a->lo.mv_size) > 0) r.lo = b->lo;
+  if (!a->hi.mv_data || (b->hi.mv_data && compare_text(b->hi.mv_data, b->hi.mv_size, a->hi.mv_data, a->hi.mv_size) < 0)) r.hi = b->hi;
+  return r;
+}
+
+/* It is not kept if it goes on in the next leaf, or has no room. */
+static int is_large(const groups *g, const MDB_val *group) {
+  entry first, last;
+  if (g->way.last == KEPT) return 1;
+  return g->way.last >= AT_FIRST && walk_around(&g->way.walk, &first, &last) && is_of(group, g->way.backwards ? &first.key : &last.key);
+}
+
+/* The ranges that have some of a large one are those of the run now, and it begins with the last of them. */
+static int begin_large(run *r, const MDB_val *group) {
+  groups *g = r->groups;
+  run *way = &g->way;
+  if (group->mv_size > LONGEST_KEY) return MDB_CORRUPTED;
+  memcpy(g->end, group->mv_data, group->mv_size);
+  const size_t n = successor(g->end, group->mv_size);
+  g->large = (range){ .lo = *group, .hi = { n, n > 0 ? g->end : NULL } };
+  for (r->at = way->at - 1; r->at > 0 && !is_in(&r->ranges[r->at], &g->kept[0].key);) r->at--;
+  for (r->end = way->at; r->end < way->end; r->end++) {
+    const range in = both(&r->ranges[r->end], &g->large);
+    if (is_empty(&in)) break;
+  }
+  r->stride = 1;
+  way->at = r->end;
+  way->first = way->last = 0;
+  return MDB_SUCCESS;
+}
+
+static int next_of_large(scan *s, run *r) {
+  const range in = both(&r->ranges[--r->end], &r->groups->large);
+  r->inside = in.inside;
+  s->steps++;
+  return is_empty(&in) ? MDB_SUCCESS : walk_start(&r->walk, s->txn, r->table, in.lo, in.hi, r->backwards);
+}
+
+/* The way from group to group goes on behind the large one, in the last range that it has come to. */
+static int leave_large(scan *s, groups *g) {
+  run *way = &g->way;
+  range behind = g->large;
+  if (way->backwards) { behind.hi = behind.lo; behind.lo = (MDB_val){ 0, "" }; }
+  else { behind.lo = behind.hi; behind.hi = (MDB_val){ 0, NULL }; }
+  g->large.lo.mv_data = NULL;
+  end_way(way);
+  if (!behind.lo.mv_data) return MDB_SUCCESS;
+  behind = both(&way->ranges[way->at - 1], &behind);
+  s->steps++;
+  return is_empty(&behind) ? MDB_SUCCESS : walk_start(&way->walk, s->txn, way->table, behind.lo, behind.hi, way->backwards);
+}
+
+/* It reads on until there are whole groups, or a large one. */
+static int read_groups(scan *s, run *r, uint32_t wanted) {
+  groups *g = r->groups;
+  run *way = &g->way;
+  uint32_t n = way->last - way->first; /* the beginning of the next one */
+  int rc = g->large.lo.mv_data ? leave_large(s, g) : MDB_SUCCESS;
+  if (rc != MDB_SUCCESS) return rc;
+  memmove(g->kept, g->kept + way->first, n * sizeof(entry));
+  way->last = n;
+  for (way->first = g->ready = 0; g->ready == 0;) {
+    const uint32_t enough = wanted >= n ? wanted + 1 - n : AT_FIRST, room = KEPT - n;
+    uint32_t m, begun = 0;
+    rc = read_on(s, way, g->kept + n, enough < room ? enough : room, &m);
+    if (rc == MDB_NOTFOUND && n > 0) {
+      turn_entries(g->kept, g->kept + n);
+      g->ready = n;
+      return MDB_SUCCESS;
+    }
+    if (rc != MDB_SUCCESS || m == 0) return rc;
+    MDB_val group = group_of(g, &g->kept[0].key);
+    for (uint32_t i = n > 0 ? n : 1; i < n + m; i++)
+      if (!is_of(&group, &g->kept[i].key)) {
+        turn_entries(g->kept + begun, g->kept + i);
+        begun = i;
+        group = group_of(g, &g->kept[i].key);
+      }
+    way->last = n += m;
+    g->ready = begun;
+    if (begun == 0 && is_large(g, &group)) return begin_large(r, &group);
+  }
+  return MDB_SUCCESS;
+}
+
+/* The next entries of whole groups, or none if a large one comes next. MDB_NOTFOUND at the end. */
+static int next_groups(scan *s, run *r, entry *into, uint32_t most, uint32_t *n) {
+  groups *g = r->groups;
+  run *way = &g->way;
+  *n = 0;
+  if (way->first == g->ready) {
+    const int rc = read_groups(s, r, most);
+    if (rc != MDB_SUCCESS) return rc;
+  }
+  while (*n < most && way->first < g->ready) into[(*n)++] = g->kept[way->first++];
   return MDB_SUCCESS;
 }
 
@@ -201,6 +353,11 @@ static int before(const void *a, const void *b) {
   const run *x = *(run *const *)a, *y = *(run *const *)b;
   if (x->first == x->last || y->first == y->last) return x->first == x->last && y->first < y->last;
   const MDB_val *k = &x->entries[x->first].key, *l = &y->entries[y->first].key;
+  if (x->groups) {
+    const MDB_val g = group_of(x->groups, k), h = group_of(y->groups, l);
+    const int c = compare_text((bytes)g.mv_data + x->prefix, g.mv_size - x->prefix, (bytes)h.mv_data + y->prefix, h.mv_size - y->prefix);
+    if (c != 0) return x->backwards ? c < 0 : c > 0;
+  }
   int c = compare_text((bytes)k->mv_data + x->prefix, k->mv_size - x->prefix, (bytes)l->mv_data + y->prefix, l->mv_size - y->prefix);
   return x->backwards ? c > 0 : c < 0;
 }
@@ -261,7 +418,7 @@ static int leave_behind(scan *s, const sort_key *key, const MDB_val *last, int *
   *far = 0;
   if (key->before == 0) {
     r->at = r->end;
-    r->walk.at = r->walk.end = r->walk.more = 0;
+    end_way(r);
     return MDB_SUCCESS;
   }
   for (int i = 0; i < key->before && p; i++) p = behind(p, start + last->mv_size, key->turned[i]);
@@ -355,7 +512,10 @@ static int leave_group(scan *s) {
 }
 
 /* whole leaves of them, unless each has to be looked at */
-static int by_the_leaf(const scan *s) { return !s->once && s->part->end - s->part->at == 1 && !is_asked(&s->runs[s->part->at]); }
+static int by_the_leaf(const scan *s) {
+  const run *r = &s->runs[s->part->at];
+  return !s->once && s->part->end - s->part->at == 1 && !is_asked(r) && !r->groups;
+}
 
 /* so many are passed over in the time of one step */
 enum { PASSED = 16 };
@@ -472,7 +632,8 @@ int begin_cuts(cuts *c, scan *of, size_t *pieces) {
   uint32_t leaves;
   int rc;
   *c = (cuts){ .of = of, .entries = (uint32_t)entries };
-  if (of->ended || of->runs_end - of->runs != 1 || p->end - p->at != 1 || of->once || of->each || of->asked.n_places) return MDB_INCOMPATIBLE;
+  if (of->ended || of->runs_end - of->runs != 1 || p->end - p->at != 1 || of->runs->groups || of->once || of->each || of->asked.n_places)
+    return MDB_INCOMPATIBLE;
   if ((rc = walk_ready(of->txn, of->records, 1, &leaves)) != MDB_SUCCESS) return rc;
   if ((rc = walk_ready(of->txn, of->runs->table, c->entries, &c->leaves)) != MDB_SUCCESS) return rc;
   *pieces = entries_of(of, ENOUGH * entries) / entries;
@@ -579,7 +740,10 @@ value burrow_scan_passed(value v) {
   scan *s = Scan_val(v);
   size_t runs = (size_t)(s->runs_end - s->runs);
   value passed = caml_alloc(runs, 0);
-  for (size_t i = 0; i < runs; i++) Store_field(passed, i, Val_long(s->runs[i].passed));
+  for (size_t i = 0; i < runs; i++) {
+    const run *r = &s->runs[i];
+    Store_field(passed, i, Val_long(r->passed + (r->groups ? r->groups->way.passed : 0)));
+  }
   return passed;
 }
 
@@ -729,16 +893,26 @@ static void pass_known(sort_key *key, bytes same, size_t size) {
   for (bytes p = same; key->known < first && (p = behind(p, same + size, key->turned[key->known])); key->known++) key->from = (uint32_t)(p - same);
 }
 
+/* Its entries come from groups with these first values. */
+static void have_groups(run *r, groups *g, value turned) {
+  memset(g, 0, offsetof(groups, end));
+  for_each(down, turned) if (g->n < MOST_VALUES) g->turned[g->n++] = Bool_val(down) ? 255 : 0;
+  g->way = *r;
+  r->groups = g;
+  r->backwards = !r->backwards;
+  r->at = r->end = 0;
+}
+
 /* Scan.how, and Scan.part list */
 value burrow_scan_open(value txn, value records, value how, value capacity, value parts) {
-  size_t n_parts = 0, n_runs = 0, merging = 0;
+  size_t n_parts = 0, n_runs = 0, n_groups = 0, merging = 0;
   counted asked = { 0 };
   const uint32_t each = (uint32_t)Long_val(Field(how, 1));
   const uint64_t nulls = Long_val(Field(how, 2));
   uint32_t compared = each;
   while (compared < 64 && nulls >> compared) compared++;
   for_each(p, parts) {
-    size_t runs = 0;
+    size_t runs = 0, turning = 0;
     n_parts++;
     for_each(r, Field(p, 1)) {
       runs++;
@@ -747,14 +921,17 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
       count_values(&asked, Field(r, 4));
       if (asked.values - before < compared) caml_invalid_argument("Scan.open_: each");
       count_values(&asked, Field(r, 5));
+      turning += Field(r, 6) != Val_emptylist;
     }
+    if (turning > 0 && (turning < runs || compared > 0)) caml_invalid_argument("Scan.open_: turns");
+    n_groups += turning;
     n_runs += runs;
     if (runs > 1 && runs > merging) merging = runs;
   }
   uint32_t most = (uint32_t)Long_val(capacity), room = merging == 0 ? 0 : merging > 512 ? 8 : (uint32_t)(4096 / merging);
   if (room > 64) room = 64;
   size_t size = sizeof(scan) + sizeof(items) + most * sizeof(item) + n_runs * (sizeof(run) + room * sizeof(entry)) + n_parts * sizeof(part)
-    + n_runs * sizeof(run *) + size_of(&asked);
+    + n_runs * sizeof(run *) + n_groups * sizeof(groups) + size_of(&asked);
   scan *s = malloc(size);
   if (!s) caml_raise_out_of_memory();
   memset(s, 0, offsetof(scan, ahead));
@@ -774,7 +951,8 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
   entry *entries = (entry *)(s->runs + n_runs);
   s->part = s->parts_end = (part *)(entries + n_runs * room);
   s->next = (run **)(s->part + n_parts);
-  begin_copy(&s->asked, &asked, s->next + n_runs);
+  groups *of_run = (groups *)(s->next + n_runs);
+  begin_copy(&s->asked, &asked, of_run + n_groups);
   uint32_t n = 0;
   for_each(p, parts) {
     part *to = s->parts_end++;
@@ -801,6 +979,7 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
         of->ask[k].at = s->asked.n_values;
         of->ask[k].end = copy_values(&s->asked, Field(r, 4 + k));
       }
+      if (Field(r, 6) != Val_emptylist) have_groups(of, of_run++, Field(r, 6));
     }
     to->end = n;
     const run *only = n - to->at == 1 ? &s->runs[to->at] : NULL;

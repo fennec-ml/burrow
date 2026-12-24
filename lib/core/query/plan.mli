@@ -48,6 +48,9 @@ type 'i scan = {
   values : value list;
       (** what else is asked of the values in a key, from the first one on, and of the [_id] behind them, if that is one more; nothing of those that are not here *)
   backwards : bool;
+  turns : int;
+      (** if not 0, entries with the same first values, so many, are a group: from one to the next it goes as [backwards] says, and in each of them the
+          other way *)
   once : bool;  (** a document can come up more than once, and counts the first time *)
   certain : bool;  (** what it leads to matches, but where a cell is on the border of an area *)
   sort_key : sort_key;
@@ -120,7 +123,9 @@ type 'i collection = {
   long_ids : bool;  (** as [cut], for the records *)
   ties_by_id : bool;  (** and so are those that have the same key in an index; otherwise they come as they were inserted *)
   as_inserted : bool;  (** a query without a sort wants that order; otherwise it takes any *)
-  by_entries : 'i by_entries option;  (** if whoever sorts can take entries for it, and fetches no more documents than it takes to know the first ones *)
+  by_entries : 'i by_entries option;
+      (** if whoever sorts can take entries for it, and fetches no more documents than it takes to know the first ones. Then a scan can turn in each group,
+          too *)
   documents : int;
   estimate : 'i scan -> int;  (** about how many entries its ranges have; this is asked where several ways would do *)
   tried : 'i scan -> entries:int -> steps:int -> reads;
@@ -160,8 +165,8 @@ val whole_group : string -> 'i t -> 'i t
 val map : ('i -> 'j) -> 'i t -> 'j t
 (** The same with something else for each index. *)
 
-val within : ('i scan -> range) -> 'i t -> 'i t
-(** What of its scans lies in a range as well, which can be another for each. *)
+val within : ('i scan -> range list) -> 'i t -> 'i t
+(** What of its scans lies in some ranges as well, which can be others for each, and are in the order of the scan. *)
 
 val asked_inside : run -> value list -> value list
 (** What of all that is asked of the values is still to be asked in those of its ranges that are inside: not where the place is. Nothing if it

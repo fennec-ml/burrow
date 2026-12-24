@@ -170,6 +170,34 @@ let%test_unit "what is in an area, in parts and in an order" =
           ~got:(List.sort compare (List.map Bson.to_string (Engine.distinct db c "c" q)))
       done)
 
+(* Between two values the index is read one way, and in each of them the other way. Of some ranges it is known that all of them are inside of the area. *)
+let%test_unit "what is in an area, down by one field and up by another" =
+  Random.init 50;
+  let town = beside (0., 0.) 40. and turning = ref 0 in
+  let docs = documents 3000 ~points:true ~at:(fun () -> beside town 0.3) [ town ] in
+  with_both docs [ ([ ("c", up); ("r", up); ("a.p", sphere) ], None) ] (fun { db; c; plain; _ } ->
+      for _ = 1 to 60 do
+        let some n most = d [ ("$in", l (List.init n (fun _ -> i (Random.int most)))) ] in
+        let q = d [ ("c", some 3 6); ("r", some 30 100); ("a.p", on_earth ~far:(between 0.2 0.6) (beside town 0.2)) ] in
+        let way = one_of [ up; down ] in
+        let order = [ ("c", way); ("r", if way = up then down else up) ] and limit = one_of [ 0; 0; 20 ] and size = one_of [ 3; 40; 1000 ] in
+        let what = Printf.sprintf "%s by %s, limit %d, %d at a time" (Bson.to_string q) (Bson.to_string (d order)) limit size in
+        let all = Minimongo.fetch (Minimongo.find plain ~selector:q ~sort:(d order) ()) in
+        let expected = if limit > 0 then take limit all else all in
+        let hint = "c_1_r_1_a.p_" ^ Bson.to_string sphere in
+        let check_these how got =
+          check_eq (what ^ how) ~show ~expected:(by order expected) ~got:(by order got);
+          let some_of_all = List.sort_uniq compare (List.filter (fun id -> List.mem id (ids all)) (ids got)) in
+          check_eq (what ^ how ^ ": each once") ~show:string_of_int ~expected:(List.length expected) ~got:(List.length some_of_all)
+        in
+        check_these "" (Engine.find db c ~hint q ~sort:(d order) ~limit);
+        check_these ", in parts" (to_its_end (Engine.cursor db c ~hint q ~sort:(d order) ~limit) size);
+        match Engine.plan db c q ~sort:(d order) ~limit:20 with
+        | Some { Query.Plan.scans = [ scan ]; _ } when scan.turns > 0 && List.exists (fun (r : Query.Plan.run) -> List.exists snd r.ranges) scan.runs -> incr turning
+        | _ -> ()
+      done);
+  check (Printf.sprintf "%d that turn, with ranges inside of the area" !turning) (!turning > 30)
+
 let%test_unit "what is in an area, in parts, while some of it goes away" =
   in_a_town (fun town { db; c; plain; _ } ->
       for _ = 1 to 25 do

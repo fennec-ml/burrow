@@ -32,7 +32,7 @@ let key n = Printf.sprintf "%06d" n
 let how ?(each = 0) once : Scan.how = { once; each; nulls = 0; whole = max_int }
 let nowhere_inside = List.map (fun range -> (range, false))
 let records ?(backwards = false) table ranges : Scan.part =
-  { backwards; runs = [ { table; index = false; prefix = 0; ranges = nowhere_inside ranges; values = []; inside = [] } ]; certain = false; key = None }
+  { backwards; runs = [ { table; index = false; prefix = 0; ranges = nowhere_inside ranges; values = []; inside = []; turns = [] } ]; certain = false; key = None }
 let everything = { Scan.lo = ""; hi = None }
 
 (* gives an index these entries, which say no more than where their documents are and which of them have several *)
@@ -65,7 +65,7 @@ let those_of ?others sort test ~skip ~limit =
 
 (* what some steps through these entries of an index say of them *)
 let trial txn index ?(backwards = false) ~steps range values =
-  let run : Scan.run = { table = index; index = true; prefix = 0; ranges = [ (range, false) ]; values; inside = [] } in
+  let run : Scan.run = { table = index; index = true; prefix = 0; ranges = [ (range, false) ]; values; inside = []; turns = [] } in
   let scan = Scan.open_ txn ~records:index (how Never) ~at_once:0 [ { backwards; runs = [ run ]; certain = true; key = None } ] in
   let found = Scan.try_ scan ~steps in
   Scan.close scan;

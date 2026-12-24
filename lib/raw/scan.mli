@@ -13,6 +13,9 @@ type run = {
   ranges : (range * bool) list;  (** as those of a {!Burrow_core.Query.Plan.type-run} *)
   values : value list;  (** what else is asked of the values in the keys, from the first one on, the id being the last: nothing, if there are no more *)
   inside : value list;  (** and what in the ranges that are inside *)
+  turns : bool list;
+      (** the first values, with the way that each is turned, if those that have the same ones come the other way around: down from one group to the next and up
+          in each, or up and down. Nothing if they come as they lie. It is for all runs of a part or for none, and not with [each] *)
 }
 
 (** Where entries have what their documents are to be sorted by. *)
@@ -50,7 +53,7 @@ type how = {
 
 val open_ : Burrow_lmdb.txn -> records:Burrow_lmdb.dbi -> how -> at_once:int -> part list -> t
 (** The parts, one after the other. No more than [at_once] documents are given in one go. To be closed before the transaction
-    ends. Raises [Invalid_argument] if a run has fewer values than [each] and [nulls] speak of. *)
+    ends. Raises [Invalid_argument] if a run has fewer values than [each] and [nulls] speak of, or has [turns] and others of its part have none. *)
 
 val close : t -> unit
 val at_end : t -> bool

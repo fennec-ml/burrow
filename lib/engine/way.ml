@@ -54,12 +54,25 @@ let estimate (w : _ Catalog.work) records scan =
     of_many ~most (but ~most_values:(Int.max 1 (most / List.length all))) all
   | _, ranges -> of_many ~most count ranges
 
+(* whether they go down, those first values by which it goes from group to group *)
+let turns (s : Catalog.index Plan.scan) =
+  match s.source with
+  | Entries index when s.turns > 0 -> List.filteri (fun i _ -> i < s.turns) (List.map (fun (f : Key.field) -> f.down) index.spec.fields)
+  | _ -> []
+
+let group s entry =
+  match List.rev (Scan.ends entry ~turned:(turns s)) with size :: _ as ends when List.length ends = s.turns -> String.sub entry 0 size | _ -> entry
+
+let in_order (s : _ Plan.scan) a b =
+  let c = match String.compare (group s a) (group s b) with 0 -> String.compare b a | c -> c in
+  if s.backwards then -c else c
+
 let run w records (s : _ Plan.scan) (r : Plan.run) : Scan.run =
   let index = match s.source with Records -> false | Entries _ -> true in
   (* in the range of an id there is room for one key *)
   let only ((r : Plan.range), inside) = ({ r with hi = Some (r.lo ^ "\000") }, inside) in
   { table = table w records s; index; prefix = r.prefix; ranges = (if s.points && not index then List.map only r.ranges else r.ranges); values = s.values;
-    inside = Plan.asked_inside r s.values }
+    inside = Plan.asked_inside r s.values; turns = turns s }
 
 let sort_key : _ Plan.scan list -> Scan.key option = function
   | [ { source = Entries (index : Catalog.index); sort_key = { places = _ :: _ as fields; is_whole; leads; before; steady }; _ } ] ->
@@ -89,7 +102,7 @@ let tried (w : _ Catalog.work) records scan ~entries ~steps : Plan.reads =
   | None -> { read = entries; fit = entries }
   | Some (run, range) ->
     let how = { Scan.once = Never; each = 0; nulls = 0; whole = Index.whole (Entries ()) } in
-    let only = { scan with runs = [ { run with ranges = [ range ] } ] } in
+    let only = { scan with runs = [ { run with ranges = [ range ] } ]; turns = 0 } in
     let trial, close = Store.scan w.txn ~records ~how ~at_once:0 [ part w records [ only ] ] in
     let { Scan.read; fit; all } = Scan.try_ trial ~steps in
     close ();
@@ -183,7 +196,7 @@ let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~r
     if min = None && max = None then choose (insisting index all)
     else
       let range = from_key_to_key c index hint in
-      { (Plan.within (fun _ -> range) (choose (insisting index all))) with whole = false }
+      { (Plan.within (fun _ -> [ range ]) (choose (insisting index all))) with whole = false }
   | _ -> choose all
 
 let one_of_each (w : _ Catalog.work) (c : Catalog.collection) records ?collation selector one ~other =

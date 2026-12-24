@@ -42,6 +42,12 @@ val explain : _ Catalog.work -> Catalog.collection -> Store.db -> plan -> Bson.t
 val one_id : t -> string option
 (** The key of the one document that it is about. *)
 
+val group : Catalog.index Query.Plan.scan -> string -> string
+(** What an entry has in common with those among which the scan goes the other way, and all of it if it does not turn. *)
+
+val in_order : Catalog.index Query.Plan.scan -> string -> string -> int
+(** Which of two entries the scan comes to first. *)
+
 val whole : plan -> int
 (** Keys that are as long as that may have lost their end, see {!Burrow_raw.Scan.how}. *)
 

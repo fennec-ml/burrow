@@ -268,13 +268,13 @@ let is_in (range : Plan.range) key = String.compare range.lo key <= 0 && Option.
 (* Where such a plan comes upon the document. With arrays it can have other entries too, where the plan does not look or passes them by. *)
 let place_in (plan : Way.plan) =
   match plan.scans with
-  | [ { source = Entries index; runs; values; backwards; _ } ] ->
+  | [ ({ source = Entries index; runs; values; _ } as scan) ] ->
     let decode = Entries.decode index and ranges = List.concat_map Plan.all_ranges runs and whole = Way.whole plan in
     fun raw ->
       let id = Raw.key raw in
       let leads_to_it entry = List.exists (fun range -> is_in range entry) ranges && Scan.admits values ~whole entry ~id in
       let entries = List.map (fun key -> key ^ id) (Entries.of_record index (decode raw)).keys in
-      List.find_opt leads_to_it (if backwards then List.rev entries else entries)
+      List.find_opt leads_to_it (List.sort (Way.in_order scan) entries)
   | _ -> fun raw -> Some (Raw.key raw)
 
 (* With as many arrays as there were. Another one can have its number and its name by now. *)
@@ -292,8 +292,17 @@ let is_there w (c : Catalog.collection) (index : Catalog.index) ~arrays =
   in
   List.exists (fun (other : Catalog.index) -> same other && Catalog.usable w other && is_so other) c.indexes
 
+(* If a scan turns in each group, the rest of that of the key comes first. *)
 let behind key plan =
-  let there (s : _ Plan.scan) : Plan.range = if s.backwards then { lo = ""; hi = Some key } else { lo = key ^ "\000"; hi = None } in
+  let there (s : _ Plan.scan) : Plan.range list =
+    let { Plan.lo; hi } = Plan.point (Way.group s key) and next = key ^ "\000" in
+    match (s.backwards, s.turns, hi) with
+    | true, 0, _ -> [ { lo = ""; hi = Some key } ]
+    | false, 0, _ -> [ { lo = next; hi = None } ]
+    | true, _, _ -> [ { lo = next; hi }; { lo = ""; hi = Some lo } ]
+    | false, _, Some behind -> [ { lo; hi = Some key }; { lo = behind; hi = None } ]
+    | false, _, None -> [ { lo; hi = Some key } ]
+  in
   if key = "" then plan else Plan.within there plan
 
 (* what was taken: how many, the last of them, and what there may be behind it *)
@@ -377,11 +386,10 @@ let approaching (w : _ Catalog.work) records (q : Observer.query) ?behind (way :
 
 (* The keys of those that come behind this place, if its index is gone meanwhile, or has got arrays. *)
 let remaining w c records (q : Observer.query) { plan; key; left; _ } =
-  let backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) plan.scans and place_in = place_in plan in
-  let is_behind place = if backwards then String.compare place key < 0 else String.compare place key > 0 in
-  let placed raw = match place_in raw with Some place when is_behind place -> Some (place, Raw.key raw) | _ -> None in
+  let in_order = Way.in_order (List.hd plan.scans) and place_in = place_in plan in
+  let placed raw = match place_in raw with Some place when in_order place key > 0 -> Some (place, Raw.key raw) | _ -> None in
   let all = matching w records q.selector (Way.choose w c records q.selector Sorter.none ~reading:true ~wanted:max_int) in
-  let found = List.sort (fun (a, _) (b, _) -> if backwards then String.compare b a else String.compare a b) (List.concat_map (List.filter_map placed) (List.of_seq all)) in
+  let found = List.sort (fun (a, _) (b, _) -> in_order a b) (List.concat_map (List.filter_map placed) (List.of_seq all)) in
   List.map snd (List.filteri (fun i _ -> i < left) found)
 
 let next_into ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q : Observer.query) ~from ~docs

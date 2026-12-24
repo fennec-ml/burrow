@@ -126,6 +126,45 @@ let%test_unit "the next page of a list begins where the last one ended" =
       is "of two" [ ("a", d [ ("$in", l [ i 0; i 2 ]) ]) ] ~by:by_a;
       is "of some" [ ("c", d [ ("$ne", i 3) ]) ] ~by:by_b)
 
+(* Down by the first fields and up by the others: from one value to the next the index is read backwards, and in each of them forwards. *)
+let%test_unit "an order can turn behind a field" =
+  let n = 6000 in
+  let docs =
+    List.init n (fun k ->
+        d [ ("_id", i k); ("at", i (k * 7 mod n)); ("day", i (k * 7 mod n / 25)); ("room", i (k mod 6)); ("stars", i (k mod 5)); ("tags", l [ i (k mod 5); i (k mod 7) ]) ])
+  in
+  with_docs docs (fun db c ->
+      List.iter (index db c)
+        [ [ ("at", up) ]; [ ("day", down) ]; [ ("room", up); ("day", up); ("at", up) ]; [ ("stars", up) ]; [ ("stars", up); ("at", down) ]; [ ("tags", up) ]; [ ("tags", up); ("day", up) ] ];
+      let is ?hint q sort ~by ~most =
+        let q = d q and sort = d sort in
+        let what = Printf.sprintf "%s sort %s" (Bson.to_string q) (Bson.to_string sort) in
+        let all = expected ~sort docs (Bson.fields q) in
+        let page skip =
+          let found, read, looked_at = looking (fun effort -> Engine.find db ~effort ?hint ~sort ~skip ~limit:20 c q) in
+          check_docs what (take 20 (drop skip all)) found;
+          check (Printf.sprintf "%s: %d entries and %d documents" what read looked_at) (read <= most + skip && looked_at <= 20)
+        in
+        page 0;
+        page 30;
+        if hint = None then check_eq what ~show:Fun.id ~expected:by ~got:(stage ~sort ~limit:20 db c (Bson.fields q));
+        check_docs (what ^ ", in parts") all (to_its_end (Engine.cursor db ?hint c ~sort q) 700)
+      in
+      let id way = ("_id", way) in
+      is [] [ ("at", down); id up ] ~by:"at_1 back" ~most:60;
+      is [] [ ("day", down); id down ] ~by:"day_-1" ~most:80;
+      is [] [ ("day", up); id up ] ~by:"day_-1 back" ~most:80;
+      is [ ("day", d [ ("$lt", i 100) ]) ] [ ("day", down); id up ] ~by:"day_-1" ~most:80;
+      is [ ("room", i 3) ] [ ("day", down); ("at", up) ] ~by:"room_1_day_1_at_1 back" ~most:80;
+      is [ ("room", i 3); ("day", d [ ("$lt", i 100) ]) ] [ ("day", down); ("at", up); id up ] ~by:"room_1_day_1_at_1 back" ~most:80;
+      is [ ("room", d [ ("$in", l [ i 1; i 4 ]) ]) ] [ ("day", up); ("at", down) ] ~by:"room_1_day_1_at_1" ~most:160;
+      (* a fifth of them have the same value *)
+      is [] [ ("stars", down); id up ] ~hint:"stars_1" ~by:"stars_1 back" ~most:160;
+      is [] [ ("stars", down); id down ] ~by:"stars_1 back" ~most:60;
+      is [] [ ("stars", down); ("at", up) ] ~hint:"stars_1_at_-1" ~by:"stars_1_at_-1 back" ~most:60;
+      is [] [ ("stars", up); ("at", up) ] ~by:"stars_1_at_-1" ~most:160;
+      is [ ("tags", i 3) ] [ ("day", down); id up ] ~by:"tags_1_day_1 back" ~most:80)
+
 let%test_unit "what an index says of its later fields can be true of all" =
   let docs = List.init 6000 (fun n -> d [ ("_id", i n); ("a", i (n * 7 mod 6000)); ("b", i 1); ("c", i 1); ("e", i (n * 11 mod 6000)) ]) in
   with_docs docs (fun db c ->
@@ -271,7 +310,7 @@ let%test_unit "in the order of an index, between two parts others can write" =
           round "another comes" (fun db c turn ->
               if turn = 2 then begin Engine.drop_index db c ~name:"n_1_m_-1"; index db c [ ("n", up); ("m", down) ] end))
         [ ("all", all); ("some", d [ ("n", d [ ("$gte", i 5); ("$lt", i 45) ]) ]) ])
-    [ ("forwards", d [ ("n", up); ("m", down) ]); ("backwards", d [ ("n", down); ("m", up) ]) ]
+    [ ("forwards", d [ ("n", up); ("m", down) ]); ("backwards", d [ ("n", down); ("m", up) ]); ("both up", d [ ("n", up); ("m", up) ]); ("both down", d [ ("n", down); ("m", down) ]) ]
 
 (* A document has several entries there, of which such a query reads one. *)
 let%test_unit "in the order of an index with arrays, each document comes once" =
@@ -315,13 +354,13 @@ let%test_unit "in parts by an index that has its array behind another field" =
 
 let%test_unit "what has come already does not come again when it gets an array" =
   List.iter
-    (fun (way, came, more) ->
+    (fun (sort, came, more) ->
       with_docs (List.init 50 (fun n -> d [ ("_id", i n); ("n", i n) ])) (fun db c ->
           index db c [ ("n", up) ];
-          let cursor = Engine.cursor db c ~sort:(d [ ("n", way) ]) (d [ ("n", d [ ("$gte", i 0) ]) ]) in
+          let cursor = Engine.cursor db c ~sort:(d sort) (d [ ("n", d [ ("$gte", i 0) ]) ]) in
           let first = Engine.next cursor 10 in
           ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i came) ]) (set [ ("n", l [ i came; i more ]) ]));
           let others = Engine.next cursor 100 in
-          check_eq (Printf.sprintf "%d, now %d as well" came more) ~expected:(List.init 50 Fun.id)
+          check_eq (Printf.sprintf "%s: %d, now %d as well" (Bson.to_string (d sort)) came more) ~expected:(List.init 50 Fun.id)
             ~got:(List.sort Int.compare (List.filter_map (fun doc -> Bson.get_int doc "_id") (first @ others)))))
-    [ (up, 3, 30); (down, 46, 20) ]
+    [ ([ ("n", up) ], 3, 30); ([ ("n", down) ], 46, 20); ([ ("n", up); ("_id", down) ], 3, 30); ([ ("n", down); ("_id", up) ], 46, 20) ]

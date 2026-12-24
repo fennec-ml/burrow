@@ -218,7 +218,7 @@ let%test_unit "scans" =
           let points = List.sort_uniq compare (List.init (2 * (1 + Random.int 3)) (fun _ -> bound ())) in
           let rec ranges : string list -> Scan.range list = function lo :: hi :: rest -> { lo; hi = Some hi } :: ranges rest | _ -> [] in
           let whole : Scan.range = { lo = String.make 1 letter; hi = Some (String.make 1 (Char.chr (Char.code letter + 1))) } in
-          { table = index; index = true; prefix = 1; ranges = nowhere_inside (turned (if Random.int 3 = 0 then [ whole ] else ranges points)); values = []; inside = [] }
+          { table = index; index = true; prefix = 1; ranges = nowhere_inside (turned (if Random.int 3 = 0 then [ whole ] else ranges points)); values = []; inside = []; turns = [] }
         in
         let letters = List.filter (fun _ -> Random.int 3 > 0) [ 'a'; 'b'; 'c' ] in
         let part : Scan.part = { backwards; runs = List.map run letters; certain = false; key = None } in
@@ -270,7 +270,7 @@ let%test_unit "a few at a time, in steps of any length" =
         let counts doc = Option.fold matcher ~none:true ~some:(fun m -> Query.Matcher.matches m doc) and test = Option.map Raw.test matcher in
         let matches (raw : Raw.t) = raw.sure || counts (Raw.decode raw) in
         let through_index = Random.bool () in
-        let run : Scan.run = { table = (if through_index then index else table); index = through_index; prefix = 0; ranges = nowhere_inside [ everything ]; values = []; inside = [] } in
+        let run : Scan.run = { table = (if through_index then index else table); index = through_index; prefix = 0; ranges = nowhere_inside [ everything ]; values = []; inside = []; turns = [] } in
         let scan = Scan.open_ txn ~records:table (how Never) ~at_once:(1 + Random.int 256) [ { backwards; runs = [ run ]; certain = false; key = None } ] in
         let all = List.init n Fun.id in
         let all = if through_index then List.sort (fun a b -> compare (place a) (place b)) all else all in
@@ -343,7 +343,7 @@ let%test_unit "values in keys" =
           in
           let opened ~whole =
             let ranges = if backwards then List.rev ranges else ranges in
-            let part : Scan.part = { backwards; runs = [ { table = index; index = true; prefix = 0; ranges; values = asked; inside = less } ]; certain = true; key = None } in
+            let part : Scan.part = { backwards; runs = [ { table = index; index = true; prefix = 0; ranges; values = asked; inside = less; turns = [] } ]; certain = true; key = None } in
             Scan.open_ txn ~records:table { once; each; nulls = 0; whole } ~at_once:(1 + Random.int 70) [ part ]
           in
           let found ~whole =
@@ -664,7 +664,7 @@ let%test_unit "sorting by entries" =
             | _ -> [ all ]
           in
           let ranges = if backwards then List.rev ranges else ranges in
-          let run : Scan.run = { table = index; index = true; prefix = String.length prefix; ranges = nowhere_inside ranges; values = []; inside = [] } in
+          let run : Scan.run = { table = index; index = true; prefix = String.length prefix; ranges = nowhere_inside ranges; values = []; inside = []; turns = [] } in
           let part : Scan.part = { backwards; runs = [ run ]; certain = selector = None; key = Some key } in
           let scan = Scan.open_ txn ~records:table { (how Never) with whole } ~at_once:(1 + Random.int 256) [ part ] and sort = Sort.create ~wanted:(Query.Num.sum skip limit) in
           let turned (v, down) = let e = Query.Key_codec.encode v in if down then Query.Key_codec.complement e else e in

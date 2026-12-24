@@ -20,12 +20,16 @@ let in_index ?collation (scan : _ Plan.scan) (spec : Key.spec) =
   let ranges = List.concat_map Plan.all_ranges scan.runs in
   (* a mongod asks nothing of the later fields where nothing is asked of the first one *)
   let asked = if Plan.is_everything scan then [] else scan.values and entry values = (Key.key spec values, values) in
-  let compare (a, _) (b, _) = if scan.backwards then String.compare b a else String.compare a b in
+  let group values = Key.key spec (List.filteri (fun i _ -> i < scan.turns) values) in
+  let in_order (a, its) (b, others) =
+    let c = if scan.turns = 0 then String.compare a b else match String.compare (group its) (group others) with 0 -> String.compare b a | c -> c in
+    if scan.backwards then -c else c
+  in
   fun doc ->
     (* a range can end in the [_id] behind the values *)
     let id = Key.key (Key.id_in collation) (Option.to_list (Bson.get doc "_id")) in
     let is_read (key, values) = List.exists (fun range -> is_in range (key ^ id)) ranges && admits spec key values asked in
-    match List.sort compare (List.filter is_read (List.map entry (Key.rows spec doc))) with
+    match List.sort in_order (List.filter is_read (List.map entry (Key.rows spec doc))) with
     | [] -> None
     | (_, values) :: _ -> Some (Bson.Document (List.map2 (fun (f : Key.field) v -> (f.name, v)) spec.fields values))
 

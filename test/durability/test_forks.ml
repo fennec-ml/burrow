@@ -37,7 +37,7 @@ let sums ?(then_ = ignore) (txn, table) =
   let t = Calculate.begin_ ~pace:(fun () -> !pace ()) ~matches:(Fun.const true) (Option.get (Query.Calculation.of_grouping by)) in
   pace := (fun () -> if Calculate.was_shared t then then_ ());
   Fun.protect ~finally:(fun () -> Calculate.close t) @@ fun () ->
-  let everything : Scan.run = { table; index = false; prefix = 0; ranges = [ ({ lo = ""; hi = None }, false) ]; values = []; inside = [] } in
+  let everything : Scan.run = { table; index = false; prefix = 0; ranges = [ ({ lo = ""; hi = None }, false) ]; values = []; inside = []; turns = [] } in
   let all : Scan.part = { backwards = false; runs = [ everything ]; certain = true; key = None } in
   let scan = Scan.open_ txn ~records:table { once = Never; each = 0; nulls = 0; whole = max_int } ~at_once:256 [ all ] in
   Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> Calculate.follow ~helpers:3 t scan);

@@ -34,7 +34,7 @@ let%test_unit "the next page of a list reads a page" =
       page None newest [ either behind ];
       page None newest [ either (List.rev behind) ];
       page (Some [ ("at", up) ]) newest [ either behind ];
-      (* those with the same one lie the other way around there, and are sorted *)
+      (* those with the same one lie the other way around there, and each group is read to its end *)
       page (Some [ ("at", down) ]) newest [ either behind ] ~most:30;
       page None oldest [ either [ [ ("at", more (i 625)) ]; [ ("at", i 625); ("_id", more (i 2502)) ] ] ];
       (* some of them have none, which come last *)
@@ -102,6 +102,22 @@ let%test_unit "one scan is not taken where two of them end sooner" =
       let found, read, looked_at = looking (fun effort -> Engine.find db ~effort ~sort ~limit:20 c (d q)) in
       check_docs "in order" (expected ~sort ~limit:20 docs q) found;
       check (Printf.sprintf "%d entries and %d documents" read looked_at) (read <= 60 && looked_at <= 60))
+
+(* The one has many times and the other a single one, which counts like any other where their entries are compared. *)
+let%test_unit "the next page of two lists, each through its own index" =
+  let docs = List.init 12_000 (fun k -> d [ ("_id", i k); ("room", i (k mod 4)); ("kind", s (if k mod 3 = 0 then "note" else "text")); ("at", i (k / 1000)) ]) in
+  with_docs docs (fun db c ->
+      List.iter (index db c) [ [ ("room", up); ("at", up) ]; [ ("kind", up); ("at", up) ] ];
+      let page way behind =
+        let q = [ either [ [ ("room", i 1); ("at", behind (i 7)) ]; [ ("kind", s "note"); ("at", i 7); ("_id", behind (i 7600)) ] ] ] and sort = d [ ("at", way); ("_id", way) ] in
+        let found, read, looked_at = looking (fun effort -> Engine.find db ~effort ~sort ~limit:20 c (d q)) in
+        check_docs "in order" (expected ~sort ~limit:20 docs q) found;
+        check (Printf.sprintf "%d entries and %d documents" read looked_at) (read <= 60 && looked_at <= 40);
+        check "merged" (match Engine.plan db ~sort ~limit:20 c (d q) with Some { merged; scans = [ _; _ ]; _ } -> merged | _ -> false);
+        check_docs "in parts" (expected ~sort docs q) (to_its_end (Engine.cursor db c ~sort (d q)) 70)
+      in
+      page down less;
+      page up more)
 
 let pick l = List.nth l (Random.int (List.length l))
 

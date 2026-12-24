@@ -116,7 +116,7 @@ let%test_unit "the same through an index" =
       for _ = 1 to 60 do
         let whole = if Random.int 3 = 0 then some 2 50 else [ everything ] and within = some (Random.int 3) 1000 and backwards = Random.bool () in
         let values : Scan.value list = if within = [] then [] else [ { turned = false; within = []; place = None }; { turned = false; within; place = None } ] in
-        let run : Scan.run = { table = index; index = true; prefix = 0; ranges = nowhere_inside (if backwards then List.rev whole else whole); values; inside = [] } in
+        let run : Scan.run = { table = index; index = true; prefix = 0; ranges = nowhere_inside (if backwards then List.rev whole else whole); values; inside = []; turns = [] } in
         let once = how (if Random.int 9 = 0 then Always else Never) in
         same_group ~once txn records [ { backwards; runs = [ run ]; certain = true; key = None } ] (Random_rows.group ())
       done)

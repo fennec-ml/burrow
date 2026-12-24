@@ -11,6 +11,7 @@ type 'i scan = {
   points : bool;
   values : value list;
   backwards : bool;
+  turns : int;
   once : bool;
   certain : bool;
   sort_key : sort_key;
@@ -113,7 +114,7 @@ let point e = { lo = e; hi = successor e }
 let range r = { lo = Bounds.lo r; hi = Bounds.hi r }
 let run ?(prefix = 0) ranges = { prefix; ranges = List.map (fun range -> (range, false)) ranges }
 
-let scan source runs = { source; runs; points = false; values = []; backwards = false; once = false; certain = false; sort_key = no_key }
+let scan source runs = { source; runs; points = false; values = []; backwards = false; turns = 0; once = false; certain = false; sort_key = no_key }
 let all_ranges run = List.map fst run.ranges
 
 let rec map f plan =
@@ -122,16 +123,16 @@ let rec map f plan =
   { plan with scans = List.map scan plan.scans; nearest = Option.map (fun (n : _ nearest) -> { n with index = f n.index }) plan.nearest;
     text = Option.map searched plan.text; instead = Option.map (fun (most, other) -> (most, lazy (map f (Lazy.force other)))) plan.instead }
 
-let rec within range plan =
+let rec within ranges plan =
   let scan s =
-    let { lo; hi } = range s in
-    let both (r, inside) =
+    let ranges = ranges s in
+    let both (r, inside) { lo; hi } =
       let lo = max r.lo lo and hi = match (r.hi, hi) with Some a, Some b -> Some (min a b) | None, one | one, None -> one in
       match hi with Some hi when String.compare hi lo <= 0 -> None | _ -> Some ({ lo; hi }, inside)
     in
-    { s with runs = List.map (fun r -> { r with ranges = List.filter_map both r.ranges }) s.runs }
+    { s with runs = List.map (fun r -> { r with ranges = List.concat_map (fun one -> List.filter_map (both one) ranges) r.ranges }) s.runs }
   in
-  { plan with scans = List.map scan plan.scans; instead = Option.map (fun (most, other) -> (most, lazy (within range (Lazy.force other)))) plan.instead }
+  { plan with scans = List.map scan plan.scans; instead = Option.map (fun (most, other) -> (most, lazy (within ranges (Lazy.force other)))) plan.instead }
 
 let asks v = v.within <> [] || v.place <> None
 let if_asked values = if List.exists asks values then values else []
@@ -142,7 +143,7 @@ let asked_inside run values =
   if List.exists snd run.ranges then if_asked (without values) else []
 
 let whole_group start plan =
-  let plan = within (fun _ -> point start) plan in
+  let plan = within (fun _ -> [ point start ]) plan in
   { plan with scans = List.map (fun scan -> { scan with values = if_asked scan.values }) plan.scans; each = 0; nulls = 0; instead = None }
 
 (* ---- the fields of an index --------------------------------------------------------------------------- *)
@@ -382,7 +383,7 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given ~id =
   (* of its own fields, for which it can be unique *)
   let points = leading >= List.length columns in
   let runs = if nothing then [] else List.map run prefixes in
-  let scan = { source; runs; points; values; backwards = false; once; certain = exact; sort_key = no_key } in
+  let scan = { source; runs; points; values; backwards = false; turns = 0; once; certain = exact; sort_key = no_key } in
   let entries = Once.make (fun () -> t.estimate scan) in
   (* where there are many places, smaller cells pay *)
   let refined covered =
@@ -481,31 +482,45 @@ let in_one t candidates =
    The entries of an index come in the order of its fields, and on disk then of the ids. A field of which one value is known
    takes no part. If the search has several points for the leading fields, the entries behind each are in the order of the
    fields that follow, and merging them keeps it. With arrays the first entry of a document counts: it is the one that a sort
-   goes by. *)
+   goes by. Whoever can turn in each group of entries with the same first values follows an order as well that goes down by these
+   and then up. *)
 
-(* Whether to go backwards, whether more fields come behind the order, and what it is made of: the fields in the keys, with an
-   empty name for one between them that does not count, and those that have one value. Where that is the same without a gap the
-   keys of two indexes can be compared. With [compared] a field that has one value is followed like any other. And how many
-   fields come before the first that is followed. *)
-let follow ~merged ?(compared = false) sort columns =
-  let is_one name = function { field; arrays = 0 }, One e when field.name = name && not compared -> Some (name ^ "\000" ^ e) | _ -> None in
-  let constant name = List.find_map (is_one name) columns in
+(* [back]: it goes backwards. [groups]: so many first fields make a group in which it goes the other way, or 0 if it does not turn. [loose]: more fields come
+   behind the order. [parts]: what it is made of, the fields in the keys, with an empty name for one between them that does not count, and those that have one
+   value. Where that is the same without a gap the keys of two indexes can be compared. [before]: so many fields come before the first that is followed. *)
+type following = { back : bool; groups : int; loose : bool; parts : string list; before : int }
+
+(* where the other direction begins *)
+let turning = "\000"
+
+(* each of those that are merged needs room for a group *)
+let may_turn t c ~merged = Option.is_some t.by_entries && ((not merged) || List.compare_length_with c.scan.runs most_points <= 0)
+
+(* With [compared] a field that has one value is followed like any other. *)
+let follow t (sort : order) c columns ~in_order ~merged ~compared =
+  let is_one name = function { field; arrays = 0 }, One e when field.name = name -> Some (name ^ "\000" ^ e) | _ -> None in
+  let constant name = if compared then None else List.find_map (is_one name) columns in
   let passed = function _, One _ -> true | _, Points { leads } -> merged && leads | _ -> false in
-  fun ~in_order ->
-    let rec go turned followed before sort columns =
-      match (sort, columns) with
-      | [], _ -> Some (turned = Some true, List.exists (function _, One _ -> false | _ -> true) columns, List.rev followed, before)
-      | (name, _) :: sort, _ when constant name <> None -> go turned (Option.get (constant name) :: followed) before sort columns
-      | (name, dir) :: later, ((col, _) as column) :: rest ->
-        let turn = Some (col.field.down <> (dir < 0)) in
-        if name = col.field.name && in_order col && (compared || not (passed column)) && (turned = None || turned = turn) then
-          go turn (name :: followed) before later rest
+  (* [towards]: forwards (1) or backwards (-1), or not known yet (0) *)
+  let rec go n towards groups parts before sort columns =
+    match sort with
+    | [] ->
+      let loose = List.exists (function _, One _ -> false | _ -> true) columns in
+      Some { back = towards < 0 <> (groups > 0); groups; loose; parts = List.rev parts; before }
+    | (name, dir) :: later -> (
+      match (constant name, columns) with
+      | Some part, _ -> go n towards groups (part :: parts) before later columns
+      | None, [] -> None
+      | None, ((col, _) as column) :: rest ->
+        let way = if col.field.down <> (dir < 0) then -1 else 1 in
+        let goes_on = towards = 0 || towards = way in
+        if name = col.field.name && in_order col && (compared || not (passed column)) && (goes_on || (groups = 0 && may_turn t c ~merged)) then
+          if goes_on then go (n + 1) way groups (name :: parts) before later rest else go (n + 1) way n (name :: turning :: parts) before later rest
         else if not (passed column) then None
-        else if turned = None then go turned followed (before + 1) sort rest
-        else go turned ("" :: followed) before sort rest
-      | _ :: _, [] -> None
-    in
-    go None [] 0 sort columns
+        else if towards = 0 then go (n + 1) towards groups parts (before + 1) sort rest
+        else go (n + 1) towards groups ("" :: parts) before sort rest)
+  in
+  go 0 0 0 [] 0 sort.by columns
 
 (* ---- the ways to the documents -------------------------------------------------------------------------------- *)
 
@@ -529,27 +544,30 @@ let way t sort c =
   (* one document is sorted too, for that can be refused *)
   along c scan ~sorted:(sort.by = [] && ((not t.as_inserted) || one || one_place))
 
-let in_an_order ~in_or (sort : order) c =
+let in_an_order t ~in_or (sort : order) c =
   let columns = c.columns @ c.id and in_order = c.in_order sort.collation in
-  let through scan ~merged (turn, loose, order, _) = { (along c (if turn then turned scan else scan) ~sorted:true) with merged; loose; order } in
-  let along ~merged = follow ~merged sort.by columns ~in_order in
+  let through scan ~merged { back; groups; loose; parts; _ } =
+    let scan = if groups = 0 then scan else { scan with turns = groups } in
+    { (along c (if back then turned scan else scan) ~sorted:true) with merged; loose; order = parts }
+  in
+  let follow = follow t sort c columns ~in_order in
   (* The next page of a list is asked for with [a < x], or [a = x and b < y]. Where [a] has one value it takes part, too, so that the
      entries of both can be compared: from the end of the last value that does not count. *)
-  let compared (_, _, _, before) =
+  let compared { before; _ } =
     let from (run : run) ends = if before = 0 then Some { run with prefix = 0 } else Option.map (fun prefix -> { run with prefix }) (List.nth_opt ends (before - 1)) in
     let runs = List.map2 from c.scan.runs c.ends in
     if List.mem None runs then None else Some { c.scan with runs = List.filter_map Fun.id runs }
   in
   let to_compare found = Option.map (fun scan -> through scan ~merged:true found) (compared found) in
   let usual =
-    match along ~merged:false with
+    match follow ~merged:false ~compared:false with
     | Some found -> Some (through (joined c) ~merged:false found)
-    | None -> Option.map (through c.scan ~merged:true) (along ~merged:true)
+    | None -> Option.map (through c.scan ~merged:true) (follow ~merged:true ~compared:false)
   in
-  let also = if in_or then Option.bind (follow ~merged:true ~compared:true sort.by columns ~in_order) to_compare else None in
+  let also = if in_or then Option.bind (follow ~merged:true ~compared:true) to_compare else None in
   Option.to_list usual @ Option.to_list also
 
-let ordered ~cut ~in_or sort c = if cut || sort.by = [] then [] else in_an_order ~in_or sort c
+let ordered t ~cut ~in_or sort c = if cut || sort.by = [] then [] else in_an_order t ~in_or sort c
 
 (* ---- what they cost ----------------------------------------------------------------------------------------------- *)
 
@@ -762,7 +780,7 @@ let is_certain (w : _ way) = w.exact && w.sorted && not (is_asked w)
 
 (* the ways of a candidate, an unsorted one, and sorted ones *)
 let through ~in_or ~gaps t sort ((c : _ candidate), cut) =
-  let in_order = ordered ~cut ~in_or sort c in
+  let in_order = ordered t ~cut ~in_or sort c in
   (* its entries can come in this order, or in each of its groups *)
   let may_lead () = t.by_entries <> None && sort.wanted < max_int && List.exists (fun (c, _) -> is_first_of sort c.field.name) c.columns in
   let leads { sort_key; _ } = sort_key.places <> [] && (sort_key.steady || gaps) in
@@ -825,7 +843,7 @@ let rec leading ?(in_or = false) ?(gaps = false) t sort nodes =
     | _ -> None
   in
   let either = List.filter_map of_node nodes in
-  let of_records = match records with Some c when t.by_id -> ordered ~cut:t.long_ids ~in_or sort c | _ -> [] in
+  let of_records = match records with Some c when t.by_id -> ordered t ~cut:t.long_ids ~in_or sort c | _ -> [] in
   let last () = match records with Some c when not (t.insisted || ((not in_or) && of_records <> [])) -> [ way t sort c ] | _ -> [] in
   let ways costs =
     let through_all = List.map (through ~in_or ~gaps t sort) all and either = List.map (fun e -> e.ways costs) either in
@@ -1062,7 +1080,7 @@ let group_by_group t ?collation nodes (one : Grouping.single) i =
   let is_counted (w : _ way) scan = w.exact && (not scan.once) && List.for_all (Int.equal 0) (List.filteri (fun n _ -> n <= last) arrays) in
   let through (w : _ way) =
     match w.through with
-    | [ ({ source = Entries _; runs = [ _ ]; _ } as scan) ]
+    | [ ({ source = Entries _; runs = [ _ ]; turns = 0; _ } as scan) ]
       when (not w.merged) && (not (natural <> None && w.loose)) && ((not one.counted) || is_counted w scan) ->
       let anything (f : Key.field) = { turned = f.down; within = []; place = None } in
       let values = if scan.values = [] then List.map anything spec.fields else scan.values in

@@ -335,7 +335,8 @@ let nearest txn ~records ~at_once ?(ending = ignore) way centre =
   (near, hold txn (fun () -> ending near; Near.close near))
 
 let walk txn db ?at_once ?(rev = false) ?(certain = true) range =
-  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ (range, false) ]; values = []; inside = [] } ]; certain; key = None } ]
+  let run : Scan.run = { table = db; index = false; prefix = 0; ranges = [ (range, false) ]; values = []; inside = []; turns = [] } in
+  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ run ]; certain; key = None } ]
 
 let between ~was ~now =
   Between.open_ ~was:((fst was).raw, snd was) ~now:((fst now).raw, snd now)
