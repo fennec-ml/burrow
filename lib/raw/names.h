@@ -103,6 +103,7 @@
 #define forget_made_keys burrow_forget_made_keys
 #define make_keys burrow_make_keys
 /* lines.h */
+#define first_lines burrow_first_lines
 #define sort_lines burrow_sort_lines
 /* many.h */
 #define arrived_in burrow_arrived_in

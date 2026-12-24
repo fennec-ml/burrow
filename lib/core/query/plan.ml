@@ -3,7 +3,7 @@ type run = { prefix : int; ranges : (range * bool) list }
 type place = { frame : Cell.frame; areas : Area.t list }
 type value = { turned : bool; within : range list; place : place option }
 type 'i source = Records | Entries of 'i
-type sort_key = { places : (int * bool) list; is_whole : bool }
+type sort_key = { places : (int * bool) list; is_whole : bool; leads : int; before : int; steady : bool }
 
 type 'i scan = {
   source : 'i source;
@@ -44,6 +44,37 @@ type order = { by : (string * int) list; collation : Collation.t option; wanted 
 
 let unsorted = { by = []; collation = None; wanted = max_int }
 
+type column = { field : Key.field; arrays : int }
+
+(* [leads]: the runs begin with its points *)
+type known = Anything | One of string | Points of { leads : bool } | Within
+
+type 'i candidate = {
+  scan : 'i scan;
+  columns : (column * known) list;
+  ones : int;  (** the bytes of the values that are known at the beginning of all keys *)
+  ends : int list list;  (** for each run, where its first value ends, its first two, and so on *)
+  in_order : Collation.t option -> column -> bool;
+      (** whether the entries that are found have all that the documents have there, in the order of this collation; a sparse index leaves some
+          of it out *)
+  narrow : bool;  (** it does not go through all there is *)
+  certain : bool;  (** hardly more than one document for each run *)
+  exact : bool;  (** the ranges say all that the selector does *)
+}
+
+(* one way to the documents *)
+type 'i way = {
+  through : 'i scan list;
+  merged : bool;
+  sorted : bool;
+  loose : bool;
+  exact : bool;
+  narrow : bool;
+  sure : bool;  (** hardly more than one document *)
+  order : string list;  (** see {!follow} *)
+  width : int;  (** how many fields the index has *)
+}
+
 type 'i collection = {
   collation : Collation.t option;
   indexes : 'i list;
@@ -54,17 +85,25 @@ type 'i collection = {
   long_ids : bool;
   ties_by_id : bool;
   as_inserted : bool;
-  by_entries : bool;
+  by_entries : 'i by_entries option;
   documents : int;
   estimate : 'i scan -> int;
   tried : 'i scan -> entries:int -> steps:int -> reads;
   costs : costs;
 }
 
+(* How entries are sorted, by whoever can do that. It is apart from the rest because a page of the web cannot, and has not to load it. *)
+and 'i by_entries = {
+  key : 'i collection -> order -> 'i candidate -> sort_key * bool;  (** and whether the entries have to be read backwards for that *)
+  alike : 'i scan -> int * int;
+  cost :
+    alike:('i scan -> int * int) -> 'i collection -> order -> 'i way -> fit:('i scan -> int) -> entries:int -> documents:int -> found:int -> matching:int -> before:int -> int * int;
+}
+
 let successor = Key_codec.successor
 let everything = { lo = ""; hi = None }
 let is_everything scan = match scan.runs with [ { ranges = [ ({ lo = ""; hi = None }, _) ]; _ } ] -> true | _ -> false
-let no_key = { places = []; is_whole = false }
+let no_key = { places = []; is_whole = false; leads = 0; before = 0; steady = false }
 let have_key scans = scans <> [] && List.for_all (fun scan -> scan.sort_key.is_whole) scans
 let have_beginning scans = scans <> [] && List.for_all (fun scan -> scan.sort_key.places <> []) scans
 let sorts_entries (plan : _ t) = have_key plan.scans
@@ -103,8 +142,6 @@ let whole_group start plan =
   { plan with scans = List.map (fun scan -> { scan with values = if_asked scan.values }) plan.scans; each = 0; nulls = 0; instead = None }
 
 (* ---- the fields of an index --------------------------------------------------------------------------- *)
-
-type column = { field : Key.field; arrays : int }
 
 (* the arrays that Path.arrays tells of at the first [n] names, and those behind them *)
 let at_first n arrays = if n > Path.bits then arrays else arrays land ((1 lsl n) - 1)
@@ -218,22 +255,6 @@ let refuse_paths t nodes =
   else refuse "No query solutions"
 
 (* ---- what an index can do for a selector ----------------------------------------------------------------- *)
-
-(* [leads]: the runs begin with its points *)
-type known = Anything | One of string | Points of { leads : bool } | Within
-
-type 'i candidate = {
-  scan : 'i scan;
-  columns : (column * known) list;
-  ones : int;  (** the bytes of the values that are known at the beginning of all keys *)
-  ends : int list list;  (** for each run, where its first value ends, its first two, and so on *)
-  in_order : Collation.t option -> column -> bool;
-      (** whether the entries that are found have all that the documents have there, in the order of this collation; a sparse index leaves some
-          of it out *)
-  narrow : bool;  (** it does not go through all there is *)
-  certain : bool;  (** hardly more than one document for each run *)
-  exact : bool;  (** the ranges say all that the selector does *)
-}
 
 let most_points = 200
 
@@ -384,42 +405,9 @@ let follow ~merged ?(compared = false) sort columns =
 
 (* ---- the ways to the documents -------------------------------------------------------------------------------- *)
 
-type 'i way = {
-  through : 'i scan list;
-  merged : bool;
-  sorted : bool;
-  loose : bool;
-  exact : bool;
-  narrow : bool;
-  sure : bool;  (** hardly more than one document *)
-  order : string list;  (** see {!follow} *)
-  width : int;  (** how many fields the index has *)
-}
-
 (* runs that need not be merged are one *)
 let joined c = { c.scan with runs = [ { prefix = c.ones; ranges = List.concat_map (fun r -> r.ranges) c.scan.runs } ] }
 let turned scan = { scan with backwards = true; runs = List.rev_map (fun r -> { r with ranges = List.rev r.ranges }) scan.runs }
-
-(* The places in an entry of what its document is sorted by, up to the first field that it does not have: an array has several entries, and in an index on
-   [$**] each has another field. If two of the others could be arrays every document has to be looked at, for that is refused. And if all documents are wanted that
-   match, and each has to be asked, it is these that are sorted: there can be many more entries. *)
-let sort_key t (sort : order) c =
-  let place (name, dir) =
-    let at i down = Some (i, down <> (dir < 0)) in
-    match List.find_index (fun (col, _) -> String.equal col.field.name name) c.columns with
-    | Some i -> let col, _ = List.nth c.columns i in if col.arrays = 0 && c.in_order sort.collation col then at i col.field.down else None
-    | None -> if name = "_id" && t.ties_by_id && Collation.same t.collation sort.collation then at (-1) false else None
-  in
-  let rec go places = function
-    | [] -> if sort.wanted < max_int || c.exact then { places = List.rev places; is_whole = places <> [] } else no_key
-    | field :: rest as others -> (
-      match place field with
-      | Some at -> go (at :: places) rest
-      | None when sort.wanted < max_int && List.compare_length_with (List.filter (fun (name, _) -> name <> "_id") others) 1 <= 0 ->
-        { places = List.rev places; is_whole = false }
-      | None -> no_key)
-  in
-  match c.scan.source with Entries i when t.by_entries && (t.about i).spec.kind <> Wildcard -> go [] sort.by | _ -> no_key
 
 let along (c : _ candidate) scan ~sorted =
   { through = [ scan ]; merged = false; sorted; loose = false; exact = c.exact; narrow = c.narrow; sure = c.certain; order = []; width = List.length c.columns }
@@ -427,10 +415,9 @@ let along (c : _ candidate) scan ~sorted =
 let way t sort c =
   let one_place = match c.scan.source with Records -> not c.narrow | Entries _ -> List.for_all (function _, One _ -> true | _ -> false) c.columns in
   let one = c.certain && List.compare_length_with c.scan.runs 1 <= 0 in
-  let sort_key = sort_key t sort c in
+  let sort_key, backwards = match t.by_entries with Some { key; _ } -> key t sort c | None -> (no_key, false) in
   let scan = { (joined c) with sort_key } in
-  (* The first ones come first of those that have the same values before that, and of the others it is soon known that they are not wanted. *)
-  let scan = match sort_key.places with (i, true) :: _ when i >= 0 -> turned scan | _ -> scan in
+  let scan = if backwards then turned scan else scan in
   (* one document is sorted too, for that can be refused *)
   along c scan ~sorted:(sort.by = [] && ((not t.as_inserted) || one || one_place))
 
@@ -501,37 +488,26 @@ let of_runs f = once f ~by:(fun scan -> scan.runs)
 let to_look_at t scan =
   (match scan.source with Records -> t.costs.lying | Entries _ -> t.costs.fetched) + if scan.certain then 0 else t.costs.asked
 
-(* Of so many, those that are among the first ones so far when they come: the later one comes the less of a chance it has. *)
-let entering ~wanted n =
-  let first = float_of_int (Int.max 1 wanted) and all = float_of_int n in
-  if wanted < n then int_of_float (first *. (1. +. log (all /. first))) else n
-
-(* an entry has what it is sorted by, and a document is asked for it *)
-let to_sort t ~wanted ?(by_entries = false) n = (n * t.costs.compared / if by_entries then 2 else 1) + (entering ~wanted n * t.costs.sorted)
-
-let part_of n ~wanted ~all = int_of_float (float_of_int n *. float_of_int wanted /. float_of_int (Int.max 1 all))
-
-(* What a way costs to its end: the entries, to sort what is there, and to look at the documents that they lead to, which are [found] and at least [known]. So many
-   are thought to match. Of those that match for sure and are sorted by their entries only the ones that are wanted are looked at. *)
-type spent = { entries : int; sorting : int; documents : int; found : int }
-
-let spent t (sort : order) reads ~reading ~known ?matching (way : _ way) =
+(* What it costs to go a way to its end, before anything is put in order: for the entries, and for the documents that they lead to, at least [known]. *)
+let spent t reads ~reading ~known way =
   let to_read scan =
     let { read; _ } = reads scan in
     read * match scan.source with Records -> to_look_at t scan | Entries _ -> if asked scan = 0 then 1 else t.costs.tested
   in
   let known = match way.through with [ _ ] -> known | _ -> 0 in
-  let fit scan = match scan.source with Records -> 0 | Entries _ -> Int.max known (reads scan).fit in
-  let found = sum fit way and is_sorted = way.sorted || sort.by = [] and by_entries = have_key way.through in
-  let documents = if reading || not way.exact then sum (fun scan -> fit scan * to_look_at t scan) way else 0 in
-  { entries = sum to_read way;
-    sorting = (if is_sorted then 0 else to_sort t ~wanted:sort.wanted ~by_entries (if by_entries then found else Option.value matching ~default:found));
-    documents = (if by_entries && way.exact && (not is_sorted) && sort.wanted < found then part_of documents ~wanted:sort.wanted ~all:found else documents);
-    found }
+  let to_fetch scan = match scan.source with Records -> 0 | Entries _ -> Int.max known (reads scan).fit * to_look_at t scan in
+  (sum to_read way, if reading || not way.exact then sum to_fetch way else 0)
 
-let cost t sort reads ~reading way =
-  let { entries; sorting; documents; _ } = spent t sort reads ~reading ~known:0 way in
-  entries + sorting + documents
+let cost t reads ~reading way = let entries, documents = spent t reads ~reading ~known:0 way in entries + documents
+
+(* Of so many, those that are among the first ones so far when they come: the later one comes the less of a chance it has. *)
+let entering ~wanted n =
+  let first = float_of_int (Int.max 1 wanted) and all = float_of_int n in
+  if wanted < n then int_of_float (first *. (1. +. log (all /. first))) else n
+
+let to_sort t ~wanted n = (n * t.costs.compared) + (entering ~wanted n * t.costs.sorted)
+
+let part_of n ~wanted ~all = int_of_float (float_of_int n *. float_of_int wanted /. float_of_int (Int.max 1 all))
 
 (* What each of these costs to its end, and until so many are found as are wanted. All of them lead to the same documents. How many these are an index
    knows if it says all that is asked for. If there is none, they are no more than what fits on any way, and are thought to lie everywhere on it. *)
@@ -539,26 +515,23 @@ let costs t (sort : order) reads ~reading ways =
   let least_of n = List.fold_left (fun least w -> Int.min least (n w)) max_int in
   let knows (w : _ way) = w.exact && not (is_asked w || List.exists (fun scan -> scan.once) w.through) in
   let known = match List.filter knows ways with [] -> 0 | sure -> least_of (sum (entries t)) sure in
-  let matching = Int.max known (least_of (sum (fun scan -> (reads scan).fit)) ways) in
-  let to_place (w : _ way) = if reading && sort.by = [] && not w.sorted then matching * t.costs.placed else 0 in
-  let spent = once (spent t sort reads ~reading ~known ~matching) ~by:Fun.id in
-  let to_end w = let { entries; sorting; documents; _ } = spent w in entries + sorting + documents + to_place w in
-  let until_enough (w : _ way) =
-    if sort.wanted >= matching then to_end w
-    else if w.sorted then if w.narrow || sort.by <> [] then part_of (to_end w) ~wanted:sort.wanted ~all:matching else to_end w
-    else if have_beginning w.through && not (w.exact && have_key w.through) then
-      let { entries; sorting; documents; found } = spent w in
-      (* as many more have to be looked at as do not match, and it is not known how many are the same in the beginning of a key *)
-      let entering = entering ~wanted:(Int.min found (part_of found ~wanted:sort.wanted ~all:matching)) found in
-      entries + sorting + part_of documents ~wanted:(if have_key w.through then entering else (entering + found) / 2) ~all:found
-    else to_end w
+  let fit scan = (reads scan).fit in
+  let matching = Int.max known (least_of (sum fit) ways) in
+  let in_order = if sort.by <> [] then to_sort t ~wanted:sort.wanted matching else if reading then matching * t.costs.placed else 0 in
+  let of_way (w : _ way) =
+    let entries, documents = spent t reads ~reading ~known w and found = if w.exact then matching else Int.max matching (sum fit w) in
+    (* All the others can come before those that are wanted. How many these are is only about right. *)
+    let before = if w.exact then 0 else found - (known * 7 / 8) in
+    match t.by_entries with
+    | Some { cost; alike; _ } when (not w.sorted) && have_beginning w.through -> cost ~alike t sort w ~fit ~entries ~documents ~found ~matching ~before
+    | _ ->
+      let all = entries + documents + if w.sorted then 0 else in_order in
+      if sort.wanted < matching && w.sorted && (w.narrow || sort.by <> []) then
+        (part_of all ~wanted:(Int.min found (before + sort.wanted)) ~all:found, part_of all ~wanted:sort.wanted ~all:matching)
+      else (all, all)
   in
-  (* how many documents one looks at on this way for as much *)
-  let worth w cost =
-    let before = if w.sorted then 0 else let { entries; sorting; _ } = spent w in entries + sorting in
-    (cost - before) / List.fold_left (fun most scan -> Int.max most (to_look_at t scan)) 1 w.through
-  in
-  (to_end, until_enough, worth)
+  let of_way = once of_way ~by:Fun.id in
+  ((fun w -> fst (of_way w)), fun w -> snd (of_way w))
 
 (* The costs are estimates. If they are about the same, it is the index with fewer fields. *)
 let least cost = function
@@ -568,6 +541,81 @@ let least cost = function
     let better (a, n) (b, m) = if a.width < b.width then n <= m + (m / 8) else if a.width = b.width then n < m else n + (n / 8) < m in
     let less a b = let b = (b, cost b) in if better b a then b else a in
     Some (fst (List.fold_left less (first, cost first) more))
+
+(* ---- sorting entries ---------------------------------------------------------------------------------------------- *)
+
+(* So many of these places rise from entry to entry while so many values before them stay the same, and whether they do so in all entries. And whether these have to be
+   read backwards for that. What has one value is always in order. *)
+let rising columns places =
+  let is_one i = i >= 0 && match List.nth_opt columns i with Some (_, One _) -> true | _ -> false in
+  let rec varied i = if is_one i then varied (i + 1) else i in
+  let column i = if i < 0 then List.length columns else i in
+  let rec go n next = function
+    | (i, _) :: rest when is_one i -> go (n + 1) next rest
+    | (i, turned) :: rest when (column i, turned) = next -> go (n + 1) (varied (column i + 1), turned) rest
+    | _ -> n
+  in
+  match List.find_opt (fun (i, _) -> not (is_one i)) places with
+  | Some (i, turned) ->
+    (* What was made later has a later id, and often greater values as well: so those with the last ids are looked for among the greatest ones. *)
+    let is_down = i < 0 && List.fold_left (fun down (c, known) -> match known with One _ -> down | _ -> c.field.down) false columns in
+    if is_down then (0, 0, false, not turned) else (go 0 (column i, turned) places, column i, varied 0 = column i, turned)
+  | None -> (0, 0, false, false)
+
+(* The places in an entry of what its document is sorted by, up to the first field that it does not have: an array has several entries, and in an index on
+   [$**] each has another field. If two of the others could be arrays every document has to be looked at, for that is refused. And if all documents are wanted that
+   match, and each has to be asked, it is these that are sorted: there can be many more entries. *)
+let sort_key t (sort : order) c =
+  let place (name, dir) =
+    let at i down = Some (i, down <> (dir < 0)) in
+    match List.find_index (fun (col, _) -> String.equal col.field.name name) c.columns with
+    | Some i -> let col, _ = List.nth c.columns i in if col.arrays = 0 && c.in_order sort.collation col then at i col.field.down else None
+    | None -> if name = "_id" && t.ties_by_id && Collation.same t.collation sort.collation then at (-1) false else None
+  in
+  let key places ~is_whole =
+    let leads, before, steady, backwards = rising c.columns places in
+    ({ places; is_whole; leads; before; steady }, backwards)
+  in
+  let rec go places = function
+    | [] -> if sort.wanted < max_int || c.exact then key (List.rev places) ~is_whole:(places <> []) else (no_key, false)
+    | field :: rest as others -> (
+      match place field with
+      | Some at -> go (at :: places) rest
+      | None when sort.wanted < max_int && List.compare_length_with (List.filter (fun (name, _) -> name <> "_id") others) 1 <= 0 ->
+        key (List.rev places) ~is_whole:false
+      | None -> (no_key, false))
+  in
+  match c.scan.source with Entries i when (t.about i).spec.kind <> Wildcard -> go [] sort.by | _ -> (no_key, false)
+
+(* To its end, and until there are enough. An entry has what it is sorted by, where a document has to be asked. The groups of those that have the same values before that are
+   thought to be like the first one. *)
+let cost_by_entries ~alike t (sort : order) (w : _ way) ~fit ~entries ~documents ~found ~matching ~before =
+  let is_whole = have_key w.through in
+  let sorting n = (n * t.costs.compared / 2) + (entering ~wanted:sort.wanted n * t.costs.sorted) in
+  let looking n = part_of documents ~wanted:n ~all:found in
+  let all = entries + sorting found + if is_whole && w.exact then looking (Int.min sort.wanted found) else documents in
+  if sort.wanted >= matching then (all, all)
+  else
+    let each test = List.for_all (fun scan -> test scan.sort_key) w.through in
+    (* In each group until one comes too late. To come to the next one takes as long as some [more]. *)
+    let until needed =
+      let read ~more scan =
+        let all = fit scan in
+        let group, ties = alike scan in
+        let groups = if group >= all then 1 else all / Int.max 1 group in
+        if all <= needed then all else Int.min all (entering ~wanted:needed (needed * groups) + (groups * (ties + more)))
+      in
+      let all = sum (read ~more:16) w in
+      let entering = entering ~wanted:needed all in
+      (* with the beginning of the key alone those that have the same one are all looked at *)
+      let looked_at = if is_whole then if w.exact then needed else entering else if each (fun key -> key.leads > 0) then sum (read ~more:0) w else (entering + all) / 2 in
+      part_of entries ~wanted:all ~all:found + sorting all + looking looked_at
+    in
+    let all = if each (fun key -> key.steady) then Int.min all (until (Int.min found (before + sort.wanted))) else all in
+    (* as many more have to be looked at as do not match *)
+    (all, until (Int.min found (part_of found ~wanted:sort.wanted ~all:matching)))
+
+let by_entries ~alike = { key = sort_key; alike; cost = cost_by_entries }
 
 (* ---- choosing --------------------------------------------------------------------------------------------------- *)
 
@@ -602,12 +650,14 @@ let given (spec : Key.spec) =
    indexes that begin with fields of which nothing is said. If these have few values, one can jump from one to the next. *)
 let rec ways ?(in_or = false) ?(gaps = false) t costs sort nodes =
   let (facts, _) as said = Facts.of_nodes nodes in
+  let is_first_of_sort name = match sort.by with (first, _) :: _ -> String.equal first name | [] -> false in
   let of_index i =
     let { spec; cut; _ } as about = t.about i and part = Key.part (t.about i).spec in
     let partly = spec.sparse || spec.partial <> None || Option.is_some part || List.exists (fun (f : Key.field) -> f.is_place) spec.fields in
     let first = match spec.fields with f :: _ -> f.name | [] -> "" in
     let is_there name = List.exists (fun (f : Facts.t) -> String.equal f.name name) facts in
-    let helps = partly || is_there first || List.mem_assoc first sort.by || (gaps && List.exists (fun (f : Key.field) -> is_there f.name) spec.fields) in
+    let in_gaps (f : Key.field) = is_there f.name || (t.by_entries <> None && is_first_of_sort f.name) in
+    let helps = partly || is_there first || List.mem_assoc first sort.by || (gaps && List.exists in_gaps spec.fields) in
     let is_led { columns; _ } =
       match part with
       | Some { view = Values name; _ } -> List.exists (fun (c, known) -> String.equal c.field.name name && known <> Anything) columns
@@ -626,9 +676,17 @@ let rec ways ?(in_or = false) ?(gaps = false) t costs sort nodes =
   let in_order (c, cut) = if sort.by = [] then [] else ordered t ~cut ~in_or sort c in
   let through ((c : _ candidate), cut) =
     let in_order = in_order (c, cut) in
-    (* what an index has in order need not be sorted, but for a branch *)
-    let is_sorted = (c.narrow || t.insisted || (gaps && asked c.scan > 0)) && (in_or || in_order = []) in
-    ((if is_sorted then Some (way t sort c) else None), in_order)
+    (* its entries can come in this order, or in each of its groups *)
+    let may_lead () = t.by_entries <> None && sort.wanted < max_int && List.exists (fun (c, _) -> is_first_of_sort c.field.name) c.columns in
+    let leads { sort_key; _ } = sort_key.places <> [] && (sort_key.steady || gaps) in
+    let way =
+      (* what an index has in order need not be sorted, but for a branch *)
+      if in_order <> [] && not in_or then None
+      else if c.narrow || t.insisted || (gaps && asked c.scan > 0) then Some (way t sort c)
+      else if may_lead () then let w = way t sort c in if List.exists leads w.through then Some w else None
+      else None
+    in
+    (way, in_order)
   in
   let of_records = if t.by_id then in_order (records, t.long_ids) else [] and all = List.map through all in
   let last = if t.insisted || ((not in_or) && of_records <> []) then [] else [ way t sort records ] in
@@ -645,7 +703,7 @@ and branches ~gaps t costs sort l others =
       loose = true; exact = alone && List.for_all (fun (w : _ way) -> w.exact) ways; narrow = true; sure = List.for_all (fun w -> w.sure) ways; order;
       width = List.fold_left (fun widest (w : _ way) -> Int.max widest w.width) 1 ways }
   in
-  let least ways = match List.filter (fun w -> w.narrow) ways with [] -> None | [ way ] -> Some way | ways -> let to_end, _, _ = costs ways in least to_end ways in
+  let least ways = match List.filter (fun w -> w.narrow) ways with [] -> None | [ way ] -> Some way | ways -> least (fst (costs ways)) ways in
   let each = List.map (fun branch -> ways ~in_or:true ~gaps t costs sort (Facts.conjuncts branch @ beside)) l in
   let plain = List.map (fun (plain, _) -> least plain) each in
   if l = [] || List.exists Option.is_none plain then None
@@ -678,8 +736,15 @@ let rec conditions = function
   | Selector.And l | Or l | Nor l -> List.fold_left (fun n node -> n + conditions node) 0 l
   | Field _ | Text _ | Doc _ -> 1
 
+(* how many documents one looks at on this way for as much *)
+let worth t (w : _ way) cost = cost / List.fold_left (fun most scan -> Int.max most (to_look_at t scan)) 1 w.through
+
+(* it is over as soon as there are enough of them *)
+let ends_early (w : _ way) = w.sorted || List.for_all (fun scan -> scan.sort_key.steady) w.through
+
 let search t nodes sort ~reading =
-  let t = { t with estimate = of_runs t.estimate; costs = { t.costs with asked = t.costs.asked * Int.max 0 (conditions (And nodes) - 1) } } in
+  let by_entries = Option.map (fun by -> { by with alike = of_runs by.alike }) t.by_entries in
+  let t = { t with estimate = of_runs t.estimate; by_entries; costs = { t.costs with asked = t.costs.asked * Int.max 0 (conditions (And nodes) - 1) } } in
   let ways ~gaps reads =
     let plain, in_order = ways ~gaps t (costs t sort reads ~reading) sort nodes in
     let narrow = List.filter (fun w -> w.narrow) plain in
@@ -689,27 +754,27 @@ let search t nodes sort ~reading =
   let is_certain (w : _ way) = w.exact && w.sorted && not (is_asked w) in
   (* The one that costs least to its end, or the other if there is more to win than to lose: it is left when it has cost as much as that, unless its end is not
      farther away then. *)
-  let either (to_end, until_enough, worth) ~surest ~soonest =
+  let either (to_end, until_enough) ~surest ~soonest =
     let most = to_end surest and all = to_end soonest in
     if soonest == surest || is_certain soonest then plan soonest
     else if Int.min all (2 * most) - most > 2 * (most - until_enough soonest) then plan surest
     else if all <= 2 * most then plan soonest
-    else plan soonest ~instead:(worth soonest most, lazy (plan surest))
+    else plan soonest ~instead:(worth t soonest most, lazy (plan surest))
   in
-  let best (to_end, until_enough, _) ways = (Option.get (least to_end ways), Option.get (least until_enough ways)) in
+  let best (to_end, until_enough) ways = (Option.get (least to_end ways), Option.get (least until_enough ways)) in
   let all = ways ~gaps:false (guessed t) in
   if all = [] then refuse_paths t nodes;
   (* No other way reads fewer documents, and to count there is none to read. Only if many of them are wanted it can be faster to take them as they lie. *)
-  let are_few w = cost t sort (guessed t) ~reading w <= t.documents * (t.costs.lying + t.costs.asked) in
+  let are_few w = cost t (guessed t) ~reading w <= t.documents * (t.costs.lying + t.costs.asked) in
   let is_perfect w = is_certain w && w.narrow && (sort.by <> [] || sort.wanted < max_int || (not reading) || are_few w) in
   match match List.find_opt (fun w -> w.sure) all with None -> List.find_opt is_perfect all | sure -> sure with
   | Some w -> plan w
   | None ->
-    let (to_end, until_enough, worth) as guess = costs t sort (guessed t) ~reading all in
+    let (to_end, until_enough) as guess = costs t sort (guessed t) ~reading all in
     let surest, soonest = best guess all and to_try = List.length (List.filter is_asked all) in
-    let at_most, _, _ = costs t sort (at_worst t) ~reading all in
+    let at_most, _ = costs t sort (at_worst t) ~reading all in
     let most = Int.min (at_most soonest) (2 * at_most surest) in
-    let can_be_better w = w != soonest && (is_asked w || (is_asked soonest && ((w.sorted && sort.wanted < max_int) || to_end w < most))) in
+    let can_be_better w = w != soonest && (is_asked w || (is_asked soonest && ((ends_early w && sort.wanted < max_int) || to_end w < most))) in
     let gaps = most > far_too_much in
     if (sort.wanted < max_int && is_certain soonest) || ((not gaps) && (most <= doubtful * to_try || not (List.exists can_be_better all))) then either guess ~surest ~soonest
     else
@@ -725,7 +790,7 @@ let search t nodes sort ~reading =
       in
       (* often enough of them are found while others would still think *)
       let thinking = trying * steps * to_try in
-      if sort.wanted < max_int && soonest.sorted && until_enough soonest <= thinking then plan soonest ~instead:(worth soonest thinking, lazy (think ())) else think ()
+      if sort.wanted < max_int && ends_early soonest && until_enough soonest <= thinking then plan soonest ~instead:(worth t soonest thinking, lazy (think ())) else think ()
 
 (* an index of texts that somebody insists on without a [$text] *)
 let insisted_texts t =
@@ -836,7 +901,7 @@ let one_of_each t ?collation selector one ~other =
   else
     let facts, _ = Facts.of_nodes nodes in
     let found = List.concat_map (group_by_group t ?collation nodes one) (List.concat_map (parts_of t facts) t.indexes) in
-    let least = least (cost t unsorted (guessed t) ~reading:true) (List.map (fun (w, _, _) -> w) found) in
+    let least = least (cost t (guessed t) ~reading:true) (List.map (fun (w, _, _) -> w) found) in
     (* what counts whole leaves takes next to nothing for each entry *)
     let counting = sum (fun scan -> if asked scan = 0 then entries t scan / 16 else t.costs.tested * entries t scan) in
     let enough w = if one.counted then (all - counting w) / (jump + begun) else all / jump in

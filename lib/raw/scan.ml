@@ -3,7 +3,7 @@ type range = Query.Plan.range = { lo : string; hi : string option }
 type place = Query.Plan.place = { frame : Query.Cell.frame; areas : Query.Area.t list }
 type value = Query.Plan.value = { turned : bool; within : range list; place : place option }
 type run = { table : Burrow_lmdb.dbi; index : bool; prefix : int; ranges : (range * bool) list; values : value list; inside : value list }
-type key = { turned : bool list; fields : (int * bool) list; is_whole : bool }
+type key = { turned : bool list; fields : (int * bool) list; is_whole : bool; leads : int; before : int }
 type part = { backwards : bool; runs : run list; certain : bool; key : key option }
 type once = Never | If_several | Always
 type how = { once : once; each : int; nulls : int; whole : int }
@@ -23,8 +23,13 @@ external skip : t -> most:int -> int = "burrow_scan_skip"
 external items : t -> Raw.t list = "burrow_scan_items"
 external admits : value list -> whole:int -> string -> id:string -> bool = "burrow_scan_admits"
 external estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> string -> string option -> int = "burrow_scan_estimate"
+external behind : string -> int -> bool -> int = "burrow_scan_behind" [@@noalloc]
 
 let fill t test = ignore (next t test max_int max_int)
 let next ?(steps = max_int) t test ~most = if next t test most steps = 0 then [] else items t
 let count t test = let sure = count t test in (sure, items t)
 let estimate txn table { lo; hi } = estimate txn table lo hi
+
+let ends key ~turned =
+  let rec go at = function down :: rest -> ( match behind key at down with -1 -> [] | at -> at :: go at rest) | [] -> [] in
+  go 0 turned

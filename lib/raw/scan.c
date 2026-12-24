@@ -239,10 +239,31 @@ static void next_part(scan *s) {
   else s->ended = 1;
 }
 
+/* On from this entry to the next one with other values before the fields that lead, or to the end if there is nothing before them. */
+static int leave_behind(scan *s, const sort_key *key, const MDB_val *last, int *far) {
+  run *r = &s->runs[s->part->at];
+  bytes start = last->mv_data, p = start;
+  *far = 0;
+  if (key->before == 0) {
+    r->at = r->end;
+    r->walk.at = r->walk.end = r->walk.more = 0;
+    return MDB_SUCCESS;
+  }
+  for (int i = 0; i < key->before && p; i++) p = behind(p, start + last->mv_size, key->turned[i]);
+  if (!p || (size_t)(p - start) >= s->asked.whole) return MDB_SUCCESS;
+  int rc = go_to(s, r, last, p - start, NULL, far);
+  if (*far) s->steps += JUMPED;
+  return rc;
+}
+
+/* If there is only little to leave behind each time, it is tried after so many. */
+enum { SELDOM = 1024 };
+
 /* What the next entries lead to: the keys of documents and, if [fetch], the documents. It can be nothing before the end. Those that
    are sure are only counted with [passed], and those that [by] takes are not among them. */
 static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch, size_t *passed, taker *by) {
   const sort_key *key = by && s->part->key.fields ? &s->part->key : NULL;
+  if (key && most > by->left) most = by->left;
   int index = s->part->index, rc = in_part(s, into, most, n);
   if (rc == MDB_NOTFOUND) {
     next_part(s);
@@ -251,9 +272,12 @@ static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch, 
   if (rc != MDB_SUCCESS) return rc;
   if (index || s->once || passed) {
     const uint32_t all = *n;
+    const MDB_val last = all > 0 ? into[all - 1].key : (MDB_val){ 0, NULL };
+    enum taken taken = NEEDED;
     *n = 0;
     for (uint32_t i = 0; i < all; i++) {
       entry *e = &into[i];
+      taken = NEEDED;
       const int again = s->once == ALWAYS || (s->once == IF_SEVERAL && is_several(e)), counts = passed && e->sure;
       if (!counts || again) {
         /* an index leads to the keys of records */
@@ -263,15 +287,22 @@ static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch, 
         if (new < 0) return ENOMEM;
         if (!new) continue;
         if (key) {
-          const enum taken taken = by->take(by, e, key, s->asked.whole);
+          taken = by->take(by, e, key, s->asked.whole);
           if (taken == NO_ROOM) return ENOMEM;
-          if (taken == TAKEN) continue;
+          if (taken != NEEDED) continue;
         }
         e->key = id;
       }
       if (counts) { ++*passed; continue; }
       if (*n < i) into[*n] = *e;
       ++*n;
+    }
+    if (key && (by->left -= all) == 0) {
+      int far = 0;
+      if (taken == BEHIND && (rc = leave_behind(s, key, &last, &far)) != MDB_SUCCESS) return rc;
+      if (far) by->stride = AT_FIRST;
+      else if (by->stride < (taken == BEHIND ? SELDOM : TOGETHER)) by->stride *= 2;
+      by->left = by->stride;
     }
   }
   if (!fetch) return MDB_SUCCESS;
@@ -502,10 +533,10 @@ value burrow_scan_items(value v) { return raw_list(items_of(v)->items, items_of(
 value burrow_scan_ended(value v) { return Val_bool(Scan_val(v)->ended); }
 value burrow_scan_documents(value v) { return Val_long(Scan_val(v)->documents); }
 
-/* There is a step for each document. Five others take as long as one. */
+/* There is a step for each document. Five others take as long as one if something is asked of entries, or ten. */
 value burrow_scan_spent(value v) {
   const scan *s = Scan_val(v);
-  return Val_long(s->documents + (s->steps - s->documents) / 5);
+  return Val_long(s->documents + (s->steps - s->documents) / (s->asked.n_values > 0 ? 5 : 10));
 }
 
 value burrow_scan_passed(value v) {
@@ -624,6 +655,12 @@ value burrow_scan_admits(value values, value whole, value key, value id) {
   return Val_bool(fit != NO);
 }
 
+/* where the value ends that begins there in a key, or -1 if that has lost it */
+value burrow_scan_behind(value key, value at, value turned) {
+  bytes start = (bytes)String_val(key), p = behind(start + Long_val(at), start + string_size(key), Bool_val(turned) ? 255 : 0);
+  return Val_long(p ? p - start : -1);
+}
+
 /* ---- opening ------------------------------------------------------------------------------------------- */
 
 /* a Scan.key option; nobody sorts by more fields */
@@ -641,8 +678,12 @@ static void copy_key(sort_key *key, value v) {
     key->field[fields].at = (int8_t)at;
     key->field[fields++].turn = Bool_val(Field(field, 1));
   }
+  const long leads = Long_val(Field(Some_val(v), 3)), before = Long_val(Field(Some_val(v), 4));
+  const int is_led = leads <= fields && before <= key->values;
   key->fields = (uint8_t)fields;
   key->values = (uint8_t)(last + 1);
+  key->leads = is_led ? (uint8_t)leads : 0;
+  key->before = is_led ? (uint8_t)before : 0;
 }
 
 /* for a run in which all keys begin with these bytes */

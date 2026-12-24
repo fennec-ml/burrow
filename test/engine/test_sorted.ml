@@ -119,6 +119,45 @@ let%test_unit "the first few of many, through every index [budget 10s: it asks e
   check (Printf.sprintf "%d sorted, %d by entries, %d by their beginning, %d with fewer documents" !asked !by_entries !by_their_beginning !spared)
     (!by_entries > 300 && !by_their_beginning > 300 && !spared > 300)
 
+(* Where all the others can only come later, nobody looks at them: behind the first ones and those with the same value, and in each group of an index. *)
+let%test_unit "what can only come later is not even read" =
+  Random.init 7;
+  with_db (fun db ->
+      let c = Engine.collection db "shops" and n = 9000 in
+      let shop k =
+        let some = if k mod 3 = 0 then [] else [ ("score", i (k mod 1000)) ] in
+        d
+          ([ ("_id", i k); ("kind", i (k mod 10)); ("rating", i (Random.int 100_000)); ("stars", i (k mod 5)); ("at", i (k * 7)); ("name", s (string_of_int (Random.int 5000)));
+             ("tags", if k mod 4 = 0 then l [] else l [ i (k mod 9); i (k mod 11) ]) ]
+           @ some)
+      in
+      let docs = List.init n shop in
+      ignore (Engine.insert_many db c docs);
+      List.iter (index db c) [ [ ("at", up) ]; [ ("kind", up); ("rating", up) ]; [ ("stars", up) ]; [ ("score", up) ]; [ ("tags", up); ("at", up) ] ];
+      let is ?(q = d []) ?hint sort through ~entries ~documents =
+        let sort = d sort and effort = Effort.make () in
+        let matches = Query.Matcher.matches (Query.Matcher.compile q) in
+        let expected = Query.Sorter.sort_by ~limit:10 (Query.Sorter.compile sort) Fun.id (List.to_seq (List.filter matches docs)) in
+        let what = Bson.to_string q ^ " sort " ^ Bson.to_string sort in
+        check_ids what (ids expected) (Engine.find db ~effort ?hint ~sort ~limit:10 c q);
+        let name (scan : Query.Plan.about Query.Plan.scan) = match scan.source with Entries { spec; _ } -> spec.name | Records -> "_id_" in
+        let ways = List.concat_map (fun (look : Effort.look) -> List.map name look.plan.scans) (Effort.looks effort) in
+        check
+          (Printf.sprintf "%s: %s, %d entries, %d documents" what (String.concat " " ways) (Effort.keys effort) (Effort.documents effort))
+          (ways = [ through ] && Effort.keys effort <= entries && Effort.documents effort <= documents)
+      in
+      is [ ("at", down); ("name", up) ] "at_1" ~entries:60 ~documents:30;
+      is [ ("at", up); ("_id", down) ] "at_1" ~entries:60 ~documents:10;
+      is [ ("at", down); ("name", up) ] ~q:(d [ ("stars", d [ ("$ne", i 1) ]) ]) "at_1" ~entries:90 ~documents:60;
+      is [ ("rating", down); ("_id", up) ] "kind_1_rating_1" ~entries:200 ~documents:10;
+      is [ ("rating", up); ("name", up) ] "kind_1_rating_1" ~entries:200 ~documents:60;
+      is [ ("rating", up) ] ~q:(d [ ("kind", d [ ("$gt", i 2); ("$lt", i 7) ]) ]) "kind_1_rating_1" ~entries:120 ~documents:10;
+      (* a fifth of them have the best one, and a third have none, which comes first *)
+      is [ ("stars", down); ("name", up) ] "stars_1" ~entries:((n / 5) + 60) ~documents:((n / 5) + 30);
+      is [ ("score", up); ("_id", down) ] "score_1" ~entries:((n / 3) + 60) ~documents:10;
+      is [ ("score", down); ("name", up) ] "score_1" ~entries:60 ~documents:30;
+      is [ ("at", down) ] ~q:(d [ ("tags", d [ ("$lt", i 4) ]) ]) ~hint:"tags_1_at_1" "tags_1_at_1" ~entries:120 ~documents:10)
+
 (* An index with the order in its entries spares much if those that match lie everywhere in it. If all of them come last, it is left for one that leads to fewer
    documents. *)
 let%test_unit "a sort that takes too long is given up" =

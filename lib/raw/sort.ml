@@ -5,6 +5,7 @@ external close : t -> unit = "burrow_sort_close" [@@noalloc]
 external take : t -> Scan.t -> Query.Selector.test option -> Query.Sorter.t -> most:int -> unit = "burrow_sort_take"
 external add : t -> Raw.t -> key:string -> unit = "burrow_sort_add"
 external taken : t -> int = "burrow_sort_taken" [@@noalloc]
+external sure : t -> int = "burrow_sort_sure" [@@noalloc]
 external fetched : t -> int = "burrow_sort_fetched" [@@noalloc]
 external at_end : t -> bool = "burrow_sort_ended" [@@noalloc]
 external skip : t -> most:int -> int = "burrow_sort_skip"

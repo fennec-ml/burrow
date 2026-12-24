@@ -54,8 +54,8 @@ let run w records (s : _ Plan.scan) (r : Plan.run) : Scan.run =
     inside = Plan.asked_inside r s.values }
 
 let sort_key : _ Plan.scan list -> Scan.key option = function
-  | [ { source = Entries (index : Catalog.index); sort_key = { places = _ :: _ as fields; is_whole }; _ } ] ->
-    Some { turned = List.map (fun (f : Key.field) -> f.down) index.spec.fields; fields; is_whole }
+  | [ { source = Entries (index : Catalog.index); sort_key = { places = _ :: _ as fields; is_whole; leads; before; steady }; _ } ] ->
+    Some { turned = List.map (fun (f : Key.field) -> f.down) index.spec.fields; fields; is_whole; leads; before = (if steady then 0 else before) }
   | _ -> None
 
 let part w records scans : Scan.part =
@@ -88,6 +88,23 @@ let tried (w : _ Catalog.work) records scan ~entries ~steps : Plan.reads =
     let of_all n = Int.min entries (n * entries / Int.max 1 all) in
     { read = of_all read; fit = of_all fit }
 
+(* See Plan.by_entries. If there is nothing to say, each is thought to be alone. *)
+let alike (w : _ Catalog.work) (scan : Catalog.index Plan.scan) =
+  let { Plan.before; steady; _ } = scan.sort_key in
+  let first table (r : Plan.run) =
+    match r.ranges with (range, _) :: _ -> Option.map fst (Seq.uncons (Store.entries_of w.txn table ~rev:scan.backwards ~most:1 range)) | [] -> None
+  in
+  match (scan.source, (Index.fit scan).runs) with
+  | Entries index, run :: _ -> (
+    let table = Catalog.to_read w index in
+    match first table run with
+    | Some (key, _) ->
+      let ends = Scan.ends key ~turned:(List.map (fun (f : Key.field) -> f.down) index.spec.fields) in
+      let same n = match List.nth_opt ends (n - 1) with Some size -> Store.estimate w.txn table (Plan.point (String.sub key 0 size)) | None -> 1 in
+      ((if steady || before = 0 then max_int else same before), same (before + 1))
+    | None -> (1, 1))
+  | _ -> (1, 1)
+
 let about (i : Catalog.index) : Plan.about = { spec = i.spec; arrays = i.arrays; cut = i.cut }
 
 (* To open a bucket of a time series is more work than to come to it, on whichever way. *)
@@ -104,7 +121,7 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.co
     long_ids = c.long_ids;
     ties_by_id = by_id;
     as_inserted = false;
-    by_entries = true;
+    by_entries = Some (Plan.by_entries ~alike:(alike w));
     documents = Store.entries w.txn records;
     estimate = estimate w records;
     tried = tried w records;

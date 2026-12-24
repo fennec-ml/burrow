@@ -20,6 +20,8 @@ type key = {
   turned : bool list;  (** the values in them, as far as they are needed, and which way they are turned *)
   fields : (int * bool) list;  (** the [places] of a {!Burrow_core.Query.Plan.type-sort_key} *)
   is_whole : bool;
+  leads : int;  (** as there *)
+  before : int;  (** or 0 if all entries have the same ones: the scan ends with the first one that comes too late *)
 }
 
 type part = {
@@ -91,3 +93,6 @@ val admits : value list -> whole:int -> string -> id:string -> bool
 
 val estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> range -> int
 (** About how many keys there are. It takes a few steps, however many they are, and is exact if they lie close together. *)
+
+val ends : string -> turned:bool list -> int list
+(** Where the first values of a key end, turned as these say, as far as it has them. *)

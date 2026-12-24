@@ -28,32 +28,66 @@ static int is_sorted(bytes texts, const line *a, size_t n, uint32_t depth) {
   return i == n;
 }
 
-/* Quicksort by eight bytes at a time. Those with the same eight go on with the next. */
-static void sort_from(bytes texts, line *a, size_t n, uint32_t depth) {
-  while (n > 16) {
-    if (is_sorted(texts, a, n, depth)) return;
-    uint64_t p = pivot(a, n);
-    size_t low = 0, at = 0, high = n;
-    while (at < high) {
-      if (a[at].start < p) swap(&a[low++], &a[at++]);
-      else if (a[at].start > p) swap(&a[at], &a[--high]);
-      else at++;
-    }
-    sort_from(texts, a, low, depth);
-    sort_from(texts, a + high, n - high, depth);
-    a += low;
-    n = high - low;
-    depth += 8;
-    int more = 0;
-    for (size_t i = 0; i < n; i++) {
-      size_t left = a[i].size > depth ? a[i].size - depth : 0;
-      a[i].start = first_eight(texts + a[i].at + depth, left);
-      more |= left > 0;
-    }
-    if (!more) return;
+typedef struct { size_t low, high; } parts;
+
+/* Those that come before one of them by these eight bytes, those that have the same ones, and the others. */
+static parts split(line *a, size_t n) {
+  const uint64_t p = pivot(a, n);
+  size_t low = 0, at = 0, high = n;
+  while (at < high) {
+    if (a[at].start < p) swap(&a[low++], &a[at++]);
+    else if (a[at].start > p) swap(&a[at], &a[--high]);
+    else at++;
   }
+  return (parts){ low, high };
+}
+
+/* Those with the same eight go on with the next, if there are any. */
+static int go_deeper(bytes texts, line *a, size_t n, uint32_t depth) {
+  int more = 0;
+  for (size_t i = 0; i < n; i++) {
+    size_t left = a[i].size > depth ? a[i].size - depth : 0;
+    a[i].start = first_eight(texts + a[i].at + depth, left);
+    more |= left > 0;
+  }
+  return more;
+}
+
+static void sort_few(bytes texts, line *a, size_t n, uint32_t depth) {
   for (size_t i = 1; i < n; i++)
     for (size_t j = i; j > 0 && comes_first(texts, &a[j], &a[j - 1], depth); j--) swap(&a[j], &a[j - 1]);
 }
 
+/* Quicksort by eight bytes at a time. */
+static void sort_from(bytes texts, line *a, size_t n, uint32_t depth) {
+  while (n > 16) {
+    if (is_sorted(texts, a, n, depth)) return;
+    const parts of = split(a, n);
+    sort_from(texts, a, of.low, depth);
+    sort_from(texts, a + of.high, n - of.high, depth);
+    a += of.low;
+    n = of.high - of.low;
+    depth += 8;
+    if (!go_deeper(texts, a, n, depth)) return;
+  }
+  sort_few(texts, a, n, depth);
+}
+
 void sort_lines(bytes texts, line *lines, size_t n) { sort_from(texts, lines, n, 0); }
+
+/* The same, but it goes on only with the part where the last one of them is. */
+void first_lines(bytes texts, line *a, size_t n, size_t wanted) {
+  uint32_t depth = 0;
+  size_t last = wanted - 1;
+  while (n > 16) {
+    const parts of = split(a, n);
+    if (last < of.low) n = of.low;
+    else if (last >= of.high) a += of.high, n -= of.high, last -= of.high;
+    else {
+      a += of.low, n = of.high - of.low, last -= of.low;
+      depth += 8;
+      if (!go_deeper(texts, a, n, depth)) return;
+    }
+  }
+  sort_few(texts, a, n, depth);
+}

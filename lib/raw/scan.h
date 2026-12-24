@@ -16,21 +16,24 @@ int next_documents(scan *s, uint32_t wanted, const items **found);
 
 /* What a document is to be sorted by, or only the first fields of that if it [is_whole] not, as the entries have it that lead there: whether the values in their
    keys are turned around, as far as they are needed, and for each field which of them it is, or the id if that is negative, and whether it has to be
-   turned around there. The first [known] values are the same in all of them, and nobody needs them: the next one begins at [from]. */
+   turned around there. The first [leads] fields rise from entry to entry for as long as so many values [before] them stay the same. The first [known] values are
+   the same in all of them, and nobody needs them: the next one begins at [from]. */
 enum { MOST_VALUES = 32 };
 typedef struct {
-  uint8_t values, fields, is_whole, known;
+  uint8_t values, fields, is_whole, leads, before, known;
   uint32_t from;
   uint8_t turned[MOST_VALUES];
   struct { int8_t at; uint8_t turn; } field[MOST_VALUES];
 } sort_key;
 
-/* Somebody who takes such an entry instead of its document, unless it says that it needs that. A key that has [whole] bytes before the id may have lost its end. */
-enum taken { NO_ROOM /* without memory */, TAKEN, NEEDED };
+/* Somebody who takes such an entry instead of its document, unless it says that it needs that. If it is BEHIND all that are wanted by the fields that lead, so are
+   the next ones with the same values before them. A key that has [whole] bytes before the id may have lost its end. */
+enum taken { NO_ROOM /* without memory */, TAKEN, BEHIND, NEEDED };
 typedef struct taker taker;
 struct taker {
   enum taken (*take)(taker *by, const entry *e, const sort_key *key, size_t whole);
-  int has_enough; /* for now, and those that are read already come still */
+  int has_enough;        /* for now, and those that are read already come still */
+  uint32_t stride, left; /* after so many the scan looks whether it can go on farther away, and those that are left until then */
 };
 
 /* On for so many steps at most, or until so many are [wanted]: what it leads to and the taker has not got is among the items then, but for what does not pass the test. */

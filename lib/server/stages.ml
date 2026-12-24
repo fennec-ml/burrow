@@ -131,7 +131,7 @@ let said asked (index : Plan.about) bounds (condition : Bson.t) =
     let spec = Key.spec ~name:field ?collation:index.spec.collation (Bson.doc [ (field, Int 1) ]) and matcher = Matcher.compile ~vars:asked.vars condition in
     let alone : _ Plan.collection =
       { collation = None; indexes = [ spec ]; about = (fun spec -> { spec; arrays = [ 0 ]; cut = false }); insisted = false; by_id = false; long_ids = false; ties_by_id = false;
-        as_inserted = false; by_entries = false; on_path = (fun _ _ -> None); documents = 0; estimate = (fun _ -> 1); tried = (fun _ ~entries:_ ~steps:_ -> { read = 1; fit = 1 });
+        as_inserted = false; by_entries = None; on_path = (fun _ _ -> None); documents = 0; estimate = (fun _ -> 1); tried = (fun _ ~entries:_ ~steps:_ -> { read = 1; fit = 1 });
         costs = { lying = 1; tested = 1; fetched = 1; asked = 1; placed = 1; compared = 1; sorted = 1 } }
     in
     let plan = Plan.choose alone matcher Sorter.none ~reading:true ~wanted:max_int in

@@ -34,6 +34,9 @@ type 'i source =
 type sort_key = {
   places : (int * bool) list;  (** of the first fields: the number of the value in an entry, or -1 for the [_id] behind them, and whether it goes the other way *)
   is_whole : bool;  (** that is all of them *)
+  leads : int;  (** so many of them rise from one entry to the next while the values before the first of these stay the same *)
+  before : int;  (** so many values *)
+  steady : bool;  (** which are the same in all entries, so that nothing is left to be found behind the first one that comes too late *)
 }
 
 val no_key : sort_key
@@ -99,6 +102,9 @@ type costs = {
 (** How many entries a scan reads, and how many of them are what it asks for. *)
 type reads = { read : int; fit : int }
 
+type 'i by_entries
+(** How entries are sorted. *)
+
 (** What there is to choose from. *)
 type 'i collection = {
   collation : Collation.t option;  (** the one of the [_id]s, by which {!Records} are ordered *)
@@ -111,13 +117,17 @@ type 'i collection = {
   long_ids : bool;  (** as [cut], for the records *)
   ties_by_id : bool;  (** and so are those that have the same key in an index; otherwise they come as they were inserted *)
   as_inserted : bool;  (** a query without a sort wants that order; otherwise it takes any *)
-  by_entries : bool;  (** whoever sorts can take entries for it, and fetches no more documents than it takes to know the first ones *)
+  by_entries : 'i by_entries option;  (** if whoever sorts can take entries for it, and fetches no more documents than it takes to know the first ones *)
   documents : int;
   estimate : 'i scan -> int;  (** about how many entries its ranges have; this is asked where several ways would do *)
   tried : 'i scan -> entries:int -> steps:int -> reads;
       (** what comes of so many, with what is asked of later values, as far as some steps can tell; it is asked where much depends on it *)
   costs : costs;
 }
+
+val by_entries : alike:('i scan -> int * int) -> 'i by_entries
+(** @param alike of the first entry on a way with a [sort_key]: how many there are about with the same values before those that lead, and how many of these have also the
+      same one of the first of those *)
 
 val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
 (** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all. A [$near]

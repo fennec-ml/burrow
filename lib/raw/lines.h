@@ -18,4 +18,7 @@ static inline int is_before(bytes texts, const line *a, bytes others, const line
 
 void sort_lines(bytes texts, line *lines, size_t n);
 
+/* Brings only those to the beginning that are the first so many, one at least, with the last of them behind the others. */
+void first_lines(bytes texts, line *lines, size_t n, size_t wanted);
+
 #endif

@@ -8,7 +8,7 @@
    An entry of an index can have the whole key. Then its document is not fetched before it is given, unless it has to say whether it counts at all: that
    is asked before a pile is cut, of the first ones first, and of no more than it takes to know those that are wanted. If all of a pile are too few, it is
    not worth it, and the next ones are asked as they come until there are enough. And if it has only the beginning of the key, that can say already that the
-   document comes after those. */
+   document comes after those. Where the entries come in this order, the scan needs no more of them then. */
 
 #include <caml/alloc.h>
 #include <caml/fail.h>
@@ -74,11 +74,13 @@ static void widen(sort *s, size_t asked) {
   if (most > s->most) s->most = most;
 }
 
-/* only those that are wanted */
+/* Only those that are wanted, which are the first of its lines, with the last of them behind the others. The next time it is worth it when there are twice as many. */
 static int cut(sort *s, pile *p) {
+  const size_t most = 2 * s->wanted > FEW ? 2 * s->wanted : FEW;
   if (!leave(s, p, s->wanted)) return 0;
   s->bounded = 1;
   s->last = p->lines[s->wanted - 1];
+  if (s->most < most) s->most = most;
   return 1;
 }
 
@@ -86,13 +88,15 @@ static int cut(sort *s, pile *p) {
 static pile *with_room(sort *s) {
   pile *p = s->count ? &s->piles[s->count - 1] : NULL;
   if (p && (p->count >= s->most || p->texts.size > MOST_BYTES)) {
-    const int is_cut = s->wanted <= MOST_CUT && p->count >= (s->asks_all ? s->wanted : 2 * s->wanted);
+    const int is_cut = s->wanted <= MOST_CUT && p->count >= (s->bounded ? 2 * s->wanted : s->wanted);
     if (is_cut && s->open) s->taker.has_enough = 1;
-    else {
+    else if (!is_cut) {
       sort_lines(p->texts.at, p->lines, p->count);
-      if (!is_cut) p = NULL;
-      else if (!cut(s, p)) return NULL;
-      else if (s->asks_all) s->asks_all = 0, widen(s, s->seen);
+      p = NULL;
+    } else {
+      first_lines(p->texts.at, p->lines, p->count, s->wanted);
+      if (!cut(s, p)) return NULL;
+      if (s->asks_all) s->asks_all = 0, widen(s, s->seen);
     }
   }
   if (!p) {
@@ -173,16 +177,18 @@ static enum taken take_in(sort *s, const entry *e, const sort_key *key, size_t w
   pile *p = with_room(s);
   if (!p) return NO_ROOM;
   const size_t from = p->texts.size;
-  for (uint32_t i = 0; i < key->fields; i++) {
+  enum taken taken = NEEDED;
+  for (uint32_t i = 0; i < key->fields && taken == NEEDED; i++) {
     const size_t before = p->texts.size;
     if (!put(&p->texts, values[i].mv_data, values[i].mv_size)) return NO_ROOM;
     if (key->field[i].turn) turn_around(&p->texts, before);
+    if (i + 1 == key->leads && is_behind(s, &p->texts, from)) taken = BEHIND;
   }
-  if (!key->is_whole) {
-    const int behind = is_behind(s, &p->texts, from);
+  if (!key->is_whole && taken == NEEDED && is_behind(s, &p->texts, from)) taken = TAKEN;
+  if (!key->is_whole || taken == BEHIND) {
     p->texts.size = from;
-    s->taken += behind;
-    return behind ? TAKEN : NEEDED;
+    s->taken += taken != NEEDED;
+    return taken;
   }
   if (!e->sure) widen(s, s->wanted);
   return add(s, p, from, &(item){ id, { 0, NULL }, e->sure }) ? TAKEN : NO_ROOM;
@@ -194,16 +200,16 @@ static enum taken take_entry(taker *by, const entry *e, const sort_key *key, siz
   if (key->is_whole ? s->asks_all && !e->sure : !s->bounded) return NEEDED;
   if (!comes_after(s, e, key, whole)) return take_in(s, e, key, whole);
   s->taken++;
-  return TAKEN;
+  return key->leads ? BEHIND : TAKEN;
 }
 
 value burrow_sort_create(value wanted) {
   sort *s = calloc(1, sizeof(sort));
   if (!s) caml_raise_out_of_memory();
-  s->taker.take = take_entry;
+  s->taker = (taker){ take_entry, 0, AT_FIRST, AT_FIRST };
   s->together = AT_FIRST;
   s->wanted = Long_val(wanted);
-  s->most = s->wanted > MOST_CUT ? PILE : 2 * s->wanted > FEW ? 2 * s->wanted : FEW;
+  s->most = s->wanted > MOST_CUT ? PILE : s->wanted > 0 ? s->wanted : 1;
   return caml_copy_nativeint((intnat)s);
 }
 
@@ -334,6 +340,13 @@ value burrow_sort_add(value v, value raw_, value key) {
 
 value burrow_sort_taken(value v) { return Val_long(Sort_val(v)->taken); }
 value burrow_sort_fetched(value v) { return Val_long(Sort_val(v)->fetched); }
+
+value burrow_sort_sure(value v) {
+  const sort *s = Sort_val(v);
+  size_t n = 0;
+  for (size_t i = 0; i < s->count; i++) n += s->piles[i].count;
+  return Val_long(n - s->open);
+}
 
 /* ---- the result -------------------------------------------------------------------------------------- */
 

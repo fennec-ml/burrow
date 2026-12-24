@@ -19,6 +19,9 @@ val add : t -> Raw.t -> key:string -> unit
 val taken : t -> int
 (** How many it has taken in: all that count, and of those whose entries were enough also some that may not. *)
 
+val sure : t -> int
+(** How many of those that it has count for sure. *)
+
 val fetched : t -> int
 (** How many documents it has looked up itself. *)
 

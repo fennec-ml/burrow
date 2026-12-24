@@ -517,7 +517,7 @@ let%test_unit "entries of an index" =
 (* An index can have all that they are sorted by. Then they come as they would without it, and few of them are looked at. *)
 let%test_unit "sorting by entries" =
   Random.init 9;
-  let entries_taken = ref 0 and spared = ref 0 and left_open = ref 0 in
+  let entries_taken = ref 0 and spared = ref 0 and left_open = ref 0 and passed_over = ref 0 and ended = ref 0 in
   with_table (fun txn table ->
       let index = Option.get (L.dbi_open txn "entries" ~create:true) in
       let names = [ "a"; "b"; "c"; "d" ] in
@@ -575,7 +575,26 @@ let%test_unit "sorting by entries" =
           (* perhaps only the first of them *)
           let is_whole = List.compare_length_with places 1 = 0 || Random.int 3 > 0 in
           let fields = if is_whole then places else List.filteri (fun i _ -> i < List.length places - 1) places in
-          let key : Scan.key = { turned = List.map (fun (f : Query.Key.field) -> f.down) spec.fields; fields; is_whole } in
+          let width = List.length spec.fields and backwards = Random.bool () in
+          let turned = List.map (fun (f : Query.Key.field) -> f.down) spec.fields and key_of doc = List.hd (Query.Key.entries spec doc).keys in
+          (* perhaps only those with the first values of one of them *)
+          let values = if docs = [] || Random.bool () then 0 else Random.int width in
+          let begins doc = let key = key_of doc in Option.map (String.sub key 0) (List.nth_opt (0 :: Scan.ends key ~turned) values) in
+          let at_once, prefix = match if values = 0 then None else begins (Random_bson.pick docs) with Some p when String.length p < 1000 -> (values, p) | _ -> (0, "") in
+          let docs = if at_once = 0 then docs else List.filter (fun doc -> begins doc = Some prefix) docs in
+          (* so many of them rise in the order of the entries *)
+          let rec column i = if i < at_once then column (i + 1) else i in
+          let rec rising n next = function
+            | (i, _) :: rest when i >= 0 && i < at_once -> rising (n + 1) next rest
+            | (i, turned) :: rest when (if i < 0 then width else i) = next && turned = backwards -> rising (n + 1) (next + 1) rest
+            | _ -> n
+          in
+          let leads, before =
+            match List.find_opt (fun (i, _) -> i < 0 || i >= at_once) fields with
+            | Some (i, _) when Random.int 5 > 0 -> let i = if i < 0 then width else i in (rising 0 i fields, if i = column 0 then 0 else i)
+            | _ -> (0, 0)
+          in
+          let key : Scan.key = { turned; fields; is_whole; leads; before } in
           (* all of them count, or one in some; some of that only OCaml knows *)
           let selector =
             Random_bson.pick
@@ -587,8 +606,18 @@ let%test_unit "sorting by entries" =
           let test = Option.map (fun m -> Raw.test m) matcher in
           let skip = Random_bson.pick [ 0; 0; 0; 1; 40 ] and limit = Random_bson.pick [ max_int; 1; 1; 7; 25; 200 ] in
           let expected = List.of_seq (Seq.take limit (Seq.drop skip (List.to_seq (Query.Sorter.sort_by order Fun.id (List.to_seq (List.filter counts docs)))))) in
-          let run : Scan.run = { table = index; index = true; prefix = 0; ranges = nowhere_inside [ everything ]; values = []; inside = [] } in
-          let part : Scan.part = { backwards = Random.bool (); runs = [ run ]; certain = selector = None; key = Some key } in
+          (* as one range, or as two *)
+          let all : Scan.range = if prefix = "" then everything else { lo = prefix; hi = Query.Key_codec.successor prefix } in
+          let ranges : Scan.range list =
+            match docs with
+            | _ :: _ when Random.bool () ->
+              let middle = key_of (Random_bson.pick docs) in
+              if String.length middle < 1000 && middle > all.lo then [ { all with hi = Some middle }; { all with lo = middle } ] else [ all ]
+            | _ -> [ all ]
+          in
+          let ranges = if backwards then List.rev ranges else ranges in
+          let run : Scan.run = { table = index; index = true; prefix = String.length prefix; ranges = nowhere_inside ranges; values = []; inside = [] } in
+          let part : Scan.part = { backwards; runs = [ run ]; certain = selector = None; key = Some key } in
           let scan = Scan.open_ txn ~records:table { (how Never) with whole } ~at_once:(1 + Random.int 256) [ part ] and sort = Sort.create ~wanted:(Query.Num.sum skip limit) in
           let turned (v, down) = let e = Query.Key_codec.encode v in if down then Query.Key_codec.complement e else e in
           let by_document raw = String.concat "" (List.map turned (Query.Sorter.keys order (Raw.decode raw))) in
@@ -604,7 +633,10 @@ let%test_unit "sorting by entries" =
           let found = List.map Raw.decode (those_of ?others sort test ~skip ~limit) in
           let looked_at = Scan.documents scan + Sort.fetched sort in
           entries_taken := !entries_taken + Sort.taken sort;
-          if looked_at < n then incr spared;
+          if looked_at < List.length docs then incr spared;
+          let read = Array.fold_left ( + ) 0 (Scan.passed scan) in
+          if read < List.length docs then incr (if before = 0 then ended else passed_over);
+          if leads = 0 && read < List.length docs then fail "not all entries were read";
           if selector = None && is_whole && (not !is_any_cut) && looked_at <> List.length found then
             fail (Printf.sprintf "%d given, but %d and %d looked at of %d: by %s through %s, skip %d limit %d" (List.length found) (Scan.documents scan) (Sort.fetched sort) n (show order_spec) (show spec.keys) skip limit);
           Scan.close scan;
@@ -615,7 +647,10 @@ let%test_unit "sorting by entries" =
                     (Option.fold ~none:"all" ~some:show selector) skip limit (List.length found) (List.length expected))
         done
       done);
-  check (Printf.sprintf "%d entries, %d times not all documents, %d left to OCaml" !entries_taken !spared !left_open) (!entries_taken > 100_000 && !spared > 1000 && !left_open > 500)
+  check
+    (Printf.sprintf "%d entries, %d times not all documents, %d left to OCaml, %d times over some entries, %d times to the end before that" !entries_taken !spared !left_open
+       !passed_over !ended)
+    (!entries_taken > 100_000 && !spared > 1000 && !left_open > 500 && !passed_over > 50 && !ended > 100)
 
 (* One call does not take all of them. *)
 let%test_unit "very many values in a document" =

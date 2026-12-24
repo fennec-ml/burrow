@@ -180,8 +180,10 @@ for each of its branches. If the documents come in the order that was asked for 
 one, for when that takes too long.
 
 If only the first few are wanted and the entries of an index have what they are sorted by, it is the entries that are sorted. No document is fetched then but
-those that are given, and those that have to say themselves whether they match: these are asked in that order, until enough of them do. That can take too long as
-well, and has a second plan too.
+those that are given, and those that have to say themselves whether they match: these are asked in that order, until enough of them do. The scan is over as soon as
+all the others can only come later: with an index on the time alone the latest few are found by their time and their name after a look at those few and at
+others of the same second. And in an index on a kind and a time it goes on with the next kind there. That can take too long as well, and has a second plan too,
+which is followed as soon as so few match that it would be sooner at its end.
 
 An index on `$**` has an entry for each path of a document with its value, where the others have one for the values of their fields: the path is encoded as one
 more value before it. So all that is known of one path lies together, and the planner sees such an index as many (`Key.on_path`): one on `$_path` and the

@@ -102,7 +102,7 @@ let rec find all ~collation ~ids ~docs ?scored selector order ~reading ~wanted =
       long_ids = false;
       ties_by_id = false;
       as_inserted = true;
-      by_entries = false;
+      by_entries = None;
       documents = Entries.size ids;
       estimate = count;
       tried = (fun _ ~entries ~steps:_ -> { read = entries; fit = entries });
