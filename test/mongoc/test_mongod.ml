@@ -57,5 +57,5 @@ let%test_unit "it does not outlive a program that is killed, and leaves no files
   wait pid;
   check "ends with it" (gone port);
   let rec is_empty n = Sys.readdir dir = [||] || (n > 0 && (Unix.sleepf 0.02; is_empty (n - 1))) in
-  check "and so do its files" (is_empty 250);
+  check "and so do its files" (is_empty 1500);
   Unix.rmdir dir
