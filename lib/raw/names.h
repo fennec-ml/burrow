@@ -67,6 +67,7 @@
 #define spell_decimal burrow_spell_decimal
 #define spell_digits burrow_spell_digits
 #define whole_below burrow_whole_below
+#define without_zeros burrow_without_zeros
 /* order.h */
 #define compare_others burrow_compare_others
 #define compare_with_decimals burrow_compare_with_decimals

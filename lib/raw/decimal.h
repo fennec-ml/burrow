@@ -34,6 +34,9 @@ int double_below(const decimal *d, double *f);
 /* The same with whole numbers. It is BEYOND them if an int64 cannot have it. */
 int whole_below(const decimal *d, int64_t *n);
 
+/* The same number for all that are as much: 12.5 for 12.50. Of a finite one. */
+decimal without_zeros(decimal d);
+
 /* The digits as text, without zeros in front, and how many there are. */
 enum { MOST_DIGITS = 39 };
 int spell_digits(wide n, char to[MOST_DIGITS]);

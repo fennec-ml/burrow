@@ -1,5 +1,5 @@
 /* What is the same to a group, to $eq and to $in: 5 and 5.0, null and undefined. A value becomes a key, and two values are the same if their keys
-   are, byte by byte. */
+   are. */
 
 #ifndef BURROW_ALIKE_H
 #define BURROW_ALIKE_H
@@ -26,17 +26,14 @@ static inline void number_as_key(slot *s) {
   if (__builtin_expect(x != x, 0)) { s->names = NO_NUMBER; s->size = (uint32_t)((uint64_t)s->whole >> 32); s->real = NAN; }
 }
 
-/* A decimal that is as much as a double or an int64 is the same as that. Any other has to be written. */
-static inline int decimal_as_key(slot *s) {
+/* A decimal that is as much as a double or an int64 is the same as that. Any other stays where it is. */
+static inline void decimal_as_key(slot *s) {
   const decimal d = decimal_at(s->at);
   double f;
-  if (d.kind != FINITE) { s->type = DOUBLE; s->real = d.kind == NOT_A_NUMBER ? NAN : d.is_negative ? -INFINITY : INFINITY; return 1; }
-  if (double_below(&d, &f) == ITSELF) { s->type = DOUBLE; s->real = d.is_negative && f > 0 ? -f : f; return 1; }
   int64_t n;
-  if (f < 0x1p53 || whole_below(&d, &n) != ITSELF) return 0;
-  s->type = INT64;
-  s->whole = d.is_negative ? -n : n;
-  return 1;
+  if (d.kind != FINITE) { s->type = DOUBLE; s->real = d.kind == NOT_A_NUMBER ? NAN : d.is_negative ? -INFINITY : INFINITY; }
+  else if (double_below(&d, &f) == ITSELF) { s->type = DOUBLE; s->real = d.is_negative && f > 0 ? -f : f; }
+  else if (f >= 0x1p53 && whole_below(&d, &n) == ITSELF) { s->type = INT64; s->whole = d.is_negative ? -n : n; }
 }
 
 /* The key of a value in its place. 0 if it has to be written, or is nothing that C knows. */
@@ -49,7 +46,7 @@ static inline int as_key(slot *s, value letters) {
       if (compare_long_double(s->whole, f) == 0) { s->type = DOUBLE; s->real = f; }
       return 1;
     }
-    case DECIMAL: return decimal_as_key(s);
+    case DECIMAL: decimal_as_key(s); return 1;
     case BOOL: s->whole = s->whole != 0; return 1;
     case TIMESTAMP: s->whole = (int64_t)load64(s->at); return 1;
     case UNDEFINED: s->type = NOTHING; s->whole = 0; return 1;
@@ -81,7 +78,7 @@ static inline raw shown(slot *s) {
   return in_place(s);
 }
 
-/* Whether all of a key is in its slot, but for its type. What a decimal was is still where that was. */
+/* Whether all of a key is in its slot, but for its type. What a decimal was that is one of these is still where that was. */
 static inline int is_short(int type) {
   return is_here(type) || type == TIMESTAMP || type == NOTHING || type == ABSENT || type == MIN_KEY || type == MAX_KEY;
 }
@@ -97,13 +94,23 @@ static inline int same_bytes(bytes a, bytes b, size_t n) {
   return 1;
 }
 
+/* 0.1 is as much as 0.10, whose bytes are others */
 static inline int is_same_key(const slot *a, const slot *b) {
   if (a->type != b->type) return 0;
-  return is_short(a->type) ? a->whole == b->whole : a->size == b->size && same_bytes(a->at, b->at, a->size);
+  if (is_short(a->type)) return a->whole == b->whole;
+  return (a->size == b->size && same_bytes(a->at, b->at, a->size)) || (a->type == DECIMAL && compare_decimals(decimal_at(a->at), decimal_at(b->at)) == 0);
+}
+
+static inline uint64_t hash_of_decimal(bytes at) {
+  const decimal d = without_zeros(decimal_at(at));
+  uint8_t alike[16];
+  put_decimal(alike, &d);
+  return hash(alike, sizeof alike);
 }
 
 static inline uint64_t hash_of(const slot *key) {
-  return is_short(key->type) ? mix((uint64_t)key->whole ^ burrow_seed, 0x9e3779b97f4a7c15ull ^ key->type) : hash(key->at, key->size);
+  if (is_short(key->type)) return mix((uint64_t)key->whole ^ burrow_seed, 0x9e3779b97f4a7c15ull ^ key->type);
+  return key->type == DECIMAL ? hash_of_decimal(key->at) : hash(key->at, key->size);
 }
 
 #endif

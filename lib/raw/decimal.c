@@ -176,6 +176,19 @@ int compare_decimals(decimal a, decimal b) {
   return a.is_negative ? -c : c;
 }
 
+/* A number times the inverse of five is a fifth of it, if it has one, and otherwise more than any fifth. So nothing is divided, and an even one that has a tenth
+   has it when the lowest bit, which is 0, has gone round to the highest place. */
+decimal without_zeros(decimal d) {
+  const wide inverse = (wide)0xccccccccccccccccull << 64 | 0xcccccccccccccccdull, most = ~(wide)0 / 10;
+  while (d.digits) {
+    const wide fifth = d.digits * inverse, tenth = fifth >> 1 | fifth << 127;
+    if (tenth > most) break;
+    d.digits = tenth;
+    d.power++;
+  }
+  return d;
+}
+
 /* ---- among other numbers ---------------------------------------------------------------------------------------- */
 
 /* A double has 53 bits, and the first of them has a power of two from -1022 to 1023; below that there are fewer bits. */
