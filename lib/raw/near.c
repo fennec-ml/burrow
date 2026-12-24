@@ -11,6 +11,7 @@
 
 #include "apart.h"
 #include "asked.h"
+#include "beside.h"
 #include "found.h"
 #include "held.h"
 #include "path.h"
@@ -25,7 +26,7 @@ enum kind { CELL_OF, ITSELF, AROUND, ENTRY, DOCUMENT_AT };
 
 typedef struct {
   double far; /* nothing of it is nearer */
-  uint8_t kind, level, sure;
+  uint8_t kind, level, sure, several; /* several: the document can come again */
   uint32_t run, key_size, size;
   const void *key; /* of the document; of a cell, the last entry that was read already */
   union { uint64_t cell; const void *document; };
@@ -40,7 +41,7 @@ typedef struct {
   frame frame;
   centre centre, opposite;
   double least, most;
-  int points, once;
+  int points;
   questions asked; /* the ranges begin with what the keys of each run begin with, so many */
   uint32_t runs;
   waiting *next; /* a queue */
@@ -124,10 +125,11 @@ static size_t put_key(const near *s, uint8_t *to, uint32_t run, uint64_t cell) {
 }
 
 static void push_entry(near *s, uint32_t run, const entry *e, int certain) {
-  size_t begins = s->asked.ranges[run].lo.mv_size;
-  if (e->key.mv_size < begins + CELL + e->data.mv_size) return;
+  const size_t begins = s->asked.ranges[run].lo.mv_size;
+  const MDB_val id = id_of(e), values = values_of(e);
+  if (id.mv_size == 0 || values.mv_size < begins + CELL) check(MDB_CORRUPTED);
   border to;
-  answer fit = s->asked.n_values ? fits(&s->asked, 0, s->asked.n_values, e, 0, &to) : YES;
+  answer fit = s->asked.n_values ? fits(&s->asked, 0, s->asked.n_values, values, 0, &to) : YES;
   if (fit == NO) return;
   uint64_t cell = load_big((bytes)e->key.mv_data + begins);
   square q = square_of_key(&s->frame, cell);
@@ -138,7 +140,7 @@ static void push_entry(near *s, uint32_t run, const entry *e, int certain) {
     near = fmax(0, middle - s->centre.blur), far = middle + s->centre.blur;
   }
   if (far < s->least) return;
-  push(s, (waiting){ .far = near, .kind = ENTRY, .sure = certain && fit == YES, .run = run, .key = e->data.mv_data, .key_size = (uint32_t)e->data.mv_size });
+  push(s, (waiting){ .far = near, .kind = ENTRY, .sure = certain && fit == YES, .several = is_several(e), .run = run, .key = id.mv_data, .key_size = (uint32_t)id.mv_size });
 }
 
 /* A cell with many entries is divided, if it can be, and else read bit by bit. */
@@ -203,7 +205,7 @@ static void fetch(near *s, value path, value test, uint32_t most) {
   while (n < most && s->n > 0 && s->next[0].kind == ENTRY) {
     waiting w = pop(s);
     MDB_val key = { w.key_size, (void *)w.key };
-    int new = s->once ? is_new(&s->seen, &key) : 1;
+    int new = w.several ? is_new(&s->seen, &key) : 1;
     if (new < 0) check(ENOMEM);
     if (new) next[n++] = (entry){ .key = key, .sure = w.sure };
   }
@@ -311,7 +313,7 @@ static void begin(near *s, uint32_t run) {
 
 /* Near.way, and a Geo.centre */
 value burrow_near_open(value txn, value records, value way, value from, value at_once) {
-  value begins = Field(way, 1), values = Field(way, 2), behind = Field(way, 7);
+  value begins = Field(way, 1), values = Field(way, 2), behind = Field(way, 6);
   counted asked = { 0 };
   for_each(r, begins) count_range(&asked, r);
   uint32_t runs = (uint32_t)asked.ranges, room = (uint32_t)Long_val(at_once);
@@ -325,9 +327,8 @@ value burrow_near_open(value txn, value records, value way, value from, value at
   s->index = Int_val(Field(way, 0));
   s->frame = frame_of(Field(way, 3));
   s->points = Bool_val(Field(way, 4));
-  s->once = Bool_val(Field(way, 5));
   s->together = 1;
-  s->asked.whole = Long_val(Field(way, 6));
+  s->asked.whole = Long_val(Field(way, 5));
   centre_of(&s->centre, &s->opposite, from, &s->frame);
   s->least = Double_val(Field(from, 3));
   s->most = Double_val(Field(from, 4));

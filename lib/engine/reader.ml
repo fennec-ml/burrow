@@ -470,10 +470,10 @@ let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =
     match entries () with
     | Seq.Nil -> close ids; true
     | Cons _ when !left <= 0 -> close ids; false
-    | Cons ((entry, place), rest) ->
+    | Cons (((key_and_id, _) as entry), rest) ->
       Catalog.keep_pace w;
-      if not (String.ends_with ~suffix:place entry) then raise Store.Damaged;
-      let its = String.sub entry 0 (String.length entry - String.length place) in
+      let place = Place.of_entry entry in
+      let its = String.sub key_and_id 0 (String.length key_and_id - String.length place) in
       if not (String.equal its key) then (close ids; go its place [] rest)
       else go key first (id place :: (if ids = [] then [ id first ] else ids)) rest
   in

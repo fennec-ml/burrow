@@ -175,7 +175,7 @@ exception Other_format of string
    documents and the entries of indexes lie in tables that only have numbers. So a collection takes them along to another name, and
    those of one that is dropped are there for the next: LMDB opens so many and no more as long as the database is open. *)
 
-let format = "5"
+let format = "6"
 let collection_key name = "c\000" ^ name
 let index_key coll name = "i\000" ^ coll ^ "\000" ^ name
 let tally_key name = "n\000" ^ name

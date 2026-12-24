@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "arena.h"
+#include "beside.h"
 #include "collate.h"
 #include "env.h"
 #include "held.h"
@@ -23,17 +24,14 @@
 #include "scan.h"
 #include "seen.h"
 
-enum { MOST_FIELDS = 32, BITS = 30 /* as in Path */, LONGEST = 1400, WHOLE = LONGEST - 16, LONGEST_ID = 500 /* as in Index */ };
-enum { GOES = 1 << 15, PUT_AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
-
-/* an entry: a key and, behind it, the id of its document */
-typedef struct { const uint8_t *at; uint32_t size, id_size; } pair;
+enum { MOST_FIELDS = 32 /* of an index, as in Key */, BITS = 30 /* as in Path */, LONGEST = 1400, WHOLE = LONGEST - 16 /* as in Index */ };
+enum { GOES = 1 << 7, PUT_AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
 
 /* sorted entries in the file, each behind its two sizes */
-typedef struct { const uint8_t *at, *end; uint64_t start; pair now; } pile;
+typedef struct { const uint8_t *at, *end; uint64_t start; entry now; } pile;
 
 typedef struct {
-  buffer keys; /* of all entries. Behind each are two bytes: the size of its id, and whether it GOES from the index */
+  buffer keys; /* of all entries. Behind each come a byte, which says how much stands beside it and whether it GOES from the index, and then that */
   line *all;
   size_t count, room, at; /* at: how many of them are put down */
   int file;
@@ -41,7 +39,7 @@ typedef struct {
   uint8_t *mapped;
   pile *piles; /* those that are not through: a queue */
   size_t piles_left;
-  pair now; /* the last one that was looked at while they are put down */
+  entry now; /* the last one that was looked at while they are put down */
   uint8_t last[LONGEST_ID];
   size_t last_size;
   uint32_t arrays[MOST_FIELDS]; /* of each field, as Path.arrays */
@@ -61,7 +59,7 @@ static void clear(filling *f) {
   free(f->ends);
   free(f->keys.at);
   free(f->all);
-  f->keys = (buffer){ NULL, 0, 0 }, f->now = (pair){ NULL, 0, 0 };
+  f->keys = (buffer){ NULL, 0, 0 }, f->now = (entry){ 0 };
   f->all = NULL, f->ends = NULL, f->piles = NULL, f->mapped = NULL, f->file = -1;
   f->count = f->room = f->at = f->piles_count = f->piles_room = f->piles_left = f->done = 0;
 }
@@ -91,10 +89,22 @@ value burrow_filling_clear(value v) { clear(Filling_val(v)); return Val_unit; }
 value burrow_filling_count(value v) { return Val_long(Filling_val(v)->count); }
 value burrow_filling_bytes(value v) { return Val_long(Filling_val(v)->keys.size + Filling_val(v)->count * sizeof(line)); }
 
+/* how much stands beside its key, and whether it GOES */
+static uint8_t *end_of(const filling *f, const line *l) { return f->keys.at + l->at + l->size; }
+
+static entry entry_of(const filling *f, const line *l) {
+  uint8_t *end = end_of(f, l);
+  return (entry){ { l->size, f->keys.at + l->at }, { *end & ~GOES, end + 1 }, 1 };
+}
+
 /* only so many of the entries, and nothing of one that is not whole */
 static void go_back(filling *f, size_t count) {
   f->count = count;
-  f->keys.size = count ? f->all[count - 1].at + f->all[count - 1].size + sizeof(uint16_t) : 0;
+  f->keys.size = 0;
+  if (count) {
+    const entry last = entry_of(f, &f->all[count - 1]);
+    f->keys.size = (uint8_t *)last.data.mv_data + last.data.mv_size - f->keys.at;
+  }
   f->done = 0;
 }
 
@@ -102,18 +112,32 @@ value burrow_filling_keep(value v, value count) { go_back(Filling_val(v), Long_v
 
 /* ---- the entries of a document ---------------------------------------------------------------------------- */
 
-/* its key is at the end of the others already; false without memory */
-static int add(filling *f, size_t from, const void *id, uint16_t id_size, int goes) {
+/* its values are at the end of the others already; false without memory */
+static int add(filling *f, size_t from, MDB_val id, const beside *beside, int goes) {
   if (f->count == f->room) {
     size_t room = f->room ? 2 * f->room : 1024;
     line *more = realloc(f->all, room * sizeof(line));
     if (!more) return 0;
     f->all = more, f->room = room;
   }
-  const uint16_t end = id_size | (goes ? GOES : 0);
-  if (!put(&f->keys, id, id_size) || !put(&f->keys, &end, sizeof end) || f->keys.size > UINT32_MAX) return 0;
-  f->all[f->count++] = line_of(f->keys.at, from, f->keys.size - sizeof end - from);
+  const size_t end = f->keys.size + id.mv_size;
+  uint8_t *to = more(&f->keys, id.mv_size + sizeof *beside);
+  if (!to || f->keys.size > UINT32_MAX) return 0;
+  memcpy(to, id.mv_data, id.mv_size);
+  memcpy(to + id.mv_size, beside, sizeof *beside);
+  f->keys.size = end + 1 + beside->size;
+  if (goes) f->keys.at[end] |= GOES;
+  f->all[f->count++] = line_of(f->keys.at, from, end - from);
   return 1;
+}
+
+static int is_same(MDB_val a, MDB_val b) { return a.mv_data && a.mv_size == b.mv_size && memcmp(a.mv_data, b.mv_data, a.mv_size) == 0; }
+
+/* The last document has all of its entries. An array can have a value twice, and that is one of them. */
+static void say_several(filling *f) {
+  const line *of = f->all + f->count_before, *end = f->all + f->count, *l = of + 1;
+  while (l < end && is_same(entry_of(f, of).key, entry_of(f, l).key)) l++;
+  if (l < end) for (l = of; l < end; l++) end_of(f, l)[1] |= SEVERAL;
 }
 
 static int has_bits(value path) {
@@ -137,7 +161,17 @@ static uint32_t arrays_at(value path, raw v, uint32_t bit) {
 }
 
 /* [cell]: of the place in field [place], already as it is in the key */
-typedef struct { filling *f; raw *values; int *down; uint32_t fields, open, place; uint64_t cell; int may_be_empty; value letters; const item *found; } product;
+typedef struct {
+  filling *f;
+  raw *values;
+  int *down;
+  uint32_t fields, open, place;
+  uint64_t cell;
+  int may_be_empty;
+  value letters;
+  MDB_val id;
+  beside beside;
+} product;
 
 /* one entry, for this value of the field that has several */
 static int entry_with(void *context, raw v) {
@@ -150,13 +184,14 @@ static int entry_with(void *context, raw v) {
     if (!(i == p->place ? put(keys, &p->cell, CELL) : encode(keys, i == p->open ? v : p->values[i], p->letters))) return 0;
     if (p->down[i] && i != p->place) turn_around(keys, start);
   }
-  return keys->size - from < WHOLE && add(p->f, from, p->found->key.mv_data, p->found->key.mv_size, 0);
+  return keys->size - from < WHOLE && add(p->f, from, p->id, &p->beside, 0);
 }
 
 /* what the entries of an index are made of, as in filling.ml */
-typedef struct { value fields; uint32_t paths; int sparse; frame frame; value letters; } kind;
+typedef struct { value fields; uint32_t paths; int sparse; frame frame; value letters; saying saying; } kind;
 static kind kind_of(value v) {
-  return (kind){ Field(v, 0), length(Field(v, 0)), Bool_val(Field(v, 1)), frame_of(Field(v, 2)), letters_of(Field(v, 3)) };
+  const value letters = letters_of(Field(v, 3));
+  return (kind){ Field(v, 0), length(Field(v, 0)), Bool_val(Field(v, 1)), frame_of(Field(v, 2)), letters, { Int_val(Field(v, 4)), letters != 0 } };
 }
 
 static int is_nothing(const raw *v) { return v->type == ABSENT || v->type == NOTHING; }
@@ -186,10 +221,13 @@ static int take_one(filling *f, const kind *kind, const item *found) {
     } else there |= values[n].type != ABSENT;
   }
   if (place < MOST_FIELDS && !cell) return 1;
-  product p = { f, values, down, n, open, place, big64(cell), !kind->sparse || there || cell, kind->letters, found };
+  product p = { f, values, down, n, open, place, big64(cell), !kind->sparse || there || cell, kind->letters, found->key };
+  put_beside(&p.beside, kind->saying, doc, found->key.mv_size, values, n);
   if (open == MOST_FIELDS) return !p.may_be_empty || entry_with(&p, values[0]);
   if (!values_in_part(open_path, doc, &f->done, entry_with, &p)) return 0;
-  if (!f->done && f->count > f->count_before) f->arrays[open] |= arrays_at(open_path, doc, 1);
+  if (f->done || f->count == f->count_before) return 1;
+  f->arrays[open] |= arrays_at(open_path, doc, 1);
+  say_several(f);
   return 1;
 }
 
@@ -252,15 +290,22 @@ value burrow_filling_last(value v) {
   CAMLreturn(last);
 }
 
-static value enter(value v, value key, value id, int goes) {
+static value enter(value v, value key, value id, const beside *beside, int goes) {
   filling *f = Filling_val(v);
   size_t from = f->keys.size;
-  if (!put(&f->keys, String_val(key), string_size(key)) || !add(f, from, String_val(id), string_size(id), goes)) caml_raise_out_of_memory();
+  const MDB_val end = { string_size(id), (void *)String_val(id) };
+  if (!put(&f->keys, String_val(key), string_size(key)) || !add(f, from, end, beside, goes)) caml_raise_out_of_memory();
   return Val_unit;
 }
 
-value burrow_filling_add(value v, value key, value id) { return enter(v, key, id, 0); }
-value burrow_filling_lose(value v, value key, value id) { return enter(v, key, id, 1); }
+value burrow_filling_add(value v, value key, value id, value of) {
+  beside b = { string_size(of) };
+  if (string_size(of) > sizeof b.at) caml_invalid_argument("Filling.add");
+  memcpy(b.at, String_val(of), b.size);
+  return enter(v, key, id, &b, 0);
+}
+
+value burrow_filling_lose(value v, value key, value id) { return enter(v, key, id, &(beside){ 0 }, 1); }
 
 value burrow_filling_arrays(value v, value fields) {
   CAMLparam1(v);
@@ -279,14 +324,6 @@ value burrow_filling_arrays(value v, value fields) {
 }
 
 /* ---- more than there is room for -------------------------------------------------------------------------- */
-
-static uint16_t end_of(const filling *f, const line *l) {
-  uint16_t end;
-  memcpy(&end, f->keys.at + l->at + l->size, sizeof end);
-  return end;
-}
-
-static pair entry_of(const filling *f, const line *l) { return (pair){ f->keys.at + l->at, l->size, end_of(f, l) & ~GOES }; }
 
 static int write_all(int file, const buffer *b) {
   for (size_t done = 0; done < b->size;) {
@@ -319,9 +356,9 @@ static int put_aside(filling *f, const char *dir) {
   size_t end = f->piles_count ? f->ends[f->piles_count - 1] : 0;
   int error = 0;
   for (size_t i = 0; i < f->count && !error; i++) {
-    pair e = entry_of(f, &f->all[i]);
-    uint32_t sizes[2] = { e.size, e.id_size };
-    if (!put(&out, sizes, sizeof sizes) || !put(&out, e.at, e.size)) error = ENOMEM;
+    const entry e = entry_of(f, &f->all[i]);
+    const uint32_t sizes[2] = { e.key.mv_size, e.data.mv_size };
+    if (!put(&out, sizes, sizeof sizes) || !put(&out, e.key.mv_data, e.key.mv_size) || !put(&out, e.data.mv_data, e.data.mv_size)) error = ENOMEM;
     if (!error && (out.size >= WRITTEN_AT_ONCE || i + 1 == f->count)) { error = write_all(f->file, &out); end += out.size; out.size = 0; }
   }
   free(out.at);
@@ -334,15 +371,17 @@ static int read_on(pile *p) {
   if (p->at == p->end) return 0;
   uint32_t sizes[2];
   memcpy(sizes, p->at, sizeof sizes);
-  p->now = (pair){ p->at + sizeof sizes, sizes[0], sizes[1] };
-  p->start = first_eight(p->now.at, p->now.size);
-  p->at = p->now.at + p->now.size;
+  uint8_t *key = (uint8_t *)p->at + sizeof sizes, *behind = key + sizes[0];
+  p->now = (entry){ { sizes[0], key }, { sizes[1], behind }, 1 };
+  p->start = first_eight(key, sizes[0]);
+  p->at = behind + sizes[1];
   return 1;
 }
 
 static int before(const void *x, const void *y) {
   const pile *a = x, *b = y;
-  return a->start != b->start ? a->start < b->start : compare_text(a->now.at, a->now.size, b->now.at, b->now.size) < 0;
+  if (a->start != b->start) return a->start < b->start;
+  return compare_text(a->now.key.mv_data, a->now.key.mv_size, b->now.key.mv_data, b->now.key.mv_size) < 0;
 }
 
 /* what is in memory is the last pile, or the only one */
@@ -356,7 +395,7 @@ static int arrange(filling *f, const char *dir) {
   if (mapped == MAP_FAILED) return errno;
   f->mapped = mapped;
   for (size_t i = 0; i < f->piles_count; i++) {
-    pile p = { mapped + (i ? f->ends[i - 1] : 0), mapped + f->ends[i], 0, { NULL, 0, 0 } };
+    pile p = { .at = mapped + (i ? f->ends[i - 1] : 0), .end = mapped + f->ends[i] };
     if (read_on(&p)) rise(f->piles, f->piles_left++, sizeof p, &p, before);
   }
   return 0;
@@ -394,8 +433,8 @@ value burrow_filling_arrange(value v, value dir) { return aside(v, dir, arrange)
 
 /* ---- documents that are left out --------------------------------------------------------------------------- */
 
-static int is_left_out(const filling *f, const pair *e) {
-  MDB_val id = { e->id_size, (void *)(e->at + e->size - e->id_size) };
+static int is_left_out(const filling *f, const entry *e) {
+  const MDB_val id = id_of(e);
   return has(&f->left, &id);
 }
 
@@ -430,14 +469,13 @@ enum { DONE, MORE, TWICE };
 
 static int put_some(filling *f, MDB_cursor *c, int alone, int *what) {
   for (int n = 0; n < PUT_AT_ONCE; n++) {
-    pair last = f->now, *e = &f->now;
+    const entry last = f->now;
     if (!step(f)) { *what = DONE; break; }
-    size_t size = e->size - e->id_size;
-    if (last.at && last.size == e->size && memcmp(last.at, e->at, e->size) == 0) continue; /* a value that an array has twice */
-    if (alone && last.at && last.size - last.id_size == size && memcmp(last.at, e->at, size) == 0) { *what = TWICE; break; }
-    if (is_left_out(f, e)) continue;
-    MDB_val key = { e->size, (void *)e->at }, id = { e->id_size, (void *)(e->at + size) };
-    const int rc = mdb_cursor_put(c, &key, &id, 0);
+    entry e = f->now;
+    if (is_same(last.key, e.key)) continue; /* a value that an array has twice */
+    if (alone && is_same(values_of(&last), values_of(&e))) { *what = TWICE; break; }
+    if (is_left_out(f, &e)) continue;
+    const int rc = mdb_cursor_put(c, &e.key, &e.data, 0);
     if (rc != MDB_SUCCESS) return rc;
   }
   return MDB_SUCCESS;
@@ -475,10 +513,9 @@ static const line *last_word(const filling *f, size_t *i) {
   return last;
 }
 
-static int settle_one(MDB_cursor *c, pair e, int goes) {
-  MDB_val key = { e.size, (void *)e.at }, id = { e.id_size, (void *)(e.at + e.size - e.id_size) };
-  if (!goes) return mdb_cursor_put(c, &key, &id, 0);
-  const int rc = mdb_cursor_get(c, &key, &id, MDB_SET);
+static int settle_one(MDB_cursor *c, entry e, int goes) {
+  if (!goes) return mdb_cursor_put(c, &e.key, &e.data, 0);
+  const int rc = mdb_cursor_get(c, &e.key, &e.data, MDB_SET);
   return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc ? rc : mdb_cursor_del(c, 0);
 }
 
@@ -486,7 +523,7 @@ static int settle(filling *f, MDB_cursor *c) {
   int rc = MDB_SUCCESS;
   for (size_t i = 0; i < f->count && rc == MDB_SUCCESS; i++) {
     const line *l = last_word(f, &i);
-    rc = settle_one(c, entry_of(f, l), end_of(f, l) & GOES);
+    rc = settle_one(c, entry_of(f, l), *end_of(f, l) & GOES);
   }
   return rc;
 }
@@ -515,9 +552,10 @@ value burrow_filling_put_down(value v, value txn, value table) {
 value burrow_filling_now(value v) {
   CAMLparam1(v);
   CAMLlocal3(key, id, both);
-  pair e = Filling_val(v)->now;
-  key = caml_alloc_initialized_string(e.size - e.id_size, (const char *)e.at);
-  id = caml_alloc_initialized_string(e.id_size, (const char *)e.at + e.size - e.id_size);
+  const entry e = Filling_val(v)->now;
+  const MDB_val values = values_of(&e), its = id_of(&e);
+  key = caml_alloc_initialized_string(values.mv_size, values.mv_data);
+  id = caml_alloc_initialized_string(its.mv_size, its.mv_data);
   both = caml_alloc_small(2, 0);
   Field(both, 0) = key;
   Field(both, 1) = id;

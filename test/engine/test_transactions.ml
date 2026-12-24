@@ -363,7 +363,11 @@ let%test_unit "indexes are built while another process writes" =
       count "all are there" built (List.length c.indexes);
       List.iter
         (fun (index : Catalog.index) ->
-          let entries (id, doc) = List.map (fun key -> (key ^ id, id)) (Index.entries index.spec (Codec.decode doc)).keys in
+          let entries (id, bytes) =
+            let doc = Codec.decode bytes in
+            let e = Index.entries index.spec doc in
+            List.map (fun key -> (key ^ id, Index.beside index.spec Own ~id e doc)) e.keys
+          in
           check index.spec.name (List.sort compare (List.concat_map entries docs) = List.of_seq (Store.entries_of txn (Catalog.to_write index) Store.everything)))
         c.indexes;
       Store.close store)

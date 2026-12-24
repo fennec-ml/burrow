@@ -9,6 +9,11 @@ val has_ids : Catalog.collection -> bool
 (** All but {!Kind.profile} have. *)
 
 val by_id : _ Catalog.work -> Catalog.collection -> bool
+val ids : _ Catalog.work -> Catalog.collection -> Beside.ids
+
+val of_entry : string * string -> string
+(** Where the document of an entry of an index lies.
+    @raise Store.Damaged if the entry does not say it *)
 
 val next : Catalog.t -> _ Catalog.work -> Catalog.collection -> Bson.t -> string
 (** For a new document with this [_id].

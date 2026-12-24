@@ -101,7 +101,7 @@ let rec in_parts f = function
     in_parts f rest
 
 (* the ids of those that have this key in the index of a state *)
-let with_key txn table key = List.of_seq (Seq.map snd (Store.entries_of txn table (Plan.point key)))
+let with_key txn table key = List.of_seq (Seq.map Place.of_entry (Store.entries_of txn table (Plan.point key)))
 
 (* Claimed first and looked for then: who commits in between has seen the claim, or is seen here. *)
 let look d fresh =

@@ -415,13 +415,28 @@ let text_change (spec : spec) (text : Text_index.t) ~id ?before ?after () =
   | Some a, Some b when String.equal a.prefix b.prefix && text.same a.value b.value -> None
   | _, now -> Some now
 
-let untouched (spec : spec) before after =
-  let same name = match (Bson.get before name, Bson.get after name) with Some a, Some b -> a == b | None, None -> true | _ -> false in
-  let same_paths wildcard = match tops_of wildcard with Some tops -> List.for_all same tops | None -> Wildcard.differing before after = ([], []) in
-  spec.partial = None
-  && List.for_all (fun (f : field) -> same f.path.name) (own_fields spec)
-  && Option.fold ~none:true ~some:(fun (text : Text_index.t) -> text.same before after) spec.text
-  && Option.fold ~none:true ~some:same_paths spec.wildcard
+(* The names of fields that are not the same ones as before, or not in the same order. What is left lies in both one behind the other, and an update
+   leaves most of a document as it was, down to the pairs in its list. *)
+let rec altered names before after =
+  match (before, after) with
+  | _ when before == after -> names
+  | ((name, v) as a) :: before, ((other, w) as b) :: after when a == b || Bson.same_name name other -> altered (if v == w then names else name :: names) before after
+  | (name, _) :: ((next, _) :: _ as before), (other, _) :: _ when Bson.same_name next other -> altered (name :: names) before after
+  | (name, _) :: _, (other, _) :: ((next, _) :: _ as after) when Bson.same_name name next -> altered (other :: names) before after
+  | _ -> List.rev_append (List.rev_map fst before) (List.rev_append (List.rev_map fst after) names)
+
+let touches before after =
+  let names = altered [] (Bson.fields before) (Bson.fields after) in
+  let is_altered name = List.exists (Bson.same_name name) names in
+  fun (spec : spec) ->
+    Option.is_some spec.partial || is_altered "_id"
+    || List.exists (fun (f : field) -> is_altered f.path.name) (own_fields spec)
+    || Option.fold ~none:false ~some:(fun (text : Text_index.t) -> not (text.same before after)) spec.text
+    ||
+    match Option.map tops_of spec.wildcard with
+    | None -> false
+    | Some (Some tops) -> List.exists is_altered tops
+    | Some None -> Wildcard.differing before after <> ([], [])
 
 (* Where every path has its entries for itself, those of a field that has stayed as it was are not even looked at. *)
 let change ?whole (spec : spec) before after =

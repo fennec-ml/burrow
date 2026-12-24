@@ -63,7 +63,7 @@ let%test_unit "selectors as deep as they may be" =
 let%test_unit "orders, groups and entries of too many levels are left to OCaml" =
   with_deep_ones (fun txn table docs ->
       let raws = List.map fst docs in
-      let scanned f = let scan = Scan.open_ txn ~records:table (how false) ~at_once:64 [ { (records table [ everything ]) with certain = true } ] in f scan; Scan.close scan in
+      let scanned f = let scan = Scan.open_ txn ~records:table (how Never) ~at_once:64 [ { (records table [ everything ]) with certain = true } ] in f scan; Scan.close scan in
       let by field =
         let name = Bson.str ("$" ^ field) and sort = Sort.create ~skip:0 ~limit:max_int and filling = Filling.create () in
         let spec = d [ (field, one) ] in
@@ -72,7 +72,7 @@ let%test_unit "orders, groups and entries of too many levels are left to OCaml" 
             check_eq "sorted, or given back" ~show:string_of_int ~expected:(List.length raws) ~got:(Sort.taken sort + List.length left));
         Sort.close sort;
         scanned (fun scan ->
-            let left = Filling.take filling scan (Query.Key.spec ~name:"i" spec) in
+            let left = Filling.take filling scan (Query.Key.spec ~name:"i" spec) Own in
             check "entries, or given back" (Filling.count filling + List.length left >= List.length raws));
         let grouping, _ = Option.get (Query.Aggregate.grouping (Query.Aggregate.compile [ d [ ("$group", d [ ("_id", name); ("most", d [ ("$max", name) ]) ]) ] ])) in
         let one_by_one asked =

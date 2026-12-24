@@ -2,7 +2,7 @@ open Query
 
 (* LMDB takes keys of up to 1982 bytes with the smallest pages it uses. A key has two parts, what is indexed and the id. *)
 let longest = 1400
-let longest_id = 500
+let longest_id = Beside.longest_id
 let hash = 16
 
 let cut_to most s = String.sub s 0 (most - hash) ^ Digest.BLAKE128.string s
@@ -31,6 +31,10 @@ let shortened (spec : Key.spec) ({ keys; arrays; paths } : Key.entries) =
     { keys = (if cut then List.sort_uniq String.compare (List.map shorten keys) else keys); arrays; paths; cut = cut && spec.kind <> Wildcard }
 
 let entries spec doc = shortened spec (Key.entries ~whole:(whole (Entries ())) spec doc)
+
+(* Of a change on [$**] only what is new is known, and there are nearly always others. *)
+let beside (spec : Key.spec) ids ~id { keys; cut; _ } doc =
+  Beside.of_document spec ids ~id ~several:(spec.kind = Wildcard || List.compare_length_with keys 1 > 0) ~cut doc
 
 let change spec before after =
   let was, is = Key.change ~whole:(whole (Entries ())) spec before after in

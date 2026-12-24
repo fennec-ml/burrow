@@ -9,13 +9,14 @@ let say what n = if n = 0 then [] else [ Printf.sprintf "%s: %d" what n ]
 (* What an index is asked for each document, and what is known of it after the last one. What none has asked for is of none, if [all] were there. *)
 type inspector = { look : place:string -> Bson.t -> unit; result : all:bool -> index }
 
-let of_keys (w : _ Catalog.work) (index : Catalog.index) =
-  let table = Catalog.to_read w index and right = ref 0 and missing = ref 0 and unnoted = ref 0 in
+let of_keys (w : _ Catalog.work) c (index : Catalog.index) =
+  let table = Catalog.to_read w index and ids = Place.ids w c and right = ref 0 and missing = ref 0 and unnoted = ref 0 in
   let is_noted (path, what) = what land lnot (Catalog.noted w index path) = 0 in
   let look ~place doc =
     match Index.entries index.spec doc with
-    | { keys; arrays; paths; cut } ->
-      let there, gone = List.partition (fun key -> Store.get w.txn table (key ^ place) = Some place) keys in
+    | { keys; arrays; paths; cut; _ } as e ->
+      let beside = Index.beside index.spec ids ~id:place e doc in
+      let there, gone = List.partition (fun key -> Store.get w.txn table (key ^ place) = Some beside) keys in
       right := !right + List.length there;
       missing := !missing + List.length gone;
       if not (Catalog.knows index ~arrays ~cut && List.for_all is_noted paths) then incr unnoted
@@ -64,10 +65,10 @@ let until_damaged { look; result } =
   in
   { look = (fun ~place doc -> attempt (fun () -> look ~place doc)); result }
 
-let inspector w (index : Catalog.index) = until_damaged (match index.spec.text with Some text -> of_texts w index text | None -> of_keys w index)
+let inspector w c (index : Catalog.index) = until_damaged (match index.spec.text with Some text -> of_texts w index text | None -> of_keys w c index)
 
 let collection (w : _ Catalog.work) (c : Catalog.collection) =
-  let inspectors = List.map (inspector w) (List.filter (Catalog.usable w) c.indexes) in
+  let inspectors = List.map (inspector w c) (List.filter (Catalog.usable w) c.indexes) in
   let documents = ref 0 and unreadable = ref 0 and invalid = ref 0 and misplaced = ref 0 in
   let by_id = Place.by_id w c and fits doc = Option.fold ~none:true ~some:(fun v -> Validation.judge v doc = Fits) c.validation in
   let one (place, bytes) =

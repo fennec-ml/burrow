@@ -21,8 +21,14 @@ type part = {
   certain : bool;  (** the selector lets through what they lead to, unless a key does not say for sure whether its place is in the areas *)
 }
 
+(** When a document is looked for among those that were there already, and left out if it is one of them. *)
+type once =
+  | Never
+  | If_several  (** if it has several entries in this index *)
+  | Always
+
 type how = {
-  once : bool;  (** leaves out a document that was there already *)
+  once : once;
   each : int;
       (** only one document that passes, for all keys that begin with the same values, so many; 0 for all of them. Not for merged runs, and the [values]
           of the run have to tell of so many which way they are turned *)

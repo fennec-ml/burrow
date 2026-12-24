@@ -53,6 +53,10 @@ ones take few of them: two for 7, three for 30 000, and nine at most for any num
 catalog remembers that, because such an index still finds, but no longer sorts. The catalog and the log are tables too, so whatever changes them commits with
 the documents, or not at all.
 
+Values that are equal have the same key, as `5`, `5.0` and `NumberLong(5)`, or `null` and a field that is not there. Which one it was stands beside the key
+(`Beside`), and also how long the `_id` at its end is, in which order the fields lie in the document, and whether the document has other entries. All
+that takes a single byte unless there is something to say. So an entry has what its document has in these fields, or says that only the document has it.
+
 Vendored LMDB is 1.0, as it was released but for a few lines, which `lib/lmdb/mdb.awk` puts in and explains. `lmdb.c` takes it in as a whole and gives
 other answers to some of what it asks the system for: `disk.c` writes its pages, and its locks among processes are those of `lock.c`, which are free again
 when their holder is killed, and can be given back by another thread than the one that took them.

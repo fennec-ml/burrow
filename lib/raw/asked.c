@@ -94,12 +94,12 @@ static answer is_there(const located *l, bytes p, bytes end) {
   return all;
 }
 
-answer fits(const questions *q, uint32_t first, uint32_t last, const entry *e, int backwards, border *to) {
-  bytes start = e->key.mv_data, end = start + e->key.mv_size - e->data.mv_size, p = start, next;
+answer fits(const questions *q, uint32_t first, uint32_t last, MDB_val values, int backwards, border *to) {
+  bytes start = values.mv_data, end = start + values.mv_size, p = start, next;
   answer all = YES;
   int cells = 0;
   *to = (border){ 0, NULL, 1 };
-  if ((size_t)(end - start) >= q->whole) return MAYBE;
+  if (values.mv_size >= q->whole) return MAYBE;
   for (const asked *a = &q->values[first]; a < &q->values[last]; a++, p = next) {
     /* what comes behind the last one makes no difference to what is before or behind it, for no value begins another */
     if (a + 1 == &q->values[last] && !a->place) next = end;

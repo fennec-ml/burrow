@@ -31,6 +31,9 @@ val duplicate : work -> Query.Key.spec -> Bson.t list -> 'a
 
 (** {2 An index that is new} *)
 
+val decode : Query.Key.spec -> Raw.t -> Bson.t
+(** Of a document at least what the index has of it. *)
+
 val fill : Catalog.t -> work -> Catalog.collection -> Catalog.index -> from:string -> most:int -> string option
 (** Gives it the entries of documents that are there already, and says where to go on. *)
 

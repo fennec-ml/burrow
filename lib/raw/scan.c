@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 #include "asked.h"
+#include "beside.h"
 #include "held.h"
 #include "key.h"
 #include "queue.h"
@@ -41,7 +42,8 @@ struct scan {
   uint32_t each; /* only one document for all keys that begin with the same values, so many */
   uint64_t nulls; /* bit by bit, the values that must not be null for that */
   uint32_t together; /* so many documents are looked up at once */
-  int once, ended;
+  enum { NEVER, IF_SEVERAL, ALWAYS } once; /* as in scan.mli */
+  int ended;
   size_t steps, documents; /* what was looked at */
   size_t until;            /* so many steps, and what is asked now comes to an end */
   set seen;
@@ -67,7 +69,7 @@ static size_t successor(uint8_t *at, size_t n) {
 static int is_asked(const run *r) { return r->ask[r->inside].at < r->ask[r->inside].end; }
 
 static enum answer fits_in(const scan *s, const run *r, const entry *e, border *to) {
-  return fits(&s->asked, r->ask[r->inside].at, r->ask[r->inside].end, e, r->backwards, to);
+  return fits(&s->asked, r->ask[r->inside].at, r->ask[r->inside].end, values_of(e), r->backwards, to);
 }
 
 /* On from the key to what is behind [shared] bytes of it and the bound, or behind all that begins so. */
@@ -199,9 +201,6 @@ static void start_part(scan *s) {
   if (merged(s)) for (uint32_t i = s->part->at; i < s->part->end; i++) s->next[s->live++] = &s->runs[i];
 }
 
-/* an index leads to the keys of records */
-static entry led(const run *r, entry e) { return r->index ? (entry){ .key = e.data, .sure = e.sure } : e; }
-
 /* The next entries of this part, or MDB_NOTFOUND at its end. */
 static int in_part(scan *s, entry *into, uint32_t most, uint32_t *n) {
   *n = 0;
@@ -209,13 +208,12 @@ static int in_part(scan *s, entry *into, uint32_t most, uint32_t *n) {
     run *r = &s->runs[s->part->at];
     int rc = s->part->at < s->part->end ? read_on(s, r, into, most, n) : MDB_NOTFOUND;
     if (s->each && *n > 0) s->group = into[*n - 1].key;
-    if (*n > 0 && r->index) for (uint32_t i = 0; i < *n; i++) into[i] = led(r, into[i]);
     return rc;
   }
   if (s->live == 0) return MDB_NOTFOUND;
   while (*n < most && s->live > 0) {
     run *r = s->next[0];
-    if (r->first < r->last) into[(*n)++] = led(r, r->entries[r->first++]);
+    if (r->first < r->last) into[(*n)++] = r->entries[r->first++];
     else {
       int rc = fill(s, r);
       if (rc == MDB_NOTFOUND) r = s->next[--s->live];
@@ -243,21 +241,23 @@ static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch, 
     return MDB_SUCCESS;
   }
   if (rc != MDB_SUCCESS) return rc;
-  if (s->once) {
-    uint32_t all = *n;
+  if (index || s->once || passed) {
+    const uint32_t all = *n;
     *n = 0;
     for (uint32_t i = 0; i < all; i++) {
-      int new = is_new(&s->seen, &into[i].key);
-      if (new < 0) return ENOMEM;
-      if (new) into[(*n)++] = into[i];
+      entry *e = &into[i];
+      const int again = s->once == ALWAYS || (s->once == IF_SEVERAL && is_several(e)), counts = passed && e->sure;
+      if (!counts || again) {
+        /* an index leads to the keys of records */
+        if (index && (e->key = id_of(e)).mv_size == 0) return MDB_CORRUPTED;
+        const int new = again ? is_new(&s->seen, &e->key) : 1;
+        if (new < 0) return ENOMEM;
+        if (!new) continue;
+      }
+      if (counts) { ++*passed; continue; }
+      if (*n < i) into[*n] = *e;
+      ++*n;
     }
-  }
-  if (passed) {
-    uint32_t all = *n;
-    *n = 0;
-    for (uint32_t i = 0; i < all; i++)
-      if (into[i].sure) ++*passed;
-      else into[(*n)++] = into[i];
   }
   if (!fetch) return MDB_SUCCESS;
   s->documents += *n;
@@ -493,9 +493,8 @@ value burrow_scan_admits(value values, value whole, value key, value id) {
   begin_copy(&q, &n, at);
   const uint32_t end = copy_values(&q, values);
   q.whole = Long_val(whole);
-  entry e = { { string_size(key), (void *)String_val(key) }, { string_size(id), (void *)String_val(id) }, 1 };
   border to;
-  enum answer fit = fits(&q, 0, end, &e, 0, &to);
+  enum answer fit = fits(&q, 0, end, (MDB_val){ string_size(key) - string_size(id), (void *)String_val(key) }, 0, &to);
   let_go(&q);
   free(at);
   return Val_bool(fit != NO);
@@ -534,7 +533,7 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
   memset(s, 0, offsetof(scan, ahead));
   s->txn = (MDB_txn *)Nativeint_val(txn);
   s->records = Int_val(records);
-  s->once = Bool_val(Field(how, 0));
+  s->once = Int_val(Field(how, 0));
   s->each = each;
   s->nulls = nulls;
   s->together = AT_FIRST;

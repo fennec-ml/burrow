@@ -15,7 +15,7 @@ type 'i scan = {
   expected : int option;
 }
 
-type 'i nearest = { index : 'i; begins : range list; beside : value list; frame : Cell.frame; points : bool; again : bool; certain : bool }
+type 'i nearest = { index : 'i; begins : range list; beside : value list; frame : Cell.frame; points : bool; certain : bool }
 
 type 'i t = {
   scans : 'i scan list;
@@ -783,7 +783,7 @@ let toward t nodes (near : Matcher.near) i =
       let points = spec.frame.on_plane || List.nth about.arrays at = 0 in
       let ranges = List.concat_map all_ranges c.scan.runs in
       let known = List.length (List.filter (( <> ) Anything) (List.map snd c.columns)) in
-      Some ((c.exact, begins, at, known), { index = i; begins = ranges; beside = c.scan.values; frame = spec.frame; points; again = c.scan.once; certain = c.exact })
+      Some ((c.exact, begins, at, known), { index = i; begins = ranges; beside = c.scan.values; frame = spec.frame; points; certain = c.exact })
   | _ -> None
 
 let by_nearest ?instead way =

@@ -3,6 +3,11 @@ open Query
 let has_ids (c : Catalog.collection) = c.name <> Kind.profile
 let by_id w c = match Catalog.kind w c with Capped _ -> false | Ordinary | View _ | Clustered _ | Series _ -> true
 
+let ids w (c : Catalog.collection) : Beside.ids = if not (by_id w c) then Numbers else if Option.is_none c.collation then Own else Collated
+
+(* where the document of an entry lies *)
+let of_entry (key, beside) = match Beside.id ~key beside with Some id -> id | None -> raise Store.Damaged
+
 let next t w (c : Catalog.collection) id =
   match Catalog.kind w c with
   | Ordinary | Clustered _ | Series _ -> Index.id ?collation:c.collation id
@@ -15,4 +20,4 @@ let find (w : _ Catalog.work) (c : Catalog.collection) id =
     let key = Index.shorten (Key.key (Key.id_in c.collation) [ id ]) in
     let first index = Seq.uncons (Store.entries_of w.txn (Catalog.to_read w index) ~most:1 (Plan.point key)) in
     let index = List.find_opt (fun (i : Catalog.index) -> i.spec.name = Key.id.name) c.indexes in
-    Option.map (fun ((_, place), _) -> place) (Option.bind index first)
+    Option.map (fun (entry, _) -> of_entry entry) (Option.bind index first)

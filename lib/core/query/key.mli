@@ -174,5 +174,6 @@ val path_name : string
 val beginning : spec -> int -> Bson.t -> string
 (** What the key of a document begins with: its values in the first fields, so many, if there are no arrays. *)
 
-val untouched : spec -> Bson.t -> Bson.t -> bool
-(** Whether an update left alone all that the index looks at. Says no when in doubt. *)
+val touches : Bson.t -> Bson.t -> spec -> bool
+(** Whether an update from one to the other is one for this index: of what it looks at, of the order of these fields, or of the [_id]. Says yes when in
+    doubt. To be given both documents once, and then each index. *)

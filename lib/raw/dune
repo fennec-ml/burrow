@@ -9,8 +9,8 @@
   (:standard -open Burrow_core))
  (foreign_stubs
   (language c)
-  (names apart area asked between calculate column columns compare condition decode filling filter found gather gathered group held key lines near outside path place
-   polygon scan sent sort total)
+  (names apart area asked beside between calculate column columns compare condition decode filling filter found gather gathered group held key lines near outside path
+   place polygon scan sent sort total)
   (include_dirs ../lmdb)
   ; products are rounded before they are added to something: see unfused.mli
   (flags

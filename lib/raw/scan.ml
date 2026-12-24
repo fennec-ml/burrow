@@ -4,7 +4,8 @@ type place = Query.Plan.place = { frame : Query.Cell.frame; areas : Query.Area.t
 type value = Query.Plan.value = { turned : bool; within : range list; place : place option }
 type run = { table : Burrow_lmdb.dbi; index : bool; prefix : int; ranges : (range * bool) list; values : value list; inside : value list }
 type part = { backwards : bool; runs : run list; certain : bool }
-type how = { once : bool; each : int; nulls : int; whole : int }
+type once = Never | If_several | Always
+type how = { once : once; each : int; nulls : int; whole : int }
 
 type trial = { read : int; fit : int; all : int }
 

@@ -79,18 +79,18 @@ let check_pages file =
 
 (* ---- documents, indexes and the log --------------------------------------------------------------------------------------- *)
 
-let has_entries txn table spec docs =
-  let expected = List.concat_map (fun (id, doc) -> List.map (fun key -> (key ^ id, id)) (Index.entries spec doc).keys) docs in
-  List.sort compare expected = List.of_seq (Store.entries_of txn table Store.everything)
+let has_entries txn table spec ids docs =
+  let of_one (id, doc) = let e = Index.entries spec doc in List.map (fun key -> (key ^ id, Index.beside spec ids ~id e doc)) e.keys in
+  List.sort compare (List.concat_map of_one docs) = List.of_seq (Store.entries_of txn table Store.everything)
 
 let has_texts txn table spec (text : Query.Text_index.t) docs =
   let there = text.inspect (Text_writer.table txn table) in
   let has (id, doc) = Option.fold ~none:true ~some:(fun it -> there.terms it <> None) (Query.Key.text_document spec text ~id doc) in
   List.for_all has docs && there.others () = 0
 
-let check_index txn (index : Catalog.index) docs =
+let check_index txn ids (index : Catalog.index) docs =
   let table = Catalog.to_write index and spec = index.spec in
-  if not (match spec.text with Some text -> has_texts txn table spec text docs | None -> has_entries txn table spec docs) then
+  if not (match spec.text with Some text -> has_texts txn table spec text docs | None -> has_entries txn table spec ids docs) then
     failwith (Printf.sprintf "the index %s does not agree with the documents" spec.name)
 
 let check_collection txn (c : Catalog.collection) =
@@ -98,7 +98,7 @@ let check_collection txn (c : Catalog.collection) =
   | None -> []
   | Some records ->
     let docs = List.map (fun (key, data) -> (key, Codec.decode data)) (List.of_seq (Store.entries_of txn records Store.everything)) in
-    List.iter (fun index -> check_index txn index docs) c.indexes;
+    List.iter (fun index -> check_index txn (Place.ids (Catalog.work txn) c) index docs) c.indexes;
     List.map snd docs
 
 let check_log txn log =

@@ -35,8 +35,15 @@ let records ?(backwards = false) table ranges : Scan.part =
   { backwards; runs = [ { table; index = false; prefix = 0; ranges = nowhere_inside ranges; values = []; inside = [] } ]; certain = false }
 let everything = { Scan.lo = ""; hi = None }
 
+(* gives an index these entries, which say no more than where their documents are and which of them have several *)
+let put_entries txn index entries =
+  let times = Hashtbl.create 100 and spec = Query.Key.spec ~name:"i" (d [ ("a", Bson.int 1) ]) in
+  List.iter (fun (_, id) -> Hashtbl.add times id ()) entries;
+  let beside id = Beside.of_document spec Numbers ~id ~several:(List.compare_length_with (Hashtbl.find_all times id) 1 > 0) ~cut:false (d []) in
+  List.iter (fun (values, id) -> L.put txn index (values ^ id) (beside id)) entries
+
 let all txn table ?test () =
-  let scan = Scan.open_ txn ~records:table (how false) ~at_once:64 [ records table [ everything ] ] in
+  let scan = Scan.open_ txn ~records:table (how Never) ~at_once:64 [ records table [ everything ] ] in
   let rec go found = if Scan.at_end scan then List.concat (List.rev found) else go (Scan.next scan test ~most:max_int :: found) in
   let found = go [] in
   Scan.close scan;
@@ -45,7 +52,7 @@ let all txn table ?test () =
 (* what some steps through these entries of an index say of them *)
 let trial txn index ?(backwards = false) ~steps range values =
   let run : Scan.run = { table = index; index = true; prefix = 0; ranges = [ (range, false) ]; values; inside = [] } in
-  let scan = Scan.open_ txn ~records:index (how false) ~at_once:0 [ { backwards; runs = [ run ]; certain = true } ] in
+  let scan = Scan.open_ txn ~records:index (how Never) ~at_once:0 [ { backwards; runs = [ run ]; certain = true } ] in
   let found = Scan.try_ scan ~steps in
   Scan.close scan;
   found

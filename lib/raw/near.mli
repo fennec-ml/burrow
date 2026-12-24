@@ -14,7 +14,6 @@ type way = {
   values : Scan.value list;  (** what is asked of the values in the keys, from the first one on: nothing, if there are no more *)
   frame : Query.Cell.frame;
   points : bool;  (** there is nothing else than points in it *)
-  once : bool;  (** a document can have several entries, and counts the first time *)
   whole : int;  (** a key with so many bytes before the id may have lost its end *)
   behind : (float * string) option;  (** the last document that was given in an earlier search: how {!far} it was, and its key *)
 }

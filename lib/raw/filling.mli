@@ -10,11 +10,11 @@ val clear : t -> unit
 
 (** {2 Taking them in} *)
 
-val take : t -> Scan.t -> Query.Key.spec -> Raw.t list
+val take : t -> Scan.t -> Query.Key.spec -> Beside.ids -> Raw.t list
 (** The entries of the next batch of documents, but for those that it gives back: C cannot decide what they have, or whether they
     are in a partial index. *)
 
-val add : t -> key:string -> id:string -> unit
+val add : t -> key:string -> id:string -> beside:string -> unit
 (** An entry of one of those. *)
 
 val last : t -> string
@@ -51,7 +51,7 @@ val now : t -> string * string
 
 (** {2 What is written in one transaction} *)
 
-val take_new : t -> Query.Key.spec -> id:string -> string -> bool
+val take_new : t -> Query.Key.spec -> Beside.ids -> id:string -> string -> bool
 (** The entries of an encoded document that is about to be written. [false] if C cannot decide what they are: they are to be
     {!add}ed then. *)
 

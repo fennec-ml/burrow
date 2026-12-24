@@ -29,7 +29,7 @@ let passing txn docs t =
   go docs
 
 let scanned txn table ?(certain = false) t =
-  let scan = Scan.open_ txn ~records:table (how false) ~at_once:256 [ { (records table [ everything ]) with certain } ] in
+  let scan = Scan.open_ txn ~records:table (how Never) ~at_once:256 [ { (records table [ everything ]) with certain } ] in
   Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> Calculate.follow t scan)
 
 let fill txn table docs = List.iteri (fun n doc -> L.put txn table (key n) (Codec.encode doc)) docs

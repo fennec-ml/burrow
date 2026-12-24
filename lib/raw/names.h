@@ -25,6 +25,8 @@
 #define fits burrow_fits
 #define let_go burrow_let_go
 #define size_of burrow_size_of
+/* beside.h */
+#define put_beside burrow_put_beside
 /* column.h */
 #define column_add burrow_column_add
 #define column_at burrow_column_at

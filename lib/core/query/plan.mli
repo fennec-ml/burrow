@@ -48,7 +48,6 @@ type 'i nearest = {
   beside : value list;  (** as the values of a scan *)
   frame : Cell.frame;
   points : bool;  (** there is nothing else than points in it *)
-  again : bool;  (** a document can come up more than once *)
   certain : bool;  (** the keys say all that is asked for beside the place *)
 }
 

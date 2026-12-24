@@ -8,7 +8,6 @@ type way = {
   values : Scan.value list;
   frame : Cell.frame;
   points : bool;
-  once : bool;
   whole : int;
   behind : (float * string) option;
 }

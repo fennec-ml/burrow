@@ -11,19 +11,22 @@ type gathered = { entries : Filling.t; mutable arrays : int list; paths : (strin
 
 let join a b = match (a, b) with [], c | c, [] -> c | _ -> List.map2 ( lor ) a b
 
-let add g (spec : Key.spec) decode raw =
-  let e = Index.entries spec (decode raw) in
+let add g (spec : Key.spec) ids decode raw =
+  let doc = decode raw and id = Raw.key raw in
+  let e = Index.entries spec doc in
   g.arrays <- join e.arrays g.arrays;
   g.cut <- g.cut || e.cut;
   List.iter (fun (path, what) -> Hashtbl.replace g.paths path (what lor Option.value ~default:0 (Hashtbl.find_opt g.paths path))) e.paths;
-  List.iter (fun key -> Filling.add g.entries ~key ~id:(Raw.key raw)) e.keys
+  let beside = Index.beside spec ids ~id e doc in
+  List.iter (fun key -> Filling.add g.entries ~key ~id ~beside) e.keys
 
 (* the entries of the next documents, and where to go on *)
 let gather (w : _ Catalog.work) c (spec : Key.spec) g ~from ~share =
   Option.bind (Catalog.table w c) @@ fun records ->
-  let scan, close = Store.walk w.txn records ~certain:(spec.partial = None) { lo = from; hi = None } and decode = Raw.decode ?only:(Key.reads spec) in
+  let scan, close = Store.walk w.txn records ~certain:(spec.partial = None) { lo = from; hi = None } and decode = Entries.decode spec in
+  let ids = Place.ids w c in
   while not (Scan.at_end scan || Scan.documents scan >= at_a_time || Filling.bytes g.entries > share) do
-    List.iter (add g spec decode) (Filling.take g.entries scan spec);
+    List.iter (add g spec ids decode) (Filling.take g.entries scan spec ids);
     Catalog.keep_pace w
   done;
   let next = if Scan.at_end scan then None else Some (Filling.last g.entries ^ "\000") in

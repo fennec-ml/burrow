@@ -47,8 +47,8 @@ void let_go(questions *q);
    behind all. Nobody knows it of cells, and of a key that may have lost its end. */
 typedef struct { size_t shared; const MDB_val *bound; int unknown; } border;
 
-/* Whether the values in the key are what first..last say. One that may have lost its end is left to the selector. */
-enum answer fits(const questions *q, uint32_t first, uint32_t last, const entry *e, int backwards, border *to);
+/* Whether the values of a key, without its id, are what first..last say. One that may have lost its end is left to the selector. */
+enum answer fits(const questions *q, uint32_t first, uint32_t last, MDB_val values, int backwards, border *to);
 
 #define for_each(x, l) for (value l_##x = (l), x; l_##x != Val_emptylist && (x = Field(l_##x, 0), 1); l_##x = Field(l_##x, 1))
 

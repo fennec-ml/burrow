@@ -25,6 +25,9 @@ type entries = {
 
 val entries : Query.Key.spec -> Bson.t -> entries
 
+val beside : Query.Key.spec -> Beside.ids -> id:string -> entries -> Bson.t -> string
+(** What stands beside each of these keys of the document, which are followed by this id. *)
+
 val change : Query.Key.spec -> Bson.t option -> Bson.t option -> entries * entries
 (** Those of a document as it was and as it is, see {!Query.Key.change}. *)
 

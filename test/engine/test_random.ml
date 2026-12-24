@@ -39,7 +39,7 @@ let next = ref 0
 let new_id () : Bson.t =
   incr next;
   match Random.int 8 with
-  | 0 -> String (Printf.sprintf "%d%s" !next (String.make 600 'i'))
+  | 0 -> String (Printf.sprintf "%d%s" !next (String.make (pick [ 600; 50 + Random.int 20 ]) 'i'))
   | 1 -> Document [ ("n", Int !next) ]
   | 2 -> Float (float_of_int !next +. 0.5)
   | _ -> Int !next
@@ -86,7 +86,9 @@ let rec selector depth : Bson.t =
   | _ -> d (uniq (List.init (1 + Random.int 3) (fun _ -> (field (), condition ()))))
 
 let change () =
-  match Random.int 6 with
+  match Random.int 7 with
+  (* the same values in another order *)
+  | 6 -> l [ d [ ("$replaceWith", d (List.map (fun name -> (name, s ("$" ^ name))) (List.sort (fun _ _ -> Random.int 3 - 1) ("_id" :: fields)))) ] ]
   | 0 | 1 | 2 -> set [ (pick fields, value ()) ]
   | 3 -> d [ ("$unset", d [ (pick fields, i 1) ]) ]
   | 4 -> d (some_fields value)
@@ -193,7 +195,10 @@ let run_one name indexes seed ~arrays ~long ~together =
            let one = Minimongo.fetch (Minimongo.find m ~selector:q ~sort:(d [ ("_id", up) ]) ()) in
            let multi = multi && not (List.exists (fun (k, _) -> k.[0] <> '$') (Bson.fields u)) in
            (* which one is changed is up to the index, so it is named *)
-           let q = if multi then q else match one with x :: _ -> d [ ("_id", Option.get (Bson.get x "_id")) ] | [] -> q in
+           let id = match one with x :: _ -> Bson.get x "_id" | [] -> None in
+           let q = match id with Some id when not multi -> d [ ("_id", id) ] | _ -> q in
+           (* a number stays the same one with another type *)
+           let u = match (u, id) with Document ((name, _) :: _ as fields), Some (Int n) when name.[0] <> '$' && Random.bool () -> d (("_id", Bson.Float (float n)) :: fields) | _ -> u in
            match try_ (fun () -> whole (fun tx -> Engine.update db ?tx c ~multi ~upsert:false q u)) with
            | Ok (a : Engine.updated) -> (
              match try_ (fun () -> Minimongo.update m ~multi q u) with

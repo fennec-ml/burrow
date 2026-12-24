@@ -65,7 +65,7 @@ let tried (w : _ Catalog.work) records scan ~entries ~steps : Plan.reads =
   match if List.compare_length_with runs 1 = 0 then runs else List.filter has_some (List.filteri (fun i _ -> i < 8) runs) with
   | [] -> { read = entries; fit = entries }
   | (run, range) :: _ ->
-    let how = { Scan.once = false; each = 0; nulls = 0; whole = Index.whole (Entries ()) } in
+    let how = { Scan.once = Never; each = 0; nulls = 0; whole = Index.whole (Entries ()) } in
     let only = { scan with runs = [ { run with ranges = [ range ] } ] } in
     let trial, close = Store.scan w.txn ~records ~how ~at_once:0 [ part w records [ only ] ] in
     let { Scan.read; fit; all } = Scan.try_ trial ~steps in
@@ -172,13 +172,18 @@ let whole (plan : plan) = if plan.exact then max_int else Index.whole (Entries (
 
 let scan (w : _ Catalog.work) records ?at_once ({ plan; look } : t) =
   let parts = if plan.merged then [ plan.scans ] else List.map (fun s -> [ s ]) plan.scans in
-  let once = List.exists (fun (s : _ Plan.scan) -> s.once) plan.scans in
+  let once : Scan.once =
+    match plan.scans with
+    | scans when not (List.exists (fun (s : _ Plan.scan) -> s.once) scans) -> Never
+    | [ { source = Entries _; _ } ] -> If_several
+    | _ -> Always
+  in
   let tell look scan = Effort.read look (Scan.passed scan) ~documents:(Scan.documents scan) in
   Store.scan w.txn ~records ~how:{ once; each = plan.each; nulls = plan.nulls; whole = whole plan } ?at_once ?ending:(Option.map tell look) (List.map (part w records) parts)
 
 let nearest (w : _ Catalog.work) records ~at_once ?behind { look; _ } (n : Catalog.index Plan.nearest) centre =
   let way : Near.way =
-    { table = Catalog.to_read w n.index; begins = n.begins; values = n.beside; frame = n.frame; points = n.points; once = n.again;
+    { table = Catalog.to_read w n.index; begins = n.begins; values = n.beside; frame = n.frame; points = n.points;
       whole = Index.whole (Entries n.index); behind }
   in
   let tell look near = Effort.read look [| Near.keys near |] ~documents:(Near.documents near) in

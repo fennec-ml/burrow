@@ -22,20 +22,21 @@ let text t = List.find_map (fun i -> i.spec.text) t.all
 
 (* ---- writing ---------------------------------------------------------------------------------- *)
 
-let moved ~at ~before ~after ({ spec; entries; arrays; noted; words } as index) =
-  match (before, after) with
-  | Some a, Some b when Key.untouched spec a b -> index
-  | _ ->
-    let was, is = Key.change spec before after in
-    let gained = Key.minus is.keys was.keys in
-    let rest = List.fold_left (fun all key -> Entries.remove key at all) entries (Key.minus was.keys is.keys) in
-    let add all key =
-      try Entries.add ~alone:spec.unique key at all with
-      | Entries.Taken -> Key.duplicate spec (Option.fold ~none:[] ~some:(Key.values spec ~of_key:(String.equal key)) after)
-    in
-    let note noted (path, what) = Paths.update path (fun known -> Some (what lor Option.value ~default:0 known)) noted in
-    { spec; entries = List.fold_left add rest gained; arrays = (if is.arrays = [] then arrays else List.map2 ( lor ) arrays is.arrays);
-      noted = List.fold_left note noted is.paths; words = Option.map (fun words -> Text_entries.moved spec words ~at ~before ~after) words }
+let moved ~at ~before ~after { spec; entries; arrays; noted; words } =
+  let was, is = Key.change spec before after in
+  let gained = Key.minus is.keys was.keys in
+  let rest = List.fold_left (fun all key -> Entries.remove key at all) entries (Key.minus was.keys is.keys) in
+  let add all key =
+    try Entries.add ~alone:spec.unique key at all with
+    | Entries.Taken -> Key.duplicate spec (Option.fold ~none:[] ~some:(Key.values spec ~of_key:(String.equal key)) after)
+  in
+  let note noted (path, what) = Paths.update path (fun known -> Some (what lor Option.value ~default:0 known)) noted in
+  { spec; entries = List.fold_left add rest gained; arrays = (if is.arrays = [] then arrays else List.map2 ( lor ) arrays is.arrays);
+    noted = List.fold_left note noted is.paths; words = Option.map (fun words -> Text_entries.moved spec words ~at ~before ~after) words }
+
+let move all ~at ~before ~after =
+  let touches = match (before, after) with Some a, Some b -> Key.touches a b | _ -> Fun.const true in
+  List.map (fun index -> if touches index.spec then moved ~at ~before ~after index else index) all
 
 (* ---- reading ---------------------------------------------------------------------------------- *)
 
@@ -154,7 +155,7 @@ let rec find all ~collation ~ids ~docs ?scored selector order ~reading ~wanted =
 
 (* ---- the whole ---------------------------------------------------------------------------------- *)
 
-let rec make all = { all; move = (fun ~at ~before ~after -> make (List.map (moved ~at ~before ~after) all)); find = find all }
+let rec make all = { all; move = (fun ~at ~before ~after -> make (move all ~at ~before ~after)); find = find all }
 
 let add t (spec : Key.spec) docs =
   let words = Text_entries.none spec in
