@@ -23,8 +23,7 @@ static int compare_inside(raw a, raw b, value letters, buffer *written, int *c, 
     field f, g;
     const int more = next(&x, &f), also = next(&y, &g);
     if (more == BROKEN || also == BROKEN) return 0;
-    *c = (more == FOUND) - (also == FOUND);
-    if (*c || more == END) return 1;
+    if (more != FOUND || also != FOUND) { *c = (more == FOUND) - (also == FOUND); return 1; }
     if (a.type == DOCUMENT) {
       if ((*c = raw_rank(f.value.type) - raw_rank(g.value.type))) return 1;
       if ((*c = compare_text(f.name, f.name_size, g.name, g.name_size))) return 1;

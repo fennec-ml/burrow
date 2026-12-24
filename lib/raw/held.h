@@ -7,6 +7,10 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+/* for GCC these say of their functions that they are like malloc, by its name, which is another one below */
+#include <caml/memory.h>
+#include <caml/misc.h>
+
 #if defined(__APPLE__)
 #include <malloc/malloc.h>
 #define malloc_usable_size malloc_size

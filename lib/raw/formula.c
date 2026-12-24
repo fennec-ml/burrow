@@ -50,7 +50,7 @@ static const among *among_these(const slot *array, uint32_t *n, arena **all) {
   if (!keys || !a) return NULL;
   r = inside(all_of_them);
   for (uint32_t i = 0; i < *n; i++) {
-    next(&r, &f);
+    if (next(&r, &f) != FOUND) return NULL;
     keys[i] = as_slot(f.value);
     if (!as_key(&keys[i], 0)) return NULL;
   }
