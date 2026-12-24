@@ -22,7 +22,9 @@ let is_in_sample t = t.sample_rate >= 1. || Random.float 1. < t.sample_rate
 let is_told t ~slow = t.log_level > 0 || (slow && t.slow_ms <> None)
 let usual_expire_seconds = 60
 
-let usual ?slow_ms ?(command_memory = 1024 * 1024 * 1024) ~transaction_memory () =
+(* MongoDB has half of the memory for its cache, and what is not committed has to fit into a part of that. *)
+let usual ?slow_ms ?command_memory ~memory () =
+  let command_memory = Option.value ~default:(min (1024 * 1024 * 1024) (memory / 2)) command_memory and transaction_memory = memory / 4 in
   { log_level = 0; quiet = false; slow_ms; sample_rate = 1.; transaction_seconds = 60; lock_ms = 5000; cursor_ms = 600_000; expire_seconds = usual_expire_seconds;
     sha1_rounds = Scram.usual Sha1; sha256_rounds = Scram.usual Sha256; localhost_exception = true; needs_version = false; command_memory;
     transaction_memory; changed = Eio.Condition.create () }

@@ -98,9 +98,9 @@ by itself. Without them it is three days, and no more than a gigabyte. Pre- and 
    else writes to its database until it is there.}
 {- A transaction stays within one database: what it asks of a second one is refused (263).}
 {- What a transaction writes is in memory until it commits. One may have a gigabyte for that, in which each new document counts twice, and all together a
-   quarter of the machine's memory. Who goes beyond it is refused (388).}
-{- A command may take a gigabyte of memory, and is refused then (146). A single stage has no limit of its own, and [allowDiskUse] makes no difference, for nothing
-   is sorted or grouped in files.}
+   quarter of the memory that the server may have, which in a container is what that has been given. Who goes beyond it is refused (388).}
+{- A command may take a gigabyte of memory, or half of what there is if that is less, and is refused then (146). A single stage has no limit of its own, and
+   [allowDiskUse] makes no difference, for nothing is sorted or grouped in files.}
 {- A database has at most 4096 collections and indexes.}
 {- [serverStatus] and its like tell what there is to tell, and that is nothing of WiredTiger.}
 {- A [collation] can name all languages that MongoDB has. Four rare orders are refused: Chinese by [big5han], [gb2312han] and [zhuyin], and Korean by [searchjl].}

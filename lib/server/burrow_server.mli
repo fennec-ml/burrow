@@ -66,7 +66,7 @@ val serve :
     @param max_connections more at a time are turned away: 10 000 if it is not given, and never more than four fifths of the files that this process may have
     open (see [ulimit -n]), for its databases need some as well
     @param max_command_memory the bytes that one command may make this process grow by, as a group with millions of keys does, before it is
-    refused with MongoDB's number for that (146). 1 GB, if it is not given
+    refused with MongoDB's number for that (146). If it is not given that is 1 GB, or half of the memory that the process may have if that is less
     @param test_commands clients can make commands fail with [configureFailPoint], as with [enableTestCommands] of a mongod: to
     see how a program bears it, see {!Failing}. Nothing for an endpoint that others use
     @param on_event hears of connections, logins, refusals, and commands that took [slow_ms] or longer *)

@@ -193,10 +193,24 @@ let%test_unit "how long the commands of a collection take, once somebody has ask
   is "the delete" "latencyStats.writes.ops" (long 1L) after;
   is "whole collections were read" "queryExecStats.collectionScans" (d [ ("total", long 1L); ("nonTailable", long 1L) ]) (stats "queryExecStats")
 
+let%test_unit "what a process may have of the memory" =
+  let limit files = Machine.limit_by (fun name -> List.assoc_opt name files) in
+  let expect what expected files = check_eq what ~show:string_of_int ~expected ~got:(limit files) in
+  let version_2 path = ("/proc/self/cgroup", "0::" ^ path ^ "\n") in
+  expect "nobody says anything" Machine.memory [];
+  expect "a container is the root of its groups" 67_108_864 [ version_2 "/"; ("/sys/fs/cgroup/memory.max", "67108864\n") ];
+  expect "it has no limit" Machine.memory [ version_2 "/"; ("/sys/fs/cgroup/memory.max", "max\n") ];
+  expect "the smallest of those around it" 1_000_000
+    [ version_2 "/system.slice/burrow.service"; ("/sys/fs/cgroup/system.slice/burrow.service/memory.max", "2000000\n");
+      ("/sys/fs/cgroup/system.slice/memory.max", "1000000\n"); ("/sys/fs/cgroup/memory.max", "max\n") ];
+  expect "the first version of groups" 5_000_000
+    [ ("/proc/self/cgroup", "12:pids:/docker/a\n4:cpu,memory:/docker/a\n1:name=systemd:/docker/a\n"); ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "5000000\n") ];
+  expect "which has a number for none" Machine.memory [ ("/proc/self/cgroup", "4:memory:/\n"); ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "9223372036854771712\n") ]
+
 let%test_unit "the machine" =
   with_client @@ fun _ run ->
   let host = run [ ("hostInfo", i 1) ] in
-  check "its name and its memory" (match (get "os.type" host, get "system.memSizeMB" host) with String ("Darwin" | "Linux"), Int64 n -> n > 256L | _ -> false);
+  check "its name and its memory" (match (get "os.type" host, get "system.memSizeMB" host, get "system.memLimitMB" host) with String ("Darwin" | "Linux"), Int64 n, Int64 limit -> n >= limit && limit > 256L | _ -> false);
   let memory = run [ ("serverStatus", i 1) ] in
   check "what it takes of that" (match (get "mem.resident" memory, get "mem.virtual" memory) with Int r, Int v -> 0 < r && r < v | _ -> false);
   is "no connections to others" "totalInUse" (i 0) (run [ ("connPoolStats", i 1) ])

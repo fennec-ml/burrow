@@ -11,6 +11,12 @@ val system : system
 val memory : int
 (** Bytes, all there are. *)
 
+val limit : int
+(** And those that this process may have, which can be fewer in a container. *)
+
+val limit_by : (string -> string option) -> int
+(** By what is in these files, of which some may not be there. {!limit} is by those of the machine. *)
+
 val cores : int
 (** Those that this process may use. *)
 

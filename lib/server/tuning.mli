@@ -31,5 +31,6 @@ val is_in_sample : t -> bool
 val is_told : t -> slow:bool -> bool
 (** Whether the one who opened the endpoint hears of such a command. *)
 
-val usual : ?slow_ms:int -> ?command_memory:int -> transaction_memory:int -> unit -> t
-(** As MongoDB has them. It has no limit for a whole command, but one for each part of it; here that is 1 GB. *)
+val usual : ?slow_ms:int -> ?command_memory:int -> memory:int -> unit -> t
+(** As MongoDB has them where a process may have so many bytes of memory. It has no limit for a whole command, but one for each part of it; here that is
+    1 GB, or half of the memory if that is less. *)
