@@ -7,7 +7,7 @@ type by_value = Pipeline.by_value = { at_once : unit -> int; find : Bson.t list 
 
 type host = Pipeline.host = {
   run : vars:Vars.t -> string -> ?asked:string list -> Bson.t list -> Pipeline.t -> Flow.sink -> unit;
-  by_value : vars:Vars.t -> string -> at:string -> ?asked:string list -> Bson.t list -> by_value;
+  by_value : vars:Vars.t -> string -> at:string -> ?asked:string list -> Bson.t list -> by_value option;
   indexes : string -> Key.spec list;
   view : string -> Bson.t list;
   pace : (unit -> unit) option;
@@ -310,6 +310,15 @@ let copied t =
   match t.stages with
   | [ { kind = Change (Some (Fields p)); _ } ] when (not t.scored) && (not t.leaves) && t.asked = None && Projection.copies p -> Some p
   | _ -> None
+
+let condition t = match t.stages with [ { kind = Match { asks; _ }; _ } ] when not t.scored -> Some asks | _ -> None
+
+let apart t =
+  if t.scored || t.leaves || t.again || t.asked <> None then None
+  else Some (List.map (fun stage -> (Bson.Document [ (stage.name, stage.spec) ], with_stages t [ stage ])) t.stages)
+
+let looked_for = Join.wanted
+let who_has = Join.who_has
 
 let is_near t = match t.stages with { kind = Near _; _ } :: _ -> true | _ -> false
 let is_by_text t = begins_with_text t.stages

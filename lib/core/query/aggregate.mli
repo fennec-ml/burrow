@@ -40,8 +40,8 @@ type host = Pipeline.host = {
       (** What [$lookup] and its like do with another collection: all documents of it that meet these conditions go through these stages, which are
           a {!part} of the pipeline, and into the sink. The variables have the values of now. If only some fields of what comes out are [asked]
           for, others need not be there. *)
-  by_value : vars:Vars.t -> string -> at:string -> ?asked:string list -> Bson.t list -> by_value;
-      (** The same for many that each look for the documents that have some value there, and meet these conditions. *)
+  by_value : vars:Vars.t -> string -> at:string -> ?asked:string list -> Bson.t list -> by_value option;
+      (** The same for many that each look for the documents that have some value there, and meet these conditions; or [None] if each has to ask alone. *)
   indexes : string -> Key.spec list;  (** those of another collection *)
   view : string -> Bson.t list;  (** the stages by which another one is a view, down to a collection that is none *)
   pace : (unit -> unit) option;  (** called for each document that a stage gives, by who wants to end what takes too long, or let others go on *)
@@ -122,6 +122,18 @@ val fields : t -> string list option
 val grouping : t -> (stage list * Grouping.t * t) option
 (** If there is a [$group] or a [$count] that can be done where the documents lie, and nothing before it but stages that let a document through or make
     another one of it: these, the group, and the stages after it. *)
+
+val condition : t -> Matcher.t option
+(** If all it does is to leave out those that do not match. *)
+
+val apart : t -> (Bson.t * t) list option
+(** Its stages, each with what was asked for and as a pipeline of its own; [None] if there is more to do than what they say. *)
+
+val looked_for : Path.t -> Bson.t -> Bson.t list
+(** The values by which a [$lookup] with this [localField] finds others for a document. *)
+
+val who_has : string -> Bson.t list -> Bson.t
+(** The selector for these others, with one of the values at this [foreignField]. *)
 
 val single : t -> Sorter.t -> (Grouping.single * [ `First | `Last ]) option
 (** If it begins with a [$group] for which one document of each group does, given the order in which all come to it: see {!Grouping.val-single}. *)

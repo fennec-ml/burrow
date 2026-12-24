@@ -1,6 +1,6 @@
 type host = {
   run : vars:Vars.t -> string -> ?asked:string list -> Bson.t list -> t -> Flow.sink -> unit;
-  by_value : vars:Vars.t -> string -> at:string -> ?asked:string list -> Bson.t list -> by_value;
+  by_value : vars:Vars.t -> string -> at:string -> ?asked:string list -> Bson.t list -> by_value option;
   indexes : string -> Key.spec list;
   view : string -> Bson.t list;
   pace : (unit -> unit) option;
@@ -177,14 +177,19 @@ let flow t host = Flow.compose (flows t host)
 let meeting ~vars conditions stages = if conditions = [] then stages else matching ~vars conditions :: stages
 let over host docs ~vars ?asked:_ conditions stages out = Flow.feed (docs ()) (flow (meeting ~vars conditions stages) host out)
 
-let alone = { at_once = Fun.const 1; find = List.map (Fun.const None) }
-let each_alone ~vars:_ _ ~at:_ ?asked:_ _ = alone
+let each_alone ~vars:_ _ ~at:_ ?asked:_ _ = None
 
 let among documents =
-  let rec host = { run = (fun ~vars name -> let docs = documents name in over host (fun () -> docs) ~vars); by_value = each_alone; indexes = Fun.const []; view = Fun.const []; pace = None } in
+  let rec host =
+    { run = (fun ~vars name -> let docs = documents name in over host (fun () -> docs) ~vars);
+      by_value = each_alone;
+      indexes = Fun.const [];
+      view = Fun.const [];
+      pace = None }
+  in
   host
 
-let rec nobody = { run = (fun ~vars _ -> over nobody (fun () -> Seq.empty) ~vars); by_value = each_alone; indexes = (fun _ -> []); view = (fun _ -> []); pace = None }
+let nobody = among (Fun.const Seq.empty)
 
 (* ---- for who has the documents --------------------------------------------------------------------------- *)
 

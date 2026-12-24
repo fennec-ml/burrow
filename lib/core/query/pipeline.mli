@@ -12,8 +12,8 @@ type host = {
   run : vars:Vars.t -> string -> ?asked:string list -> Bson.t list -> t -> Flow.sink -> unit;
       (** All documents of another collection that meet these conditions go through these stages, and into the sink. The variables have the
           values of now. If only some paths of what comes out are [asked] for, the rest need not be there. *)
-  by_value : vars:Vars.t -> string -> at:string -> ?asked:string list -> Bson.t list -> by_value;
-      (** For many that each look for the documents that have some value there, and meet these conditions. *)
+  by_value : vars:Vars.t -> string -> at:string -> ?asked:string list -> Bson.t list -> by_value option;
+      (** For many that each look for the documents that have some value there, and meet these conditions; or [None] if each has to ask alone. *)
   indexes : string -> Key.spec list;  (** those of another collection *)
   view : string -> Bson.t list;  (** the stages by which another one is a view, down to a collection that is none *)
   pace : (unit -> unit) option;  (** called for each document that a stage gives *)
@@ -111,9 +111,6 @@ val among : (string -> Bson.t Seq.t) -> host
 
 val nobody : host
 (** Who has no other collections. *)
-
-val alone : by_value
-(** Each has to ask by itself. *)
 
 val paths : ?asked:string list -> t -> string list option
 (** What it asks for, as {!Expr.paths} says it; [None] for the whole document.

@@ -1,6 +1,7 @@
 type way = { records : Burrow_lmdb.dbi; entries : Burrow_lmdb.dbi option }
 
-(* As many as one call finds, from this key on, and behind this entry of it if that is not empty. It counts them for each key, and says where the next call goes on. *)
+(* As many as one call finds, from this key on, and behind this entry of it if that is not empty. It counts them for each key, and says where the next call goes
+   on. *)
 external some : Burrow_lmdb.txn -> way -> string array -> int array -> int * string -> Raw.t list * (int * string) = "burrow_keyed_some"
 
 let rec split n found into = match found with raw :: rest when n > 0 -> split (n - 1) rest (raw :: into) | _ -> (List.rev into, found)

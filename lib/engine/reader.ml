@@ -960,7 +960,7 @@ and host w =
     | Some (c, []) -> if Catalog.series w c = None then Key.id_in c.collation :: indexes w c else indexes w c
     | _ -> []
   in
-  { run = other w; by_value = by_value w; indexes = indexes_of; view = (fun name -> Option.fold ~none:[] ~some:snd (below name)); pace = w.pace }
+  { run = other w; by_value = asked_by_value w; indexes = indexes_of; view = (fun name -> Option.fold ~none:[] ~some:snd (below name)); pace = w.pace }
 
 (* One collation is for all that is read, whatever the other collections have. And each says of its own documents what is asked of any. *)
 and other w ~(vars : Vars.t) name =
@@ -980,7 +980,8 @@ and other w ~(vars : Vars.t) name =
       if Aggregate.is_by_text own || List.exists Text_index.is_asked_in conditions then Text_index.not_first ();
       ignore (aggregate ~is_part:true ~vars ~into w c (Aggregate.part ?asked ~after:(view, conditions) ~vars stages))
 
-(* Each asks a view or a time series alone. So it does if an index can know something of the other conditions, for that can be better for some of the values. *)
+(* Who has which value there: for many together, and for one by a query of its own. Each asks a view or a time series alone. So it does if an index can know
+   something of the other conditions, for that can be better for some of the values. *)
 and by_value w ~(vars : Vars.t) name ~at ?asked conditions =
   let query conditions =
     let selector = match conditions with [ one ] -> one | several -> Bson.Document [ ("$and", Array several) ] in
@@ -995,13 +996,42 @@ and by_value w ~(vars : Vars.t) name ~at ?asked conditions =
   let is_known (c : Catalog.collection) own =
     at <> "_id" && Option.fold ~none:true ~some:(fun paths -> List.exists (knows paths) (Key.id_in c.collation :: indexes w c)) (Matcher.paths own)
   in
-  let found = Option.map (Views.below w) (Catalog.find w name) in
-  match (found, Option.bind found (fun (c, _) -> Catalog.table w c)) with
+  let below = Option.map (Views.below w) (Catalog.find w name) in
+  match (below, Option.bind below (fun (c, _) -> Catalog.table w c)) with
   | Some (c, []), Some records when Option.is_none (Catalog.series w c) && not (Option.fold ~none:false ~some:(is_known c) own) ->
     let plan v = planned Way.plan w c records (query (Document [ (at, Document [ ("$eq", v) ]) ] :: conditions)) in
-    let t = By_value.make w c records ?collation:vars.collation ?only:asked ?meets:(Option.map (meets w) own) ~plan () in
-    { at_once = (fun () -> By_value.at_once t); find = By_value.find t }
-  | _ -> Aggregate.nobody.by_value ~vars name ~at conditions
+    let alone values = List.concat (List.of_seq (found w c (query (Aggregate.who_has at values :: conditions)))) in
+    Some (By_value.make w c records ?collation:vars.collation ?only:asked ?meets:(Option.map (meets w) own) ~plan (), alone)
+  | _ -> None
+
+and asked_by_value w ~vars name ~at ?asked conditions =
+  let those (t, _) = { Aggregate.at_once = (fun () -> By_value.at_once t); find = By_value.find t } in
+  Option.map those (by_value w ~vars name ~at ?asked conditions)
+
+(* What fills in what documents refer to, if nothing else is to be done with them and an index leads to all of that. *)
+and populated (w : _ Catalog.work) ~(vars : Vars.t) stages =
+  let host = host w in
+  let run stage docs = Aggregate.run ~host stage (List.to_seq docs) in
+  let query projection = { (first ~vars { selector = Document []; sort = Document []; skip = 0; limit = None }) with projection } in
+  (* each has its own memory, for it can still read what the one before it has made *)
+  let with_memory f batches =
+    let joined = Joined.create () in
+    let (_ : unit -> unit) = Store.hold w.txn (fun () -> Joined.close joined) in
+    f ~joined batches
+  in
+  let through : Populate.step -> _ = function
+    | Match asks -> let meets = meets w asks in Some (Seq.map (List.filter meets))
+    | Show projection -> Option.map (fun shown -> with_memory (Populate.shown (Shown.encode shown))) (Shown.of_query (query projection))
+    | Join join ->
+      let is_led = List.exists (Key.leads_to ?collation:vars.collation join.foreign) (host.indexes join.from) in
+      if is_led then Option.map (fun (found, alone) -> with_memory (Populate.through join found ~alone ~run)) (by_value w ~vars join.from ~at:join.foreign [])
+      else None
+  in
+  let rec all = function
+    | [] -> Some Fun.id
+    | step :: rest -> Option.bind (through step) (fun first -> Option.map (fun rest batches -> rest (first batches)) (all rest))
+  in
+  Option.bind (Populate.of_stages stages) all
 
 (* What one reads for all of these parts, and what each has found of it. Those that calculate go through each document together. *)
 and in_one_pass (w : _ Catalog.work) ~(vars : Vars.t) ~passing batches parts ~others =
@@ -1145,11 +1175,18 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into ?written (w
       | None -> for_groups ?collation:vars.collation ~wanted ~counting:true w c q rest
     in
     let alone batches = run rest (Chain.decoded ?only:(if series = None then only else None) batches) in
+    (* what is only to be written, and which stages do that without looking at a document *)
+    let writes stages =
+      match written with
+      | Some written when into = None && not (Option.fold ~none:false ~some:Effort.counts_stages effort) ->
+        let through = if Aggregate.is_empty stages then Some Fun.id else populated w ~vars stages in
+        Option.map (fun through batches -> Store.briefly w.txn (fun () -> Seq.iter written (limited_to most (through batches))); []) through
+      | _ -> None
+    in
     let left stages (found : Chain.found) =
-      match (found, written) with
-      | Written batches, Some written when Aggregate.is_empty stages && into = None -> Seq.iter written (limited_to most batches); []
-      | Written batches, _ -> run stages (Chain.decoded ?only:(Aggregate.paths stages) batches)
-      | Made docs, _ -> run stages docs
+      match found with
+      | Written batches -> ( match writes stages with Some write -> write batches | None -> run stages (Chain.decoded ?only:(Aggregate.paths stages) batches))
+      | Made docs -> run stages docs
     in
     match if in_parts q then None else Aggregate.grouping rest with
     | Some (front, by, after) ->
@@ -1161,7 +1198,11 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into ?written (w
       in
       let wanted : Calculation.wanted = Grouped (front, by) in
       calculated w ~passing:(series <> None) q (beginning wanted) ~wanted ~alone ~give
-    | None -> run rest (documents ?only ?collation:vars.collation ?near w c q rest))
+    | None -> (
+      let is_plain = series = None && near = None && not (q.scored || Observer.looks_beside q) in
+      match if is_plain then writes rest else None with
+      | Some write -> write (found w c q)
+      | None -> run rest (documents ?only ?collation:vars.collation ?near w c q rest)))
 
 (* what of the collection is asked *)
 let asked w c (q : Observer.query) =

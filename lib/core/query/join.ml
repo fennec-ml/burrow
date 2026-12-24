@@ -67,6 +67,10 @@ let looks_for path doc =
   Path.keys path doc (function Some v when v != Path.empty -> l := v :: !l | _ -> ());
   !l
 
+(* and one without the field looks for null *)
+let wanted path doc = match looks_for path doc with [] -> [ Bson.Null ] | keys -> keys
+let who_has field keys = having field keys
+
 let field ?wrong : string reader = fun o at ->
   match string ?wrong o at with None | Some "" -> None | Some path -> ignore (Path.names path); Some path
 
@@ -127,7 +131,7 @@ type by = { field : string; keys : Bson.t -> Bson.t list option; values : Bson.t
 
 let by_fields local foreign =
   let path = Path.parse local in
-  let keys doc = Some (match looks_for path doc with [] -> [ Bson.Null ] | keys -> keys) in
+  let keys doc = Some (wanted path doc) in
   { field = foreign; keys; values = equalities (Path.parse foreign); is_said = false }
 
 (* What the conditions compare with something that is known before a document is looked at, and is another value for each one that looks for others. *)
@@ -228,9 +232,8 @@ let lookup context spec =
         List.map answer looking
     in
     (* or each value once, where an index leads to who has it *)
-    let by_value by =
-      let { Pipeline.at_once; find } = host.by_value ~vars:(now vars) (Option.get from) ~at:by.field ?asked:(Pipeline.paths ?asked behind) own in
-      let rest = through behind and alone = lazy (alone ?by:(if by.is_said then None else Some by) ()) in
+    let by_value by ~alone { Pipeline.at_once; find } =
+      let rest = through behind and alone = lazy (alone ()) in
       (* the first one is often the only one, and what it has found is not kept before there is another *)
       let first = ref None and answers = lazy (answers ()) in
       let look doc =
@@ -285,7 +288,11 @@ let lookup context spec =
     | by :: _ when is_the_same && not (List.exists is_led joined) ->
       fun out -> Flow.batches ~size:(Flow.growing ~most:4096 ()) (if has_path by then by_path by else together by) out
     | _ :: _ when is_the_same && needs_all && List.exists (fun by -> is_led by && is_all_there_is by) joined ->
-      fun out -> by_value (List.find (fun by -> is_led by && is_all_there_is by) joined) out
+      fun out ->
+        let by = List.find (fun by -> is_led by && is_all_there_is by) joined in
+        let alone = alone ?by:(if by.is_said then None else Some by) in
+        let together = host.by_value ~vars:(now vars) (Option.get from) ~at:by.field ?asked:(Pipeline.paths ?asked behind) own in
+        (match together with Some those -> by_value by ~alone those | None -> Flow.map (alone ())) out
     | [] when is_the_same && not (compared <> [] || (is_near && varies (Array pipeline))) -> fun out -> Flow.map (once ()) out
     | _ -> fun out -> Flow.map (alone ?by:(List.find_opt (fun by -> not by.is_said) joined) ()) out
 
