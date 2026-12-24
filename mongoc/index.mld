@@ -1,9 +1,11 @@
 {0 burrow-mongoc}
 
 A MongoDB server behind {!Burrow_db}, the interface that Burrow has for every kind of database. A program that began with a file goes on with a replica set
-or Atlas, and nothing changes but its address:
+or Atlas, and nothing changes but its address. This one links [burrow.db], [burrow-mongoc] and [eio_main]:
 
 {[
+  open Burrow_core
+
   let () = Burrow_mongoc.install ()
 
   let () =
