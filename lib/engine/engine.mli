@@ -137,8 +137,7 @@ val verbatim : session -> (session -> 'a) -> 'a
 
 val in_all : t list -> ?by:Bson.t -> ((t -> session) -> 'a) -> 'a
 (** What the function writes is there in all of these databases from one moment on or, if it raises, in none, and neither the end of this process nor a
-    power failure can part them. Meanwhile nobody else writes there. If it has written into more than one, this waits for the disk, whether they are
-    [Full] or [Relaxed].
+    power failure can part them. Meanwhile nobody else writes there. With [Full] all of it is on the disk when this returns, and what was read as well.
     @param by as in {!commit_txn}. Then it has one time in all of their logs, and otherwise they come one after the other there, as they are given. *)
 
 val in_order : t list -> t list
@@ -190,6 +189,9 @@ val end_draft : t -> unit
 
 val drafted : t -> int
 (** The bytes of memory that a draft has for what it has written. *)
+
+val has_written : t -> bool
+(** Whether a draft has changed anything. *)
 
 val now : t list -> Clock.time * (t * state) list
 (** What is there in each of these databases, all at the same moment: nothing that was written into one of them later than something that the state of

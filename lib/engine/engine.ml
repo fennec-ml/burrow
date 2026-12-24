@@ -474,13 +474,26 @@ let write_into ts ?by ?(pace = ignore) ?(seen = ignore) f =
   locking (fun () ->
       match body () with
       | exception e -> List.iter (fun (_, w) -> give_up w) !works; raise e
-      | v -> let committed = Eio.Cancel.protect (fun () -> commit_all ?by (as_given ())) in seen (); (v, committed)) each
+      | v ->
+        let states = List.map (fun (t, (w : Write.work)) -> (t, Store.id w.txn - 1)) !works in
+        let committed = Eio.Cancel.protect (fun () -> commit_all ?by (as_given ())) in
+        seen ();
+        (v, committed, List.filter (fun (t, _) -> not (List.mem_assq t committed)) states)) each
 
-let told committed =
-  Eio.Cancel.protect (fun () -> List.iter (fun (t, it) -> after t it) committed);
+(* Of those that were written, one that wants to wait for the disk does it for all. What was only read can be from somebody who is still waiting for the disk,
+   and is not to be lost if what was made of it is not. *)
+let told committed ~read =
+  let waits, others = List.partition (fun (t, _) -> Store.durability t.store = Full) committed in
+  let tell (t, it) = after t it in
+  let is_there (t, it) = Store.is_there t.store it.id in
+  Eio.Cancel.protect (fun () ->
+      (match waits with
+       | first :: rest -> tell first; List.iter is_there rest; List.iter tell (rest @ others)
+       | [] -> List.iter tell others);
+      if committed <> [] then List.iter (fun (t, id) -> Store.confirm t.store id) read);
   List.iter (fun (_, it) -> at it.time) committed
 
-let in_all ts ?by f = let v, committed = write_into ts ?by f in told committed; v
+let in_all ts ?by f = let v, committed, read = write_into ts ?by f in told committed ~read; v
 
 (* ---- many at a time *)
 
@@ -532,6 +545,7 @@ let draft ?at t =
 let of_draft t = match t.draft with Some it -> it | None -> invalid_arg "Engine: this is no draft"
 let states t = Atomic.get t.states
 let drafted t = Draft.bytes (fst (of_draft t))
+let has_written t = Draft.has_written (fst (of_draft t))
 let is_own = Catalog.is_own
 
 let end_draft t =
@@ -1111,7 +1125,8 @@ let is_at_work t = t.expiring || List.exists (fun (c : collection) -> unfinished
 
 (* What they have claimed is free as soon as others can see it, and not only when it is on the disk. *)
 let commit_drafts ts ?by ?pace ?(note = fun _ _ -> ()) () =
-  let written = List.filter (fun (draft, _) -> Draft.has_written draft) (List.map of_draft ts) in
+  let written, others = List.partition (fun (draft, _) -> Draft.has_written draft) (List.map of_draft ts) in
+  let read = List.map (fun (draft, real) -> (real, Draft.began draft)) others in
   let bring session (draft, real) =
     let tx = session real in
     Catalog.accompanied (to_write tx).work ?pace (Draft.bring draft);
@@ -1119,8 +1134,8 @@ let commit_drafts ts ?by ?pace ?(note = fun _ _ -> ()) () =
   in
   let let_go () = List.iter (fun (draft, _) -> Draft.let_go draft) written in
   let all () = write_into (List.map snd written) ?by ?pace ~seen:let_go (fun session -> List.iter (bring session) written) in
-  let (), committed = Fun.protect (fun () -> if written = [] then ((), []) else all ()) ~finally:(fun () -> List.iter end_draft ts) in
-  told committed;
+  let (), committed, unchanged = Fun.protect (fun () -> if written = [] then ((), [], []) else all ()) ~finally:(fun () -> List.iter end_draft ts) in
+  told committed ~read:(unchanged @ read);
   List.iter (fun (_, real) -> watch_expiry real) written
 
 let commit_draft t = commit_drafts [ t ]

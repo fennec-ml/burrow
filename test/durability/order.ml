@@ -17,20 +17,27 @@ let certain_after (events : event array) =
   let all = List.init n Fun.id in
   let is_done k = match events.(k).what with Order_done | Sync_done -> true | _ -> false in
   (* for each place in the record the first of these that has begun behind it *)
-  let first_of ks =
+  let first_of begun ks =
     let found = Array.make (n + 1) never in
-    List.iter (fun k -> found.(events.(k).at) <- min k found.(events.(k).at)) ks;
+    List.iter (fun k -> found.(begun k) <- min k found.(begun k)) ks;
     for k = n - 1 downto 0 do found.(k) <- min found.(k) found.(k + 1) done;
     found
   in
-  let of_files = Hashtbl.create 8 in
-  let of_file name =
-    match Hashtbl.find_opt of_files name with
-    | Some it -> it
-    | None -> let it = first_of (List.filter (fun k -> is_done k && events.(k).name = name) all) in Hashtbl.replace of_files name it; it
+  let of_each_file is begun =
+    let known = Hashtbl.create 8 in
+    let make name = let it = first_of begun (List.filter (fun k -> is k && events.(k).name = name) all) in Hashtbl.replace known name it; it in
+    fun name -> match Hashtbl.find_opt known name with Some it -> it | None -> make name
   in
-  let of_any = first_of (List.filter is_done all) in
-  Array.mapi (fun k (e : event) -> match e.what with Written -> (of_file e.name).(k) | Names_done -> of_any.(k) | _ -> never) events
+  let begun k = events.(k).at in
+  let of_any = first_of begun (List.filter is_done all) in
+  let of_file = of_each_file is_done begun and sent = of_each_file (fun k -> events.(k).what = Sent) Fun.id in
+  let one k (e : event) =
+    match e.what with
+    | Written -> let sent = (sent e.name).(k) in min (of_file e.name).(k) (if sent = never then never else of_any.(sent))
+    | Names_done -> of_any.(k)
+    | _ -> never
+  in
+  Array.mapi one events
 
 (* ---- what is written -------------------------------------------------------------------------------------------------------- *)
 

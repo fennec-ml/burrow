@@ -12,6 +12,9 @@ val kill : Ask.t -> Answer.t
 val commit : Ask.t -> Answer.t
 (** Can be asked again and again. *)
 
+val committed : Ask.t -> string list
+(** The databases that have to be on the disk, so that what was committed last in this session is. *)
+
 val abort : Ask.t -> Answer.t
 
 (** {1 Those of others} *)

@@ -52,25 +52,30 @@ let ends (ask : Ask.t) ~verb f =
   | _ -> Refused.refuse 125 "%s must be run within a transaction" ask.name
 
 (* The answer to a commit can be lost, and then it comes again; also after this process was started anew. *)
-let was_committed (ask : Ask.t) key (s : Session.t) number =
+let committed_before (ask : Ask.t) key (s : Session.t) number =
   match s.last with
-  | Committed -> s.number = number
+  | Committed dbs -> if s.number = number then Some dbs else None
   | Unknown ->
-    let in_there (_, engine) = match Retries.look engine ~session:key () with Some (n, Transaction) -> n = number | _ -> false in
-    List.exists in_there (Burrow.Databases.all ask.server.databases)
-  | Written | Open _ | Aborted -> false
+    let in_there (name, engine) = match Retries.look engine ~session:key () with Some (n, Transaction) when n = number -> Some [ name ] | _ -> None in
+    List.find_map in_there (Burrow.Databases.all ask.server.databases)
+  | Written | Open _ | Aborted -> None
 
 let shown key = Bson.doc [ ("id", Session.id key); ("uid", Binary { subtype = 0; data = Session.owner_of key }) ]
 
 let commit (ask : Ask.t) =
   ends ask ~verb:"a commit" (fun key s number ->
-      if not (was_committed ask key s number) then begin
+      let commit () =
         let by = Bson.doc [ ("txnNumber", Int64 number); ("lsid", shown key) ] and note e tx = Retries.remember e tx ~session:key number Transaction in
         let t = Session.open_transaction s number ask.cmd in
+        let dbs = Transaction.safe_by t in
         Frozen.wait ask.server.frozen ask.running;
-        Transaction.commit t ask.running ~by ~note
-      end;
-      Session.ended s number Committed)
+        Transaction.commit t ask.running ~by ~note;
+        dbs
+      in
+      Session.ended s number (Committed (match committed_before ask key s number with Some dbs -> dbs | None -> commit ())))
+
+let committed (ask : Ask.t) =
+  match Option.bind ask.session (Session.find ask.server.sessions) with Some { last = Committed dbs; _ } -> dbs | _ -> []
 
 let abort (ask : Ask.t) =
   ends ask ~verb:"an abort" (fun _ s number ->

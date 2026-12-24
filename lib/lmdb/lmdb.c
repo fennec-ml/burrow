@@ -101,7 +101,8 @@ static void outgrow(burrow_env *, void *map, size_t size);
 static void end_draft(MDB_txn *);
 static int finish(burrow_env *, MDB_txn *);
 static int settled(burrow_env *);
-static int without_note(burrow_env *, int copy);
+static void not_ready(burrow_env *, uint64_t id);
+static int without_notes(burrow_env *, int copy);
 
 /* As LMDB compares them. Few keys are longer than 16 bytes, and those are looked at by eight. */
 static inline int compare(const MDB_val *key, const MDB_node *node) {

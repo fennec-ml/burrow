@@ -26,7 +26,7 @@
 /* ---- the record ------------------------------------------------------------------------------------------------------ */
 
 /* as in recorder.ml */
-enum { WRITTEN, ORDER_BEGUN, ORDER_DONE, SYNC_BEGUN, SYNC_DONE, NAMES_DONE, REMOVED, SAFE };
+enum { WRITTEN, ORDER_BEGUN, ORDER_DONE, SYNC_BEGUN, SYNC_DONE, SENT, NAMES_DONE, REMOVED, SAFE };
 enum { DATA, NEW, SYNC, DECISION, OTHER };
 
 /* A file of one of the databases in the watched directory, or of the one that it is itself. Its name is from there on. */
@@ -236,7 +236,15 @@ static int take_time(int fd, int begun, int done) {
 int burrow_disk_order(int fd) { return take_time(fd, ORDER_BEGUN, ORDER_DONE); }
 int burrow_disk_sync(int fd) { return take_time(fd, SYNC_BEGUN, SYNC_DONE); }
 
-/* It is known by its data file. */
+int burrow_disk_send(int fd) {
+  enter();
+  const size_t now = atomic_load(&all->number);
+  note(SENT, file_of(fd), (off_t)now, NULL, 0);
+  leave();
+  return broken ? EIO : 0;
+}
+
+/* It is known by its data file. The names are only sent. */
 int burrow_disk_sync_names(const char *dir) {
   enter();
   note(NAMES_DONE, file_in(dir, "data.mdb"), 0, NULL, 0);

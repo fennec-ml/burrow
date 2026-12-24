@@ -7,7 +7,7 @@ type last =
   | Unknown  (** nothing with a number has come yet, since this process began *)
   | Written  (** the number is that of a write which can come again *)
   | Open of Transaction.t * Bson.t  (** with what its first statement {!Stable.asked} *)
-  | Committed
+  | Committed of string list  (** and what it is {!Transaction.safe_by} *)
   | Aborted
 
 type t = private {

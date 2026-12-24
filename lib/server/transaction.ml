@@ -53,6 +53,11 @@ let finish ?(committed = false) t =
 
 let abort t why = match t.busy with Some running -> Running.end_ running 290 why | None -> finish t
 
+(* What it has written is on the disk everywhere as soon as it is there in one of them. What it has only read can be from somebody who did not wait for that. *)
+let safe_by t =
+  let written, read = List.partition (fun (_, draft) -> Engine.has_written draft) t.drafts in
+  List.map fst (List.filteri (fun k _ -> k = 0) written @ read)
+
 (* ---- when there are too many ------------------------------------------------------------------------------------- *)
 
 (* A database has places for 1024 states that somebody reads, and others need some, too. *)

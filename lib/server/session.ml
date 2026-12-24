@@ -1,6 +1,6 @@
 open Query
 
-type last = Unknown | Written | Open of Transaction.t * Bson.t | Committed | Aborted
+type last = Unknown | Written | Open of Transaction.t * Bson.t | Committed of string list | Aborted
 type t = { key : string; lock : Eio.Mutex.t; mutable number : int64; mutable last : last; mutable used : float }
 
 (* ---- names ---------------------------------------------------------------------------------------- *)
@@ -96,13 +96,13 @@ let open_transaction s number cmd =
   match s.last with
   | Open (t, asked) when not (Transaction.is_over t) -> Stable.check_same cmd ~by:"the transaction's first command" asked; t
   | Open _ | Aborted -> Refused.refuse 251 "%s has been aborted." (transaction number)
-  | Committed -> Refused.refuse 256 "%s has been committed." (transaction number)
+  | Committed _ -> Refused.refuse 256 "%s has been committed." (transaction number)
   | Unknown | Written -> unknown s number
 
 let begin_write s number =
   if number < s.number then too_old s number;
   match s.last with
-  | (Open _ | Committed | Aborted) when number = s.number ->
+  | (Open _ | Committed _ | Aborted) when number = s.number ->
     Refused.refuse 217 "Cannot retry a retryable write that has been converted into a transaction"
   | last ->
     let perhaps = number = s.number || last = Unknown in

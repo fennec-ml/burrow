@@ -23,6 +23,7 @@ let begin_ ~name (real : Write.t) claims at =
   | exception e -> Store.abort txn; raise e
 
 let own d = d.own
+let began d = Snapshot.id d.at
 let bytes d = if Atomic.get d.is_over then 0 else Store.drafted d.txn
 let owner d = d.owner
 let let_go d = Claims.release d.claims d.owner

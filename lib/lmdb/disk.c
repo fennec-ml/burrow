@@ -206,13 +206,18 @@ static int ask(int fd, int what) {
 #endif
 
 /* On macOS fsync only hands the data to the disk, which may keep them in a memory of its own and write them in any order. */
-int burrow_disk_sync(int fd) {
+int burrow_disk_send(int fd) {
   int rc;
-#ifdef __APPLE__
-  if (!unknown(rc = ask(fd, F_FULLFSYNC))) return rc;
-#endif
   while ((rc = fdatasync(fd)) == -1 && errno == EINTR) { }
   return rc == -1 ? errno : 0;
+}
+
+int burrow_disk_sync(int fd) {
+#ifdef __APPLE__
+  int rc = ask(fd, F_FULLFSYNC);
+  if (!unknown(rc)) return rc;
+#endif
+  return burrow_disk_send(fd);
 }
 
 int burrow_disk_order(int fd) {

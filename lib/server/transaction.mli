@@ -53,5 +53,8 @@ val commit : t -> Running.t -> by:Bson.t -> note:(Engine.t -> Engine.session -> 
 (** @param note may write something along with it. It is not called for a transaction that only read
     @raise Query.Refused.Refused (112) if others were faster, and then nothing of it is written *)
 
+val safe_by : t -> string list
+(** If all that was written in these databases until it was committed is on the disk, all that it has read and written is there. *)
+
 val abort : t -> string -> unit
 (** At any time, by anyone. A statement that is under way ends with this error. *)

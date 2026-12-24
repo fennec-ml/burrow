@@ -74,6 +74,9 @@ val confirm : t -> int -> unit
 val is_saved : t -> int -> bool
 (** Whether that transaction is on the disk already, as far as somebody has waited for it and this is [Relaxed]. *)
 
+val is_there : t -> int -> unit
+(** It is on the disk, and nobody has to wait for it any more. *)
+
 val durability : t -> durability
 
 val dir : t -> string
@@ -167,8 +170,8 @@ val commit : [ `W ] txn -> int
 
 val decide : (t * [ `W ] txn) list -> unit
 (** What these have written, each into a database of its own, is there from now on in all of them, whatever becomes of this process, or in none if it raises.
-    It is on the disk then, too, if any of them is to be safe from a power failure. What is left to do is to {!commit} each: that waits for nothing, and
-    who reads meanwhile sees some of them as they were. *)
+    A power failure leaves it in all of them or in none, too: so if one of them has it on the disk, it {!is_there} in all. What is left to do is to
+    {!commit} each. Who reads meanwhile sees some of them as they were. *)
 
 val abort : [ `W ] txn -> unit
 (** As {!end_read}. *)

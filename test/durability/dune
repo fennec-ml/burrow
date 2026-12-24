@@ -60,6 +60,16 @@
   (pps hunt.ppx)))
 
 (tests
+ (names test_majority)
+ (modules test_majority)
+ (package burrow)
+ (flags
+  (:standard -open Burrow_core))
+ (libraries burrow burrow.server eio_main hunt.unit recorder threads.posix unix whole)
+ (preprocess
+  (pps hunt.ppx)))
+
+(tests
  (names test_damaged test_pages test_processes)
  (modules test_damaged test_pages test_processes)
  (package burrow)

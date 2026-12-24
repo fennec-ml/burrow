@@ -126,6 +126,7 @@ let rec save t id =
 
 let sync t = within t (fun () -> save t (L.newest t.env))
 let confirm t id = if t.durability = Full then within t (fun () -> save t id)
+let rec is_there t id = let saved = Atomic.get t.saved in if saved < id && not (Atomic.compare_and_set t.saved saved id) then is_there t id
 let is_saved t id = t.durability <> Relaxed || Atomic.get t.saved >= id
 
 let durability t = t.durability
@@ -253,8 +254,7 @@ let commit txn =
 let decide all =
   let ready (_, txn) = end_ txn; txn.writes <- 0; txn.raw in
   let all_ready = Array.of_list (List.map ready all) in
-  Waiting.aside (fun () -> not_failed (guarded (L.prepare all_ready)) (Query.Id.object_id ()));
-  List.iter (fun (t, txn) -> Atomic.set t.saved (L.id txn.raw)) all
+  Waiting.aside (fun () -> not_failed (guarded (L.prepare all_ready)) (Query.Id.object_id ()))
 
 let write t f =
   let txn = begin_write t in

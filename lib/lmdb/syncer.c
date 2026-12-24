@@ -342,7 +342,8 @@ static int come_back(burrow_env *b, int data, const char run[BURROW_RUN]) {
   int rc = 0;
   const int k = last_saved(b, data, &last), goes_on = run[0] && memcmp(run, s->run, BURROW_RUN) == 0;
   if (goes_on) return k < 0 || (synced(b) && !is_recorded(b, synced(b))) ? forget(b, data) : 0;
-  atomic_store(&s->prepared, 0);
+  atomic_store(&s->ready, 0);
+  for (int n = 0; n < BURROW_NOTES; n++) atomic_store(&s->prepared[n], 0);
   if (k < 0) { rc = forget(b, data); last.state.id = UINT64_MAX; /* there is no way back from what the file has */ }
   else {
     atomic_store(&s->synced, last.state.id);

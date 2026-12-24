@@ -24,6 +24,9 @@ val begin_ : name:string -> Write.t -> Claims.t -> Snapshot.t -> t
 val own : t -> Write.t
 (** Its catalog and its log, for its statements. *)
 
+val began : t -> int
+(** The number of the state that it goes on from. *)
+
 val read : t -> (Catalog.t -> [ `R | `W ] Store.txn -> 'a) -> 'a
 
 val write : t -> (Write.work -> 'a) -> 'a

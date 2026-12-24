@@ -1,6 +1,6 @@
 (* What was done to the files of one database, or of several, and what a power failure may leave of it. *)
 
-type what = Written | Order_begun | Order_done | Sync_begun | Sync_done | Names_done | Removed | Safe (* somebody was told that this change is *)
+type what = Written | Order_begun | Order_done | Sync_begun | Sync_done | Sent | Names_done | Removed | Safe (* somebody was told that this change is *)
 type file = Data | New (* what will be the data file, under another name *) | Sync | Decision (* of a commit of several *)
 
 type event = {
@@ -85,6 +85,7 @@ let explain (events : event array) choices =
     | Order_done -> Printf.sprintf "in order is what it had at %d" e.at
     | Sync_begun -> "to the disk, please"
     | Sync_done -> Printf.sprintf "on the disk is what it had at %d" e.at
+    | Sent -> "sent"
     | Names_done -> "the names beside it are sent"
     | Removed -> "removed"
     | Safe -> Printf.sprintf "somebody was told that %d is safe" e.at
@@ -122,8 +123,8 @@ let kind_of name = let last = Filename.basename name in if String.starts_with ~p
 (* The disk writes by the sector. While it has not been told to be done, it may have any of the states that a sector was in
    since: what the file had there at some moment. If it is at work just then, a sector may be torn, and have a part of an earlier
    one. A sector that is new to the file has what others left in it before. When the disk is told to keep the order, nothing
-   that comes later is there before all that came earlier. [`Worst]: only what is certain is there. [`Gone]: the same without
-   the files that were removed. [`Best]: everything is.
+   that comes later is there before all that came earlier, to this file and to all that were sent to the disk. [`Worst]: only
+   what is certain is there. [`Gone]: the same without the files that were removed. [`Best]: everything is.
 
    The files are known by their names, and what comes back are those that are there. *)
 let left_of how (before : (string * string) list) (events : event array) =
@@ -135,14 +136,16 @@ let left_of how (before : (string * string) list) (events : event array) =
   let name e = if e.file = New then String.sub e.name 0 (String.length e.name - String.length "new.mdb") ^ "data.mdb" else e.name in
   (* where something begins and where it is done *)
   let spans done_ = List.filter_map (fun k -> let e = events.(k) in if e.what = done_ then Some (name e, e.at, k) else None) (List.init n Fun.id) in
-  let orders = spans Order_done and syncs = spans Sync_done in
+  let orders = spans Order_done and syncs = spans Sync_done and sent = spans Sent in
   let told = List.fold_left (fun m (_, from, _) -> max m from) (-1) syncs in
   let sure, open_ = List.partition (fun (_, _, over) -> over < told) orders in
   let some = pick [ 0; Random.int (List.length open_ + 1); List.length open_ ] in
   let kept = sure @ List.filteri (fun k _ -> k < some) open_ and not_kept = List.filteri (fun k _ -> k >= some) open_ in
   let most = match not_kept with (_, _, over) :: _ -> over | [] -> n in
   if most < n then say "nothing from %d on" most;
-  let least which = List.fold_left (fun m (file, from, _) -> if file = which then max m from else m) 0 (kept @ syncs) in
+  let in_order = List.fold_left (fun m (_, from, _) -> max m from) told kept in
+  let certain = kept @ syncs @ List.filter (fun (_, _, over) -> over < in_order) sent in
+  let least which = List.fold_left (fun m (file, from, _) -> if file = which then max m from else m) 0 certain in
   let remembered f =
     let known = Hashtbl.create 64 in
     fun k -> match Hashtbl.find_opt known k with Some u -> u | None -> let u = f k in Hashtbl.replace known k u; u
@@ -162,10 +165,11 @@ let left_of how (before : (string * string) list) (events : event array) =
   in
   let seen = Array.sub events 0 most in
   let touches what which e = e.what = what && name e = which in
-  (* The names of a directory are certain when they were sent, and something else was synced after that. A new data file has another one until it is whole. *)
+  (* The names of a directory are certain when they were sent, and after that something else was synced, or put in order and that is kept. A new data file
+     has another one until it is whole. *)
   let has_name which =
     let of_its_directory e = e.what = Names_done && Filename.dirname e.name = Filename.dirname which in
-    let is_certain from = Array.exists Fun.id (Array.mapi (fun k e -> k > from && k < told && of_its_directory e) events) in
+    let is_certain from = Array.exists Fun.id (Array.mapi (fun k e -> k > from && k < in_order && of_its_directory e) events) in
     match (Array.find_index (touches Removed which) seen, Array.find_index (touches Written which) seen) with
     | Some gone, _ -> (not (is_certain gone)) && how <> `Gone && pick [ true; false ]
     | None, since ->

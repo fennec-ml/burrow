@@ -32,10 +32,13 @@ int burrow_disk_put(int fd, const void *data, size_t size, off_t at);
 /* All that was written to the file before this comes to the disk before anything that is written after it. */
 int burrow_disk_order(int fd);
 
+/* That holds for this file, too, as soon as another one on this disk is put in order. For several files this costs less than to do that with each. */
+int burrow_disk_send(int fd);
+
 /* All that was written to the file is on the disk now, and there after a power failure. */
 int burrow_disk_sync(int fd);
 
-/* The same for the names of the files in a directory. */
+/* The same for the names of the files in a directory, but for macOS: there they are only sent. */
 int burrow_disk_sync_names(const char *dir);
 
 /* Deletes a file. Until the names are synced it can be there again after a power failure. */

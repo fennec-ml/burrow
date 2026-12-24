@@ -1,5 +1,5 @@
 (* One commit of several databases, cut short at every step that it takes: its process is killed there, or the power fails. It has to be there in all of
-   its databases or in none of them, and in all as soon as it has returned. *)
+   its databases or in none of them, and in all as soon as it is on the disk in one of them. *)
 include Hunt_unit
 
 let d = Bson.doc
@@ -38,6 +38,11 @@ let by_drafts n dbs =
 
 let commit n dbs = if Random.bool () then at_once n dbs else by_drafts n dbs
 
+(* Who has it on the disk has all that came before, and the others go by the decision. *)
+let safe_commit ?(waits = fun () -> true) n dbs =
+  let is_there = commit n dbs; List.exists (fun (_, db) -> Engine.durability db = Full) dbs in
+  if is_there || waits () then begin if not is_there then Engine.sync (snd (pick dbs)); Recorder.safe n end
+
 let with_all dir levels f =
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
@@ -59,6 +64,7 @@ let check_all what there =
   List.iter (fun (name, commits) -> List.iter (fun (n, names) -> List.iter (check_one name n) names) commits) there
 
 let find db = List.map of_doc (Engine.find db (Engine.collection db "commits") (d []))
+let has n db = List.mem_assoc n (find db)
 
 (* Each of them is opened by itself, one after the other. *)
 let look dir levels ~safe what =
@@ -147,27 +153,36 @@ let watched files =
   dir
 
 (* What was written before it is not on the disk yet, or just comes there. *)
-let commit_until step dir levels =
-  Children.fork (fun () ->
-      with_all dir levels (fun dbs ->
-          List.iter (fun (_, db) -> write_alone db) dbs;
-          Recorder.kill_after step;
-          commit 2 dbs;
-          Recorder.safe 2))
+let one step dbs =
+  List.iter (fun (_, db) -> write_alone db) dbs;
+  Recorder.kill_after step;
+  safe_commit 2 dbs
 
+(* None of them waits until its databases have saved the last one. So these have the notes of two, and not each the same ones. *)
+let one_after_the_other step dbs =
+  let without name = List.remove_assoc name dbs in
+  commit 2 dbs;
+  Recorder.kill_after step;
+  commit 3 (without "c");
+  write_alone (List.assoc "a" dbs);
+  safe_commit 4 (without "a") ~waits:Random.bool;
+  commit 5 dbs;
+  safe_commit 6 (without "b")
+
+let fork_until step dir levels work = Children.fork (fun () -> with_all dir levels (work step))
 let some_level () = pick [ Store.Relaxed; Relaxed; Full ]
 
-let every_step levels ~images =
+let every_step ?(work = one) ?(or_some = 1) levels ~images =
   let files = begun levels in
   let rec go step =
     let dir = watched files in
-    let killed = Children.is_killed (snd (Unix.waitpid [] (commit_until step dir levels))) in
+    let killed = Children.is_killed (snd (Unix.waitpid [] (fork_until step dir levels work))) in
     let events = recorded files in
     let n = Array.length events and what = Printf.sprintf "killed at step %d" step in
     let left = elsewhere (Recorder.read_all dir) levels ~safe:(safe events ~before:[ 1 ]) what in
     check "nobody needs a decision any more" (not (List.exists is_decision left));
     List.iter (fun how -> ignore (power_fails ~how dir levels (files, [ 1 ]) events ~at:n)) ([ `Worst; `Gone; `Best ] @ List.init images (Fun.const `Any));
-    if killed then go (step + 1) else step
+    if killed then go (step + 1 + Random.int or_some) else step
   in
   check "it takes many steps" (go 1 > 30)
 
@@ -178,6 +193,10 @@ let%test_unit "two databases" =
 let%test_unit "three databases" =
   Random.init 2;
   every_step [ ("a", some_level ()); ("b", some_level ()); ("c", some_level ()) ] ~images:2
+
+let%test_unit "one after the other" =
+  Random.init 9;
+  every_step ~work:one_after_the_other ~or_some:4 [ ("a", Relaxed); ("b", Relaxed); ("c", Relaxed) ] ~images:2
 
 let a_and_b = [ ("a", Store.Relaxed); ("b", Relaxed) ]
 
@@ -201,35 +220,58 @@ let%test_unit "others write at once, and then the power fails" =
     let all_write () = List.iter (fun (_, db) -> write_alone db) dbs in
     all_write ();
     Unix.sleepf 0.01;
-    commit 2 dbs;
-    Recorder.safe 2;
+    safe_commit 2 dbs;
     for _ = 1 to 40 do all_write () done
   in
   check "it ended well" (not (Children.is_killed (snd (Unix.waitpid [] (Children.fork (fun () -> with_all dir levels work))))));
   let events = recorded files in
-  let returned = Option.get (List.find_index is_safe (Array.to_list events)) in
+  let decided = Option.get (Array.find_index (fun (e : Recorder.event) -> e.file = Decision) events) in
   let rec go at = if at <= Array.length events then begin ignore (power_fails dir levels (files, [ 1 ]) events ~at); go (at + 5) end in
-  go returned
+  go decided
+
+(* Somebody waits for the disk in b. Another one has read what he has written there, and writes something into a by that. *)
+let%test_unit "what was only read is there with what was made of it" =
+  Random.init 14;
+  let levels = [ ("a", Store.Full); ("b", Store.Full) ] in
+  let files = begun levels in
+  let dir = watched files in
+  let made_of n a b =
+    if Random.bool () then Engine.in_all [ a; b ] (fun session -> write n [ "a"; "b" ] ~tx:(session a) a)
+    else with_drafts [ ("a", a); ("b", b) ] (fun drafts ->
+        ignore (find (List.assoc "b" drafts));
+        write n [ "a"; "b" ] (List.assoc "a" drafts);
+        Engine.commit_drafts (List.map snd drafts) ())
+  in
+  let round dbs n =
+    let a = List.assoc "a" dbs and b = List.assoc "b" dbs in
+    let rec until_it_is_seen () = if not (has n b) then begin Eio.Fiber.yield (); until_it_is_seen () end in
+    Eio.Fiber.both (fun () -> write n [ "b" ] b) (fun () -> until_it_is_seen (); made_of n a b; Recorder.safe n)
+  in
+  let work dbs = Recorder.slow 2000; List.iter (round dbs) (List.init 40 (fun k -> 2 + k)) in
+  check "it ended well" (not (Children.is_killed (snd (Unix.waitpid [] (Children.fork (fun () -> with_all dir levels work))))));
+  Recorder.slow 0;
+  let events = recorded files in
+  let one k e = if is_safe e then ignore (power_fails ~how:`Worst ~go_on:false dir levels (files, [ 1 ]) events ~at:(k + 1)) in
+  Array.iteri one events
 
 (* ---- when it is decided, and nothing else has happened yet ----------------------------------------------------------------------- *)
 
 (* The other tests may have left directories of more databases there. *)
 let without_others () = List.iter (fun name -> Children.remove (Children.directory name)) [ "watched"; "elsewhere" ]
 
-(* The directory, and what a power failure leaves of it. *)
+(* The directory, and what a power failure leaves of it if that has come to the disk. *)
 let only_decided () =
   let files = begun a_and_b in
   without_others ();
   let dir = watched files in
-  Recorder.kill Sync_done Decision;
+  Recorder.kill Sent Decision;
   check "it was cut short" (Children.is_killed (snd (Unix.waitpid [] (Children.fork (fun () -> with_all dir a_and_b (commit 2))))));
-  (dir, Recorder.left_of `Worst files (recorded files))
+  (dir, Recorder.left_of `Best files (recorded files))
 
 let has_decision dir = List.exists is_decision (Recorder.names dir)
 let with_one dir name f =
   let look () = with_all dir [ (name, Store.Relaxed) ] (fun dbs -> f (snd (List.hd dbs))) in
   check name (not (Children.is_killed (snd (Unix.waitpid [] (Children.fork look)))))
-let has n db = List.mem_assoc n (find db)
 
 let empty ?tx db = List.iter (fun name -> Engine.drop_collection db ?tx name) (Engine.collection_names db)
 let is_all_there dir names = List.sort String.compare (Array.to_list (Sys.readdir dir)) = names && not (has_decision dir)
@@ -356,7 +398,7 @@ let while_another levels =
     let dir = watched files and is_open, opened = Unix.pipe () and is_over, over = Unix.pipe () in
     let other = Children.fork (fun () -> with_all dir levels (fun dbs -> tell opened; wait is_over; go_on dbs 3)) in
     wait is_open;
-    let killed = Children.is_killed (snd (Unix.waitpid [] (commit_until step dir levels))) in
+    let killed = Children.is_killed (snd (Unix.waitpid [] (fork_until step dir levels one))) in
     Recorder.kill_after 0;
     tell over;
     check "the other one goes on" (not (Children.is_killed (snd (Unix.waitpid [] other))));
@@ -382,7 +424,7 @@ let two_meet levels (files, before) (first, second) =
   let one number work =
     Children.fork (fun () -> Recorder.number number; with_all dir levels (fun dbs -> tell opened; wait begins; if_it_can (fun () -> work dbs)))
   in
-  let commits dbs = List.iter (fun (_, db) -> write_alone db) dbs; commit 2 dbs; Recorder.safe 2 in
+  let commits dbs = List.iter (fun (_, db) -> write_alone db) dbs; safe_commit 2 dbs in
   let saves dbs = List.iter (fun (_, db) -> Engine.sync db) (shuffled dbs); go_on dbs 3 in
   let both = [ one 1 commits; one 2 saves ] in
   List.iter (fun _ -> wait are_open) both;
@@ -418,7 +460,7 @@ let works dir levels =
           let one n =
             match if Random.int 3 = 0 then [ pick dbs ] else some_of dbs with
             | [ (_, db) ] -> write_alone db
-            | some -> ( match commit n some with () -> Recorder.safe n | exception Query.Refused.Refused (112, _) -> ())
+            | some -> ( match safe_commit n some ~waits:(fun () -> Random.int 5 = 0) with () -> () | exception Query.Refused.Refused (112, _) -> ())
           in
           for n = 1 to 9_999 do
             one (mine + n);
@@ -428,8 +470,8 @@ let works dir levels =
 
 let moments =
   Recorder.
-    [ (Written, Data); (Order_begun, Data); (Order_done, Data); (Written, Decision); (Written, Decision); (Names_done, Data); (Sync_begun, Decision);
-      (Sync_done, Decision); (Written, Sync); (Sync_done, Sync); (Removed, Decision) ]
+    [ (Written, Data); (Sent, Data); (Order_begun, Data); (Order_done, Data); (Written, Decision); (Written, Decision); (Names_done, Data); (Sent, Decision);
+      (Written, Sync); (Sync_done, Sync); (Removed, Decision) ]
 
 let session levels (files, before) ~times ~images =
   let dir = watched files in

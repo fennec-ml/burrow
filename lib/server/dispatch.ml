@@ -84,7 +84,7 @@ let with_concern (ask : Ask.t) (c : Commands.t) ~writes ~in_transaction f =
   if Fields.there ask.cmd "writeConcern" && not (ends || might) then Refused.refuse 72 "Command does not support writeConcern";
   match Concerns.of_write ask.server ask.cmd with
   | Some concern when ends && not in_transaction -> (
-    let satisfied () = Concerns.satisfy concern ask.server (c.about ask) in
+    let satisfied () = Concerns.satisfy concern ask.server (if writes then c.about ask else Sessions.committed ask) in
     match f () with
     | answer -> answer @ Answer.values (satisfied ())
     (* a part of it may have been done *)

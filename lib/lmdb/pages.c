@@ -85,8 +85,8 @@ static void who_reads(burrow_env *b, uint64_t newest) {
     if (info->mti_readers[k].mr_pid && at < newest) b->older.at[b->older.n++] = at;
   }
   atomic_thread_fence(memory_order_seq_cst);
-  for (int k = 0; k < 3; k++) {
-    const uint64_t at = atomic_load(k < 2 ? &b->shared->recorded[k] : &b->shared->prepared);
+  for (int k = 0; k < 2 + BURROW_NOTES; k++) {
+    const uint64_t at = atomic_load(k < 2 ? &b->shared->recorded[k] : &b->shared->prepared[k - 2]);
     if (at && at >= synced && at < newest) b->older.at[b->older.n++] = at;
   }
 }
@@ -295,7 +295,7 @@ int burrow_begin_write(burrow_env *b, int wait, MDB_txn **txn) {
     in_a_hurry = 0;
     if (rc) return rc;
     /* before a page is taken that may belong to a state that is not there yet */
-  } while (atomic_load(&b->shared->prepared) >= (*txn)->mt_txnid && !(rc = finish(b, *txn)));
+  } while (atomic_load(&b->shared->ready) >= (*txn)->mt_txnid && !(rc = finish(b, *txn)));
   if (rc) return rc;
   if ((rc = burrow_syncer_begin(b, (*txn)->mt_txnid - 1, wait))) mdb_txn_abort(*txn);
   else if ((rc = take_freed(b, *txn))) burrow_abort(*txn);
@@ -346,7 +346,7 @@ void burrow_abort(MDB_txn *txn) {
   const int writer = !txn->mt_parent && !(txn->mt_flags & MDB_TXN_RDONLY);
   if (writer && b->is_draft) { end_draft(txn); return; }
   if (writer) burrow_time_given(b);
-  if (writer && txn->mt_flags & MDB_TXN_PREPARE) atomic_store(&b->shared->prepared, 0);
+  if (writer && txn->mt_flags & MDB_TXN_PREPARE) not_ready(b, txn->mt_txnid);
   mdb_txn_abort(txn);
   if (writer) burrow_syncer_end(b, 0);
 }
@@ -554,7 +554,7 @@ static int open_with(burrow_env *b, size_t map, unsigned max_dbs, unsigned max_r
   if ((rc = mdb_reader_check(env, NULL)) || (rc = burrow_begin_read(b, &b->hold))) return rc;
   mdb_txn_reset(b->hold);
   env->me_maxfree_1pg = A_FEW / 2; /* the small parts */
-  b->older.at = malloc((max_readers + 3) * sizeof *b->older.at);
+  b->older.at = malloc((max_readers + 2 + BURROW_NOTES) * sizeof *b->older.at);
   b->kept = mdb_midl_alloc(256);
   b->disk = burrow_disk_open(env->me_fd);
   return b->older.at && b->kept && b->disk ? 0 : ENOMEM;
@@ -679,7 +679,7 @@ int burrow_copy(burrow_env *b, const char *dir, int compact) {
   snprintf(path, sizeof path, "%s/data.mdb", dir);
   const int copy = open(path, O_RDWR | O_CLOEXEC);
   if (copy < 0) return errno;
-  rc = compact ? complete(copy) : without_note(b, copy);
+  rc = compact ? complete(copy) : without_notes(b, copy);
   if (!rc) rc = burrow_disk_sync_names(dir);
   if (!rc) rc = burrow_disk_sync(copy);
   close(copy);

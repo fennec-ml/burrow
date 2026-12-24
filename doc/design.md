@@ -87,11 +87,18 @@ If the process is killed on the way, everything needed to go on lies in each dat
 comes next to write or to read looks for the decision. If there is one he puts the meta page in place, and if not, this has never happened. After a power
 failure whoever opens the database finds the note, and does the same.
 
-For that all of it goes to the disk in this order, whether the databases are `Full` or `Relaxed`: the pages and the notes, and then the decision, for which the
-commit waits. Until it is there nobody else writes to these databases. Then each of them saves its state like any other, by itself. When it has, it needs
-the decision no longer and puts a mark into that file, and whoever puts the last mark deletes it. Both the file and the marks say which commit they are of:
-after a power failure there can be bytes of another file in their place, also of an older decision. The file lies in the directory of the first database, and
-if that is dropped meanwhile it stays there until the others are done.
+For that all of it goes to the disk in this order: the pages and the notes, then the decision, and then whatever one of them saves by itself. The order is all
+that is needed, and nobody waits until any of it is there. If the power fails before the disk has the decision, all of them are as they were, and that is
+what `Relaxed` allows. If one of them has saved this state, the disk has the decision, and the others have it by that. So with `Full` the commit waits until
+one of them is saved, and has to do so for no other that it has written to. One that it has only read is waited for as well: what it has read there can be from
+somebody who is still waiting for the disk. Two disks know nothing of the order of each other, so there it is waited for. And that is how Linux keeps any
+order: it waits.
+
+When a database has saved its state it needs the decision no longer and puts a mark into that file, and whoever puts the last mark deletes it. Both the file
+and the marks say which commit they are of: after a power failure there can be bytes of another file in their place, also of an older decision. The file lies in
+the directory of the first database, and if that is dropped meanwhile it stays there until the others are done. The next such commits do not wait for that,
+because there is room for three notes. When a fourth is needed, the disk has the second decision before anything of the fourth, for the third was put in order
+behind it. And whoever finds the second needs the first no more.
 
 A copy of a directory has the note as well. If it lies beside the others it finds the decision, but its mark does not count, for it is not the one that is
 waited for. If it lies anywhere else it finds none, and is as it was before that commit. What `Engine.backup` writes has no note.
