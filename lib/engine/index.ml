@@ -52,8 +52,9 @@ let fit (scan : _ Plan.scan) =
   in
   let is_long (r : Plan.range) = long r.lo || Option.fold ~none:false ~some:long r.hi in
   if List.exists (fun run -> List.exists is_long (Plan.all_ranges run)) scan.runs then
-    let ranges = Bounds.union (List.concat_map (fun run -> List.map cut (Plan.all_ranges run)) scan.runs) in
-    { scan with points = false; backwards = false; turns = 0; once = true; certain = false; runs = [ Plan.run (List.map Plan.range ranges) ] }
+    let ranges = List.map Plan.range (Bounds.union (List.concat_map (fun run -> List.map cut (Plan.all_ranges run)) scan.runs)) in
+    (* it goes on in its direction, by which its [sort_key] says what rises *)
+    { scan with points = false; turns = 0; once = true; certain = false; runs = [ Plan.run (if scan.backwards then List.rev ranges else ranges) ] }
   else scan
 
 (* In a key that was cut the place can be missing, and then all that begin alike have to be looked at. *)

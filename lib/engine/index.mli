@@ -40,7 +40,7 @@ val whole : 'i Query.Plan.source -> int
 (** Of a key as it is here, the bytes that are the values themselves for sure. *)
 
 val fit : 'i Query.Plan.scan -> 'i Query.Plan.scan
-(** Itself, unless it looks for something longer. Then it finds what begins alike too, and in no order. *)
+(** Itself, unless it looks for something longer. Then it finds what begins alike too, in the same direction, but in no order. *)
 
 val fitting : 'i Query.Plan.t -> 'i Query.Plan.t
 (** The same with these scans. *)

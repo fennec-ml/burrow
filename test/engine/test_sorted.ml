@@ -5,13 +5,16 @@ open Support
 let pick l = List.nth l (Random.int (List.length l))
 let n = 1200
 
+(* so that a key is cut *)
+let long = String.make 1390 'l'
+
 let word () : Bson.t =
   match Random.int 12 with
   | 0 -> Null
   | 1 -> Float (pick [ 2.; 2.5; nan ])
   | 2 -> Int64 (pick [ 2L; 4_000_000_000L ])
   | 3 -> Bool (Random.bool ())
-  | 4 -> String (String.make 1390 'l' ^ pick [ "a"; "b"; "c" ])
+  | 4 -> String (long ^ pick [ "a"; "b"; "c" ])
   | 5 | 6 | 7 -> String (pick [ "x"; "X"; "xy"; "y"; "a long one that begins like others, 1"; "a long one that begins like others, 2" ])
   | _ -> Int (Random.int 40)
 
@@ -40,7 +43,9 @@ let query ids =
   let condition = function
     | "town" -> pick [ town (); town (); d [ ("$in", l [ town (); town () ]) ]; d [ ("$gte", town ()) ] ]
     | "stars" -> d (pick [ [ ("$gt", Bson.float 2.) ]; [ ("$lt", Bson.float 4.5) ]; [ ("$gte", Bson.float 1.); ("$lt", Bson.float 1.5) ] ])
-    | "word" -> pick [ d [ ("$gt", i 3) ]; d [ ("$ne", s "x") ]; d [ ("$regex", s "^x") ]; d [ ("$exists", Bson.bool true) ] ]
+    | "word" ->
+      let long = d [ ("$gt", s (long ^ "b")) ] in
+      pick [ d [ ("$gt", i 3) ]; d [ ("$ne", s "x") ]; d [ ("$regex", s "^x") ]; d [ ("$exists", Bson.bool true) ]; long; d [ ("$not", long) ]; d [ ("$not", long) ] ]
     | "at.day" -> d [ ("$lt", i (Random.int (n / 9))) ]
     | "tags" -> pick [ i (Random.int 9); d [ ("$lt", i 3) ] ]
     | "_id" ->
