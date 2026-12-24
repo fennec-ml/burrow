@@ -47,6 +47,28 @@ let%test_unit "documents of any size, in any order, some or all at once" =
       same "through no stage" all (List.concat (through []));
       same "through one" shown (List.concat (through [ d [ ("$unset", s "t") ] ])))
 
+let%test_unit "by a condition on the _id" =
+  with_client (fun _ run ->
+      let all = List.init 9 (fun k -> d [ ("_id", if k < 6 then i k else s (List.nth [ "N7"; "n7"; "n8" ] (k - 6))); ("at", Date (Int64.of_int k)) ]) in
+      insert run "c" all;
+      let found ?(within = "c") ?(size = 2) ?(more = []) id =
+        batches run within ([ ("find", s within); ("filter", d [ ("_id", id) ]); ("batchSize", i size) ] @ more) ~more:[ ("batchSize", i size) ] in
+      let but k = List.filteri (fun n _ -> n <> k) all and first = List.filteri (fun n _ -> n < 4) all in
+      let ask what expected condition = same what expected (List.concat (found (d condition))) in
+      ask "not one" (but 3) [ ("$not", d [ ("$eq", i 3) ]) ];
+      ask "not some" first [ ("$not", d [ ("$not", d [ ("$lt", i 4) ]) ]) ];
+      ask "no text like it" (but 8) [ ("$not", Regex { pattern = "8"; options = "" }) ];
+      ask "but one" (but 3) [ ("$ne", i 3) ];
+      ask "from there on" (List.filteri (fun n _ -> n = 4 || n = 5) all) [ ("$gte", i 4) ];
+      same "a text like it" (List.filteri (fun n _ -> n > 5) all) (List.concat (found (Regex { pattern = "n"; options = "i" })));
+      let any_case = [ ("collation", d [ ("locale", s "en"); ("strength", i 2) ]) ] in
+      same "by letters of any case" (List.filteri (fun n _ -> n = 6 || n = 7) all) (List.concat (found ~size:1 ~more:any_case (s "n7")));
+      (* measurements may have the same *)
+      ignore (run [ ("create", s "m"); ("timeseries", d [ ("timeField", s "at") ]) ]);
+      let same_id = List.init 5 (fun k -> d [ ("at", Date (Int64.of_int k)); ("_id", i 1) ]) in
+      insert run "m" same_id;
+      check_eq "of several with this one" ~expected:5 ~got:(List.length (List.concat (found ~within:"m" (i 1)))))
+
 let%test_unit "some of their fields" =
   with_client (fun _ run ->
       let nested k = d [ ("_id", i k); ("a", i (k mod 3)); ("b", d [ ("a", i k); ("c", l [ d [ ("a", i 1) ]; i 2 ]) ]); ("t", s (String.make (k * 10) 't')) ] in

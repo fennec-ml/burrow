@@ -475,7 +475,7 @@ let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~writing ~do
   let at_once = if place.skip > 0 then at_once else Int.min docs at_once in
   let way = { Way.plan = behind place.key place.plan; look } in
   let { count; last; more } = take (matching w records q.selector way ~skip:place.skip ~limit:(Int.min docs place.left) ~at_once) in
-  let left = if place.left = max_int then max_int else place.left - count in
+  let left = if Way.one_id way <> None then 0 else if place.left = max_int then max_int else place.left - count in
   let from key = Some (After { place with key; skip = 0; left }) in
   match if more = None && tail then Store.first ~rev:true w.txn records else None with
   | None -> if more = None || left = 0 then None else from (Option.get (place_in place.plan (Option.get last)))

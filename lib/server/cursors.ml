@@ -2,7 +2,7 @@ open Burrow
 open Query
 
 type source =
-  | Found of { from : Engine.cursor; mutable most : int }
+  | Found of { from : Engine.cursor; mutable most : int; by_id : bool }
   | Piped of { from : Engine.cursor; through : Aggregate.t; mutable over : string list }
   | Tail of {
       next : pace:(unit -> unit) -> effort:Effort.t -> docs:int -> string list;
@@ -30,8 +30,8 @@ type cursor = {
 }
 
 let found from ~limit (selector : Bson.t) =
-  let is_one_id = match selector with Document [ ("_id", v) ] -> not (Matcher.is_condition v) | _ -> false in
-  Found { from; most = (match limit with _ when is_one_id -> 1 | Some 0 | None -> max_int | Some limit -> limit) }
+  let by_id = match selector with Document [ ("_id", v) ] -> not (Matcher.is_condition v) | _ -> false in
+  Found { from; most = (match limit with Some 0 | None -> max_int | Some limit -> limit); by_id }
 
 type t = { table : (int64, cursor) Hashtbl.t; mutable bytes : int; mutable opened : int; mutable timed_out : int }
 

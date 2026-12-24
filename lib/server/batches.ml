@@ -41,7 +41,8 @@ let next ask (source : Cursors.source) ~docs ~wait : Codec.part * bool * _ =
   | Found f ->
     let some = Engine.next_gathered ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) f.from ~docs ~bytes:most_bytes in
     f.most <- f.most - some.documents;
-    (Apart some, f.most <= 0 || is_last some (Engine.at_end f.from), [])
+    let at_end = Engine.at_end f.from in
+    (Apart some, f.most <= 0 || (f.by_id && at_end) || is_last some at_end, [])
   | Tail t ->
     let look () = match t.next ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ~docs with [] when not (t.at_end ()) -> None | some -> Some some in
     let some = match (look (), t.again) with None, Some again when wait > 0. -> Running.waiting ask.running (fun () -> again ~seconds:wait look) | some, _ -> some in

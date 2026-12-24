@@ -3,7 +3,8 @@
 open Burrow
 
 type source =
-  | Found of { from : Engine.cursor; mutable most : int }  (** documents, read when they are asked for; there can be so many more of them *)
+  | Found of { from : Engine.cursor; mutable most : int; by_id : bool }
+      (** documents, read when they are asked for; there can be so many more of them. With one [by_id] a client is told that it is the last. *)
   | Piped of { from : Engine.cursor; through : Query.Aggregate.t; mutable over : string list }
       (** the same through stages that take one document after the other, and what they gave beyond the last batch *)
   | Tail of {
