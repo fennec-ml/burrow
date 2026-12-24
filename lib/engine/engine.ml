@@ -47,12 +47,17 @@ type t = {
 
 (* ---- transactions ---------------------------------------------------------------------------------- *)
 
+(* who reads meanwhile with what is in memory finds out, and reads again *)
+let changing t f =
+  Atomic.incr t.turn;
+  Fun.protect f ~finally:(fun () -> Atomic.incr t.turn)
+
 let rec begin_ t =
   let txn = Store.begin_write t.store in
   if Store.id txn > t.seen + 1 then t.elsewhere <- Store.id txn - 1;
   match
     if Store.id txn = t.seen + 1 || Catalog.fresh t.catalog txn then Some (Catalog.work ~log:(Oplog.added t.log txn) txn)
-    else begin Catalog.reload t.catalog txn; Oplog.reload t.log txn; None end
+    else begin changing t (fun () -> Catalog.reload t.catalog txn; Oplog.reload t.log txn); None end
   with
   | Some work -> work
   | None -> ignore (Store.commit txn); begin_ t
@@ -80,11 +85,7 @@ let close t ?by ?share ?time (w : Write.work) =
 
 (* with the lock still held, as soon as others see it *)
 let seen t (w : Write.work) (place : Oplog.place) id =
-  if w.after <> [] then begin
-    Atomic.incr t.turn;
-    List.iter (fun after -> after ()) (List.rev w.after);
-    Atomic.incr t.turn
-  end;
+  if w.after <> [] then changing t (fun () -> List.iter (fun after -> after ()) (List.rev w.after));
   if id = 0 then { id; time = place.time; known = true }
   else begin
     t.seen <- id;

@@ -35,6 +35,10 @@ let write dir what =
        | "make again" ->
          Engine.drop_collection db "t";
          ignore (Engine.insert_many db c (List.init 5 (fun n -> doc n [])))
+       | "swap" ->
+         List.iter (Engine.drop_collection db) [ "t"; "u" ];
+         ignore (Engine.insert db (Engine.collection db "u") (doc 21 []));
+         ignore (Engine.insert db c (doc 11 []))
        | "many" ->
          for n = 1 to 300 do
            ignore (Engine.insert db c (d [ ("_id", s (Printf.sprintf "%d-%d" (Unix.getpid ()) n)); ("n", i (n mod 3)) ]));
@@ -104,6 +108,35 @@ let%test_unit "what is read in parts ends with its collection" =
           with_other dir what ignore;
           refused 175 (fun () -> Engine.next cursor 2)))
     [ "drop"; "make again" ]
+
+(* The other process makes "t" and "u" anew, and then each of them has the table that was the other's. [write] has this one read the catalog again. *)
+let with_swapped f =
+  let dir = directory () in
+  with_db ~dir (fun db ->
+      let filled name id = let c = Engine.collection db name in ignore (Engine.insert db c (doc id [])); c in
+      let t = filled "t" 10 in
+      let u = filled "u" 20 in
+      let v = filled "v" 30 in
+      f db (t, u, v) ~swap:(fun () -> with_other dir "swap" ignore) ~write:(fun () -> ignore (Engine.insert db v (doc 31 []))))
+
+let%test_unit "a snapshot does not take a collection for the one that had its table" =
+  with_swapped (fun db (t, u, v) ~swap ~write ->
+      let tx = Engine.begin_txn ~snapshot:true db in
+      let as_they_were () = List.iter2 (fun c id -> check_ids (Engine.name c) [ id ] (Engine.find db ~tx c all)) [ t; u; v ] [ "10"; "20"; "30" ] in
+      as_they_were ();
+      swap ();
+      as_they_were ();
+      write ();
+      List.iter (fun c -> refused 246 (fun () -> Engine.find db ~tx c all)) [ t; u; v ];
+      Engine.abort_txn db tx;
+      List.iter2 (fun c id -> check_ids (Engine.name c) [ id ] (Engine.find db c all)) [ t; u ] [ "11"; "21" ])
+
+(* The catalog changes between "v" and "t", as it can whenever who reads lets others go on, or is in another domain. *)
+let%test_unit "nor does who is reading meanwhile" =
+  with_swapped (fun db (_, _, v) ~swap ~write ->
+      let turns = ref 0 in
+      let pace () = incr turns; if !turns = 1 then begin swap (); write () end in
+      check_ids "all as it is now" [ "30"; "31"; "11" ] (Engine.aggregate db ~pace v [ d [ ("$unionWith", s "t") ] ]))
 
 let%test_unit "all that several processes write is heard by each query" =
   let dir = directory () in
