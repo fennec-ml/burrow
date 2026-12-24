@@ -1,0 +1,259 @@
+/* From JavaScript to BSON. */
+
+#include "script.h"
+
+#include <math.h>
+
+enum { DEEPEST = 150 };
+
+/* ---- bytes ---------------------------------------------------------------------------------------- */
+
+void put_bytes(JSContext *ctx, buffer *b, const void *at, size_t size) {
+  if (b->room - b->size < size) {
+    b->room = (b->size + size) * 2;
+    b->at = js_realloc(ctx, b->at, b->room);
+  }
+  if (size) memcpy(b->at + b->size, at, size);
+  b->size += size;
+}
+
+static void put_byte(JSContext *ctx, buffer *b, uint8_t n) { put_bytes(ctx, b, &n, 1); }
+static void put_number(JSContext *ctx, buffer *b, uint32_t n) { n = little32(n); put_bytes(ctx, b, &n, 4); }
+static void put_long(JSContext *ctx, buffer *b, uint64_t n) { n = little64(n); put_bytes(ctx, b, &n, 8); }
+
+size_t begin_document(JSContext *ctx, buffer *b) { put_number(ctx, b, 0); return b->size - 4; }
+
+void end_document(JSContext *ctx, buffer *b, size_t at) {
+  put_byte(ctx, b, 0);
+  const uint32_t size = little32((uint32_t)(b->size - at));
+  memcpy(b->at + at, &size, 4);
+}
+
+static void put_name(JSContext *ctx, buffer *b, int type, const char *name, size_t size) {
+  put_byte(ctx, b, (uint8_t)type);
+  put_bytes(ctx, b, name, size);
+  put_byte(ctx, b, 0);
+}
+
+static size_t place_name(char to[12], uint32_t n) { return (size_t)snprintf(to, 12, "%u", n); }
+
+/* ---- values ------------------------------------------------------------------------------------------- */
+
+/* All of JavaScript's numbers are doubles. */
+static void put_double(JSContext *ctx, buffer *b, const char *name, size_t size, double f) {
+  uint64_t bits;
+  memcpy(&bits, &f, 8);
+  put_name(ctx, b, DOUBLE, name, size), put_long(ctx, b, bits);
+}
+
+/* But what was an int in a document is one again. Fields mostly come in their order, so [r] stays behind the one that was found last. */
+static bool was_int(raw of, rest *r, const field_name *name) {
+  field f;
+  for (int turn = 0; turn < 2; turn++) {
+    while (next(r, &f) == FOUND) {
+      burrow_worked(16);
+      if (f.name_size == name->size && memcmp(f.name, name->at, name->size) == 0) return f.value.type == INT32;
+    }
+    *r = inside(of);
+  }
+  return false;
+}
+
+static bool is_int(JSValueConst v, int32_t *n) {
+  const int tag = JS_VALUE_GET_NORM_TAG(v);
+  if (tag == JS_TAG_INT) { *n = JS_VALUE_GET_INT(v); return true; }
+  const double f = tag == JS_TAG_FLOAT64 ? JS_VALUE_GET_FLOAT64(v) : NAN;
+  return fabs(f) < 0x1p31 && (*n = (int32_t)f) == f;
+}
+
+/* half of a pair of surrogates is no character, and becomes the one that stands for that */
+static void mend(uint8_t *at, size_t size) {
+  for (size_t i = 0; i + 2 < size; i++) if (at[i] == 0xed && at[i + 1] >= 0xa0) memcpy(at + i, "\xef\xbf\xbd", 3), i += 2;
+}
+
+static bool put_text(JSContext *ctx, buffer *b, int type, const char *name, size_t size, JSValueConst v) {
+  size_t n;
+  const char *s = JS_ToCStringLen(ctx, &n, v);
+  if (!s) return false;
+  put_name(ctx, b, type, name, size);
+  put_number(ctx, b, (uint32_t)n + 1);
+  put_bytes(ctx, b, s, n + 1);
+  mend(b->at + b->size - n - 1, n);
+  JS_FreeCString(ctx, s);
+  return true;
+}
+
+/* what JavaScript gives for it itself, though somebody may have changed that */
+static bool put_property(JSContext *ctx, buffer *b, JSValueConst v, const char *of) {
+  JSValue s = JS_GetPropertyStr(ctx, v, of);
+  size_t n = 0;
+  const char *at = JS_IsException(s) ? NULL : JS_ToCStringLen(ctx, &n, s);
+  JS_FreeValue(ctx, s);
+  if (!at) return false;
+  put_bytes(ctx, b, at, strnlen(at, n));
+  put_byte(ctx, b, 0);
+  JS_FreeCString(ctx, at);
+  return true;
+}
+
+static bool put_pattern(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v) {
+  put_name(ctx, b, REGEX, name, size);
+  return put_property(ctx, b, v, "source") && put_property(ctx, b, v, "flags");
+}
+
+/* The bytes of a document that nobody has touched, with what JavaScript would have made of each value. */
+static bool put_raw(JSContext *ctx, buffer *b, const char *name, size_t size, raw v, bool in_list, int level);
+
+static bool put_fields(JSContext *ctx, buffer *b, raw v, int level) {
+  rest r = inside(v);
+  field f;
+  int is;
+  const size_t at = begin_document(ctx, b);
+  while ((is = next(&r, &f)) == FOUND) {
+    burrow_worked(32);
+    if (!put_raw(ctx, b, (const char *)f.name, f.name_size, f.value, v.type == ARRAY, level + 1)) return false;
+  }
+  end_document(ctx, b, at);
+  return is == END;
+}
+
+static bool too_deep(JSContext *ctx) {
+  refuse(ctx, 17279, "Exceeded depth limit of %d when converting js object to BSON. Do you have a cycle?", DEEPEST);
+  return false;
+}
+
+static bool put_raw(JSContext *ctx, buffer *b, const char *name, size_t size, raw v, bool in_list, int level) {
+  int type = v.type;
+  if (level > DEEPEST) return too_deep(ctx);
+  switch (type) {
+  case INT32:
+    if (in_list) { put_double(ctx, b, name, size, (int32_t)load32(v.at)); return true; }
+    break;
+  case DOCUMENT: case ARRAY: put_name(ctx, b, type, name, size); return put_fields(ctx, b, v, level);
+  case SYMBOL: type = STRING; break;
+  case UNDEFINED: type = NOTHING; break;
+  case CODE_WITH_SCOPE: v = (raw){ v.at + 4, load32(v.at + 4) + 4, CODE }; type = CODE; break;
+  case POINTER: type = OBJECT_ID; v.at += v.size - 12; v.size = 12; break;
+  default: break;
+  }
+  put_name(ctx, b, type, name, size);
+  put_bytes(ctx, b, v.at, v.size);
+  return true;
+}
+
+static bool put(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v, int level);
+
+/* The field with this name comes before all others. */
+static void put_first(JSPropertyEnum *names, uint32_t n, JSAtom name) {
+  uint32_t i = 0;
+  while (i < n && names[i].atom != name) i++;
+  if (i == n) return;
+  const JSPropertyEnum first = names[i];
+  memmove(names + 1, names, i * sizeof *names);
+  names[0] = first;
+}
+
+/* What has names, as far as somebody can see them. In a list they only say the order. */
+static bool put_names(JSContext *ctx, buffer *b, JSValueConst v, int level) {
+  JSPropertyEnum *names;
+  uint32_t n, places = 0;
+  const bool is_list = JS_IsArray(v);
+  bool went_well = true;
+  if (JS_GetOwnPropertyNames(ctx, &names, &n, v, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY)) return false;
+  if (level < 0) put_first(names, n, this_script()->id), level = 0;
+  const document *d = JS_GetOpaque(v, DOCUMENTS);
+  const raw original = d && !d->of->over ? d->at : (raw){ (const uint8_t *)"\5\0\0\0", 5, DOCUMENT };
+  rest r = inside(original);
+  const size_t at = begin_document(ctx, b);
+  for (uint32_t i = 0; i < n && went_well; i++) {
+    burrow_worked(64);
+    JSValue e = JS_GetProperty(ctx, v, names[i].atom);
+    if (JS_IsException(e)) { went_well = false; break; }
+    if (is_list) {
+      char place[12];
+      went_well = put(ctx, b, place, place_name(place, places++), e, level + 1);
+    } else {
+      field_name name;
+      int32_t whole;
+      burrow_name(ctx, names[i].atom, &name);
+      if (d && is_int(e, &whole) && was_int(original, &r, &name)) put_name(ctx, b, INT32, name.at, name.size), put_number(ctx, b, (uint32_t)whole);
+      else if (memchr(name.at, 0, name.size))
+        refuse(ctx, 16985, "JavaScript property (name) contains a null char which is not allowed in BSON. "), went_well = false;
+      else went_well = put(ctx, b, name.at, name.size, e, level + 1);
+      burrow_named(ctx, &name);
+    }
+    JS_FreeValue(ctx, e);
+  }
+  JS_FreePropertyEnum(ctx, names, n);
+  end_document(ctx, b, at);
+  return went_well;
+}
+
+static bool put_object(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v, int level) {
+  const boxed *it = unboxed(v);
+  if (it) {
+    put_name(ctx, b, it->type, name, size);
+    put_bytes(ctx, b, it->at, it->size);
+    return true;
+  }
+  const script *all = this_script();
+  if (JS_GetClassID(v) == KEYS) {
+    JSValue of = JS_GetPrototype(ctx, v);
+    put_name(ctx, b, JS_VALUE_GET_PTR(of) == JS_VALUE_GET_PTR(all->prototypes[SMALLEST]) ? MIN_KEY : MAX_KEY, name, size);
+    JS_FreeValue(ctx, of);
+    return true;
+  }
+  if (JS_IsFunction(ctx, v)) return put_text(ctx, b, CODE, name, size, v);
+  if (JS_IsDate(v)) {
+    const double ms = burrow_time(v);
+    put_name(ctx, b, DATE, name, size);
+    put_long(ctx, b, isnan(ms) ? 0 : (uint64_t)(int64_t)ms);
+    return true;
+  }
+  if (JS_IsRegExp(v)) return put_pattern(ctx, b, name, size, v);
+  if (JS_IsArray(v)) { put_name(ctx, b, ARRAY, name, size); return put_names(ctx, b, v, level); }
+  if (burrow_is_folded(v) && !burrow_has_kept(v)) {
+    if (!burrow_is_readable(ctx, v)) return false;
+    put_name(ctx, b, DOCUMENT, name, size);
+    return put_fields(ctx, b, ((const document *)JS_GetOpaque(v, DOCUMENTS))->at, level);
+  }
+  if (!JS_IsProxy(v)) {
+    JSValue of = JS_GetPrototype(ctx, v);
+    const bool is_stamp = JS_IsObject(of) && JS_VALUE_GET_PTR(of) == JS_VALUE_GET_PTR(all->prototypes[STAMP]);
+    JS_FreeValue(ctx, of);
+    if (is_stamp) {
+      uint32_t t = 0, i = 0;
+      JSValue a = JS_GetPropertyStr(ctx, v, "t"), c = JS_GetPropertyStr(ctx, v, "i");
+      JS_ToUint32(ctx, &t, a), JS_ToUint32(ctx, &i, c);
+      JS_FreeValue(ctx, a), JS_FreeValue(ctx, c);
+      put_name(ctx, b, TIMESTAMP, name, size), put_number(ctx, b, i), put_number(ctx, b, t);
+      return true;
+    }
+  }
+  put_name(ctx, b, DOCUMENT, name, size);
+  return put_names(ctx, b, v, level);
+}
+
+static bool put(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v, int level) {
+  if (level > DEEPEST) return too_deep(ctx);
+  switch (JS_VALUE_GET_NORM_TAG(v)) {
+  case JS_TAG_INT: put_double(ctx, b, name, size, JS_VALUE_GET_INT(v)); return true;
+  case JS_TAG_FLOAT64: put_double(ctx, b, name, size, JS_VALUE_GET_FLOAT64(v)); return true;
+  case JS_TAG_BOOL: put_name(ctx, b, BOOL, name, size), put_byte(ctx, b, (uint8_t)JS_VALUE_GET_BOOL(v)); return true;
+  case JS_TAG_NULL: case JS_TAG_UNDEFINED: put_name(ctx, b, NOTHING, name, size); return true;
+  case JS_TAG_STRING: case JS_TAG_STRING_ROPE: return put_text(ctx, b, STRING, name, size, v);
+  case JS_TAG_OBJECT: return put_object(ctx, b, name, size, v, level);
+  default: refuse(ctx, 2, "unable to get type"); return false;
+  }
+}
+
+bool put_value(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v) { return put(ctx, b, name, size, v, 0); }
+
+bool put_result(JSContext *ctx, buffer *b, JSValueConst v) {
+  const document *d = JS_IsObject(v) ? JS_GetOpaque(v, DOCUMENTS) : NULL;
+  if (!d || d->has_given || !burrow_is_folded(v)) return put(ctx, b, "", 0, v, -1);
+  if (!burrow_is_readable(ctx, v)) return false;
+  put_name(ctx, b, DOCUMENT, "", 0);
+  put_bytes(ctx, b, d->at.at, d->at.size);
+  return true;
+}

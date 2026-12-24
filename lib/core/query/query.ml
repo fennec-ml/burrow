@@ -21,6 +21,7 @@ module Pattern = Pattern
 module Calendar = Calendar
 module Best = Best
 module Pace = Pace
+module Script = Script
 
 (** {1 For a store with indexes} *)
 

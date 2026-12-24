@@ -11,9 +11,10 @@
  (package burrow)
  (deps
   ../../doc/mongodb.mld
+  hostile.txt
   (glob_files ../conformance/*.txt))
  (flags
   (:standard -open Burrow_core -open Burrow_server__))
- (libraries answers burrow burrow.server burrow.text eio_main hunt.unit mirage-crypto-rng.unix ptime tls unix x509)
+ (libraries answers burrow burrow.javascript burrow.server burrow.text eio_main hunt.unit mirage-crypto-rng.unix ptime tls unix x509)
  (preprocess
   (pps hunt.ppx)))

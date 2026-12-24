@@ -82,6 +82,9 @@ v}
 
 All commands about users and roles are there, with MongoDB's built-in roles. Of a password only what SCRAM-SHA-256 and SCRAM-SHA-1 need is kept.
 
+Whoever may read can also have a function in JavaScript asked, with [$where]. It knows nothing but the documents of the query: there is no way from it to files,
+to the network or to other data. It may have 100 MB of memory, and ends with its command. With [--noscripting] there are none.
+
 For TLS the certificate and its private key are together in one file. Who has none yet can make one for the name by which clients call the server:
 
 {v

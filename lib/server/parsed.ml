@@ -146,6 +146,7 @@ and part by (name, (v : Bson.t)) : Bson.t list =
   | "$and", Array l -> List.concat_map (conditions_by by) l
   | "$or", Array l -> any by (List.map (conditions_by by) l)
   | "$nor", Array l -> none by (List.map (conditions_by by) l)
+  | "$where", String code -> [ doc name (Code code) ]
   | name, v when Bson.is_operator_key name -> [ doc name v ]
   | field, Regex { pattern; options } -> [ regex field pattern options ]
   (* the distances beside it belong to it *)

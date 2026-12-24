@@ -30,6 +30,7 @@ and test =
   | Whole of (Bson.t -> bool)
   | Value of { path : Path.t; missing : bool; expr : Expr.t; condition : condition }
   | Asks of Expr.t
+  | Runs of Script.condition
 
 type node =
   | Field of string * condition
@@ -131,7 +132,7 @@ let opens = function Exists | Size _ | Element _ | Place _ | Near _ -> false | _
 
 (* What is computed can fail, so MongoDB asks for it last, wherever it is written: the other conditions can say which documents it is made for. *)
 let rec computes = function
-  | Asks _ -> true
+  | Asks _ | Runs _ -> true
   | All l | Any l | Not_all l | None_of l -> List.exists computes l
   | At _ | Value _ | Whole _ -> false
 

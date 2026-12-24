@@ -56,6 +56,7 @@ and test =
       (** [condition], asked of what an expression has at the path: just the value there. [expr] asks that of a whole document. Only OCaml does
           if there is an array on the way. *)
   | Asks of Expr.t  (** which has to be {!Expr.truthy} *)
+  | Runs of Script.condition  (** a function in JavaScript *)
 (** @canonical Burrow_core.Query.Selector.test *)
 
 (** @canonical Burrow_core.Query.Selector.node *)
@@ -93,7 +94,7 @@ val opens : condition -> bool
 (** Whether the elements of an array are asked too. *)
 
 val computes : test -> bool
-(** Whether there is an [Asks] in it. That can fail, so what does not compute is asked before it. *)
+(** Whether there is an [Asks] or a [Runs] in it. Those can fail, so what does not compute is asked before them. *)
 
 val truncated : Bson.t -> int64 option
 (** The whole number that a [Mod] sees. *)

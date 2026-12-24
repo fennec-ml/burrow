@@ -53,7 +53,7 @@ let rec of_condition : Selector.condition -> Bson.t list = function
 and of_test : Selector.test -> Bson.t list = function
   | At { condition; _ } | Value { condition; _ } -> of_condition condition
   | All tests | Any tests | Not_all tests | None_of tests -> List.concat_map of_test tests
-  | Whole _ | Asks _ -> []
+  | Whole _ | Asks _ | Runs _ -> []
 
 let rec named : Selector.node -> Bson.t list = function
   | Field (_, condition) -> of_condition condition

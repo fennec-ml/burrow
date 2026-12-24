@@ -1,0 +1,127 @@
+#define _GNU_SOURCE
+#include "machine.h"
+
+#include <stdlib.h>
+#include <time.h>
+
+#include "quickjs/quickjs.h"
+
+static inline uint64_t now(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec;
+}
+
+/* ---- to and fro -------------------------------------------------------------------------- */
+
+static void leave(machine *m, enum state state) {
+  m->state = state;
+  burrow_go_over(&m->within, m->without);
+}
+
+static void run(void) {
+  machine *m = this_machine();
+  for (;;) {
+    m->work(m);
+    leave(m, READY);
+  }
+}
+
+enum state burrow_go_on(machine *m) {
+  m->since = 0;
+  burrow_go_over(&m->without, m->within);
+  return m->state;
+}
+
+enum state burrow_work(machine *m, void (*work)(machine *)) {
+  m->work = work;
+  return burrow_go_on(m);
+}
+
+static _Noreturn void leave_for_ever(machine *m, enum state state) { for (;;) leave(m, state); }
+_Noreturn void burrow_broken(void) { leave_for_ever(this_machine(), FAULTY); }
+
+/* ---- time ---------------------------------------------------------------------------------- */
+
+/* It is asked in each turn of its loops, and looks at the clock every tenth of a millisecond or so. A turn can also go once through all of its memory: the more
+   it has, the fewer turns there are to the next look. */
+enum { OFTEN = 50000, SELDOM = 200000 /* nanoseconds */, THROUGH = 1 << 30 /* bytes */ };
+
+int burrow_look(void) {
+  machine *m = this_machine();
+  uint64_t at = now(), took = at - m->looked;
+  const size_t most = THROUGH / (m->size + 1);
+  if (m->since == 0) m->since = at;
+  else if (took < OFTEN) m->turns *= 2;
+  else if (took > SELDOM) m->turns = (int)(m->turns * (uint64_t)SELDOM / took);
+  if ((size_t)m->turns > most) m->turns = (int)most;
+  if (m->turns < 1) m->turns = 1;
+  if (at - m->since > SELDOM / 2) {
+    leave(m, STOPPED);
+    m->since = at = now();
+  }
+  m->looked = at;
+  return m->turns;
+}
+
+/* ---- memory -------------------------------------------------------------------------------- */
+
+/* it has room for [size] more, or that was its last wish */
+static inline void need(machine *m, size_t size) { if (size > m->most - m->size) leave_for_ever(m, TOO_LARGE); }
+
+static inline void *join(machine *m, block *b, size_t size) {
+  if (!b) leave_for_ever(m, TOO_LARGE);
+  b->size = size;
+  b->next = m->memory.next;
+  b->before = &m->memory;
+  b->next->before = b->before->next = b;
+  m->size += size;
+  return b + 1;
+}
+
+static inline void part(machine *m, block *b) {
+  b->next->before = b->before;
+  b->before->next = b->next;
+  m->size -= b->size;
+}
+
+static void *get(void *of, size_t size) { need(of, size); return join(of, malloc(sizeof(block) + size), size); }
+
+/* QuickJS has seen to it that this is no more than a number can be */
+static void *get_zeros(void *of, size_t n, size_t size) { need(of, n * size); return join(of, calloc(1, sizeof(block) + n * size), n * size); }
+
+static void give(void *of, void *at) {
+  if (!at) return;
+  block *b = (block *)at - 1;
+  part(of, b);
+  free(b);
+}
+
+static void *get_more(void *of, void *at, size_t size) {
+  if (!at) return get(of, size);
+  block *b = (block *)at - 1;
+  if (size > b->size) need(of, size - b->size);
+  part(of, b);
+  block *moved = realloc(b, sizeof(block) + size);
+  if (!moved) join(of, b, b->size);
+  return join(of, moved, size);
+}
+
+static size_t usable(const void *at) { return at ? ((const block *)at - 1)->size : 0; }
+
+const JSMallocFunctions burrow_memory = { get_zeros, get, give, get_more, usable };
+
+machine *burrow_machine(size_t most) {
+  void *end = burrow_stack(sizeof(machine));
+  if (!end) return NULL;
+  machine *m = end;
+  *m = (machine){ .most = most, .turns = 1, .memory = { .next = &m->memory, .before = &m->memory } };
+  m->within = burrow_begin_on(end, run);
+  return m;
+}
+
+void burrow_end(machine *m) {
+  if (!m) return;
+  for (block *b = m->memory.next, *next; b != &m->memory; b = next) next = b->next, free(b);
+  burrow_give_stack_back(m);
+}

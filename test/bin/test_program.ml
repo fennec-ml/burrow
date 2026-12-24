@@ -19,9 +19,10 @@ let%test_unit "it starts, answers, ends, and has kept everything" =
       with_client port (fun ask ->
           is "written" (i 2) (get "n" (insert ask "shop" some_docs));
           is "it has its options" (s dir) (get "parsed.storage.dbPath" (ask "admin" [ ("getCmdLineOpts", i 1) ]));
-          (* which is a library that not every program has *)
+          (* these are libraries that not every program has *)
           let by_text = d [ ("key", d [ ("a", s "text") ]); ("name", s "text") ] in
-          is "it can search texts" (i 2) (get "numIndexesAfter" (ask "shop" [ ("createIndexes", s "c"); ("indexes", Array [ by_text ]) ])));
+          is "it can search texts" (i 2) (get "numIndexesAfter" (ask "shop" [ ("createIndexes", s "c"); ("indexes", Array [ by_text ]) ]));
+          is "and run functions" (i 1) (get "n" (ask "shop" [ ("count", s "c"); ("query", d [ ("$where", s "this._id === 2") ]) ])));
       ends_well t;
       List.iter (fun (id, what) -> check what (logged (said t) id <> None)) [ (23377, "the signal"); (20565, "the end"); (23138, "the exit code") ]);
   check_eq "nobody has the directory" ~expected:"" ~got:(read (Filename.concat dir "mongod.lock"));
@@ -67,6 +68,13 @@ let%test_unit "what the first client asks for, before there is a database" =
      | v -> v);
   is "letters" (i 0) (get "n" (ask "new" [ ("count", s "c"); ("query", d [ ("a", d [ ("$regex", s "\\p{L}") ]) ]) ]));
   is "a collation" (Bson.Float 1.) (get "ok" (ask "new" [ ("create", s "c"); ("collation", d [ ("locale", s "de") ]) ]))
+
+let%test_unit "without functions in JavaScript" =
+  serving [ "--memory"; "--noscripting" ] @@ fun _ port ->
+  with_client port @@ fun ask ->
+  is "it has the option" (Bson.bool false) (get "parsed.security.javascriptEnabled" (ask "admin" [ ("getCmdLineOpts", i 1) ]));
+  is "and no engine" (s "none") (get "javascriptEngine" (ask "admin" [ ("buildInfo", i 1) ]));
+  refused 6108304 (fun () -> ask "shop" [ ("count", s "c"); ("query", d [ ("$where", s "true") ]) ])
 
 let%test_unit "the command shutdown" =
   serving [ "--memory" ] (fun t port ->

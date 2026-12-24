@@ -17,6 +17,7 @@ type t = {
   most_connections : int;
   tls : tls option;
   login_needed : bool;
+  javascript : bool;
   key_file : string option;
   replica_set : string option;
   changes : Burrow.Oplog.reach option;
@@ -178,7 +179,8 @@ let of_given given =
     else None
   in
   { directory = directory given; port = between given "net.port" 0 65535 ~default:27017; hosts = hosts given; socket;
-    most_connections = between given "net.maxIncomingConnections" 5 max_int ~default:1_000_000; tls = tls given; login_needed; key_file;
+    most_connections = between given "net.maxIncomingConnections" 5 max_int ~default:1_000_000; tls = tls given; login_needed;
+    javascript = flag ~default:true given "security.javascriptEnabled"; key_file;
     replica_set = (match text given "replication.replSet" with Some name -> Some name | None -> text given "replication.replSetName"); changes = changes given;
     slow_ms = between given "operationProfiling.slowOpThresholdMs" (-1) max_int ~default:100; profiling = profiling given; parameters;
     test_commands = List.exists (fun (_, value) -> not (List.mem value [ "0"; "false" ])) for_tests; log; fork;

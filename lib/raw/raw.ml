@@ -46,7 +46,7 @@ let rec calls : Query.Selector.test -> int = function
   | At { path; condition; _ } -> along (Some path) + within condition
   | All l | Any l | Not_all l | None_of l -> 1 + most calls l
   | Value { condition; _ } -> 1 + within condition
-  | Whole _ | Asks _ -> 1
+  | Whole _ | Asks _ | Runs _ -> 1
 
 and along = function Some (path : Query.Path.t) -> 1 + along path.rest | None -> 0
 and most : 'a. ('a -> int) -> 'a list -> int = fun calls l -> List.fold_left (fun n x -> max n (calls x)) 0 l
@@ -70,6 +70,26 @@ let test matcher =
 
 (* as C counts them *)
 let ask test raw = match passes test raw with 0 -> Some false | 1 -> Some true | _ -> None
+
+let rec has_script : Query.Selector.test -> bool = function
+  | Runs _ -> true
+  | All l | Any l | Not_all l | None_of l -> List.exists has_script l
+  | At _ | Value _ | Whole _ | Asks _ -> false
+
+let scripted matcher =
+  let rec told : Query.Selector.test -> t -> bool = function
+    | Runs script -> fun raw -> script.holds_at ~at:raw.at ~size:raw.size
+    | All l -> all l
+    | Any l -> any l
+    | Not_all l -> let all = all l in fun raw -> not (all raw)
+    | None_of l -> let any = any l in fun raw -> not (any raw)
+    | test ->
+      let asked : Query.Selector.test = if is_shallow (Within test) then test else Whole (Query.Matcher.passes test) in
+      fun raw -> ( match ask asked raw with Some holds -> holds | None -> Query.Matcher.passes test (read All Codec.decode raw))
+  and all l = let l = List.map told l in fun raw -> List.for_all (fun holds -> holds raw) l
+  and any l = let l = List.map told l in fun raw -> List.exists (fun holds -> holds raw) l in
+  let test = Query.Matcher.test matcher in
+  if has_script test then Some (told test) else None
 
 let value ~at ~size ~kind =
   match decode_bytes names at size kind All with

@@ -389,7 +389,7 @@ let whole b = function
 let rec each_condition ~others holds : Selector.test -> bool = function
   | At { condition; _ } | Value { condition; _ } -> holds condition
   | All l | Any l | Not_all l | None_of l -> List.for_all (each_condition ~others holds) l
-  | Whole _ | Asks _ -> others
+  | Whole _ | Asks _ | Runs _ -> others
 
 let rec is_by collation : Selector.condition -> bool = function
   | Collated { by; _ } -> Option.fold ~none:false ~some:(( == ) by) collation
@@ -785,7 +785,7 @@ let known b root e = match one b root e with Some made when b.n_levels = 1 -> ma
 let rec holds b collation root : Selector.test -> made = function
   | Asks e | Value { expr = e; _ } -> known b root e
   | At { path; missing; condition; _ } as test when is_by collation condition && is_asked_there condition -> met b root path { test; missing }
-  | At _ | Whole _ -> raise_notrace Not_known
+  | At _ | Whole _ | Runs _ -> raise_notrace Not_known
   | All l -> call b Both (List.map (holds b collation root) l)
   | Any l -> call b Either (List.map (holds b collation root) l)
   | Not_all l -> call b Not [ holds b collation root (All l) ]

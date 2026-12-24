@@ -21,6 +21,7 @@ let general =
     used "storage.oplogMinRetentionHours" [ "oplogMinRetentionHours" ] Number "changes of the last hours stay in it, however large it becomes";
     used "security.authorization" [] text "enabled: everybody has to log in, as --auth says";
     used "security.keyFile" [ "keyFile" ] file "implies --auth; there are no other members that it could be for";
+    used "security.javascriptEnabled" [] Flag "false: no $where, $function, $accumulator and mapReduce, as --noscripting says";
     used "operationProfiling.slowOpThresholdMs" [ "slowms" ] Whole "commands that take so many milliseconds go to the log, 100 if not given";
     used "operationProfiling.slowOpSampleRate" [ "slowOpSampleRate" ] Number "how many of them, from 0 to 1";
     used "operationProfiling.filter" [ "profileFilter" ] (Text "JSON") "these instead, as a query about the documents of system.profile in JSON";
@@ -64,7 +65,6 @@ let stores_with_lmdb = "Burrow keeps its data with LMDB, and the system decides 
 let saves_often = "Burrow saves what was written ten times a second, and at once if a client asks for it with j: true or w: majority"
 let one_server = "Burrow is one server, and there are no other members that this could be about"
 let uncompressed = "Burrow answers without compression, which clients take"
-let no_javascript = "there is no JavaScript in Burrow"
 let about_mongod = "it is about the inside of mongod"
 
 let without_effect =
@@ -94,7 +94,6 @@ let without_effect =
     idle one_server "net.tls.clusterFile" [ "tlsClusterFile"; "sslClusterFile" ] text;
     idle one_server "net.tls.clusterPassword" [ "tlsClusterPassword"; "sslClusterPassword" ] text;
     idle one_server "net.tls.allowInvalidHostnames" [ "tlsAllowInvalidHostnames"; "sslAllowInvalidHostnames" ] Flag;
-    idle no_javascript "security.javascriptEnabled" [] Flag;
     idle uncompressed "net.compression.compressors" [ "networkMessageCompressors" ] text;
     idle "connections are taken as they come" "net.listenBacklog" [ "listenBacklog" ] Whole;
     idle about_mongod "operationProfiling.defaultSlowInProgMS" [ "defaultSlowInProgMS" ] Whole;

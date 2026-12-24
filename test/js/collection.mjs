@@ -124,7 +124,7 @@ await test("a mistake finds nothing", () => {
   }
   refused(14, () => c.find(true));
   refused(14, () => c.find((person) => person.age > 40));
-  refused(2, () => c.find({ $where: "true" }));
+  refused(6108304, () => c.find({ $where: "true" }));
 });
 
 await test("a cursor", () => {

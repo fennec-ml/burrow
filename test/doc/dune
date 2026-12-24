@@ -84,7 +84,7 @@
  (modes byte)
  (flags
   (:standard -w -a+5+6+8+10 -I mongoc/.burrow_mongoc.objs/byte \ -open Burrow_core))
- (libraries names burrow burrow.db burrow.server burrow.text burrow-mongoc burrow_raw eio_main))
+ (libraries names burrow burrow.db burrow.server burrow.javascript burrow.text burrow-mongoc burrow_raw eio_main))
 
 (rule
  (alias runtest)

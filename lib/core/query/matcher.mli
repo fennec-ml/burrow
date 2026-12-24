@@ -8,7 +8,8 @@
       List.filter (Query.Matcher.matches adults) people
     ]}
 
-    Everything MongoDB has is here except [$where]. [$near] keeps what is in range; {!val-near} has the order. A [$text] needs an index, see {!val-text}. *)
+    Everything MongoDB has is here. A [$where] needs a library of its own, see {!Script}. [$near] keeps what is in range; {!val-near} has the order. A [$text]
+    needs an index, see {!val-text}. *)
 
 type t
 (** @canonical Burrow_core.Query.Matcher.t *)

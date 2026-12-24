@@ -3,7 +3,7 @@ open Query
 
 type place = Engine.t * Engine.collection
 
-let collated collation = Vars.collated collation Vars.none
+let collated collation = Vars.(scripted (collated collation none))
 
 let turn = 0.002
 

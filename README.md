@@ -159,6 +159,7 @@ of MongoDB's driver.
 | `burrow.db` | `Burrow_db`: one database for every address. Most programs need only this. |
 | `burrow-mongoc` | `Burrow_mongoc`: MongoDB servers, and a `mongod` for tests that ends with the program. |
 | `burrow.text` | `Burrow_text`: text indexes and `$text`, on all kinds of databases. |
+| `burrow.javascript` | `Burrow_javascript`: `$where`, on all kinds of databases. |
 | `burrow` | `Burrow.Engine`: the database on disk, with all that only it can do. |
 | `burrow.server` | `Burrow_server`: MongoDB's protocol in front of it. |
 | `burrow.core` | `Bson`, `Query`, `Minimongo`, extended JSON and GridFS. Runs in the browser. |
@@ -170,6 +171,6 @@ of operation, and [doc/design.md](doc/design.md) how it works.
 
 ## License
 
-MIT. Built in are LMDB, under the OpenLDAP Public License, the stemmers of Snowball, under a BSD license, and data of Unicode. Whoever passes on a program
-with Burrow in it passes on [bin/NOTICES](bin/NOTICES) too, which has these licenses and those of the packages of OCaml that Burrow is made with. For
-`burrow-mongoc` there are those of MongoDB's C driver, Apache License 2.0, beside the package's own.
+MIT. Built in are LMDB, under the OpenLDAP Public License, the stemmers of Snowball, under a BSD license, QuickJS, under the MIT license as well, and
+data of Unicode. Whoever passes on a program with Burrow in it passes on [bin/NOTICES](bin/NOTICES) too, which has these licenses and those of the
+packages of OCaml that Burrow is made with. For `burrow-mongoc` there are those of MongoDB's C driver, Apache License 2.0, beside the package's own.

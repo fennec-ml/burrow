@@ -121,6 +121,10 @@ let no_view ask c =
 let is_raw ask c = Fields.flag ask.cmd "rawData" && match Engine.kind c with Series _ -> true | _ -> false
 let refuse_option name = Refused.refuse 72 "Burrow does not have the option '%s'" name
 
+(* the functions that somebody has put there for others *)
+let stored ask () = match existing ask "system.js" with Some (e, c) -> Engine.find e ?tx:(tx ask) c (Document []) | None -> []
+
 let vars ask ?tx:within ?of_ t =
-  let said = Vars.make ?collation:(Fields.object_opt t "collation") [] and tx = match within with None -> tx ask | tx -> tx in
+  let said = Vars.(scripted ~stored:(stored ask) (make ?collation:(Fields.object_opt t "collation") [])) in
+  let tx = match within with None -> tx ask | tx -> tx in
   Variables.of_let (match of_ with Some (e, c) -> Engine.vars e ?tx c said | None -> { said with meta = Scored.of_records }) (Fields.object_ ask.cmd "let")

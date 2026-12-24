@@ -1,0 +1,100 @@
+/* The end of quickjs.c: what documents have to know of objects, see inside.h. Memory is always there, see machine.h, so nobody asks for it. */
+
+#include "inside.h"
+
+const JSClassID burrow_first_class = JS_CLASS_INIT_COUNT;
+
+bool burrow_name(JSContext *ctx, JSAtom atom, field_name *n) {
+  n->copy = NULL;
+  if (__JS_AtomIsTaggedInt(atom)) {
+    n->size = u32toa(n->number, __JS_AtomToUInt32(atom));
+    n->at = n->number;
+    return true;
+  }
+  JSAtomStruct *p = ctx->rt->atom_array[atom];
+  if (p->atom_type == JS_ATOM_TYPE_SYMBOL) return false;
+  n->size = p->len;
+  if (!p->is_wide_char) {
+    const uint8_t *at = str8(p);
+    uint8_t all = 0;
+    for (size_t i = 0; i < n->size; i++) all |= at[i];
+    if (all < 0x80) { n->at = (const char *)at; return true; }
+  }
+  n->at = n->copy = JS_AtomToCStringLen(ctx, &n->size, atom);
+  return true;
+}
+
+bool burrow_is_folded(JSValueConst obj) { JSObject *p = JS_VALUE_GET_OBJ(obj); return p->class_id == DOCUMENTS && p->is_exotic; }
+bool burrow_has_kept(JSValueConst obj) { return JS_VALUE_GET_OBJ(obj)->shape->prop_count > 0; }
+
+bool burrow_is_as_new(JSValueConst obj, JSValueConst prototype, int users) {
+  JSObject *p = JS_VALUE_GET_OBJ(obj);
+  return burrow_is_folded(obj) && !burrow_has_kept(obj) && p->extensible && !p->first_weak_ref && p->shape->proto == JS_VALUE_GET_OBJ(prototype)
+         && JS_REF_COUNT(p) == users;
+}
+
+void burrow_keep(JSContext *ctx, JSValueConst obj, JSAtom name, JSValue v) {
+  add_property(ctx, JS_VALUE_GET_OBJ(obj), name, JS_PROP_C_W_E)->u.value = v;
+}
+
+JSAtom burrow_hidden_name(JSContext *ctx) {
+  JSValue symbol = JS_NewSymbolFromAtom(ctx, JS_ATOM_empty_string, JS_ATOM_TYPE_PRIVATE);
+  JSAtom name = JS_ValueToAtom(ctx, symbol);
+  JS_FreeValue(ctx, symbol);
+  return name;
+}
+
+void burrow_put_field(JSContext *ctx, JSValueConst obj, JSAtom name, JSValue v) {
+  JSProperty *pr;
+  if (find_own_property(&pr, JS_VALUE_GET_OBJ(obj), name)) JS_FreeValue(ctx, v); /* the first one of a name counts */
+  else burrow_keep(ctx, obj, name, v);
+  JS_FreeAtom(ctx, name);
+}
+
+JSValue burrow_kept(JSContext *ctx, JSValueConst obj, JSAtom name) {
+  JSProperty *pr;
+  return find_own_property(&pr, JS_VALUE_GET_OBJ(obj), name) ? js_dup(pr->u.value) : JS_UNINITIALIZED;
+}
+
+/* What was kept goes to another object for so long, so that it can come back in its place. */
+int burrow_unfold(JSContext *ctx, JSValueConst obj) {
+  if (!burrow_is_readable(ctx, obj)) return -1;
+  JSObject *p = JS_VALUE_GET_OBJ(obj);
+  JSValue kept = JS_NewObjectProto(ctx, JS_NULL);
+  JSObject *k = JS_VALUE_GET_OBJ(kept);
+  JSShape *empty = js_new_shape(ctx, p->shape->proto), *shape = k->shape;
+  JSProperty *fields = k->prop;
+  k->shape = p->shape;
+  k->prop = p->prop;
+  p->shape = empty;
+  p->prop = js_malloc(ctx, sizeof *p->prop * empty->prop_size);
+  js_free_shape(ctx->rt, shape);
+  js_free(ctx, fields);
+  p->is_exotic = 0;
+  burrow_all_of(ctx, obj, kept);
+  JS_FreeValue(ctx, kept);
+  return 0;
+}
+
+JSValue burrow_list(JSContext *ctx, uint32_t size, JSValue **elements) {
+  JSValue list = JS_NewArray(ctx);
+  JSObject *p = JS_VALUE_GET_OBJ(list);
+  if (size == 0) return list;
+  expand_fast_array(ctx, p, size);
+  *elements = p->u.array.u.values;
+  for (uint32_t i = 0; i < size; i++) (*elements)[i] = JS_UNDEFINED;
+  p->u.array.count = size;
+  p->prop[0].u.value = js_int32(size);
+  return list;
+}
+
+double burrow_time(JSValueConst date) { double ms = NAN; JSValue v = JS_VALUE_GET_OBJ(date)->u.object_data; JS_ToFloat64(NULL, &ms, v); return ms; }
+
+/* like [obj.name = v] for an object that nobody else changes, but for nothing if it is that already */
+void burrow_set(JSContext *ctx, JSValueConst obj, JSAtom name, JSValueConst v) {
+  JSProperty *pr;
+  JSShapeProperty *prs = find_own_property(&pr, JS_VALUE_GET_OBJ(obj), name);
+  if (prs && (prs->flags & JS_PROP_TMASK) == JS_PROP_NORMAL && JS_VALUE_GET_TAG(pr->u.value) == JS_TAG_OBJECT
+      && JS_VALUE_GET_OBJ(pr->u.value) == JS_VALUE_GET_OBJ(v)) return;
+  JS_DefinePropertyValue(ctx, obj, name, js_dup(v), JS_PROP_C_W_E);
+}

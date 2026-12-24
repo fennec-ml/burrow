@@ -1,9 +1,18 @@
 module Names = Map.Make (String)
 
 type known = There | Before | Lost
-type t = { named : Bson.t ref Names.t; fixed : bool; collation : Collation.t option; said : bool; meta : (string * known) list }
+type t = {
+  named : Bson.t ref Names.t;
+  fixed : bool;
+  collation : Collation.t option;
+  said : bool;
+  meta : (string * known) list;
+  scripts : Script.t option;
+  conditions : bool;
+}
 
-let none = { named = Names.empty; fixed = false; collation = None; said = false; meta = [] }
+let none = { named = Names.empty; fixed = false; collation = None; said = false; meta = []; scripts = None; conditions = false }
+let scripted ?stored t = { t with scripts = Some (Script.make ?stored ()); conditions = true }
 
 let collated spec t =
   match spec with None | Some (Bson.Document []) -> t | Some spec -> { t with collation = Collation.of_bson spec; said = true }

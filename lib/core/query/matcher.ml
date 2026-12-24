@@ -146,6 +146,7 @@ and operator vars all (name, (v : Bson.t)) =
   | "$geoWithin" | "$within" -> [ Place (Geo.within name v) ]
   | "$geoIntersects" -> [ Place (Geo.intersects v) ]
   | "$near" | "$nearSphere" -> refuse 2 "%s must come first in the conditions of a field" name
+  | "$where" -> refuse 2 "$where cannot be applied to a field"
   | _ -> refuse 2 "unknown operator: %s" name
 
 and inner vars (v : Bson.t) =
@@ -188,6 +189,7 @@ and clause ~nested vars (name, (v : Bson.t)) =
   | "$and" -> And (list ())
   | "$or" -> Or (list ())
   | "$nor" -> let l = list () in if List.exists (fun node -> texts node <> []) l then refuse 2 "text expression not allowed in nor" else Nor l
+  | "$where" when not vars.Vars.conditions -> refuse 2 "$where is not allowed in this context"
   | "$expr" | "$where" | "$text" | "$sampleRate" when nested -> refuse 2 "%s can only be applied to the top-level document" name
   (* it may ask for a score, but gets none *)
   | "$expr" -> Expr_condition.read (Expr.at_one_time { vars with meta = Scored.lost }) v
@@ -200,7 +202,7 @@ and clause ~nested vars (name, (v : Bson.t)) =
     match Bson.as_float v with
     | Some rate when rate >= 0. && rate <= 1. -> whole ~reads:[] (fun _ -> Id.random () < rate)
     | _ -> refuse 2 "$sampleRate needs a number from 0 to 1")
-  | "$where" -> refuse 2 "$where runs JavaScript, which is not supported; $expr does most of what it is for"
+  | "$where" -> Doc { reads = None; test = Runs (Script.condition (Option.get vars.scripts) v); known = None }
   | "$text" -> Text (Text_index.asked v)
   | "$ref" | "$id" | "$db" -> Field (name, compared vars.collation equal v)
   | _ when Bson.is_operator_key name ->
@@ -239,6 +241,7 @@ and passes test doc =
   | None_of l -> not (passes_any l doc)
   | Whole holds -> holds doc
   | Asks e | Value { expr = e; _ } -> Expr.truthy (Expr.run e doc)
+  | Runs script -> script.holds doc
 
 and passes_all l doc = match l with [] -> true | t :: rest -> passes t doc && passes_all rest doc
 and passes_any l doc = match l with [] -> false | t :: rest -> passes t doc || passes_any rest doc
@@ -322,7 +325,7 @@ let id ?collation t =
 let is_long test =
   let exception Long in
   let rec count n = function
-    | At _ | Whole _ | Value _ | Asks _ -> if n >= many then raise_notrace Long else n + 1
+    | At _ | Whole _ | Value _ | Asks _ | Runs _ -> if n >= many then raise_notrace Long else n + 1
     | All l | Any l | Not_all l | None_of l -> List.fold_left count n l
   in
   match count 0 test with _ -> false | exception Long -> true

@@ -17,10 +17,15 @@ type t = {
   collation : Collation.t option;  (** what texts are compared by, and [None] for their bytes *)
   said : bool;  (** the query says which one, so that it does not matter what its collection has *)
   meta : (string * known) list;  (** by the name that [$meta] has for it *)
+  scripts : Script.t option;  (** what its functions in JavaScript run in, where there may be some *)
+  conditions : bool;  (** where there may also be a [$where] *)
 }
 (** @canonical Burrow_core.Query.Vars.t *)
 
 val none : t
+
+val scripted : ?stored:(unit -> Bson.t list) -> t -> t
+(** For an operation that may have functions in JavaScript, see {!Script.make}. *)
 
 val make : ?collation:Bson.t -> (string * Bson.t ref) list -> t
 (** Of variables with the same name the last one counts.

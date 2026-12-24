@@ -62,7 +62,7 @@ let rec of_test ?collation number : Selector.test -> test = function
   | Any l -> Any (List.map (of_test ?collation number) l)
   | Not_all l -> Not_all (List.map (of_test ?collation number) l)
   | None_of l -> None_of (List.map (of_test ?collation number) l)
-  | Whole _ | Asks _ -> Unsure
+  | Whole _ | Asks _ | Runs _ -> Unsure
 
 (* What comes behind it are the fields that do not decide. *)
 let beginning ?collation test =
@@ -96,7 +96,7 @@ let rec read_by : Selector.test -> string list option = function
   | At { path; _ } | Value { path; _ } -> Some [ Path.to_string path ]
   | Asks e -> Expr.reads e
   | All l | Any l | Not_all l | None_of l -> all_of (List.map read_by l)
-  | Whole _ -> None
+  | Whole _ | Runs _ -> None
 
 (* What the stages in front make of a document, and how many of those that ask something let it through, first of all the test. All that is asked of it is
    asked at once, so the last one is kept. *)

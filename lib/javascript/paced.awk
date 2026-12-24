@@ -1,0 +1,146 @@
+# What is otherwise here than in quickjs-ng 0.18.0: every loop that can be long lets others go on now and then, and no mistake ends the process, see machine.h.
+# It fails with a version that has these lines no more, or in another order.
+
+# in the function that begins with [where], this instead of that
+function change(where, from, to) {
+  n++
+  wheres[n] = where
+  froms[n] = from
+  tos[n] = to
+}
+function before(where, line, what) { change(where, line, what " " line) }
+
+BEGIN {
+  CALLED = "emit_source_loc_at(s, call_line ? call_line : first_line, call_line ? call_col : first_col); call_line = 0;"
+  UNFOLD = "if (unlikely(p->is_exotic && p->class_id == JS_CLASS_INIT_COUNT) && burrow_unfold(ctx, JS_MKPTR(JS_TAG_OBJECT, p))) return -1;"
+  CHANGE = "if (unlikely(p->class_id == JS_CLASS_INIT_COUNT) && !burrow_is_open(ctx, JS_MKPTR(JS_TAG_OBJECT, p))) return -1; " UNFOLD
+}
+
+function changes_of(file) {
+  if (file ~ /cutils\.h$/) {
+    change("", "#include <unistd.h>", "#include <unistd.h>\n#include \"machine.h\"\n" \
+           "#undef assert\n#define assert(it) ((it) ? (void)0 : burrow_broken())\n#define abort() burrow_broken()")
+    before("static void heapsortx(", "swap(basep, basep + i, size);", "burrow_worked(64 * size);")
+    before("static inline void rqsort(", "if (++depth > 50) {", "burrow_worked(8 * nmemb * size);")
+  }
+
+  if (file ~ /quickjs\.c$/) {
+    change("", "#include \"quickjs.h\"", "#include \"quickjs.h\"\n#include \"inside.h\"")
+    before("static int string_buffer_fill(", "if (string_buffer_putc16(", "burrow_worked(8);")
+    before("static int js_string_memcmp(JSString *p1, JSString *p2, int len)\n", "if (likely(!p1->is_wide_char)) {",
+           "if (unlikely(len > 256)) burrow_worked(len);")
+
+    before("static int js_string_memcmp_pos(", "if (likely(!p1->is_wide_char)) {", "if (unlikely(len > 256)) burrow_worked(len);")
+
+    # what is said about the mistakes that are made most, in the words of MongoDB's engine
+    change("static JSValue JS_ThrowStackOverflow(JSContext *ctx)\n", "JS_ThrowRangeError(ctx, \"Maximum call stack size exceeded\")",
+           "JS_ThrowInternalError(ctx, \"too much recursion\")")
+
+    # It never says that this is to end, so nobody has to look at what comes of it.
+    change("static no_inline __exception int __js_poll_interrupts(", "JS_INTERRUPT_COUNTER_INIT", "burrow_look()")
+
+    change("static JSValue JS_GetPropertyInternal(", "cannot read property '%s' of null", "can't access property \\\"%s\\\" of null")
+    change("", "cannot read property '%s' of undefined", "can't access property \\\"%s\\\" of undefined")
+
+    # An object of a document has its fields in it when somebody changes it or wants to know all of them, see inside.h. And lists of any length do not have to
+    # be there.
+    before("static int __exception JS_GetOwnPropertyNamesInternal(JSContext *ctx,\n", "sh = p->shape;", UNFOLD)
+    before("static int JS_TryGetPropertyInt64(", "if (likely(", "js_poll_interrupts(ctx);")
+    before("JSValue JS_GetPropertyInt64(", "if (likely(", "js_poll_interrupts(ctx);")
+    before("static int delete_property(JSContext *ctx, JSObject *p, JSAtom atom)\n", "sh = p->shape;", CHANGE)
+    before("static int JS_SetPropertyInternal2(", "prs = find_own_property(&pr, p1, prop);",
+           "if (unlikely(p1->class_id == JS_CLASS_INIT_COUNT) && !burrow_is_open(ctx, JS_MKPTR(JS_TAG_OBJECT, p1))) goto fail;")
+    before("int JS_SetPropertyInt64(", "if ((uint64_t)idx", "js_poll_interrupts(ctx);")
+    before("static int JS_CreateProperty(JSContext *ctx, JSObject *p,\n", "if (p->is_exotic) {", CHANGE)
+    before("int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,\n", "prs = find_own_property(&pr, p, prop);", CHANGE)
+    before("int JS_DeletePropertyInt64(", "if ((uint64_t)idx", "js_poll_interrupts(ctx);")
+
+    # numbers with a million bits
+    before("static void js_mp_mul_basecase(", "r = js_mp_add_mul1(", "burrow_worked(8 * op1_size);")
+    before("static void js_mp_divnorm(", "r = js_mp_sub_mul1(", "burrow_worked(8 * nb);")
+    before("static JSBigInt *js_bigint_from_string(", "h = js_mp_mul1(", "burrow_worked(8 * len);")
+    before("static JSValue js_bigint_to_string1(", "v = js_mp_div1(", "burrow_worked(8 * len);")
+
+    # code with very many names
+    before("static __exception int next_token(JSParseState *s)\n", "free_token(", "js_poll_interrupts(s->ctx);")
+    # which was right behind a space only
+    change("", "s->token.col_num = max_int(1, s->mark - s->eol);", "s->token.col_num = (int)(s->token.ptr - s->token.line_start) + 1;")
+    before("static int get_first_lexical_var(", "scope = ", "burrow_worked(16);")
+    # The place of a mistake is that of its statement, or of the last function that was called in it: there it is the name of the function, or the [new] before
+    # it, or the parenthesis if a name begins the statement and arguments follow.
+    change("static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)\n", "int import_line_num, import_col_num;",
+           "int import_line_num, import_col_num, call_line = 0, call_col = 0; " \
+           "const int first_line = s->token.line_num, first_col = s->token.col_num; const void *first_ptr = s->token.ptr;")
+    change("            do_get_var:", "emit_source_loc_at(s, identifier_line_num, identifier_col_num);", "")
+    change("    case TOK_NEW:", "emit_source_loc(s);", "")
+    before("        parse_func_call:", "if (next_token(s))",
+           "if (call_type == FUNC_CALL_NEW || " \
+           "(get_prev_opcode(fd) == OP_scope_get_var && (first_ptr != this_machine()->begun || peek_token(s, false) == ')'))) call_line = 0; " \
+           "else if (!call_line) call_line = s->token.line_num, call_col = s->token.col_num;")
+    change("            parse_func_call2:", "emit_source_loc(s);", "")
+    before("", "switch(opcode) {", CALLED)
+    before("            emit_func_call:", "switch(opcode) {", CALLED)
+    before("        parse_property:", "if (s->token.val == TOK_PRIVATE_NAME) {", "call_line = s->token.line_num, call_col = s->token.col_num;")
+    change("static __exception int js_parse_expr_binary(", "emit_source_loc(s);", "")
+    before("static __exception int js_parse_var(", "if (tok == TOK_VAR) {", "emit_source_loc(s);")
+    before("static __exception int js_parse_statement_or_decl(JSParseState *s,\n", "switch(tok = s->token.val) {",
+           "emit_source_loc(s); this_machine()->begun = s->token.ptr;")
+    # where the last statement of a function begins, and whether that is only an expression: see script.c
+    before("    hasexpr:", "emit_source_loc(s);",
+           "if (s->cur_func->parent && !s->cur_func->parent->parent) this_machine()->expression = (const char *)s->token.ptr;")
+    before("static __exception int js_parse_source_element(JSParseState *s)", "if (s->token.val == TOK_FUNCTION ||",
+           "if (fd->parent && !fd->parent->parent) this_machine()->statement = (const char *)s->token.ptr;")
+
+    before("static __exception int resolve_variables(", "op = bc_buf[pos];", "js_poll_interrupts(ctx);")
+    before("static __exception int resolve_labels(", "op = bc_buf[pos];", "js_poll_interrupts(ctx);")
+
+    before("    if (s->token.val == TOK_ARROW) {", "if (js_parse_assign_expr(s))", "emit_source_loc(s);")
+
+    # texts, where more is done with each character than to copy it, and one in another
+    before("static int string_cmp(", "if (!p1->is_wide_char", "burrow_worked(16 + len);")
+    before("static JSValue js_string_toLowerCase(", "c = string_getc(p, &i);", "burrow_worked(64);")
+    before("int lre_check_timeout(", "return (", "burrow_look();")
+    before("static JSValue json_parse_value(", "switch(s->token.val) {", "js_poll_interrupts(ctx);")
+    before("static int js_json_to_str(", "indent1 = JS_UNDEFINED;", "js_poll_interrupts(ctx);")
+    before("static JSValue js_global_decodeURI(", "c = string_get(p, k);", "burrow_worked(64);")
+    before("static JSValue js_global_encodeURI(", "c = string_get(p, k);", "burrow_worked(64);")
+    before("static JSValue js_global_escape(", "c = string_get(p, i);", "burrow_worked(64);")
+    before("static JSValue js_global_unescape(", "c = string_get(p, i);", "burrow_worked(64);")
+  }
+
+  if (file ~ /libregexp\.c$/) {
+    # From one question to the next it can go through the whole pattern, or a text that was there before.
+    change("", "#define INTERRUPT_COUNTER_INIT 10000", "#define INTERRUPT_COUNTER_INIT s->turns")
+    before("static int dbuf_insert(", "memmove(", "burrow_worked(s->size - pos);")
+    before("static int re_string_list_canonicalize(", "if (", "burrow_worked(1 << 12);")
+    before("static int re_parse_char_class(", "if (", "burrow_worked(1 << 12);")
+    before("static bool re_need_check_adv_and_capture_init(", "need_check_adv = true;", "burrow_worked(2 * bc_buf_len);")
+    change("typedef struct {\n", "int interrupt_counter;", "int interrupt_counter, turns;")
+    change("#define SAVE_CAPTURE_CHECK(", "break;", "{ s->interrupt_counter -= (int)((sp - sp1) >> 6); break; }")
+    before("", "CHECK_STACK_SPACE(2);", "s->interrupt_counter -= (int)((sp - sp1) >> 6);")
+    before("        case REOP_back_reference:", "for(i = 0; i < n; i++) {", "lre_poll_timeout(s);")
+    before("", "cptr1 = cptr1_start;", "s->interrupt_counter -= (int)((cptr1_end - cptr1_start) >> 6);")
+    before("int lre_exec(", "s->interrupt_counter = ", "s->turns = 1 + 1000000 / (get_u32(bc_buf + RE_HEADER_BYTECODE_LEN) + 100);")
+  }
+
+  if (file ~ /libunicode\.c$/) {
+    before("static void sort_cc(", "buf[k + 1] = ch1;", "burrow_worked(8 * (j - k));")
+    before("static void to_nfd_rec(", "c = src[i];", "burrow_worked(64);")
+    before("int unicode_normalize(", "last_cc = unicode_get_cc(buf[i]);", "burrow_worked(64);")
+  }
+}
+
+BEGIN { changes_of(ARGV[1]); done = 1 }
+
+{
+  if (done <= n && !inside && (wheres[done] == "" || index($0 "\n", wheres[done]) == 1)) inside = 1
+  if (inside && (at = index($0, froms[done]))) {
+    $0 = substr($0, 1, at - 1) tos[done] substr($0, at + length(froms[done]))
+    done++
+    inside = 0
+  }
+  print
+}
+
+END { if (ARGV[1] ~ /quickjs\.c$/) print "#include \"inside.c\"" }
+END { if (done <= n) { print ARGV[1] ": no \"" froms[done] "\" in " wheres[done] > "/dev/stderr"; exit 1 } }

@@ -1,0 +1,239 @@
+# Functions in JavaScript: $where, and what lies in system.js. Whole commands, one after the other in one database, with the words of a refusal. Of a text
+# that is no JavaScript only the number is the same: what is said of it are the words of the engine.
+
+{"insert": "c", "documents": [{"_id": 1, "k": "odd", "n": 1, "l": [1, 2], "d": {"x": 5}, "s": "one"}, {"_id": 2, "k": "even", "n": 2, "l": [2, 3], "d": {"x": 6}, "s": "two"}, {"_id": 3, "k": "odd", "n": 3, "l": [], "d": {}, "s": ""}, {"_id": 4, "k": "even", "n": 4.5, "l": null, "s": "four"}]}
+=> {"n":{"$numberInt":"4"}}
+{"insert": "kinds", "documents": [{"_id": 1, "int": 5, "long": {"$numberLong": "5"}, "large": {"$numberLong": "9007199254740993"}, "double": 5.5, "whole": {"$numberDouble": "5.0"}, "decimal": {"$numberDecimal":"1.10"}, "string": "x", "yes": true, "nothing": null, "date": {"$date":"1970-01-01T00:00:00.005Z"}, "id": {"$oid":"0123456789abcdef01234567"}, "bytes": {"$binary":{"base64":"AQID","subType":"00"}}, "uuid": {"$binary":{"base64":"ASNFZ4mrze8BI0VniavN7w==","subType":"04"}}, "regex": {"$regularExpression":{"pattern":"x\\/y","options":"im"}}, "time": {"$timestamp":{"t":1,"i":2}}, "code": {"$code":"function(a) { return a + 1 }"}, "body": {"$code":"5 + 1"}, "least": {"$minKey":1}, "most": {"$maxKey":1}, "list": [1, "a", [2], {"b": 3}], "doc": {"1": 3, "2": 2, "b": 1}, "ref": {"$ref": "c", "$id": 1}}]}
+=> {"n":{"$numberInt":"1"}}
+
+# $where
+{"find": "c", "filter": {"$where": "this.n > 1"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "return this.n > 1"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "function() { return this.n > 1 }"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "obj.n > 1"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "  this.n > 1 ;  "}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "var a = this.n; a > 1"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "var a = this.n; return a > 1"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "if (this.n > 1) return true"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "() => false"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "(function() { return false })"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "function f() { return this.n > 1 }"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "this.d && this.d.x > 5"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+{"find": "c", "filter": {"$where": "this.s"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "0"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "c", "filter": {"$where": "''"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "c", "filter": {"$where": "null"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "c", "filter": {"$where": "[]"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "'x'"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "this.l && this.l.length"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}}]}}
+{"find": "c", "filter": {"$where": "this === obj"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "c", "filter": {"$where": "this.d === this.d"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "obj === obj"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "this.x = 5; obj.x === undefined"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "obj.x = 5; true"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during find command: javascript.c :: caused by :: Read only object :\n@:1:15\n"}
+{"find": "c", "filter": {"$where": "delete obj.n; true"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during find command: javascript.c :: caused by :: Read only object :\n@:1:15\n"}
+{"find": "c", "filter": {"$where": "obj.d.x = 5; true"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during find command: javascript.c :: caused by :: Read only object :\n@:1:15\n"}
+{"find": "c", "filter": {"$where": "Object.keys(obj); obj.x = 5; true"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during find command: javascript.c :: caused by :: Read only object :\n@:1:33\n"}
+{"find": "c", "filter": {"$where": "obj.d; obj.d = 5; true"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during find command: javascript.c :: caused by :: Read only object :\n@:1:22\n"}
+{"find": "c", "filter": {"$where": "Object.keys(obj); delete obj.n; true"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during find command: javascript.c :: caused by :: Read only object :\n@:1:33\n"}
+{"find": "c", "filter": {"$where": "Object.keys(obj.d); obj.d.x = 5; true"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during find command: javascript.c :: caused by :: Read only object :\n@:1:35\n"}
+{"find": "c", "filter": {"$where": "obj.k.length === 3"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"3"}}]}}
+{"find": "c", "filter": {"$where": "arguments.length"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "c", "filter": {"$where": "typeof db"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "x = 5; this.n > 1"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "this.n = 9; true"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "Object.keys(this).join() === '_id,k,n,l,d,s'"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}}]}}
+{"find": "c", "filter": {"$where": "'d' in this"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}}]}}
+{"find": "c", "filter": {"$where": "delete this.n; this.n === undefined"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "this.k.length === 3 && this.d.x === 5"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "c", "filter": {"$where": "yield = 1; yield"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "let a = 2; const b = 2; this.n === a * b / 2"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+{"find": "c", "filter": {"$where": "for (var i in this) if (i === 'd') return true; return false"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}}]}}
+{"find": "c", "filter": {"$where": "`${this.k}` === 'odd'"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"3"}}]}}
+{"find": "c", "filter": {"$where": "this.l?.length > 0"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}}]}}
+{"find": "c", "filter": {"$where": "NumberInt(5) + 1 === 6"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": ""}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"2"},"says":"code for $where cannot be empty"}
+{"find": "c", "filter": {"$where": "5 +"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"SyntaxError: expected expression, got end of script"}
+{"find": "c", "filter": {"$where": {"$code":"this.n > 1"}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": {"$code":"this.n > x","$scope":{"x":1}}}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"4649201"},"says":"$where no longer supports deprecated BSON type CodeWScope"}
+{"find": "c", "filter": {"$where": 5}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"2"},"says":"$where got bad type"}
+{"find": "c", "filter": {"$where": null}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"2"},"says":"$where got bad type"}
+{"find": "c", "filter": {"$where": {"a": 1}}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"2"},"says":"$where got bad type"}
+{"find": "c", "filter": {"$where": "this.n > 1", "k": "even"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "nope", "_id": 9}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "c", "filter": {"k": "odd", "$or": [{"$where": "this.n === 1"}, {"n": 2}]}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"k":"odd","n":{"$numberInt":"1"},"l":[{"$numberInt":"1"},{"$numberInt":"2"}],"d":{"x":{"$numberInt":"5"}},"s":"one"}]}}
+{"find": "c", "filter": {"$nor": [{"$where": "this.n === 1"}, {"n": 2}]}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$and": [{"$where": "this.n > 1"}, {"$where": "this.n < 4"}]}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}}]}}
+{"find": "c", "filter": {"$where": "nope"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.c :: caused by :: ReferenceError: nope is not defined :\n@:1:15\n"}
+{"find": "c", "filter": {"$where": "null.x"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.c :: caused by :: TypeError: can't access property \"x\" of null :\n@:1:15\n"}
+{"find": "c", "filter": {"$where": "undefined.x"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.c :: caused by :: TypeError: can't access property \"x\" of undefined :\n@:1:15\n"}
+{"find": "c", "filter": {"$where": "throw 5"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"8"},"says":"Executor error during find command: javascript.c :: caused by :: uncaught exception: 5"}
+{"find": "c", "filter": {"$where": "throw null"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"8"},"says":"Executor error during find command: javascript.c :: caused by :: uncaught exception: null"}
+{"find": "c", "filter": {"$where": "throw 'no'"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"8"},"says":"Executor error during find command: javascript.c :: caused by :: uncaught exception: no"}
+{"find": "c", "filter": {"$where": "throw new Error('no')"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.c :: caused by :: Error: no :\n@:1:21\n"}
+{"find": "c", "filter": {"$where": "throw new TypeError('no')"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.c :: caused by :: TypeError: no :\n@:1:21\n"}
+{"find": "c", "filter": {"$where": "throw {a: 1}"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.c :: caused by :: uncaught exception: [object Object] :\nundefined"}
+{"find": "c", "filter": {"$where": "throw NumberLong(5)"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.c :: caused by :: uncaught exception: NumberLong(5) :\nundefined"}
+{"find": "c", "filter": {"$where": "function() {\n  return nope;\n}"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.c :: caused by :: ReferenceError: nope is not defined :\n@:2:3\n"}
+{"find": "c", "filter": {"$where": "function() { return (function f() { return nope })() }"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.c :: caused by :: ReferenceError: nope is not defined :\nf@:1:38\n@:1:52\n"}
+{"find": "c", "filter": {"$where": "var e = new Error('no'); e.code = 5; throw e"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during find command: javascript.c :: caused by :: Error: no :\n@:1:23\n"}
+{"count": "c", "query": {"$where": "this.n > 1"}}
+=> {"n":{"$numberInt":"3"}}
+{"distinct": "c", "key": "k", "query": {"$where": "this.n > 2"}}
+=> {"values":["even","odd"]}
+{"find": "none", "filter": {"$where": "5 +"}}
+=> {"error":{"$numberInt":"139"},"says":"SyntaxError: expected expression, got end of script"}
+{"find": "c", "filter": {"$where": "this.n > 1"}, "sort": {"n": -1}, "limit": 1, "skip": 1, "projection": {"n": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"n":{"$numberInt":"3"}}]}}
+{"insert": "u", "documents": [{"_id": 1, "n": 1}, {"_id": 2, "n": 2}, {"_id": 3, "n": 3}]}
+=> {"n":{"$numberInt":"3"}}
+{"update": "u", "updates": [{"q": {"$where": "this.n > 1"}, "u": {"$set": {"x": 1}}, "multi": true}]}
+=> {"n":{"$numberInt":"2"},"nModified":{"$numberInt":"2"}}
+{"update": "u", "updates": [{"q": {"$where": "nope"}, "u": {"$set": {"x": 1}}}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"139"}}],"nModified":{"$numberInt":"0"}}
+{"update": "u", "updates": [{"q": {"$where": "this.n > 5"}, "u": {"$set": {"_id": 7, "x": 5}}, "upsert": true}]}
+=> {"n":{"$numberInt":"1"},"upserted":[{"index":{"$numberInt":"0"},"_id":{"$numberInt":"7"}}],"nModified":{"$numberInt":"0"}}
+{"findAndModify": "u", "query": {"$where": "this.n === 3"}, "update": {"$inc": {"n": 1}}, "new": true}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"x":{"$numberInt":"1"}}}
+{"delete": "u", "deletes": [{"q": {"$where": "this.x === 1"}, "limit": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "u"}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"n":{"$numberInt":"1"}},{"_id":{"$numberInt":"3"},"n":{"$numberInt":"4"},"x":{"$numberInt":"1"}},{"_id":{"$numberInt":"7"},"x":{"$numberInt":"5"}}]}}
+{"find": "c", "filter": {"n": {"$where": "true"}}}
+=> {"error":{"$numberInt":"2"},"says":"$where cannot be applied to a field"}
+{"find": "c", "filter": {"l": {"$elemMatch": {"$where": "true"}}}}
+=> {"error":{"$numberInt":"2"},"says":"$where can only be applied to the top-level document"}
+{"find": "c", "filter": {"n": {"$not": {"$where": "true"}}}}
+=> {"error":{"$numberInt":"2"},"says":"$where cannot be applied to a field"}
+{"aggregate": "c", "pipeline": [{"$match": {"$where": "true"}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"$where is not allowed in this context"}
+{"aggregate": "c", "pipeline": [{"$match": {"$expr": {"$where": "true"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"168"},"says":"Unrecognized expression '$where'"}
+{"create": "ruled", "validator": {"$where": "true"}}
+=> {"error":{"$numberInt":"2"},"says":"$where is not allowed in this context"}
+{"createIndexes": "c", "indexes": [{"key": {"n": 1}, "name": "some", "partialFilterExpression": {"$where": "true"}}]}
+=> {"error":{"$numberInt":"2"},"says":"Error in specification { key: { n: 1 }, name: \"some\", partialFilterExpression: { $where: \"true\" } } :: caused by :: $where is not allowed in this context"}
+{"update": "c", "updates": [{"q": {}, "u": {"$pull": {"l": {"$where": "true"}}}}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"2"}}],"nModified":{"$numberInt":"0"}}
+{"create": "shown", "viewOn": "c", "pipeline": [{"$match": {"n": {"$gt": 1}}}]}
+=> {}
+{"find": "shown", "filter": {"$where": "true"}}
+=> {"error":{"$numberInt":"2"},"says":"$where is not allowed in this context"}
+
+# system.js, which conditions know
+{"find": "c", "filter": {"$where": "typeof twice === 'undefined'"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"insert": "system.js", "documents": [{"_id": "twice", "value": {"$code":"function(n) { return n * 2 }"}}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "system.js", "documents": [{"_id": "four", "value": {"$code":"function(n) { return twice(twice(n)) }"}}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "system.js", "documents": [{"_id": "five", "value": 5}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "system.js", "documents": [{"_id": "list", "value": [1, {"a": 2}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "c", "filter": {"$where": "four(this.n) > 4"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "c", "filter": {"$where": "five === 5 && list[1].a === 2"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"count": "c", "query": {"$where": "twice(this.n) > 2"}}
+=> {"n":{"$numberInt":"3"}}
+{"update": "u", "updates": [{"q": {"$where": "twice(this.n) === 2"}, "u": {"$set": {"twice": true}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"findAndModify": "u", "query": {"$where": "twice(this.n) === 2"}, "update": {"$inc": {"x": 1}}, "new": true}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"1"},"n":{"$numberInt":"1"},"twice":true,"x":{"$numberInt":"1"}}}
+{"insert": "system.js", "documents": [{"_id": "bad", "value": {"$code":"function( {"}}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "c", "filter": {"$where": "typeof bad === 'undefined'"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"delete": "system.js", "deletes": [{"q": {"_id": "bad"}, "limit": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "system.js", "documents": [{"_id": "scoped", "value": {"$code":"function() { return x }","$scope":{"x":5}}}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "c", "filter": {"$where": "true"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"4546000"},"says":"BSON type 'CodeWithScope' not supported in system.js scripts. As an alternative use 'Code'. Script _id value: 'scoped'"}
+{"delete": "system.js", "deletes": [{"q": {"_id": "scoped"}, "limit": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "system.js", "documents": [{"_id": 5, "value": 5}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "c", "filter": {"$where": "true"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"10209"},"says":"name has to be a string: _id: 5"}
+{"delete": "system.js", "deletes": [{"q": {"_id": 5}, "limit": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "system.js", "documents": [{"_id": "none"}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "c", "filter": {"$where": "true"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"10210"},"says":"value has to be set"}
+{"delete": "system.js", "deletes": [{"q": {"_id": "none"}, "limit": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "c", "filter": {"$where": "true"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}

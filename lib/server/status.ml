@@ -26,8 +26,8 @@ let about ask = Bson.doc [ ("host", String (host ask)); ("version", String versi
 let build_info _ =
   Answer.values
     [ ("version", String version); ("gitVersion", String "burrow"); ("modules", Array [ String "burrow" ]); ("allocator", String "ocaml");
-      ("javascriptEngine", String "none"); ("versionArray", version_array); ("bits", Int 64); ("debug", Bool false); ("maxBsonObjectSize", Int largest_document);
-      ("storageEngines", Array [ String "burrow" ]) ]
+      ("javascriptEngine", String (if Option.is_some !Script.library then "quickjs" else "none")); ("versionArray", version_array); ("bits", Int 64);
+      ("debug", Bool false); ("maxBsonObjectSize", Int largest_document); ("storageEngines", Array [ String "burrow" ]) ]
 
 let top (ask : Ask.t) = Answer.values [ ("totals", Top.bson (Server.timed ask.server)) ]
 

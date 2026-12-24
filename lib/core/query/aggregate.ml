@@ -251,7 +251,7 @@ let compile ?(vars = Vars.none) ?(indexes = []) ?(from = "") ?(view = []) ?(behi
   Limits.check_asked (Array specs);
   let specs = view @ specs in
   let wanted = wanted @ Scored.asked (Array specs) in
-  let vars = Expr.at_one_time { vars with meta = Scored.among wanted vars.meta } in
+  let vars = Expr.at_one_time { vars with meta = Scored.among wanted vars.meta; conditions = false } in
   let known = Scored.of_collection vars.meta in
   let place = { vars; inside = []; from; indexes = Fun.const indexes; wanted; known; later = []; at = Bool.to_int behind; first = List.length view } in
   let read () = compile place specs in

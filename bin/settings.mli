@@ -19,6 +19,7 @@ type t = {
   most_connections : int;
   tls : tls option;
   login_needed : bool;
+  javascript : bool;
   key_file : string option;
   replica_set : string option;
   changes : Burrow.Oplog.reach option;  (** how far the log goes back that they are kept in, if somebody chose that *)

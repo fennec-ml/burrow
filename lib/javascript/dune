@@ -1,0 +1,75 @@
+; JavaScript in queries. A program that wants it calls Burrow_javascript.install; no other carries it.
+;
+; quickjs/ is QuickJS as it is. What is compiled are copies of its files beside this one, in which paced.awk has changed some lines. README.md says what is
+; where.
+
+(data_only_dirs quickjs)
+
+(rule
+ (target cutils.h)
+ (action
+  (with-stdout-to
+   %{target}
+   (run awk -f %{dep:paced.awk} %{dep:quickjs/cutils.h}))))
+
+(rule
+ (target quickjs.c)
+ (action
+  (with-stdout-to
+   %{target}
+   (run awk -f %{dep:paced.awk} %{dep:quickjs/quickjs.c}))))
+
+(rule
+ (target libregexp.c)
+ (action
+  (with-stdout-to
+   %{target}
+   (run awk -f %{dep:paced.awk} %{dep:quickjs/libregexp.c}))))
+
+(rule
+ (target libunicode.c)
+ (action
+  (with-stdout-to
+   %{target}
+   (run awk -f %{dep:paced.awk} %{dep:quickjs/libunicode.c}))))
+
+(rule
+ (target dtoa.c)
+ (action
+  (with-stdout-to
+   %{target}
+   (run awk -f %{dep:paced.awk} %{dep:quickjs/dtoa.c}))))
+
+; the text of helpers.js as C has it
+
+(rule
+ (target helpers.h)
+ (action
+  (with-stdout-to
+   %{target}
+   (run awk "/^ *\\/\\//{next} {gsub(/^ +/, \"\"); gsub(/\\\\/, \"\\\\\\\\\"); gsub(/\"/, \"\\\\\\\"\"); print \"\\\"\" $0 \"\\\\n\\\"\"}" %{dep:helpers.js}))))
+
+(library
+ (name burrow_javascript)
+ (public_name burrow.javascript)
+ (flags
+  (:standard -open Burrow_core))
+ (foreign_stubs
+  (language c)
+  (names answers documents machine natives script stack)
+  (include_dirs ../raw ../lmdb)
+  (extra_deps
+   helpers.h
+   (glob_files quickjs/*.h))
+  (flags
+   (:standard -O2 -ffp-contract=off -Wno-trigraphs)))
+ (foreign_stubs
+  (language c)
+  (names quickjs libregexp libunicode dtoa)
+  (extra_deps
+   cutils.h
+   inside.c
+   (glob_files quickjs/*.h))
+  (flags
+   (:standard -O2 -ffp-contract=off -w -std=gnu11 -D_GNU_SOURCE -DNDEBUG -Iquickjs)))
+ (libraries burrow.core burrow_raw))

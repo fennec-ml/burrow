@@ -313,6 +313,19 @@ read past it, and changed only where the index would not have to know of it. Jav
 The first record says in which format the index is. One of another version is refused (38): it has to be made again, by whoever drops it or lets `validate`
 repair it.
 
+## Functions in JavaScript
+
+`burrow.core` knows of them only what they are asked (`Script.machine`), a record of functions as with texts, which `Burrow_javascript.install` brings. The
+engine is QuickJS. It was made for programs that run functions of their own, and these come from anybody, so there is something around it:
+
+- **It stops.** A function has a stack of its own. About every tenth of a millisecond it is left where it is, and OCaml asks whether others want to go on,
+  whether the command has time left, and whether somebody has killed it. Then the function goes on, or never does: nobody has to end it from within.
+- **Its memory is its own**, 100 MB at most, and is given back as a whole. A function that wants more has ended there, whatever it was at.
+- **A document has only its bytes** until somebody asks for a field, or changes one. So a function costs what it reads, and not what the documents have.
+- **Every command has a machine of its own**, made when the first function is called. No other one sees what is left in it.
+
+`lib/javascript/README.md` says where QuickJS comes from, and what is changed in it.
+
 ## In C
 
 `lib/raw` does the work of a read where the documents lie, in the map of the file: it walks an index or a collection by the leaf, looks the

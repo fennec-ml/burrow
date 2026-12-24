@@ -27,7 +27,8 @@ let remembering score =
       found
     end
 
-let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
+let query ?vars ?collation ?text (q : Backend.query) =
+  let vars = match vars with Some vars -> vars | None -> Vars.(scripted none) in
   let vars = Vars.within collation (Vars.collated q.collation vars) in
   let selector = Matcher.compile ~vars q.selector in
   let asked = Matcher.text selector in

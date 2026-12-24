@@ -1,0 +1,178 @@
+# What a $where can be of the worst kind, one in each line: see test_javascript.ml.
+
+while (true) {}
+for (;;) try { while (true) {} } catch (e) {} finally { continue }
+/^(a+)+$/.test('a'.repeat(40) + 'b')
+Array.prototype.indexOf.call({length: 2 ** 53 - 1}, 1)
+Array.prototype.lastIndexOf.call({length: 2 ** 53 - 1}, 1)
+Array.prototype.includes.call({length: 2 ** 53 - 1}, 1)
+Array.prototype.fill.call({length: 2 ** 53 - 1}, 1)
+Array.prototype.fill.call(new Proxy({length: 2 ** 53 - 1}, {set() { return true }}), 1)
+Array.prototype.join.call({length: 2 ** 53 - 1}, '')
+Array.prototype.join.call({length: 2 ** 32 - 2}, '')
+Array.prototype.reverse.call({length: 2 ** 53 - 1})
+Array.prototype.copyWithin.call({length: 2 ** 53 - 1}, 5, 0)
+Array.prototype.slice.call({length: 2 ** 53 - 1}, 0, 2 ** 32 - 2)
+Array.prototype.splice.call({length: 2 ** 53 - 1}, 0, 5)
+Array.prototype.splice.call({length: 2 ** 53 - 2}, 0, 0, 5)
+Array.prototype.unshift.call({length: 2 ** 53 - 5}, 1)
+Array.prototype.shift.call({length: 2 ** 53 - 1})
+Array.prototype.sort.call({length: 2 ** 53 - 1})
+Array.prototype.sort.call({length: 2 ** 53 - 1}, (a, b) => 0)
+Array.prototype.every.call({length: 2 ** 53 - 1}, x => true)
+Array.prototype.forEach.call({length: 2 ** 53 - 1}, x => true)
+Array.prototype.map.call({length: 2 ** 32 - 2}, x => true)
+Array.prototype.filter.call({length: 2 ** 53 - 1}, x => true)
+Array.prototype.reduce.call({length: 2 ** 53 - 1}, x => true)
+Array.prototype.reduceRight.call({length: 2 ** 53 - 1}, x => true)
+Array.prototype.find.call({length: 2 ** 53 - 1}, isNaN)
+Array.prototype.findLast.call({length: 2 ** 53 - 1}, x => false)
+Array.prototype.flat.call({length: 2 ** 53 - 1})
+Array.prototype.flatMap.call({length: 2 ** 53 - 1}, x => [])
+Array.prototype.concat.call([], {length: 2 ** 53 - 1, [Symbol.isConcatSpreadable]: true})
+Array.prototype.toReversed.call({length: 2 ** 32 - 2})
+Array.prototype.toSorted.call({length: 2 ** 32 - 2})
+Array.prototype.toSpliced.call({length: 2 ** 32 - 2}, 1, 1)
+Array.prototype.with.call({length: 2 ** 32 - 2}, 1, 1)
+Array.prototype.with.call({length: 2 ** 30}, 1, 1)
+Array.from({length: 2 ** 53 - 1})
+Array.from({length: 2 ** 32 - 2})
+Array.of.apply(null, {length: 2 ** 32 - 2})
+Math.max.apply(null, {length: 2 ** 32 - 2})
+var a = []; a.length = 2 ** 32 - 1; a.indexOf(5)
+var a = []; a.length = 2 ** 32 - 1; a.sort()
+var a = []; a.length = 2 ** 32 - 1; a.join('')
+var a = []; a.length = 2 ** 32 - 1; a.reverse()
+var a = []; a.length = 2 ** 32 - 1; a.toString()
+var a = []; a.length = 2 ** 32 - 1; JSON.stringify(a)
+var a = []; a[2 ** 32 - 2] = 1; a.length = 0; a.length
+var a = []; a.length = 2 ** 32 - 1; for (var x in a) ;
+var a = []; a.length = 2 ** 32 - 1; Object.keys(a).length
+var a = []; a.length = 2 ** 32 - 1; [...a].length
+var a = []; a.length = 2 ** 32 - 1; new Set(a).size
+var a = []; a.length = 2 ** 32 - 1; structuredClone(a)
+'a'.repeat(2e6).indexOf('a'.repeat(1e6) + 'b')
+'a'.repeat(2e6).lastIndexOf('b' + 'a'.repeat(1e6))
+'a'.repeat(2e6).includes('a'.repeat(1e6) + 'b')
+'a'.repeat(2e6).split('a'.repeat(1e6) + 'b').length
+'a'.repeat(2e6).replace('a'.repeat(1e6) + 'b', '').length
+'a'.repeat(2e6).replaceAll('a'.repeat(1e6) + 'b', '').length
+('a'.repeat(2e6) + 'ä€').indexOf('a'.repeat(1e6) + 'b€')
+new RegExp('a'.repeat(1e6) + 'b').test('a'.repeat(2e6))
+/a*b/.test('a'.repeat(3e5))
+/(?:a|a)*b/.test('a'.repeat(1e6))
+/(?<=a*)b/.test('a'.repeat(1e6))
+/(.)\1*b/.test('a'.repeat(3e5))
+'a'.repeat(1e6).replace(/a*b/g, '')
+'a'.repeat(1e6).split(/a*b/)
+'a'.repeat(1e6).match(/a*?b/g)
+var x = 'x'.repeat(2e6), l = []; for (var i = 0; i < 2e4; i++) l.push(x + i % 2); l.length
+var x = 'x'.repeat(2e6), p = x + 1, q = x + 2, l = []; for (var i = 0; i < 2e5; i++) l.push(i % 2 ? p : q); l.sort().length
+var x = 'x'.repeat(2e6), p = x + 1, q = x + 2, l = []; for (var i = 0; i < 2e5; i++) l.push(i % 2 ? p : q); l.indexOf(x + 3)
+var x = 'x'.repeat(2e6), p = x + 1, q = x + 2, l = []; for (var i = 0; i < 2e5; i++) l.push(i % 2 ? p : q); l.includes(x + 3)
+var x = 'x'.repeat(2e6), p = x + 1, q = x + 2, l = []; for (var i = 0; i < 2e5; i++) l.push(i % 2 ? p : q); l.join('')
+var b = (1n << 1000000n) - 1n; for (;;) b * b
+var b = (1n << 1000000n) - 1n; b.toString().length
+var b = (1n << 1000000n) - 1n; (b * b).toString().length
+3n ** 600000n > 0n
+BigInt('9'.repeat(300000)) > 0n
+BigInt('0x' + 'f'.repeat(250000)) > 0n
+BigInt.asUintN(2 ** 53 - 1, -1n)
+eval('var ' + Array.from({length: 60000}, (_, i) => 'v' + i).join(',') + ';1')
+eval('(function() { var ' + Array.from({length: 60000}, (_, i) => 'v' + i).join(',') + ';1 })')
+eval('(function() { let ' + Array.from({length: 60000}, (_, i) => 'v' + i).join(',') + ';1 })')
+var t = '(function() { let ' + Array.from({length: 60000}, (_, i) => 'v' + i).join(',') + ';1 });'; eval(t.repeat(20))
+var t = 'function f() { let ' + Array.from({length: 60000}, (_, i) => 'v' + i).join(',') + '; return function() {' + Array.from({length: 60000}, (_, i) => 'v' + i).join('+') + '} };'; eval(t.repeat(3))
+eval('switch (1) {' + Array.from({length: 1e5}, (_, i) => 'case ' + i + ': break;').join('') + '}')
+eval('{'.repeat(1e5) + '}'.repeat(1e5))
+eval('('.repeat(1e6) + '1' + ')'.repeat(1e6))
+eval('if (0) {} else '.repeat(2e5) + '{}')
+eval('a:'.repeat(2e5) + '{}')
+eval('1+'.repeat(3e6) + '1')
+eval('x=>'.repeat(1e4) + '1')
+eval('[' + '1,'.repeat(3e6) + ']').length
+eval('({' + Array.from({length: 1e5}, (_, i) => 'v' + i + ':1').join(',') + '})')
+JSON.parse('['.repeat(1e6) + ']'.repeat(1e6))
+JSON.parse('{"a":'.repeat(1e6) + '1' + '}'.repeat(1e6))
+JSON.stringify({length: 5, toJSON() { return this }})
+var o = {}; o.o = o; JSON.stringify(o)
+var o = {}; for (var i = 0; i < 1e5; i++) o = {o: o}; JSON.stringify(o)
+var o = []; for (var i = 0; i < 25; i++) o = [o, o]; JSON.stringify(o).length
+var o = []; for (var i = 0; i < 60; i++) o = [o, o]; JSON.stringify(o).length
+var o = []; for (var i = 0; i < 60; i++) o = [o, o]; o.flat(100).length
+var o = []; for (var i = 0; i < 60; i++) o = [o, o]; o.toString().length
+var o = {}; for (var i = 0; i < 60; i++) o = [o, o]; structuredClone(o)
+Object.defineProperty({}, 'x', new Proxy({}, {get() { while (true) {} }}))
+new Proxy({}, {ownKeys() { while (true) {} }}); Object.keys(new Proxy({}, {ownKeys() { return {length: 2 ** 32 - 2} }}))
+var p = {}; for (var i = 0; i < 1e5; i++) p = Object.create(p); p.x
+var p = {}; for (var i = 0; i < 1e5; i++) p = new Proxy(p, {}); p.x
+var p = {}; for (var i = 0; i < 3e5; i++) p = Object.create(p); for (var i = 0; i < 1e6; i++) p.x
+var f = () => 1; for (var i = 0; i < 1e5; i++) f = f.bind(null); f()
+var s = ''; for (var i = 0; i < 1e6; i++) s = s + 'x' + s.length % 10; s.length
+var s = 'x'; for (;;) s = s + s
+var l = []; for (;;) l.push(new Array(1000).fill(0))
+var l = []; for (;;) l.push({a: 1})
+var l = []; for (;;) l.push('x' + l.length)
+new Uint8Array(4e8).fill(1).length
+new Uint8Array(4e8).sort().length
+new Float64Array(5e7).sort().length
+new Uint8Array(4e8).indexOf(1)
+new Uint8Array(3e7).sort((a, b) => 0).length
+new Uint8Array(4e8).join('').length
+new Uint8Array(4e8).toString().length
+new Uint8Array(4e8).toReversed().length
+'\u0300'.repeat(2e6).normalize('NFC').length
+('a' + '\u0300\u0316'.repeat(2e6)).normalize('NFC').length
+'İ'.repeat(1e7).toLowerCase().length
+encodeURIComponent('€'.repeat(1e7)).length
+unescape(escape('€'.repeat(1e6))).length
+'x'.padStart(2 ** 29).length
+'x'.repeat(2 ** 29).length
+String.raw({raw: {length: 2 ** 53 - 1}})
+String.fromCharCode.apply(null, new Array(65000)).length
+(function f() { return f() })()
+(function f() { [1].map(f) })()
+(function f() { new Proxy({}, {get: f}).x })()
+(function f() { JSON.stringify({toJSON: f}) })()
+(function f() { [1, 2].sort(f) })()
+(function f() { 'x'.replace(/x/, f) })()
+(function f() { eval('(' + f + ')()') })()
+var o = {toString() { return '' + this}}; '' + o
+var o = {valueOf() { return +this}}; +o
+var o = {}; o.__proto__ = new Proxy({}, {get(t, k, r) { return r[k] }}); o.x
+class A { constructor() { new A() } }; new A()
+function* g() { yield* g() }; [...g()]
+var it = {[Symbol.iterator]() { return this }, next() { return {value: 1} }}; [...it]
+var it = {[Symbol.iterator]() { return this }, next() { return {value: 1} }}; new Set(it)
+var it = {[Symbol.iterator]() { return this }, next: Math.random}; [...it]
+var it = {[Symbol.iterator]() { return this }, next: Object}; [...it]
+var it = {[Symbol.iterator]() { return this }, next: Object}; new Set(it)
+var it = {[Symbol.iterator]() { return this }, next: Object}; new Map(it)
+var it = {[Symbol.iterator]() { return this }, next: Object}; for (var x of it) ;
+var it = {[Symbol.iterator]() { return this }, next: Object}; Object.fromEntries(it)
+var it = {[Symbol.iterator]() { return this }, next: Object}; Iterator.from(it).drop(1e300).next()
+var it = {[Symbol.iterator]() { return this }, next: Object}; Iterator.from(it).toArray()
+var it = {[Symbol.iterator]() { return this }, next: Object}; Iterator.from(it).some(isNaN)
+var it = {[Symbol.iterator]() { return this }, next: Object}; Iterator.from(it).filter(isNaN).next()
+var it = {[Symbol.iterator]() { return this }, next: Object}; new Uint8Array(it)
+var it = {[Symbol.iterator]() { return this }, next: Object}; Array.from(it)
+var it = {[Symbol.iterator]() { return this }, next: Object}; Math.sumPrecise(it)
+var it = {[Symbol.iterator]() { return this }, next: Object}; Promise.all(it)
+var it = {[Symbol.iterator]() { return this }, next: Object}; Object.groupBy(it, isNaN)
+var it = {[Symbol.iterator]() { return this }, next: Object}; new Set([1]).union({size: 1, has: isNaN, keys: () => it})
+var it = {[Symbol.iterator]() { return this }, next: Object}; new Set([1]).isSupersetOf({size: 1, has: isNaN, keys: () => it})
+var m = new Map([[1, 1]]); m.forEach((v, k) => { m.delete(k); m.set(k + 1, 1) })
+var m = new Map([[1, 1]]); for (var [k] of m) { m.delete(k); m.set(k + 1, 1) }
+var r = /a/g; Object.defineProperty(r, 'lastIndex', {get() { return 0 }, set() {}}); 'aaa'.match(r)
+var r = /a/g; r.exec = () => ({index: 0, 0: ''}); 'aaa'.replace(r, '')
+var r = /a/g; r.exec = Object; 'aaa'.replace(r, '')
+var r = /a/g; r.exec = Object; 'aaa'.match(r)
+var r = /a/g; r.exec = Object; [...'aaa'.matchAll(r)]
+var r = /a/y; class R extends RegExp { exec() { return null } }; 'a'.repeat(1e7).split(new R('b')).length
+new Date(8.64e15).toLocaleString()
+Date.parse('1'.repeat(1e7))
+parseInt('1'.repeat(1e8), 7)
+Number('1'.repeat(1e8))
+(1e-300).toFixed(100)
+Symbol('x'.repeat(1e8)).toString().length
+new Function('x'.repeat(1e6), 'return 1').length

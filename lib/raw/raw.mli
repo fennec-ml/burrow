@@ -35,6 +35,9 @@ val is_shallow : Query.Selector.inner -> bool
 val ask : Query.Selector.test -> t -> bool option
 (** What C says of a single document, if it knows. *)
 
+val scripted : Query.Matcher.t -> (t -> bool) option
+(** If there is a [$where] in it: whether a document matches. The function reads the document where it lies. *)
+
 val document : t -> string
 (** The bytes of the document. *)
 

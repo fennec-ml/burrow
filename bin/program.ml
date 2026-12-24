@@ -51,9 +51,10 @@ let end_server (settings : Settings.t) =
 
 let refuse (code, why) = Serve.refuse (Log.make Settings.usual_log) (code, why)
 
-let serve ?first ~arguments settings =
+let serve ?first ~arguments (settings : Settings.t) =
   raise_open_files ();
   Burrow_text.install ();
+  if settings.javascript then Burrow_javascript.install ();
   Burrow.Elsewhere.use (max 0 (min 8 (Burrow_system.processors () - 1)));
   let run ~ready = try Serve.run ?first settings ~arguments ~ready with Settings.Refused (code, why) -> refuse (code, why) in
   if settings.fork then Background.run run else run ~ready:ignore

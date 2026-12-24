@@ -255,7 +255,7 @@ let rewrite t ?insert (q : Observer.query) change =
 
 let modify t ?(upsert = false) ?filters query change =
   let q = prepared (Atomic.get t.state) query in
-  let change = Modifier.compile ~vars:{ Vars.none with collation = q.collation } ?filters change in
+  let change = Modifier.compile ~vars:{ (Vars.scripted Vars.none) with collation = q.collation } ?filters change in
   if upsert then Modifier.check_upsert q.selector;
   if q.limit <> 1 then Modifier.check_many change;
   let position = if Modifier.positional change then Matcher.position q.selector else fun _ -> None in
@@ -393,7 +393,7 @@ let observe_count t ?collation selector tell =
 
 (* The collation is one for all that a pipeline reads, whatever the default of another collection is. *)
 let aggregate ?others ?collation t stages =
-  let vars = { (Vars.within (Atomic.get t.state).collation (Vars.make ?collation [])) with said = true } in
+  let vars = { (Vars.within (Atomic.get t.state).collation (Vars.scripted (Vars.make ?collation []))) with said = true } in
   (* no other one has such a name *)
   let itself = "\000" in
   let pipeline = Aggregate.compile ~vars ~indexes:(indexes t) ~from:itself stages in
