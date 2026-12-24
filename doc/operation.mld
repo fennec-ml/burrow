@@ -169,7 +169,7 @@ collection has no more than one, and a [$text] is refused without it (27).
 {1 Columns}
 
 [{"$**": "columnstore"}] with a [wildcardProjection] is an index of columns. It has the values of the fields that are named there, of all documents side by
-side. That is Burrow's own: a [mongod] refuses it (238), and an address of one makes none.
+side. That is Burrow's own: a [mongod] refuses it, and an address of one makes none.
 
 - Name what you select, group and add up by, as in [{town: 1, price: 1, "at.zip": 1}], up to a thousand fields. A question that needs one more is answered as if
   there was no such index.
