@@ -69,7 +69,7 @@ let mod_ (v : Bson.t) =
     | Some 0L, _ -> refuse 2 "divisor cannot be 0"
     | Some divisor, Some remainder -> Mod { divisor; remainder }
     | _ -> refuse 2 "malformed mod, divisor and remainder have to fit in 64 bits")
-  | _ -> refuse 2 "malformed mod, needs to be an array of two numbers, the divisor and the remainder"
+  | _ -> refuse 2 "malformed mod, needs a divisor and a remainder"
 
 (* what asks something of a field, and what of a whole document *)
 let of_field =

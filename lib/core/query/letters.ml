@@ -44,7 +44,7 @@ let ascii = function
   | "xdigit" -> Some [ (48, 57); (65, 70); (97, 102) ]
   | _ -> None
 
-let properties = ref (fun (_ : string) -> None)
+let properties = ref (fun (_ : string) -> Refused.unlinked 51091 "Unicode tables" "Burrow_system.install ()")
 
 (* names may have any case, and blanks, _ and - anywhere *)
 let bare name = String.of_seq (Seq.filter (fun c -> not (String.contains "_- \t" c)) (String.to_seq (String.lowercase_ascii name)))

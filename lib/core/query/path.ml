@@ -231,7 +231,7 @@ let enter elements = function
       match match e with Bson.Document fields -> Bson.field p.name fields | _ -> None with
       | None -> there
       | Some v when numbered = None -> follow path i p.rest v
-      | Some _ -> Refused.refuse 16746 "Ambiguous field name found in array: '%s' is a field of an element, and an element" p.name)
+      | Some _ -> Refused.refuse 16746 "Ambiguous field name found in array: '%s' is an element, and a field of one" p.name)
 
 (* what most documents have: no array on the way, nor at the end *)
 let rec straight path (v : Bson.t) =

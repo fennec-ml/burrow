@@ -51,8 +51,9 @@ let ask topic f =
   List.map (fun (q, answer) -> { asked = show q; mongod = expected show answer; burrow = said show (fun () -> like answer (f q)) }) (questions topic)
 
 (* a small Linux does not know time zones by name, and a browser neither these nor the properties of letters *)
-let zones = lazy (match Query.Calendar.zone "Europe/Berlin" with (_ : Query.Calendar.zone) -> true | exception Refused.Refused _ -> false)
-let properties = lazy (!Query.Pattern.properties "L" <> None)
+let is_there f = lazy (match f () with _ -> true | exception Refused.Refused _ -> false)
+let zones = is_there (fun () -> Query.Calendar.zone "Europe/Berlin")
+let properties = is_there (fun () -> !Query.Pattern.properties "L")
 
 let mentions part r =
   let n = String.length part in

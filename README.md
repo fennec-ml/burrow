@@ -75,8 +75,8 @@ starts. MongoDB's C driver is built in, so the machine where the program runs ne
 - **Damage that stays where it is.** Where a disk or another program has changed the file so that it does not fit together any
   more, there is an error, and never a crash or an endless read. The rest goes on, and a damaged index can be made anew.
 - **Reads that never wait.** Each sees the state of one moment, from any domain, while others write.
-- **Indexes** on several fields, into arrays, unique, sparse, partial and expiring. All but the unique ones are built while others write. The planner uses
-  them for ranges, sorting, `$or` and `$in`, and `explain` says how.
+- **Indexes** on several fields, into arrays, on every path with `$**`, unique, sparse, partial and expiring. All but the unique ones are built while others
+  write. The planner uses them for ranges, sorting, `$or` and `$in`, and `explain` says how.
 - **Places**, as GeoJSON or as pairs: the nearest ones, and what is within a distance or inside of a polygon, through `2dsphere` and `2d` indexes, however
   many millions there are.
 - **Texts**, with `$text` through a `text` index: by the stems of their words in fifteen languages, with phrases and a score. A program that searches texts
@@ -152,17 +152,17 @@ of MongoDB's driver.
 
 | library | |
 |---|---|
-| `burrow.core` | `Bson`, `Query`, `Minimongo`, extended JSON and GridFS. Runs in the browser. |
 | `burrow.db` | `Burrow_db`: one database for every address. Most programs need only this. |
 | `burrow-mongoc` | `Burrow_mongoc`: MongoDB servers, and a `mongod` for tests that ends with the program. |
 | `burrow.text` | `Burrow_text`: text indexes and `$text`, on all kinds of databases. |
 | `burrow` | `Burrow.Engine`: the database on disk, with all that only it can do. |
 | `burrow.server` | `Burrow_server`: MongoDB's protocol in front of it. |
+| `burrow.core` | `Bson`, `Query`, `Minimongo`, extended JSON and GridFS. Runs in the browser. |
+| `burrow.system`, `burrow.collation` | For a program with nothing but `burrow.core`: a clock, time zones by name, and the orders of the languages. |
 | the program `burrow` | A server of its own, in the place of a `mongod`. |
-| `burrow.system`, `burrow.collation` | Time zones by name, and the orders of the languages. All but `burrow.core` have them already. |
 
-OCaml 5.2 or later, on Linux and macOS. The [documentation](https://ocaml.org/p/burrow/latest/doc) has a page on operation, and
-[doc/design.md](doc/design.md) says how it works.
+OCaml 5.2 or later, on Linux and macOS. The [documentation](https://ocaml.org/p/burrow/latest/doc) says how large a program becomes by each, and what to know
+of operation, and [doc/design.md](doc/design.md) how it works.
 
 ## License
 

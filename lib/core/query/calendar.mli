@@ -21,10 +21,14 @@ val zone : string -> zone
     @raise Refused.Refused with 40485 for any other. *)
 
 val zones : (string -> zone option) ref
-(** Looks up a named zone. [Burrow_system] reads those of the system; a browser has none unless you set one. *)
+(** Looks up a named zone. [Burrow_system.install] has it read those of the machine. In JavaScript there are none unless you set this. *)
 
 val now : (unit -> int64) ref
-(** The clock behind [$$NOW] and [$currentDate]. [burrow] and [burrow.db] have set it, and so does [Burrow_system.install]; in a browser, set it to yours. *)
+(** The clock behind [$$NOW] and [$currentDate], in milliseconds. [burrow] and [burrow.db] have set it, and so does [Burrow_system.install]. With js_of_ocaml
+    a program sets it itself, with the library [unix]:
+    {[
+      Query.Calendar.now := fun () -> Int64.of_float (Unix.gettimeofday () *. 1000.)
+    ]} *)
 
 val timestamp : unit -> Bson.t
 (** Of now, and another one each time. *)

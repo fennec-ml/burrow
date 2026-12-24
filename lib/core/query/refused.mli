@@ -4,6 +4,9 @@ exception Refused of int * string
 
 val refuse : int -> ('a, unit, string, 'b) format4 -> 'a
 
+val unlinked : int -> string -> string -> 'a
+(** What is in another library, which the program has not asked for: what that is, and what to call for it. *)
+
 val duplicate : index:string -> (string * Bson.t) list -> 'a
 (** 11000: another document has this key already, which is these fields. *)
 

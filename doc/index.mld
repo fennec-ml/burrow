@@ -23,7 +23,7 @@ here begin with [open Burrow_core].
 | [burrow.text] | {!Burrow_text}, for indexes of texts and [$text] in all kinds of databases. | 0.6 MB more |
 | [burrow] | {!Burrow.Engine}, the database on disk with copies, sizes, the log and what a query costs, and {!Burrow.Databases}, a directory of them. | 7 MB |
 | [burrow.server] | {!Burrow_server}, which lets [mongosh] and drivers in. | as with [burrow.db] |
-| [burrow.core] | {!Burrow_core}, for values, queries and collections in memory alone. | 4 MB, or 150 KB for a browser to download |
+| [burrow.core] | {!Burrow_core}, for values, queries and collections in memory alone. | 4 MB, or 160 KB for a browser to download |
 | [burrow.system] | {!Burrow_system}, for what [burrow.core] alone does not have: a clock for [$$NOW], time zones by name, and the orders of the languages. Everything else here has it. | 0.9 MB more |
 | [burrow.collation] | {!Burrow_collation}, these orders alone. | 0.7 MB more |
 }

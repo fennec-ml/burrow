@@ -1,9 +1,10 @@
-(** What a browser has of its own, and a program does not: the clock, time zones by name, which come from the [zoneinfo] files of the
-    machine, the properties of Unicode for [\p{L}] in a regular expression, the orders of the languages for collations, and other processes that were
-    forked from it. *)
+(** What a program with nothing but [burrow.core] does not have: a clock for [$$NOW] and [$currentDate], time zones by name, which come from the
+    [zoneinfo] files of the machine, the properties of Unicode for [\p{L}] in a regular expression, and the orders of the languages, see [Burrow_collation].
+
+    This does not work in JavaScript. A page sets {!Burrow_core.Query.Calendar.now} instead. *)
 
 val install : unit -> unit
-(** [burrow] and [burrow.db] do this when they are linked. *)
+(** To be called when the program starts. One with [burrow] or [burrow.db] need not: they do it when they are linked. *)
 
 val look_in : string -> unit
 (** A folder with time zones that is asked before those where a system usually has them. To be named before the first query. *)

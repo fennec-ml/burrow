@@ -5,7 +5,7 @@ type t = { fields : (string list * int) list; collation : Collation.t option }
 
 let compile ?collation (order : Bson.t) =
   let sign v = match Num.to_int64 v with Some 1L -> Some 1 | Some -1L -> Some (-1) | _ -> None in
-  let wrong code = refuse code "an order is 1 or -1, for the elements or for each of some fields, not %s" (Bson.to_string order) in
+  let wrong code = refuse code "an order is 1, -1, or a document of these, not %s" (Bson.to_string order) in
   let field (path, v) =
     let names = String.split_on_char '.' path in
     if List.mem "" names then refuse 2942505 "'%s' is no path to sort by" path;

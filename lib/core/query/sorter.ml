@@ -50,7 +50,7 @@ let of_find ?vars (spec : Bson.t) =
   match spec with
   | Document [ ("$natural", v) ] when Bson.as_float v = Some 1. -> make ~natural:true []
   | Document [ ("$natural", v) ] when Bson.as_float v = Some (-1.) -> make ~natural:true ~backwards:true []
-  | Document l when List.mem_assoc "$natural" l -> refuse 2 "$natural sort cannot be set to a value other than -1 or 1, nor have other fields beside it"
+  | Document l when List.mem_assoc "$natural" l -> refuse 2 "$natural sort is 1 or -1, and has nothing beside it"
   | Document _ -> compile ?vars spec
   | _ -> refuse 14 "Expected field sort to be of type object"
 

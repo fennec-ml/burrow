@@ -32,5 +32,5 @@ val prefix : t -> (string * bool) option
 
 val properties : (string -> (int * int) list option) ref
 (** The characters that have a property of Unicode, from which to which, by its name as it stands in [\p{...}]: ["Lu"], ["L"] for all
-    letters, ["Greek"], ["Script=Greek"], ["Emoji"]. [\p{...}] and [( *UCP)] ask for them. Burrow's engine knows them; a browser knows
-    none unless you set this. *)
+    letters, ["Greek"], ["Script=Greek"], ["Emoji"], and [None] for a name that there is not. [\p{...}] and [( *UCP)] ask for them. [Burrow_system.install] has the
+    tables. In JavaScript there are none unless you set this. *)
