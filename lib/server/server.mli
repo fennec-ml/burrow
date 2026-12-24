@@ -59,9 +59,10 @@ val timed : t -> Top.t
 val end_sessions : t -> string list -> unit
 (** With their transactions and their cursors. *)
 
-val look_after : t -> unit
+val look_after : t -> unusable:(db:string -> why:string -> unit) -> unit
 (** Ends sessions, transactions, cursors and snapshots that nobody uses, and connections that do not take what they are sent, as long as
-    the switch lives. *)
+    the switch lives. And it looks into each database once.
+    @param unusable hears of those that cannot be opened *)
 
 val interrupt : t -> Running.t -> unit
 (** Ends a command that begins, if this server has begun to {!finish}. *)

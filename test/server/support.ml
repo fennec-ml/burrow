@@ -52,6 +52,9 @@ let with_server ?(seconds = 120.) ?dir ?users ?read_only ?max_message_bytes ?max
   Eio.Switch.run @@ fun sw ->
   f (start ~env ~sw ?dir ?users ?read_only ?max_message_bytes ?max_connections ?max_command_memory ?replica_set ?log ?test_commands ())
 
+(* for what a server does by itself *)
+let rec wait_until ?(tries = 1000) what is_so = if not (is_so ()) then if tries = 0 then fail what else begin Eio_unix.sleep 0.01; wait_until ~tries:(tries - 1) what is_so end
+
 (* the commands of one client, in the database t *)
 let with_client ?log f = with_server ?log (fun server -> let c = server.connect () in f server (fun command -> Client.run c ~db:"t" command))
 

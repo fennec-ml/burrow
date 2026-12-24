@@ -451,6 +451,9 @@ val set_validation : t -> ?tx:session -> collection -> Validation.t option -> un
 val expire : t -> unit
 (** Removes what has expired, as happens every minute by itself. A copy, see {!oplog_follow}, leaves that to the other database. *)
 
+val is_at_work : t -> bool
+(** Whether something in it happens by itself as long as it is open: documents expire, or an index is built that was not finished. *)
+
 type expired = { passes : int; documents : int }
 
 val expired : t -> expired

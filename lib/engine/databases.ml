@@ -136,8 +136,17 @@ let at_its_place t name f = match Unix.realpath (path t name) with dir -> change
 let find t name =
   match open_already t name with
   | None when exists t name ->
-    at_its_place t name (function None when exists t name -> Some (open_in t name (Store.directory (path t name))) | found -> found)
+    at_its_place t name (function None when exists t name -> Some (open_in t name (directory t name)) | found -> found)
   | found -> found
+
+let look_into t name =
+  let for_a_moment = function
+    | None when exists t name ->
+      let engine = open_in t name (directory t name) in
+      if Engine.is_at_work engine then Some engine else begin Engine.close engine; None end
+    | found -> found
+  in
+  if exists t name && Option.is_none (open_already t name) then ignore (at_its_place t name for_a_moment : Engine.t option)
 
 let remove t name =
   match find t name with

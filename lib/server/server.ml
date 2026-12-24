@@ -83,7 +83,18 @@ let tidy t =
   List.iter Peer.must_go_on (List.of_seq (Hashtbl.to_seq_values t.peers))
 
 (* What is wrong with one database keeps nobody from the others. *)
-let in_each t f = List.iter (fun (db, engine) -> Hearer.contained (f db) engine) (Databases.all t.databases)
+let in_each t f = List.iter (fun (db, engine) -> Hearer.contained (f db) engine) (Databases.opened t.databases)
+
+(* Others are served meanwhile. What expires does so from now on, and who has begun another version of Burrow, or lost a disk, hears of it now, and not when
+   somebody asks. One in which nothing happens by itself is not kept open for that: each takes half a megabyte and three files. *)
+let look_into_all t ~unusable =
+  let look db =
+    (try Databases.look_into t.databases db with Refused.Refused (_, why) -> unusable ~db ~why);
+    Eio.Fiber.yield ()
+  in
+  (* who has waited for the server to start has the first word *)
+  Eio_unix.sleep 0.1;
+  List.iter look (Databases.names t.databases)
 
 (* A write that finds nothing makes a database as well. A transaction that is in it may have made more, which nobody sees yet. *)
 let tidy_database t db engine =
@@ -101,7 +112,8 @@ let every t seconds f =
   in
   Eio.Fiber.fork_daemon ~sw:t.sw go
 
-let look_after t =
+let look_after t ~unusable =
+  Eio.Fiber.fork_daemon ~sw:t.sw (fun () -> Hearer.contained (fun () -> look_into_all t ~unusable) (); `Stop_daemon);
   every t (fun () -> Float.min 10. (float_of_int t.tuning.transaction_seconds)) (fun () -> tidy t);
   every t (fun () -> now_and_then) (fun () -> in_each t (tidy_database t));
   every t (fun () -> float_of_int t.tuning.expire_seconds) (fun () ->

@@ -20,6 +20,7 @@ type what =
   | Unfit of { ns : string; document : Bson.t; why : Bson.t; taken : bool }
   | Failed of { command : string; db : string; error : exn }
   | Broken of exn
+  | Unusable of { db : string; why : string }
   | Configured of { first : bool; configuration : Bson.t }
   | Went
 
@@ -41,6 +42,7 @@ let pp ppf t =
     Format.fprintf ppf "%s into %s what does not fit there: %s" (if taken then "wrote" else "may not write") ns (Bson.to_string document)
   | Failed { command; db; error } -> Format.fprintf ppf "%s in %s failed: %s" command db (Printexc.to_string error)
   | Broken e -> Format.fprintf ppf "did not end as it should: %s" (Printexc.to_string e)
+  | Unusable { why; _ } -> Format.pp_print_string ppf why
   | Configured { first; configuration } ->
     Format.fprintf ppf "%s the replica set %s" (if first then "began" else "changed") (Bson.to_string configuration)
   | Went -> Format.pp_print_string ppf "is gone"

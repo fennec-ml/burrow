@@ -111,10 +111,31 @@ let%test_unit "one that is damaged is no hindrance for the others" =
       let listed = get "databases" (run "admin" [ ("listDatabases", i 1); ("nameOnly", yes); ("filter", d [ ("name", d [ ("$in", l [ s "odd"; s "shop" ]) ]) ]) ]) in
       check_eq "both are listed" ~show:Bson.to_string ~equal:Bson.equal ~expected:(l [ d [ ("name", s "odd") ]; d [ ("name", s "shop") ] ]) ~got:listed;
       refused 38 (fun () -> found run "odd" "c");
+      let is_told (e : Event.t) = match e.what with Unusable { db; _ } -> db = "odd" | _ -> false in
+      wait_until "who runs the server is told" (fun () -> List.exists is_told !(server.events));
       (* what has expired is looked for at once then, in all of them *)
       ignore (run "admin" [ ("setParameter", i 1); ("ttlMonitorSleepSecs", i 100) ]);
       Eio_unix.sleep 0.05;
       check_docs "and the server goes on" [ 1 ] (found run "shop" "c"))
+
+let%test_unit "what expires does so though nobody asks for it, and other databases are opened only when somebody does" =
+  let dir = directory () in
+  let there = Filename.concat dir "data" in
+  let open_ sw = Burrow.Databases.at ~sw ~durability:No_sync there in
+  Eio_main.run (fun _ ->
+      Eio.Switch.run @@ fun sw ->
+      let dbs = open_ sw in
+      let made name = let engine = Burrow.Databases.get dbs name in (engine, Burrow.Engine.collection engine "c") in
+      let old, c = made "old" and other, others = made "other" in
+      Burrow.Engine.ensure_index old c ~name:"at_1" ~keys:(d [ ("at", i 1) ]) ~unique:false ~sparse:false ~expire_after:1.;
+      List.iter (fun (engine, c) -> ignore (Burrow.Engine.insert engine c (d [ ("at", Bson.Date 0L) ]))) [ (old, c); (other, others) ]);
+  with_server ~dir (fun server ->
+      let run = Client.run (server.connect ()) ~db:"admin" in
+      wait_until "it goes" (fun () ->
+          (* it is looked for at once then *)
+          ignore (run [ ("setParameter", i 1); ("ttlMonitorSleepSecs", i 100) ]);
+          get "metrics.ttl.deletedDocuments" (run [ ("serverStatus", i 1) ]) = Int64 1L);
+      check "the other one is closed" (List.map fst (Burrow.Databases.opened server.databases) = [ "old" ]))
 
 (* Somebody else may have put another collection in its place since the client looked. *)
 let%test_unit "which collection is meant, by its UUID" =

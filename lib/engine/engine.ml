@@ -24,6 +24,7 @@ type t = {
   queue : job option Eio.Stream.t;
   closed : bool Atomic.t;
   ended : unit Eio.Promise.t;
+  mutable at_the_end : Eio.Switch.hook; (* what its switch does when it is over *)
   mutable crowded : bool; (* the last batch from the queue had several jobs *)
   mutable at_once : int; (* writes since another fiber could last go on *)
   mutable seen : int; (* the last transaction whose catalog is known to be this one *)
@@ -963,6 +964,8 @@ let watch_expiry t =
         done)
   end
 
+let is_at_work t = t.expiring || List.exists (fun (c : collection) -> unfinished c.indexes <> []) (Catalog.all t.catalog)
+
 let commit_draft t ?by ?pace ?(note = fun _ _ -> ()) () =
   let draft, real = of_draft t in
   let committed () = if Draft.has_written draft then Some (bring real draft ?by ?pace note) else None in
@@ -1210,7 +1213,7 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
     let t =
       { name = Option.value ~default:(Filename.basename dir) name; store; catalog; log; notes = Lazy.from_val notes; write = { store; catalog; log };
         most = query_limit; sw; domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0; queue = Eio.Stream.create 4096;
-        closed = Atomic.make false; ended; crowded = false; at_once = 0; seen; elsewhere = 0; turn = Atomic.make 0; commits;
+        closed = Atomic.make false; ended; at_the_end = Eio.Switch.null_hook; crowded = false; at_once = 0; seen; elsewhere = 0; turn = Atomic.make 0; commits;
         others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; builds = Atomic.make []; expiring = false; passes = 0; expired = 0;
         claims = Claims.none (); drafts = Atomic.make []; latest = Atomic.make None; states = Atomic.make 0; draft = None }
     in
@@ -1223,12 +1226,14 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
     let look (c : collection) = List.iter (fun (i : Catalog.index) -> go_on c [ i.shown.name ]) (unfinished c.indexes) in
     List.iter look (Catalog.all catalog);
     (* a transaction that is still there then has nobody any more who would end it *)
-    Eio.Switch.on_release sw (fun () ->
-        if not (Atomic.exchange t.closed true) then begin
-          Option.iter (fun (_, w) -> give_up w) t.held;
-          Store.close t.store;
-          List.iter Draft.end_ (Atomic.get t.drafts)
-        end);
+    let close () =
+      if not (Atomic.exchange t.closed true) then begin
+        Option.iter (fun (_, w) -> give_up w) t.held;
+        Store.close t.store;
+        List.iter Draft.end_ (Atomic.get t.drafts)
+      end
+    in
+    t.at_the_end <- Eio.Switch.on_release_cancellable sw close;
     t
 
 let is_closed t = Atomic.get t.closed
@@ -1245,6 +1250,8 @@ let ended t ~already close_store =
     let there = Eio.Mutex.use_rw ~protect:true t.lock (fun () -> close_store t.store) in
     (* nobody is in them any more *)
     List.iter Draft.end_ (Atomic.get t.drafts);
+    (* or a server would keep a little of every database that was ever dropped *)
+    Eio.Switch.remove_hook t.at_the_end;
     there
   end
 

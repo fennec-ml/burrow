@@ -83,7 +83,7 @@ let write_out t line =
 
 (* Who has started it on a terminal wants to hear what goes wrong, who logs in, and what is slow. All that a program waits for, and the connections that
    come and go, would hide it; what is to know at the start and at the end is told in other words. Those with small numbers are Burrow's own. *)
-let is_for_people severity component id ~startup = (not startup) && component <> "CONTROL" && (severity <> Info || List.mem component [ "ACCESS"; "COMMAND" ]) || id < 4
+let is_for_people severity component id ~startup = (not startup) && component <> "CONTROL" && (severity <> Info || List.mem component [ "ACCESS"; "COMMAND" ]) || id < 10
 
 let plain ~at message fields =
   let t = Unix.localtime at in

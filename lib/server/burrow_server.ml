@@ -47,8 +47,9 @@ let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica
       ~test_commands databases
   in
   Member.resume server;
-  Server.look_after server;
   let hear (e : Event.t) = match e.what with (Came | Went | Says _) when tuning.quiet -> () | _ -> on_event e in
+  Server.look_after server ~unusable:(fun ~db ~why ->
+      hear { at = Unix.gettimeofday (); connection = 0; peer = ""; user = None; what = Unusable { db; why } });
   { server; hear; clients = 0; closed = [] }
 
 let configuration t = Option.bind t.server.replica_set (fun (s : Replica_set.t) -> Option.map Configuration.document s.configuration)

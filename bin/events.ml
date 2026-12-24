@@ -74,3 +74,4 @@ let log log (e : Burrow_server.Event.t) =
     say "REPL" id (command ^ " admin command received from client") [];
     Replication.in_use log ~context ~first configuration
   | Broken e -> say "NETWORK" 6 "A connection broke" (("error", String (error e)) :: remote)
+  | Unusable { why; _ } -> Log.say log ~severity:Warning ~startup:true "STORAGE" 8 ~context:"initandlisten" (String.capitalize_ascii why) []

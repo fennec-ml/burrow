@@ -31,6 +31,7 @@ type what =
       (** a document does not fit the rules of its collection, whose validationAction is [warn] or [errorAndLog] *)
   | Failed of { command : string; db : string; error : exn }  (** not refused but gone wrong, which is a mistake in here *)
   | Broken of exn  (** a connection that did not end as it should *)
+  | Unusable of { db : string; why : string }  (** when the server starts: a database that cannot be opened *)
   | Configured of { first : bool;  (** the replica set begins *) configuration : Bson.t }
   | Went
 

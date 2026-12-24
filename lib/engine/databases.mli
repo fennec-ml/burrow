@@ -33,6 +33,11 @@ val find : t -> string -> Engine.t option
 (** The database if it exists. Creates nothing.
     @raise Query.Refused.Refused (38) and (264) as {!get} does *)
 
+val look_into : t -> string -> unit
+(** Opens a database that nobody has asked for, only to see that this can be done. If something in it happens by itself, see {!Engine.is_at_work}, it stays
+    open and does so from now on.
+    @raise Query.Refused.Refused (38) and (264) as {!get} does *)
+
 val all : t -> (string * Engine.t) list
 (** Those that can be opened: one that cannot is no hindrance for the others.
     @raise Query.Refused.Refused (264) if there is no room for all of them among the open files of this process, for some would not be all *)

@@ -77,6 +77,19 @@ let%test_unit "what cannot be" =
       fails "a directory that another has" 100 ~because:"DBPathInUse" [ "--dbpath"; dir; "--port"; "0"; "--nounixsocket" ];
       fails "a port that another has" 48 ~because:"ddress already in use" [ "--memory"; "--port"; string_of_int port; "--nounixsocket" ])
 
+let%test_unit "a database that cannot be opened is told at once, and the others are there" =
+  let dir = directory () in
+  let odd = Filename.concat dir "odd" in
+  Unix.mkdir odd 0o700;
+  write (Filename.concat odd "data.mdb") "somebody else's";
+  serving [ "--dbpath"; dir ] (fun t port ->
+      with_client port (fun ask ->
+          is "written" (i 2) (get "n" (insert ask "shop" some_docs));
+          ignore (await_line t 8);
+          let told = Bson.to_string (get "log" (ask "admin" [ ("getLog", s "startupWarnings") ])) in
+          says "who logs in hears of it" "The database odd cannot be opened: " told);
+      says "and who reads the log" (Filename.concat (Unix.realpath odd) "data.mdb is no database of Burrow") (said t))
+
 let%test_unit "in the background" =
   need_ports ();
   let dir = directory () and there = directory () in
