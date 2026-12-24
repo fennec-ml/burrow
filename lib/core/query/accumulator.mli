@@ -8,7 +8,16 @@
     ]} *)
 
 (** What it makes of which values, for who has those of many documents at once: a {!Grouping.fold}. *)
-type what = Sum of Expr.t | Average of Expr.t | Min of Expr.t | Max of Expr.t | First of Expr.t | Last of Expr.t | Other
+type what =
+  | Sum of Expr.t
+  | Average of Expr.t
+  | Min of Expr.t
+  | Max of Expr.t
+  | First of Expr.t
+  | Last of Expr.t
+  | Push of Expr.t
+  | Add_to_set of Expr.t
+  | Other
 
 type t = {
   what : what;

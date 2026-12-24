@@ -18,6 +18,17 @@ typedef struct { fold_state *of; uint32_t fold, document; } waits; /* for what t
 enum { IN_CHUNK = 17 /* bits of a place */, LARGEST_CHUNK = 1 << 20, MOST_CHUNKS = 1 << (32 - IN_CHUNK), FEW_BYTES = 256 /* of a key that lies in its record */ };
 enum { FEW_PLACES = 64 /* of the first table */, FIRST_CHUNK = 1 << 10, BEFORE_RECORDS = 8 /* in each chunk, for a place of 0 is none */ };
 
+/* What an EACH_ONCE knows of its values: pairs of a group and a value are grouped themselves, and with the first row of such a pair comes one that its
+   group has not had. */
+typedef struct {
+  groups *pairs;
+  keys keys;
+  uint32_t from, at_once; /* of a batch it takes so many rows together, and all before this one are done */
+  int is_paired;          /* of the next ones it is known which of them are new */
+  uint64_t begun[WORDS];
+  slot *documents;        /* those of all rows, if they are the values */
+} set;
+
 struct groups {
   const int *by;
   const fold *folds;
@@ -33,7 +44,9 @@ struct groups {
   record **of, *one; /* the group of each row, or that of all */
   int is_found;      /* the groups are, and then this fold is the next one, from this row on */
   uint32_t fold, row;
-  unwritten unwritten; /* values to be compared */
+  unwritten unwritten, *asking; /* values to be compared; and of these or those of a set it has asked last */
+  set *sets;         /* one for each fold, if one of them needs it, or NULL */
+  uint64_t *begun;   /* somebody wants a bit here for each row with which a group begins, or NULL */
   int others;        /* have some of the groups, */
   buffer firsts;     /* and then this is where the first row of each of them was */
   int is_waiting;    /* one of them at least, for its first value: none of those before the place up to which it was [asked] */
@@ -45,11 +58,27 @@ static inline record *record_at(const groups *g, uint32_t place) {
   return (record *)(g->chunks[place >> IN_CHUNK].at + 8 * (size_t)(place & ((1u << IN_CHUNK) - 1)));
 }
 
+static const int both[] = { 0, 1 };
+
+static int make_set(groups *g, uint32_t fold) {
+  if (!g->sets) {
+    if (!(g->sets = allot(g->kept, g->n_folds * sizeof(set)))) return 0;
+    memset(g->sets, 0, g->n_folds * sizeof(set));
+  }
+  set *s = &g->sets[fold];
+  s->keys = (keys){ .by = both, .n_by = 2, .all = g->kept };
+  s->at_once = ROWS;
+  if (!(s->pairs = groups_of(both, 2, NULL, 0, 0, g->kept))) return 0;
+  s->pairs->begun = s->begun;
+  return 1;
+}
+
 groups *groups_of(const int *by, uint32_t n_by, const fold *folds, uint32_t n_folds, int others, arena **kept) {
   groups *g = allot(kept, sizeof(groups));
   const size_t states = sizeof(record) + n_by * sizeof(slot);
   if (!g) return NULL;
   *g = (groups){ .by = by, .n_by = n_by, .folds = folds, .n_folds = n_folds, .others = others, .kept = kept, .states = states, .size = states + n_folds * sizeof(fold_state) };
+  for (uint32_t i = 0; i < n_folds; i++) if (folds[i].kind == EACH_ONCE && !make_set(g, i)) return NULL;
   return g;
 }
 
@@ -64,6 +93,10 @@ void forget_groups(groups *g) {
   free(g->firsts.at);
   free(g->waiting.at);
   forget_unwritten(&g->unwritten);
+  for (uint32_t i = 0; g->sets && i < g->n_folds; i++) {
+    forget_groups(g->sets[i].pairs);
+    forget_made_keys(&g->sets[i].keys);
+  }
 }
 
 /* ---- the table ------------------------------------------------------------------------------------------------ */
@@ -207,6 +240,7 @@ static inline record *group_with(groups *g, const batch *b, const keys *made, ui
   uint32_t place;
   record *r = make_group(g, b, made, row, &place);
   if (r) g->all[i] = (entry_of){ h, place };
+  if (g->begun) set_bit(g->begun, row);
   return r;
 }
 
@@ -390,6 +424,7 @@ static enum outcome take(groups *g, const batch *b, const uint64_t *rows, const 
         else {
           looked_at += (size_t)x.size + s->value.size;
           if (!compare_others(&x, &s->value, letters, &g->compared, &c)) {
+            g->asking = &g->unwritten;
             if (!g->unwritten.answered) { g->row = row; return ask(&g->unwritten, &x) && ask(&g->unwritten, &s->value) ? ASKS : NO_MEMORY; }
             c = compare_answers(g);
           }
@@ -402,6 +437,78 @@ static enum outcome take(groups *g, const batch *b, const uint64_t *rows, const 
     if (!keep_value(g, s, x, passing)) return NO_MEMORY;
   }
   g->row = 0;
+  return DONE;
+}
+
+/* MongoDB has room for so many bytes in one such array. */
+enum { MOST_ELEMENTS = 100 << 20 };
+
+/* One more for the group of each of these rows, from g->row on. */
+static enum outcome add_elements(groups *g, const batch *b, const vector *v, const uint64_t *rows, size_t at) {
+  const int passing = v ? goes_by(b, v) : b->passing;
+  size_t copied = 0;
+  for_each_row(row, rows, b->rows) {
+    const slot x = v ? slot_at(v, row) : whole_document(b, row);
+    if (x.type == ABSENT || row < g->row) continue;
+    if (copied > BYTES) { g->row = row; return PAUSE; }
+    elements *e = (elements *)((uint8_t *)(g->one ? g->one : g->of[row]) + at);
+    if (!add_element(e, &x, passing, g->kept)) return NO_MEMORY;
+    if (e->size > MOST_ELEMENTS) return TOO_LARGE;
+    if (passing) copied += x.size;
+  }
+  g->row = 0;
+  return DONE;
+}
+
+/* The values of the rows, which are documents if they are of no field. NULL without memory. */
+static const vector *values_for(groups *g, set *s, const batch *b, const fold *f, const uint64_t *rows, vector *room) {
+  if (f->field != WHOLE) return &b->fields[f->field];
+  if (!s->documents && !(s->documents = allot(g->kept, ROWS * sizeof(slot)))) return NULL;
+  for_each_row(row, rows, b->rows) s->documents[row] = whole_document(b, row);
+  *room = (vector){ .form = SLOTS, .slots = s->documents };
+  return room;
+}
+
+/* Finds out which of these rows have a value that their group has not had. */
+static enum outcome find_new(groups *g, set *s, const batch *b, const vector *v, const uint64_t *rows, value letters) {
+  int64_t numbers[ROWS];
+  slot one;
+  vector of[] = { { .form = LONGS, .type = INT64, .longs = numbers }, *v };
+  const batch pairs = { .rows = b->rows, .passing = b->passing, .fields = of };
+  if (g->one) {
+    one = (slot){ .type = INT64, .size = 8, .whole = (int64_t)(uintptr_t)g->one };
+    of[0] = (vector){ .form = SAME, .slots = &one };
+  } else for_each_row(row, rows, b->rows) numbers[row] = (int64_t)(uintptr_t)g->of[row];
+  const enum outcome o = make_keys(&s->keys, &pairs, rows, letters);
+  return o == DONE ? group_rows(s->pairs, &pairs, &s->keys, rows, 1, 0) : o;
+}
+
+static enum outcome add_to_sets(groups *g, const batch *b, const uint64_t *rows, const fold *f, size_t at, value letters) {
+  set *s = &g->sets[g->fold];
+  vector room;
+  const vector *v = values_for(g, s, b, f, rows, &room);
+  if (!v) return NO_MEMORY;
+  while (s->from < b->rows) {
+    const uint32_t left = b->rows - s->from, some = s->at_once < left ? s->at_once : left;
+    if (!s->is_paired) {
+      uint64_t next[WORDS];
+      slot made[64];
+      some_rows(s->from, some, b->rows, rows, next);
+      for (uint32_t w = 0; w < words(b->rows); w++) if (next[w]) next[w] &= ~of_types(ONE_TYPE(ABSENT), word_of(v, w, next[w], made), rows_in(w, b->rows));
+      memset(s->begun, 0, sizeof s->begun);
+      const enum outcome o = count_bits(next, b->rows) > 0 ? find_new(g, s, b, v, next, letters) : DONE;
+      if (o == TOO_LARGE && some > 1) { s->at_once = some / 2; continue; }
+      if (o == ASKS) g->asking = &s->keys.unwritten;
+      if (o != DONE) return o;
+      s->is_paired = 1;
+    }
+    const enum outcome o = add_elements(g, b, f->field == WHOLE ? NULL : v, s->begun, at);
+    if (o != DONE) return o;
+    s->is_paired = 0;
+    s->from += some;
+  }
+  if (s->at_once < ROWS) s->at_once *= 2;
+  s->from = 0;
   return DONE;
 }
 
@@ -418,7 +525,8 @@ enum outcome group_rows(groups *g, const batch *b, const keys *made, const uint6
     const fold *f = &g->folds[g->fold];
     const size_t at = g->states + g->fold * sizeof(fold_state);
     if (f->kind != TOTAL) {
-      const enum outcome o = take(g, b, rows, f, at, letters);
+      const enum outcome o = f->kind == EACH ? add_elements(g, b, f->field == WHOLE ? NULL : &b->fields[f->field], rows, at)
+                             : f->kind == EACH_ONCE ? add_to_sets(g, b, rows, f, at, letters) : take(g, b, rows, f, at, letters);
       if (o != DONE) return o;
     } else if (g->one ? !add_to_one(g, &b->fields[f->field], rows, b->rows, g->one, at) : !add_up(g, &b->fields[f->field], rows, b->rows, g->of, at)) return NO_MEMORY;
   }
@@ -428,7 +536,7 @@ enum outcome group_rows(groups *g, const batch *b, const keys *made, const uint6
 
 /* ---- when all rows are there ------------------------------------------------------------------------------------------------ */
 
-unwritten *unwritten_in(groups *g) { return &g->unwritten; }
+unwritten *unwritten_in(groups *g) { return g->asking; }
 
 slot value_of_key(const record *r, uint32_t k) {
   const slot *key = &r->keys[k];

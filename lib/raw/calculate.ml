@@ -7,6 +7,8 @@ type t = {
   matches : Raw.t -> bool;
   key : Raw.t -> string;
   columns : Calculation.column Lazy.t array;
+  gathers : bool; (* arrays, *)
+  mutable has : int; (* and so many values at most are in those that others have gathered *)
   mutable odd : int;
   mutable wrong : (exn * Printexc.raw_backtrace) option;
 }
@@ -17,7 +19,7 @@ type place = { at : int; size : int; kind : int }
 (* What only OCaml knows, as C takes it at once: a number, a text and the like as they are, and all others as the only field of a document. *)
 type told = Nothing | Simple of Bson.t | Written of string
 
-type stage = At_end | More | In_doubt | Odd_values | Unwritten | Unsorted | Too_much_for_one | Wrong [@@warning "-unused-constructor"]
+type stage = At_end | More | In_doubt | Odd_values | Unwritten | Unsorted | Too_much_for_one | Too_much_in_one | Wrong [@@warning "-unused-constructor"]
 
 external begin_ : Calculation.t -> Collation.t option -> nativeint = "burrow_calculate_begin"
 external close : nativeint -> unit = "burrow_calculate_close" [@@noalloc]
@@ -53,7 +55,8 @@ let begin_ ?collation ?(pace = Pace.now) ~matches (asked : Calculation.t) =
     | Rows { order; _ } -> let decode = Raw.decode ~only:(List.map fst (Sorter.fields order)) in fun raw -> Sort_key.of_document order (decode raw)
     | Groups _ | Number -> Fun.const ""
   in
-  { handle = begin_ asked collation; collation; pace; matches; key; columns; odd = 0; wrong = None }
+  let gathers = match asked.result with Groups { outputs; _ } -> Array.exists (function _, Calculation.Elements _ -> true | _ -> false) outputs | _ -> false in
+  { handle = begin_ asked collation; collation; pace; matches; key; columns; gathers; has = 0; odd = 0; wrong = None }
 
 let close t = close t.handle
 let arrived ?(through = 0) t = arrived t.handle through
@@ -114,6 +117,7 @@ let answer t = function
     t.odd <- t.odd + List.length all;
     sort t.handle (List.map t.key all)
   | Too_much_for_one -> Refused.refuse 13548 "a document has more than 125 MB in the fields that it is grouped by"
+  | Too_much_in_one -> Fold.too_large ()
 
 (* Whoever keeps an eye on it does so once more when it holds all that it will. *)
 let rec go t =
@@ -130,7 +134,13 @@ let follow ?helpers ?(begun = false) t scan =
 let read t source = read t.handle source; go t
 let columns t txn ~index ~documents numbers = columns t.handle txn index documents numbers; go t; looked_up t.handle
 let give ?(times = 1) ?(passing = false) t raws = give t.handle times passing raws; go t
-let take t before = take t.handle before.handle; go t
+
+let gathered t = if t.gathers then arrived t else t.has
+
+let take t before =
+  t.has <- gathered before;
+  take t.handle before.handle;
+  go t
 
 let sift t raws =
   match List.filter (fun (raw : Raw.t) -> not raw.sure) raws with
@@ -144,4 +154,5 @@ let sift t raws =
 (* ---- what comes of it ----------------------------------------------------------------------------------- *)
 
 let count t = count t.handle
+let are_few t most = count t <= most && gathered t / 10 <= most
 let rec documents t () = match documents_of t.handle with [] -> Seq.Nil | raws -> Seq.Cons (raws, documents t)

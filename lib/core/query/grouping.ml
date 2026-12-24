@@ -1,4 +1,14 @@
-type fold = Accumulator.what = Sum of Expr.t | Average of Expr.t | Min of Expr.t | Max of Expr.t | First of Expr.t | Last of Expr.t | Other
+type fold = Accumulator.what =
+  | Sum of Expr.t
+  | Average of Expr.t
+  | Min of Expr.t
+  | Max of Expr.t
+  | First of Expr.t
+  | Last of Expr.t
+  | Push of Expr.t
+  | Add_to_set of Expr.t
+  | Other
+
 type id = Constant of Bson.t | Itself | Fields of string list | Left_out
 type t = { by : Expr.t list; folds : fold list; id : id; names : string list }
 

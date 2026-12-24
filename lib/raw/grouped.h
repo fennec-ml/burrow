@@ -19,5 +19,7 @@ const record *const *records_in(const grouped *g); /* the groups that are the ro
 /* Or nothing but the documents, as many as can be read at once and GIVEN at most, which are gone when the next ones come. There are none at the end. It
    answers 0, or what went wrong. */
 int next_written(grouped *g, item *found, uint32_t *n);
+/* whether there are arrays in them, of which one can have more bytes than others should wait for */
+int have_arrays(const grouped *g);
 
 #endif

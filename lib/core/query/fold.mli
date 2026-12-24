@@ -31,7 +31,12 @@ val max : ?collation:Collation.t -> unit -> t
 val deviation : sample:bool -> unit -> t
 val last : unit -> t
 val count : unit -> t
+
 val push : unit -> t
+(** All that are there, in an array.
+
+    @raise Refused.Refused (146) if that would be {!too_large} *)
+
 val add_to_set : ?collation:Collation.t -> unit -> t
 val concat : unit -> t
 val union : ?collation:Collation.t -> unit -> t
@@ -54,6 +59,9 @@ val seen : Collation.t option -> Bson.t -> Bson.t
 
 val elements : string -> (Bson.t -> unit) -> Bson.t -> unit
 (** The elements of an array for the operator of this name, which takes nothing else. *)
+
+val too_large : unit -> 'a
+(** Refuses with 146: an array that a group gathers can have 100 MB, as in MongoDB. *)
 
 val is_share : float -> bool
 (** From 0 to 1. NaN is let through as in MongoDB, and finds the smallest. *)

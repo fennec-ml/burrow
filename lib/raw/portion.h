@@ -108,9 +108,9 @@ size_t so_many_through(const portion *p, uint32_t gates);
 void read_from(portion *p, source *from);
 
 /* For whoever drives it: all is done, there is more to do, or OCaml is to say which of the doubted documents count, what the odd rows have, what the keys
-   of some values are, or what rows go by in an order. The keys of one row can be larger than any document. A mistake that OCaml has come to before counts
-   now, see [end_before]. Or it is to be grouped, and then go on. */
-enum next { AT_END, MORE, IN_DOUBT, ODD_VALUES, UNWRITTEN, UNSORTED, TOO_MUCH_FOR_ONE, WRONG, TO_GROUP };
+   of some values are, or what rows go by in an order. The keys of one row can be larger than any document, and so can what one group gathers. A mistake that
+   OCaml has come to before counts now, see [end_before]. Or it is to be grouped, and then go on. */
+enum next { AT_END, MORE, IN_DOUBT, ODD_VALUES, UNWRITTEN, UNSORTED, TOO_MUCH_FOR_ONE, TOO_MUCH_IN_ONE, WRONG, TO_GROUP };
 
 /* It goes on until somebody has to do something, or [*steps] are STEPS. What went wrong is in [rc]. */
 enum next bring_on(portion *p, value letters, size_t *steps, int *rc);

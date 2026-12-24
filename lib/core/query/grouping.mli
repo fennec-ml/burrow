@@ -16,6 +16,8 @@ type fold = Accumulator.what =
   | Max of Expr.t
   | First of Expr.t  (** which is only computed where a group begins *)
   | Last of Expr.t
+  | Push of Expr.t
+  | Add_to_set of Expr.t
   | Other  (** none of these *)
 
 (** What the values of [by] make of the [_id]. If it is one, null and a missing value are the same, and it is null.

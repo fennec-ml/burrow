@@ -67,7 +67,8 @@ let same_values what ?collation docs path got =
 let random_group () =
   let field () = Bson.String ("$" ^ Random_bson.path ()) in
   let id = match Random.int 5 with 0 -> Bson.Null | 1 -> d [ ("x", field ()); ("y", field ()) ] | _ -> field () in
-  let fold n = (Printf.sprintf "f%d" n, d [ (Random_bson.pick [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], if Random.int 9 = 0 then Bson.str "$$ROOT" else field ()) ]) in
+  let kinds = [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last"; "$push"; "$addToSet" ] in
+  let fold n = (Printf.sprintf "f%d" n, d [ (Random_bson.pick kinds, if Random.int 9 = 0 then Bson.str "$$ROOT" else field ()) ]) in
   d [ ("$group", d (("_id", id) :: ("n", d [ ("$sum", Bson.int (Random_bson.pick [ 1; 2; -3 ])) ]) :: List.init (Random.int 4) fold)) ]
 
 let%test_unit "random groups, and distinct values, of random documents that pass a random selector" =
@@ -229,7 +230,7 @@ let odd_group () =
   let named () = Bson.str ("$" ^ odd_field ()) in
   let id = match Random.int 4 with 0 -> Bson.Null | 1 -> d [ ("x", named ()); ("y", named ()) ] | _ -> named () in
   let fold n =
-    let op = Random_bson.pick [ "$sum"; "$min"; "$max"; "$max"; "$first"; "$last" ] in
+    let op = Random_bson.pick [ "$sum"; "$min"; "$max"; "$max"; "$first"; "$last"; "$push"; "$addToSet"; "$addToSet" ] in
     (Printf.sprintf "f%d" n, d [ (op, if op <> "$sum" && Random.int 9 = 0 then Bson.str "$$ROOT" else named ()) ])
   in
   d [ ("$group", d (("_id", id) :: List.init (1 + Random.int 4) fold)) ]
@@ -270,12 +271,12 @@ let%test_unit "a document that is damaged is no less so for a calculation" =
           ops;
         refused "distinct" (fun () -> values (given raws) (Query.Path.parse path)))
   in
-  refused [ document [ one "a" ]; document [ one "a"; broken "b" ] ] [ "$sum"; "$max"; "$last" ];
+  refused [ document [ one "a" ]; document [ one "a"; broken "b" ] ] [ "$sum"; "$max"; "$last"; "$push"; "$addToSet" ];
   (* it says that it is longer than it is *)
   let all = document [ one "a"; one "b" ] in
-  refused [ all; int32 (String.length all + 1) ^ String.sub all 4 (String.length all - 4) ] [ "$sum"; "$max"; "$last" ];
+  refused [ all; int32 (String.length all + 1) ^ String.sub all 4 (String.length all - 4) ] [ "$sum"; "$max"; "$last"; "$push"; "$addToSet" ];
   let inside elements = document [ object_ elements "b" ] in
-  refused [ inside [ one "x"; one "y" ]; inside [ one "x"; broken "y" ] ] [ "$max"; "$min" ];
+  refused [ inside [ one "x"; one "y" ]; inside [ one "x"; broken "y" ] ] [ "$max"; "$min"; "$addToSet" ];
   let on_the_way elements = document [ array elements "b" ] in
   refused ~path:"b.x" [ on_the_way [ object_ [ one "x" ] ]; on_the_way [ object_ [ one "x" ]; broken ] ] [ "$max"; "$last" ]
 
@@ -297,7 +298,7 @@ let%test_unit "large values" =
   let text size = String.init size (fun i -> if i land 1 = 0 then 'a' else 'A') ^ Random_bson.pick [ "a"; "A"; "b" ] in
   let sum = ("sum", d [ ("$sum", Bson.str "$c") ]) and of_ op = (op, d [ ("$" ^ op, Bson.str "$t") ]) in
   let by names folds = d [ ("$group", d (("_id", d (List.map (fun name -> (name, Bson.str "$t")) names)) :: sum :: List.map of_ folds)) ] in
-  let ends = d [ ("$group", d [ ("_id", Bson.str "$k"); sum; of_ "min"; of_ "max"; of_ "last"; of_ "first" ]) ] in
+  let ends = d [ ("$group", d [ ("_id", Bson.str "$k"); sum; of_ "min"; of_ "max"; of_ "last"; of_ "first"; of_ "push"; of_ "addToSet" ]) ] in
   with_table (fun txn table ->
       let same_groups ?collation docs stages =
         let vars = vars collation and encoded = List.map Codec.encode docs in
@@ -320,6 +321,54 @@ let%test_unit "large values" =
       same_groups (docs 30 100_000) [ by (names 9) [ "max" ]; ends ];
       (* their keys are twice as long as they are *)
       same_groups ~collation:(d [ ("locale", Bson.str "de") ]) (docs 4 300_000) [ by (names 3) []; ends ])
+
+(* Their names have from one digit to five, and of the values some are copied at once, and others are only found again at the end. *)
+let%test_unit "arrays that grow" =
+  Random.init 23;
+  let value k : Bson.t =
+    match Random.int 8 with
+    | 0 -> Null
+    | 1 -> Int (Random.int 50)
+    | 2 -> String (String.make (Random.int 30) (Char.chr (97 + (k mod 26))))
+    | 3 -> String (String.make (235 + Random.int 30) 'l')
+    | 4 -> Object_id (Printf.sprintf "%024x" (k mod 900))
+    | _ -> Random_bson.value 2
+  in
+  let doc k = d (("k", Bson.Int k) :: (if Random.int 9 = 0 then [] else [ ("v", value k) ])) in
+  let docs = List.init 23_000 doc in
+  let rest n = d [ ("$mod", Bson.Array [ Bson.str "$k"; Int n ]) ] and s = Bson.str in
+  let made = d [ ("v", s "$v"); ("k", rest 7) ] in
+  let both e = [ ("$push", e); ("$addToSet", e) ] in
+  let folds = List.mapi (fun n fold -> (Printf.sprintf "f%d" n, d [ fold ])) (List.concat_map both [ s "$v"; s "$$ROOT"; made; rest 1000 ]) in
+  with_table (fun txn table ->
+      let encoded = List.map Codec.encode docs in
+      fill_encoded txn table encoded;
+      let raws = all txn table () in
+      List.iter
+        (fun id ->
+          let pipeline, by = surely (compiled [ d [ ("$group", d (("_id", id) :: folds)) ] ]) in
+          let expected = Query.Aggregate.run pipeline (List.to_seq docs) in
+          List.iteri (fun n from -> check (Printf.sprintf "%s, %d" (show id) n) (List.equal Bson.same expected (grouped from by)))
+            [ given raws; passing txn encoded; scanned txn table ])
+        [ Null; rest 3; rest 5000 ])
+
+(* As much as there is room for, and a byte more. Each element has its type, its name and a zero, and a text its length and another zero. *)
+let%test_unit "what one group gathers has an end" =
+  let n = 105 and before k = 2 + String.length (string_of_int k) + 5 in
+  let left = (100 lsl 20) - List.fold_left (fun size k -> size + before k) ((n - 1) * 1_000_000) (List.init n Fun.id) in
+  let text k size = d [ ("t", Bson.str (Printf.sprintf "%03d%s" k (String.make (size - 3) 'a'))) ] in
+  let docs = List.init (n - 1) (fun k -> text k 1_000_000) @ [ text (n - 1) left; text (n - 1) (left + 1) ] in
+  with_table (fun txn table ->
+      fill txn table docs;
+      let raws = all txn table () and but k l = List.filteri (fun i _ -> i <> k) l in
+      List.iter
+        (fun op ->
+          let pipeline, by = surely (compiled [ d [ ("$group", d [ ("_id", Bson.Null); ("all", d [ (op, Bson.str "$t") ]) ]) ] ]) in
+          let in_c k = answer (fun () -> grouped (given (but k raws)) by) in
+          let in_ocaml k = answer (fun () -> Query.Aggregate.run pipeline (List.to_seq (but k docs))) in
+          check (op ^ ", as much as there is room for") (match (in_c n, in_ocaml n) with Ok a, Ok b -> List.equal Bson.same a b | _ -> false);
+          check (op ^ ", and a byte more") (in_c (n - 1) = Error 146 && in_ocaml (n - 1) = Error 146))
+        [ "$push"; "$addToSet" ])
 
 (* What OCaml says of one document can have more bytes than a document. *)
 let%test_unit "large values, each in another one, that only OCaml knows" =

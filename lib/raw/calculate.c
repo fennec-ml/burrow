@@ -261,6 +261,7 @@ static enum next take_and_go_on(calculation *c, value letters, size_t *steps, in
     }
     switch (group_rows(c->groups, p->ready, &p->keys, p->rows, c->times, letters)) {
       case ASKS: c->unwritten = unwritten_in(c->groups); return UNWRITTEN;
+      case TOO_LARGE: return TOO_MUCH_IN_ONE;
       case NO_MEMORY: *rc = ENOMEM; return MORE;
       case DONE: rows_are_grouped(p); *steps += p->ready->rows / 4; break;
       default: return MORE;
@@ -406,8 +407,13 @@ value burrow_calculate_count(value v) {
 /* The next ones that the groups become; none at the end. */
 value burrow_calculate_documents(value v) {
   calculation *c = Calculation_val(v);
+  grouped *of = c->found ? c->found : found_by(c, 0, 0);
   item found[GIVEN];
   uint32_t n;
-  raise_if(next_written(c->found ? c->found : found_by(c, 0, 0), found, &n));
+  const int is_long = have_arrays(of);
+  if (is_long) caml_enter_blocking_section();
+  const int rc = next_written(of, found, &n);
+  if (is_long) caml_leave_blocking_section();
+  raise_if(rc);
   return raw_list(found, n);
 }

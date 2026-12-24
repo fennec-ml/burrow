@@ -25,6 +25,8 @@ type kind =
   | Greatest
   | First
   | Last
+  | Each  (** all that are there, one after the other *)
+  | Each_once  (** and of those that are the same only the first one *)
 
 type fold = { kind : kind; field : int  (** -1 is the whole document *) }
 
@@ -35,6 +37,7 @@ type output =
   | Sum of int  (** of the fold with this number, a [Total] *)
   | Average of int
   | Value of int  (** null, if no document had one *)
+  | Elements of int  (** an array of those of an [Each] or an [Each_once] *)
   | Key of int  (** what they have in the field with this place in [by], or null *)
   | Keys of (string * int) list  (** a document of those. If it is one it can be null, and of several, what is missing is left out. *)
   | Constant of string  (** the only field of this encoded document *)

@@ -58,6 +58,9 @@ val odd : t -> int
 val count : t -> int
 (** How many they are. *)
 
+val are_few : t -> int -> bool
+(** Whether they are so many at most, and have gathered no more than ten times as many values in arrays. *)
+
 val documents : t -> Raw.t list Seq.t
 (** Those that the groups become, in the order in which these were found, or that of the [Rows]: so many of them as can be read at once, which are gone when the
     next ones come. *)

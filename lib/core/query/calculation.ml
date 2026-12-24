@@ -6,10 +6,18 @@ type test =
   | None_of of test list
   | Unsure
 
-type kind = Total | Least | Greatest | First | Last
+type kind = Total | Least | Greatest | First | Last | Each | Each_once
 type fold = { kind : kind; field : int }
 
-type output = Documents of int | Sum of int | Average of int | Value of int | Key of int | Keys of (string * int) list | Constant of string
+type output =
+  | Documents of int
+  | Sum of int
+  | Average of int
+  | Value of int
+  | Elements of int
+  | Key of int
+  | Keys of (string * int) list
+  | Constant of string
 
 type result =
   | Groups of { by : int array; folds : fold array; elements : Path.t option; outputs : (string * output) array }
@@ -160,7 +168,9 @@ let of_grouping ?collation ?test ?(front = []) (g : Grouping.t) =
     | None, Min e -> Right (Least, value e)
     | None, Max e -> Right (Greatest, value e)
     | None, First e -> Right (First, value ~is_told:false e)
-    | None, (Last e) -> Right (Last, value e)
+    | None, Last e -> Right (Last, value e)
+    | None, Push e -> Right (Each, value e)
+    | None, Add_to_set e -> Right (Each_once, value e)
     | None, Other -> assert false
   in
   let folds = List.map asked g.folds in
@@ -171,7 +181,7 @@ let of_grouping ?collation ?test ?(front = []) (g : Grouping.t) =
       | Either.Left k -> Documents k
       | Right (kind, part) -> (
         let n = Folds.number all { kind; field = place part } in
-        match what with Sum _ -> Sum n | Average _ -> Average n | _ -> Value n)
+        match what with Sum _ -> Sum n | Average _ -> Average n | Push _ | Add_to_set _ -> Elements n | _ -> Value n)
     in
     let id =
       match g.id with

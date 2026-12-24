@@ -5,7 +5,7 @@
 #include "write.h"
 
 /* Calculation.output, and behind these what only a path can ask for: a key that is missing if it is, and nothing. */
-enum origin { DOCUMENTS, SUM, AVERAGE, VALUE, KEY, KEYS, CONSTANT, KEY_IF_ANY, NOWHERE };
+enum origin { DOCUMENTS, SUM, AVERAGE, VALUE, ITS_ELEMENTS, KEY, KEYS, CONSTANT, KEY_IF_ANY, NOWHERE };
 
 typedef struct output output;
 struct output {
@@ -28,7 +28,8 @@ struct grouped {
   uint32_t n_by;
   output *outputs;
   uint32_t n_outputs;
-  uint32_t *large, n_large; /* the folds that have a value, which can be large */
+  const output **large;     /* those that can be large */
+  uint32_t n_large;
   slot *values, *parts;     /* of the document that is being written, and of its [_id] */
   arena *made;              /* what is written for a batch */
   /* for who reads batches */
@@ -69,6 +70,12 @@ static inline int value_of(grouped *g, const record *r, const output *o, slot *t
       return 0;
     }
     case VALUE: *to = NOTHINGS & ONE_TYPE(s->value.type) ? null : s->value; return 0;
+    case ITS_ELEMENTS: {
+      uint8_t *at = allot(&g->made, size_of_array(&s->elements));
+      if (!at) return ENOMEM;
+      *to = write_array(&s->elements, at);
+      return 0;
+    }
     case KEY: case KEY_IF_ANY: *to = value_of_key(r, o->number); if (to->type == ABSENT && o->origin == KEY) *to = null; return 0;
     case KEYS: return write_document(g, r, o->parts, o->n_parts, g->parts, to);
     case CONSTANT: *to = o->constant; return 0;
@@ -126,7 +133,10 @@ static int fill(grouped *g, uint32_t from, uint32_t to, const uint64_t *rows) {
 static size_t size_in(const grouped *g, const record *r) {
   size_t size = r->size;
   for (uint32_t k = 0; k < g->n_by; k++) if (!is_short(r->keys[k].type)) size += r->keys[k].size;
-  for (uint32_t k = 0; k < g->n_large; k++) size += states_of(r, g->n_by)[g->large[k]].value.size;
+  for (uint32_t k = 0; k < g->n_large; k++) {
+    const fold_state *s = states_of(r, g->n_by) + g->large[k]->number;
+    size += g->large[k]->origin == VALUE ? s->value.size : size_of_array(&s->elements);
+  }
   return size;
 }
 
@@ -183,6 +193,12 @@ int next_written(grouped *g, item *found, uint32_t *n) {
   return 0;
 }
 
+int have_arrays(const grouped *g) {
+  uint32_t k = 0;
+  while (k < g->n_large && g->large[k]->origin != ITS_ELEMENTS) k++;
+  return k < g->n_large;
+}
+
 /* ---- what is asked ------------------------------------------------------------------------------------------- */
 
 static output named(value name) { return (output){ .name = (bytes)String_val(name), .name_size = (uint32_t)string_size(name) }; }
@@ -233,12 +249,12 @@ static column column_at(const grouped *g, value path) {
 static int read_outputs(grouped *g, value outputs, arena **to) {
   uint32_t most = 0;
   g->n_outputs = (uint32_t)Wosize_val(outputs);
-  if (!(g->outputs = allot(to, g->n_outputs * sizeof(output))) || !(g->large = allot(to, g->n_outputs * sizeof(uint32_t)))) return 0;
+  if (!(g->outputs = allot(to, g->n_outputs * sizeof(output))) || !(g->large = allot(to, g->n_outputs * sizeof(output *)))) return 0;
   for (uint32_t k = 0; k < g->n_outputs; k++) {
     output *o = &g->outputs[k];
     if (!read_output(o, Field(outputs, k), to)) return 0;
     if (o->n_parts > most) most = o->n_parts;
-    if (o->origin == VALUE) g->large[g->n_large++] = o->number;
+    if (o->origin == VALUE || o->origin == ITS_ELEMENTS) g->large[g->n_large++] = o;
   }
   return (g->values = allot(to, g->n_outputs * sizeof(slot))) && (g->parts = allot(to, most * sizeof(slot)));
 }

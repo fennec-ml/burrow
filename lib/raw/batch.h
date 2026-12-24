@@ -72,6 +72,18 @@ static inline uint32_t count_bits(const uint64_t *bits, uint32_t rows) {
   return n;
 }
 
+/* of those of [n] rows only the ones that so many rows from this one on have */
+static inline void some_rows(uint32_t from, uint32_t some, uint32_t n, const uint64_t *of, uint64_t *rows) {
+  const uint32_t to = from + some;
+  for (uint32_t w = 0; w < words(n); w++) {
+    const uint32_t first = 64 * w;
+    uint64_t in = to <= first || from >= first + 64 ? 0 : ~0ull;
+    if (in && from > first) in &= ~0ull << (from - first);
+    if (in && to < first + 64) in &= (1ull << (to - first)) - 1;
+    rows[w] = of[w] & in;
+  }
+}
+
 /* those of all rows */
 static inline void set_all(uint64_t *bits, uint32_t rows) {
   memset(bits, 255, rows / 64 * 8);

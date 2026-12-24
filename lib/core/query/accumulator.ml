@@ -1,7 +1,17 @@
 open Refused
 open Options
 
-type what = Sum of Expr.t | Average of Expr.t | Min of Expr.t | Max of Expr.t | First of Expr.t | Last of Expr.t | Other
+type what =
+  | Sum of Expr.t
+  | Average of Expr.t
+  | Min of Expr.t
+  | Max of Expr.t
+  | First of Expr.t
+  | Last of Expr.t
+  | Push of Expr.t
+  | Add_to_set of Expr.t
+  | Other
+
 type t = { what : what; take : Bson.t -> Bson.t; make : Bson.t -> Fold.t; slide : unit -> Slide.t }
 
 let run e = fun doc -> Expr.run e doc
@@ -100,8 +110,8 @@ let compile ?vars ?(window = false) op (arg : Bson.t) =
   | "$stdDevSamp" -> value (Fold.deviation ~sample:true) (Slide.deviation ~sample:true)
   | "$first" -> let e = Expr.compile ?vars arg in { (alone (first (Fun.const 1) e)) with what = First e }
   | "$last" -> let e = Expr.compile ?vars arg in { (alone (several Fold.last_n last (Fun.const 1) e)) with what = Last e; make = (fun _ -> Fold.last ()) }
-  | "$push" -> value Fold.push Slide.push
-  | "$addToSet" -> value (Fold.add_to_set ?collation) (Slide.add_to_set ?collation)
+  | "$push" -> values (fun e -> Push e) Fold.push Slide.push
+  | "$addToSet" -> values (fun e -> Add_to_set e) (Fold.add_to_set ?collation) (Slide.add_to_set ?collation)
   | "$concatArrays" -> value Fold.concat Slide.concat
   | "$setUnion" -> value (Fold.union ?collation) (Slide.union ?collation)
   | "$mergeObjects" -> value Fold.merge (fun () -> refuse 5461500 "$mergeObjects is not supported with a removable window")

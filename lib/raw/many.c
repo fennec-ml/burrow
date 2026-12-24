@@ -82,7 +82,7 @@ struct many {
   uint64_t expected;       /* the leaves of so many are on their way, if they are far */
   uint32_t left, asking;   /* so many are LEFT, and ASKING */
   part parts[PARTS];
-  int rc;
+  int rc, is_too_large;    /* what went wrong, and whether one group has gathered too much */
   int64_t held;            /* bytes that others have taken, see held.h */
   question question;
 };
@@ -279,6 +279,7 @@ static part *asking_part(many *m) {
 /* MORE if there is none */
 static question question_for_ocaml(many *m) {
   if (m->rc) return (question){ .todo = MORE, .rc = m->rc };
+  if (m->is_too_large) return (question){ .todo = TOO_MUCH_IN_ONE };
   if (is_done(m)) return (question){ .todo = AT_END };
   piece *p = asking_piece(m);
   if (p) return (question){ .todo = p->todo, .rc = p->rc, .piece = p };
@@ -334,6 +335,7 @@ static void take_rows(many *m, uint32_t number, uint64_t until) {
   q->is_busy = 0;
   q->asks = o == ASKS;
   if (o == NO_MEMORY) m->rc = ENOMEM;
+  if (o == TOO_LARGE) m->is_too_large = 1;
 }
 
 static reader *reader_for(many *m) {

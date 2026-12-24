@@ -118,9 +118,22 @@ let last_n n () =
 
 (* ---- all of them -------------------------------------------------------------------------------- *)
 
+(* MongoDB has room for so many bytes in an array that a group gathers. *)
+let most_bytes = 100 lsl 20
+let too_large () = refuse 146 "an array that a group gathers would have more than 100 MB"
+let rec digits n = if n < 10 then 1 else 1 + digits (n / 10)
+
 let push () =
-  let l = ref [] in
-  { add = (fun v -> if v != missing then l := v :: !l); result = (fun () -> Array (List.rev !l)) }
+  let l = ref [] and count = ref 0 and size = ref 0 in
+  let add v =
+    if v != missing then begin
+      size := !size + 2 + digits !count + Codec.length v;
+      if !size > most_bytes then too_large ();
+      incr count;
+      l := v :: !l
+    end
+  in
+  { add; result = (fun () -> Array (List.rev !l)) }
 
 let add_to_set ?collation () =
   let known = Table.create 8 and l = push () in

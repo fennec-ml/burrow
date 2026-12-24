@@ -361,6 +361,20 @@ let%test_unit "a group that nobody has room for" =
       | Raised (Query.Refused.Refused (code, _)), _ -> check "too large" (code = 13548)
       | _ -> fail "there is no room for so much")
 
+let%test_unit "an array that nobody has room for" =
+  let small = 20_000 in
+  let doc k = Codec.encode (d [ ("t", Bson.str (String.make (if k < small then 1 else 2_700_000) 'a' ^ string_of_int k)) ]) in
+  with_tables (fill (List.init (small + 40) doc)) (fun txn records _ ->
+      let of_first n op =
+        let by = of_group (Option.get (compiled (d [ ("$group", d [ ("_id", Bson.Null); ("all", d [ (op, Bson.str "$t") ]) ]) ]))) in
+        calculated txn records [ Support.records records [ { Scan.lo = ""; hi = Some (key (small + n)) } ] ] by ~helpers:1
+      in
+      List.iter
+        (fun op ->
+          check "others have helped" (match of_first 20 op with Groups _, others_helped -> others_helped | _ -> false);
+          check "too large" (match of_first 40 op with Raised (Query.Refused.Refused (146, _)), _ -> true | _ -> false))
+        [ "$push"; "$addToSet" ])
+
 let%test_unit "several at the same time" =
   let docs = List.init 60_000 (fun n -> Codec.encode (d [ ("a", Bson.int (n * 7919 mod 9000)); ("b", Bson.Float (float_of_int n /. 7.)) ])) in
   with_tables (fill docs) (fun txn records _ ->

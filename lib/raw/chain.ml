@@ -28,7 +28,7 @@ let step ~(vars : Vars.t) test (find : Aggregate.find) rest =
 
 let go_on ?(few = 16) ~hold ~pace ~(vars : Vars.t) t ~close stages ~give =
   let rec go t close stages =
-    if Aggregate.is_empty stages || Aggregate.scored stages || Calculate.count t <= few then leave t close stages
+    if Aggregate.is_empty stages || Aggregate.scored stages || Calculate.are_few t few then leave t close stages
     else
       let find, rest = Aggregate.split stages in
       let selector = if find.selector = Document [] then None else Some (Matcher.compile ~vars find.selector) in

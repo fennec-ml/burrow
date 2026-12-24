@@ -119,6 +119,7 @@
 /* grouped.h */
 #define forget_grouped burrow_forget_grouped
 #define grouped_of burrow_grouped_of
+#define have_arrays burrow_have_arrays
 #define next_written burrow_next_written
 #define records_in burrow_records_in
 #define source_of burrow_source_of

@@ -11,6 +11,10 @@ let stage name v = d [ (name, v) ]
 let group id outputs = stage "$group" (d (("_id", id) :: outputs))
 let sum v = d [ ("$sum", v) ]
 let by_a = group (s "$a") [ ("n", sum (i 1)); ("b", sum (s "$b")); ("last", d [ ("$last", s "$m") ]) ]
+let all_by id =
+  let set v = d [ ("$addToSet", v) ] in
+  group id [ ("all", d [ ("$push", s "$b") ]); ("each", set (s "$b")); ("two", set (d [ ("a", s "$m"); ("b", s "$b") ])); ("last", d [ ("$last", s "$a") ]) ]
+
 let sort fields = stage "$sort" (d fields) and limit k = stage "$limit" (i k) and match_ q = stage "$match" (d q) and count = stage "$count" (s "n")
 let above k = match_ [ ("b", d [ ("$gt", i k) ]) ]
 
@@ -20,6 +24,18 @@ let behind =
     [ limit 700; stage "$set" (d [ ("x", sum (l [ s "$b"; i 1 ])) ]) ];
     [ above 20; sort [ ("n", down); ("_id", down) ]; stage "$project" (d [ ("n", i 1) ]) ];
     [ sort [ ("b", up) ]; group Null [ ("first", d [ ("$first", s "$_id") ]) ] ] ]
+
+(* with all that one of three groups, or of 1201, has gathered *)
+let gathered =
+  let first = d [ ("$arrayElemAt", l [ s "$all"; i 0 ]) ] and size name = d [ ("$size", s ("$" ^ name)) ] in
+  let behind =
+    [ []; [ match_ [ ("each", i 7) ]; count ]; [ sort [ ("all", up); ("_id", up) ]; limit 5 ];
+      [ stage "$unwind" (s "$two"); group (s "$two.a") [ ("n", sum (i 1)) ]; sort [ ("_id", up) ] ];
+      [ stage "$project" (d [ ("n", size "all"); ("each", size "each"); ("first", first) ]) ];
+      [ group (size "each") [ ("n", sum (size "all")); ("any", d [ ("$max", s "$all") ]) ] ];
+      [ match_ [ ("$expr", d [ ("$gt", l [ size "all"; size "each" ]) ]) ]; group Null [ ("n", sum (size "two")) ] ] ]
+  in
+  List.concat_map (fun id -> List.map (List.cons (all_by id)) behind) [ s "$m"; s "$a" ]
 
 (* a group by the bounds between which something lies, and in their order *)
 let bucket ?default bounds outputs =
@@ -63,7 +79,7 @@ let%test_unit "whatever is read, as values and as bytes" =
             check_docs what expected (Engine.aggregate db c stages);
             check (what ^ ", as bytes") (List.map Codec.encode expected = Engine.aggregate_encoded db c stages)
           in
-          let each before = List.map (fun behind -> before @ (by_a :: behind)) behind @ List.map (List.append before) ([ count ] :: buckets) in
+          let each before = List.map (fun behind -> before @ (by_a :: behind)) behind @ List.map (List.append before) ([ count ] :: (buckets @ gathered)) in
           List.iter (fun before -> List.iter same (each before)) before)
         [ (c, []); (c, some); (view, []); (view, [ ("m", i 2) ]); (series, []); (series, some) ])
 

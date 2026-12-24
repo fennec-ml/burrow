@@ -13,8 +13,9 @@ let path_in docs =
 
 let computed field =
   let field () = Bson.str ("$" ^ field ()) in
-  match Random.int 4 with
+  match Random.int 5 with
   | 0 -> d [ ("$add", Bson.array [ field (); Int 1 ]) ]
+  | 3 -> let v = field () in d [ ("$cond", Bson.array [ d [ ("$isArray", Bson.array [ v ]) ]; d [ ("$size", v) ]; v ]) ]
   | 1 -> d [ ("$ifNull", Bson.array [ field (); field () ]) ]
   | 2 -> d [ ("$eq", Bson.array [ field (); field () ]) ]
   | _ -> d [ ("$type", field ()) ]
@@ -28,7 +29,8 @@ let stage docs =
   | 0 | 1 | 2 -> Random_rows.group ~fields ()
   | 3 ->
     let id = if Random.bool () then computed () else d [ ("p", computed ()); ("q", Bson.str ("$" ^ field ())) ] in
-    d [ ("$group", d [ ("_id", id); ("n", d [ ("$sum", Bson.str "$n") ]); ("f0", d [ (pick [ "$max"; "$first"; "$last" ], computed ()) ]) ]) ]
+    let folds = [ "$max"; "$first"; "$last"; "$push"; "$addToSet" ] in
+    d [ ("$group", d [ ("_id", id); ("n", d [ ("$sum", Bson.str "$n") ]); ("f0", d [ (pick folds, computed ()) ]) ]) ]
   | 4 | 5 -> d [ ("$match", Random_rows.selector ~fields docs) ]
   | 6 ->
     let asks = ("$expr", d [ (pick [ "$lte"; "$ne" ], Bson.array [ computed (); Bson.str ("$" ^ field ()) ]) ]) in

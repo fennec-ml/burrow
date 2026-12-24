@@ -4,13 +4,15 @@
 #define BURROW_GROUP_H
 
 #include "arena.h"
+#include "elements.h"
 #include "keys.h"
 #include "total.h"
 
 typedef struct groups groups;
 
-/* A TOTAL has what a sum and an average need. The others give a value: the least one that is not null, the greatest, that of the first row, and of the last. */
-enum kind { TOTAL, LEAST, GREATEST, FIRST, LAST };
+/* A TOTAL has what a sum and an average need. The next ones give a value: the least one that is not null, the greatest, that of the first row, and of the last.
+   EACH has all of them that are there, and EACH_ONCE of those that are the same only the first one. */
+enum kind { TOTAL, LEAST, GREATEST, FIRST, LAST, EACH, EACH_ONCE };
 enum { WHOLE = -1 /* the field of a fold that is of the documents themselves */ };
 typedef struct { enum kind kind; int field; } fold;
 
@@ -21,7 +23,8 @@ void forget_groups(groups *g);
 
 /* Adds these rows in their order, of which there is one at least and each stands for so many documents. Their keys are made. [letters] are those of the
    collation, or 0. No value is INSIDE, but for that of a TOTAL, where it does not count. That of a FIRST can be ODD and is the document
-   then, which waits until the end; no other one is. It ASKS for two values that only OCaml can compare. */
+   then, which waits until the end; no other one is. It ASKS for two values that only OCaml can compare, or for what only that knows a value by, and it is
+   TOO_LARGE if all that an EACH or an EACH_ONCE has of one group would be larger than MongoDB has room for. */
 enum outcome group_rows(groups *g, const batch *b, const keys *made, const uint64_t *rows, int64_t times, value letters);
 unwritten *unwritten_in(groups *g);
 
@@ -29,7 +32,8 @@ unwritten *unwritten_in(groups *g);
 
 /* A group: how many documents it has, its keys, and behind them the states of its folds. All of it stays where it is. */
 typedef struct { int64_t documents; uint32_t size, unused; slot keys[]; } record;
-typedef union { total total; struct { slot value; uint8_t *own; uint32_t room; }; } fold_state; /* a value whose type is ABSENT is none yet */
+/* a value whose type is ABSENT is none yet */
+typedef union { total total; struct { slot value; uint8_t *own; uint32_t room; }; elements elements; } fold_state;
 static inline fold_state *states_of(const record *r, uint32_t n_by) { return (fold_state *)&r->keys[n_by]; }
 
 /* The value that this key was made of. */

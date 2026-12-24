@@ -79,25 +79,13 @@ static value list_of_documents(portion *p, uint64_t *rows, size_t most) {
   return raw_list(p->listed, n);
 }
 
-/* some of these [n] rows, from this one on, of those that have a bit */
-static void window(uint32_t from, uint32_t some, uint32_t n, const uint64_t *of, uint64_t *rows) {
-  const uint32_t to = from + some;
-  for (uint32_t w = 0; w < words(n); w++) {
-    const uint32_t first = 64 * w;
-    uint64_t in = to <= first || from >= first + 64 ? 0 : ~0ull;
-    if (in && from > first) in &= ~0ull << (from - first);
-    if (in && to < first + 64) in &= (1ull << (to - first)) - 1;
-    rows[w] = of[w] & in;
-  }
-}
-
 /* A condition can be much work, and it is that for all rows of a window until OCaml can go on again. So the next one is smaller, and if it was too much
    for one it begins anew. */
 static size_t decide(portion *p) {
   uint64_t open[WORDS], passed[WORDS], maybe[WORDS];
   size_t work = 0;
   const uint32_t left = p->now.rows - p->done, some = p->at_once < left ? p->at_once : left;
-  window(p->done, some, p->now.rows, p->chosen, open);
+  some_rows(p->done, some, p->now.rows, p->chosen, open);
   for (uint32_t w = 0; w < words(p->now.rows); w++) if (p->now.sure) open[w] &= ~p->now.sure[w];
   ask_rows(p->asked->condition, p->now.fields, p->now.rows, open, passed, maybe, &work);
   if (work > TOO_MUCH / 2) p->at_once = some / 8 + 1;
@@ -400,7 +388,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
       break;
     }
     case CHECK:
-      window(p->grouped, p->until - p->grouped, p->now.rows, p->chosen, p->rows);
+      some_rows(p->grouped, p->until - p->grouped, p->now.rows, p->chosen, p->rows);
       if (p->asked->n_gates > 0) close_gates(p);
       if (!p->is_known) switch (look(p, p->asked->n_fields, p->asked->n_columns, p->rows)) {
         case ASKS: return ODD_VALUES;
@@ -425,7 +413,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
     case KEYS: {
       const uint32_t left = p->until - p->grouped;
       p->some = p->together < left ? p->together : left;
-      window(p->grouped, p->some, p->ready->rows, p->each ? p->each->all : p->chosen, p->rows);
+      some_rows(p->grouped, p->some, p->ready->rows, p->each ? p->each->all : p->chosen, p->rows);
       if (count_bits(p->rows, p->ready->rows) == 0) { rows_are_grouped(p); break; }
       switch (make_keys(&p->keys, p->ready, p->rows, letters)) {
         case ASKS: return UNWRITTEN;
@@ -528,7 +516,7 @@ static uint32_t nth_row(const uint64_t *rows, uint32_t n, uint32_t number) {
 void end_before(portion *p, uint32_t number) {
   uint64_t *asked = p->stage == FILL ? p->doubted : p->asking;
   const uint32_t n = p->now.rows, row = nth_row(asked, n, number);
-  window(0, row, n, p->chosen, p->chosen);
-  window(0, row, n, asked, asked);
+  some_rows(0, row, n, p->chosen, p->chosen);
+  some_rows(0, row, n, asked, asked);
   p->is_wrong = 1;
 }
