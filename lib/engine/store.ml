@@ -17,10 +17,22 @@ type t = {
 
 exception Closed
 
-type +'m txn = { raw : L.txn; store : t; is_draft : bool; mutable held : held list; mutable writes : int; mutable over : bool }
+type db = L.dbi
+
+(* The range that was estimated last, and the way into it. Whoever reads it goes on from there. A write can move what is on the way. *)
+type begun = { way : Scan.way; mutable table : db; mutable range : Scan.range }
+
+type +'m txn = {
+  raw : L.txn;
+  store : t;
+  is_draft : bool;
+  mutable held : held list;
+  mutable writes : int;
+  mutable over : bool;
+  mutable begun : begun option;
+}
   constraint 'm = [< `R | `W ]
 and held = { release : unit -> unit }
-type db = L.dbi
 
 exception Full_disk
 exception Disk_failed of string
@@ -186,11 +198,13 @@ let rec with_a_place ?(until = infinity) f x =
     Waiting.a_moment ();
     with_a_place ~until:(Float.min until (now +. patience)) f x
 
-let fresh ?(is_draft = false) store raw = { raw; store; is_draft; held = []; writes = 0; over = false }
+let fresh ?(is_draft = false) store raw = { raw; store; is_draft; held = []; writes = 0; over = false; begun = None }
+
+let forget_way txn = if Option.is_some txn.begun then txn.begun <- None
 
 (* a child may write, and what was held lies elsewhere then *)
 let let_go txn = List.iter (fun h -> h.release ()) txn.held; txn.held <- []
-let end_ txn = let_go txn; txn.over <- true
+let end_ txn = let_go txn; forget_way txn; txn.over <- true
 let is_over txn = txn.over
 
 (* each takes some 50 KB and a place *)
@@ -239,8 +253,9 @@ let begin_write t =
 let draft t (at : [ `R ] txn) = within t (fun () -> fresh ~is_draft:true t (L.draft t.env at.raw))
 let drafted txn = if txn.is_draft then L.drafted txn.raw else 0
 
-(* that has nothing to do with the disk *)
+(* Whatever writes in a transaction goes through here. A draft has nothing to do with the disk. *)
 let guarded_in txn f x =
+  forget_way txn;
   if not txn.is_draft then guarded f x
   else
     try f x with L.Error (n, _) when n = L.map_full || n = L.transaction_full ->
@@ -250,6 +265,7 @@ let child txn = let_go txn; fresh ~is_draft:txn.is_draft txn.store (L.child txn.
 
 let commit_child txn ~into =
   end_ txn;
+  forget_way into;
   guarded_in txn L.commit_child txn.raw;
   into.writes <- into.writes + txn.writes
 
@@ -324,10 +340,22 @@ let briefly txn f =
   txn.held <- [];
   Fun.protect f ~finally:(fun () -> let_go txn; txn.held <- before)
 
-let estimate txn db range = Scan.estimate txn.raw db range
+let estimate txn table range =
+  let begun =
+    match txn.begun with
+    | Some begun -> begun.table <- table; begun.range <- range; begun
+    | None -> let begun = { way = Scan.nowhere (); table; range } in txn.begun <- Some begun; begun
+  in
+  Scan.estimate txn.raw table range begun.way
+
+let go_on_from_there txn scan = function
+  | [ { Scan.runs = [ { table; ranges = [ (range, _) ]; turns = []; _ } ]; _ } ] -> (
+    match txn.begun with Some begun when begun.table == table && begun.range == range -> Scan.go_on scan begun.way | _ -> ())
+  | _ -> ()
 
 let scan txn ~records ?(how = { Scan.once = Never; each = 0; nulls = 0; whole = max_int }) ?(at_once = 256) ?(ending = ignore) parts =
   let scan = Scan.open_ txn.raw ~records how ~at_once parts in
+  go_on_from_there txn scan parts;
   (scan, hold txn (fun () -> ending scan; Scan.close scan))
 
 let nearest txn ~records ~at_once ?(ending = ignore) way centre =

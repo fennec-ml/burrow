@@ -616,10 +616,11 @@ static size_t entries_of(scan *s, size_t enough) {
   const run *r = s->runs;
   size_t all = 0, n;
   uint32_t i = 0;
+  walk way;
   for (int looks = 0; i < r->end && all < enough && looks < LOOKS; i++) {
     const range *in = &r->ranges[i];
     if (is_one(in)) { all++; continue; }
-    if (walk_estimate(s->txn, r->table, in->lo, in->hi, &n) != MDB_SUCCESS) return 0;
+    if (walk_estimate(&way, s->txn, r->table, in->lo, in->hi, &n) != MDB_SUCCESS) return 0;
     all += n;
     looks++;
   }
@@ -747,12 +748,35 @@ value burrow_scan_passed(value v) {
   return passed;
 }
 
-value burrow_scan_estimate(value txn, value table, value lo, value hi) {
+/* A way lies in the heap of OCaml, for there is nothing to close. Its [lo] and [hi] are those of somebody who may have moved them since. */
+#define Way_val(v) ((walk *)Op_val(v))
+
+value burrow_scan_nowhere(value u) {
+  (void)u;
+  value v = caml_alloc_small(Wsize_bsize(sizeof(walk)), Abstract_tag);
+  memset(Way_val(v), 0, sizeof(walk));
+  return v;
+}
+
+value burrow_scan_estimate(value txn, value table, value lo, value hi, value way) {
   MDB_val from = { string_size(lo), (void *)String_val(lo) }, to = { 0, NULL };
   size_t n;
   if (Is_some(hi)) to = (MDB_val){ string_size(Some_val(hi)), (void *)String_val(Some_val(hi)) };
-  check(walk_estimate((MDB_txn *)Nativeint_val(txn), Int_val(table), from, to, &n));
+  check(walk_estimate(Way_val(way), (MDB_txn *)Nativeint_val(txn), Int_val(table), from, to, &n));
   return Val_long(n);
+}
+
+/* The only range of a scan that was just opened. If it does not end in the leaf where it begins, that is not where a way backwards begins. */
+value burrow_scan_go_on(value v, value way) {
+  run *r = Scan_val(v)->runs;
+  if (r->backwards && Way_val(way)->more) return Val_unit;
+  const range *in = &r->ranges[r->at++];
+  r->walk = *Way_val(way);
+  r->walk.lo = in->lo;
+  r->walk.hi = in->hi;
+  r->walk.backwards = r->backwards;
+  r->inside = in->inside;
+  return Val_unit;
 }
 
 /* What so many steps come to: how many entries lie there, how many of them have to be read, where a jump is as much as a few of them, and how many fit, which was found out
@@ -801,7 +825,7 @@ value burrow_scan_try(value v, value most) {
   enum { PLACES = 4 };
   scan *s = Scan_val(v);
   run *r = s->runs;
-  const range *in = &r->ranges[r->at];
+  const range *in = &r->ranges[0];
   r->inside = in->inside;
   walk ways[PLACES];
   size_t all, asked = 0;

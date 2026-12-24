@@ -22,13 +22,17 @@ external count : t -> Query.Selector.test option -> int = "burrow_scan_count"
 external skip : t -> most:int -> int = "burrow_scan_skip"
 external items : t -> Raw.t list = "burrow_scan_items"
 external admits : value list -> whole:int -> string -> id:string -> bool = "burrow_scan_admits"
-external estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> string -> string option -> int = "burrow_scan_estimate"
+type way
+
+external nowhere : unit -> way = "burrow_scan_nowhere"
+external estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> string -> string option -> way -> int = "burrow_scan_estimate"
+external go_on : t -> way -> unit = "burrow_scan_go_on" [@@noalloc]
 external behind : string -> int -> bool -> int = "burrow_scan_behind" [@@noalloc]
 
 let fill ?(steps = max_int) ?(most = max_int) t test = ignore (next t test most steps)
 let next ?(steps = max_int) t test ~most = if next t test most steps = 0 then [] else items t
 let count t test = let sure = count t test in (sure, items t)
-let estimate txn table { lo; hi } = estimate txn table lo hi
+let estimate txn table { lo; hi } way = estimate txn table lo hi way
 
 let ends key ~turned =
   let rec go at = function down :: rest -> ( match behind key at down with -1 -> [] | at -> at :: go at rest) | [] -> [] in

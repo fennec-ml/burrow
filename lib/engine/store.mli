@@ -259,7 +259,7 @@ val first : ?rev:bool -> _ txn -> db -> Raw.t option
 (** By its key, or with [rev] the last. *)
 
 val estimate : _ txn -> db -> range -> int
-(** See [Scan.estimate]. *)
+(** See [Scan.estimate]. A [scan] of this range, the very same value, begins where this has been if nothing was estimated or written in between. *)
 
 val scan : _ txn -> records:db -> ?how:Scan.how -> ?at_once:int -> ?ending:(Scan.t -> unit) -> Scan.part list -> Scan.t * (unit -> unit)
 (** See [Scan.open_]. It is closed with the transaction, or before that with the function; [ending] may look at it once more then. *)

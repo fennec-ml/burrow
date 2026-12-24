@@ -97,6 +97,62 @@ let%test_unit "a child fails alone" =
           Store.commit_child c ~into:w);
       Store.read store (fun txn -> check "only the second" (Store.get txn t "x" = None && Store.get txn t "y" = Some "2")))
 
+(* A scan begins where the estimate has been. A write moves what lies there, and then it has to look for the beginning. *)
+let%test_unit "what is written between an estimate and a scan is found" =
+  with_store (fun store ->
+      Random.init 9;
+      let name n = Printf.sprintf "%05d" n in
+      let some txn t = Store.put txn t (name (Random.int 6000)) (String.make (Random.int 60) 'x') in
+      let t = write store (fun txn -> let t = Store.db txn "t" in for _ = 1 to 6000 do some txn t done; t) in
+      let other = write store (fun txn -> let t = Store.db txn "other" in for _ = 1 to 6000 do some txn t done; t) in
+      let keys txn ?(t = t) rev range =
+        let scan, close = Store.walk txn t ~rev range in
+        let rec go found = if Scan.at_end scan then List.concat (List.rev found) else go (List.map Raw.key (Scan.next scan None ~most:100) :: found) in
+        let found = go [] in
+        close ();
+        found
+      in
+      let looked_at txn what change =
+        let from = Random.int 6000 in
+        let range = { Store.lo = name from; hi = Some (name (from + Random.int 300)) } and rev = Random.bool () in
+        ignore (Store.estimate txn t range);
+        change from;
+        (* another value of the same range is looked for *)
+        let is what t =
+          let expected = keys txn ~t rev { range with lo = range.lo } and got = keys txn ~t rev range in
+          check_eq (Printf.sprintf "%s, %s, backwards %b" what (name from) rev) ~show:(String.concat " ") ~expected ~got
+        in
+        is what t;
+        is "another table" other;
+        if Random.int 10 = 0 then check_eq "another range" ~show:string_of_int ~expected:(Store.entries txn t) ~got:(List.length (keys txn rev Store.everything))
+      in
+      let near from = name (from + Random.int 100) in
+      let changes txn from =
+        for _ = 0 to Random.int 9 do
+          match Random.int 3 with
+          | 0 -> Store.put txn t (near from) (String.make (Random.int 90) 'y')
+          | 1 -> ignore (Store.add txn t (near from) "new")
+          | _ -> ignore (Store.del txn t (near from))
+        done
+      in
+      let in_child txn ~ends from = let child = Store.child txn in changes child from; ends child in
+      for k = 1 to 60 do
+        let txn = Store.begin_write store in
+        for _ = 1 to 20 do
+          looked_at txn "nothing written" ignore;
+          looked_at txn "written" (changes txn);
+          looked_at txn "a child that commits" (in_child txn ~ends:(Store.commit_child ~into:txn));
+          looked_at txn "a child that does not" (in_child txn ~ends:Store.abort);
+          looked_at txn "a table" (fun _ -> some txn (Store.db txn (Printf.sprintf "t%d" k)))
+        done;
+        looked_at txn "emptied" (fun _ -> Store.clear txn t);
+        if k mod 2 = 0 then Store.abort txn else begin for _ = 1 to 6000 do some txn t done; ignore (Store.commit txn) end;
+        Store.read store (fun txn -> for _ = 1 to 20 do looked_at txn "read" (fun from -> write store (fun other -> changes other from)) done)
+      done;
+      let range = { Store.lo = name 100; hi = None } in
+      let over = Store.read store (fun txn -> ignore (Store.estimate txn t range); txn) in
+      check_raises "when it is over" (function Burrow_lmdb.Error _ -> true | _ -> false) (fun () -> keys over false range))
+
 let%test_unit "a scan that is left early, or by an exception, leaves nothing open" =
   with_store (fun store ->
       let t = filled store in

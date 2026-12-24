@@ -69,8 +69,8 @@ int walk_to(walk *w, MDB_val key, int *far);
 /* The ends of the leaf in which the way is, be they in the range or not; 0 if there is nothing. */
 int walk_around(const walk *w, entry *first, entry *last);
 
-/* About how many entries there are from lo to before hi. It is exact if they are in one leaf or in two. */
-int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n);
+/* The same, forwards, and about how many entries there are. It is exact if they are in one leaf or in two. */
+int walk_estimate(walk *w, MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n);
 
 /* The same, and as many ways into the range: the first begins at its beginning, and the others behind equal parts of it. If it is empty there are none. */
 int walk_spread(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards, walk *ways, uint32_t n, size_t *all);

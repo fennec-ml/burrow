@@ -193,16 +193,16 @@ transaction's number shows it, and the catalog is read again. After that nothing
 catalog leaves the copy that readers have as it is, and puts another one in its place (`Catalog.show`). The tables of what is dropped are only emptied, and
 that is not seen by a transaction which began before.
 
-`Facts` takes from the selector what it says of single fields, `Bounds` makes ranges of keys of that, and `Plan` puts them together for each index and takes
-the way that costs least: so much for a step from one entry to the next, for a document that is fetched, and for one that has to be sorted. Where several
-would do, the entries in their ranges are counted, or on disk estimated from the pages. Where much depends on the choice, a few entries of each way are read
-first, to see how many of them have what is asked of the later fields. An index can help although it begins with a field of which nothing is said: if that has
-few values, the scan jumps from one of them to the next. An order can also come from several ranges that are merged, or go down by one field and up by
-the next, as `{stars: -1, _id: 1}` does: then an index that goes up by both is read backwards from one group with the same first values to the next,
-and forwards in each. An `$or` can have an index for each of its branches. If they can all go through the same one, that is a single scan with the
-ranges of all of them. And the `_id`, with which every entry ends, is one more field of each index: so the next page of a list,
-`{$or: [{at: {$lt: t}}, {at: t, _id: {$lt: x}}]}`, lies between two keys. If the documents come in the order that was asked for but it cannot be known
-how soon enough of them match, the plan has a second one, for when that takes too long.
+`Facts` takes from the selector what it says of single fields, `Bounds` makes ranges of keys of that, and `Plan` puts them together for each index and
+takes the way that costs least: so much for a step from one entry to the next, for a document that is fetched, and for one that has to be sorted. Where
+several would do, the entries in their ranges are counted, or on disk estimated from the pages, and the scan begins where the estimate has been. Where much
+depends on the choice, a few entries of each way are read first, to see how many of them have what is asked of the later fields. An index can help although
+it begins with a field of which nothing is said: if that has few values, the scan jumps from one of them to the next. An order can also come from several
+ranges that are merged, or go down by one field and up by the next, as `{stars: -1, _id: 1}` does: then an index that goes up by both is read backwards
+from one group with the same first values to the next, and forwards in each. An `$or` can have an index for each of its branches. If they can all go
+through the same one, that is a single scan with the ranges of all of them. And the `_id`, with which every entry ends, is one more field of each index: so
+the next page of a list, `{$or: [{at: {$lt: t}}, {at: t, _id: {$lt: x}}]}`, lies between two keys. If the documents come in the order that was asked for
+but it cannot be known how soon enough of them match, the plan has a second one, for when that takes too long.
 
 If only the first few are wanted and the entries of an index have what they are sorted by, it is the entries that are sorted. No document is fetched then but
 those that are given, and those that have to say themselves whether they match: these are asked in that order, until enough of them do. The scan is over as soon as

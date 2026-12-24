@@ -94,8 +94,18 @@ val try_ : t -> steps:int -> trial
 val admits : value list -> whole:int -> string -> id:string -> bool
 (** Whether a run with these values stops at such a key, which ends with the id, or passes it by. *)
 
-val estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> range -> int
-(** About how many keys there are. It takes a few steps, however many they are, and is exact if they lie close together. *)
+type way
+(** Room for a way into a range. It leads through the pages of the file, and is good until the transaction ends or writes. *)
+
+val nowhere : unit -> way
+(** One that has not begun yet. *)
+
+val estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> range -> way -> int
+(** About how many keys there are. It takes a few steps, however many they are, and is exact if they lie close together. The way leads to the first of them
+    then. *)
+
+val go_on : t -> way -> unit
+(** The scan was just opened, with that range and no other one, and has no [turns]. It need not look for the beginning any more. *)
 
 val ends : string -> turned:bool list -> int list
 (** Where the first values of a key end, turned as these say, as far as it has them. *)

@@ -394,7 +394,7 @@ let%test_unit "estimates" =
     (fun numbers ->
       with_table (fun txn table ->
           List.iter (fun n -> L.put txn table (key n) (String.make 40 'x')) numbers;
-          let estimate from to_ = Scan.estimate txn table { lo = key from; hi = Some (key to_) } in
+          let estimate from to_ = Scan.estimate txn table { lo = key from; hi = Some (key to_) } (Scan.nowhere ()) in
           let near from to_ =
             let got = estimate from to_ and real = to_ - from in
             check (Printf.sprintf "%d from %d: %d" real from got) (abs (got - real) <= real / 3)
@@ -402,8 +402,48 @@ let%test_unit "estimates" =
           List.iter (fun (from, to_) -> near from to_) [ (0, 5); (17, 17); (100, 110); (5, 900); (400, 9000); (0, 20_000); (19_000, 20_000); (10_000, 10_010) ];
           for _ = 1 to 200 do let from = Random.int n in near from (from + Random.int (n - from)) done;
           check_eq "the other way round" ~show:string_of_int ~expected:0 ~got:(estimate 900 5);
-          check "all" (abs (Scan.estimate txn table everything - n) <= 1)))
+          check "all" (abs (Scan.estimate txn table everything (Scan.nowhere ()) - n) <= 1)))
     [ List.init n Fun.id; in_any_order ]
+
+let%test_unit "a scan begins where an estimate has been" =
+  Random.init 6;
+  let way = Scan.nowhere () in
+  let within n =
+    with_table (fun txn table ->
+        List.iter (fun k -> L.put txn table (key (2 * k)) (String.make (Random.int 60) 'x')) (List.init n Fun.id);
+        let scan ?from backwards range f =
+          let scan = Scan.open_ txn ~records:table (how Never) ~at_once:64 [ records ~backwards table [ range ] ] in
+          Option.iter (Scan.go_on scan) from;
+          let found = f scan in
+          Scan.close scan;
+          found
+        in
+        let read ?from backwards range =
+          scan ?from backwards range (fun scan ->
+              let rec go found = if Scan.at_end scan then List.concat (List.rev found) else go (List.map Raw.key (Scan.next scan None ~most:(1 + Random.int 64)) :: found) in
+              go [])
+        in
+        let tried ?from backwards range = scan ?from backwards range (Scan.try_ ~steps:40) in
+        for _ = 1 to 300 do
+          let from = Random.int ((2 * n) + 2) in
+          let lo = if Random.int 9 = 0 then "" else key from and hi = if Random.int 9 = 0 then None else Some (key (from + Random.int (Random_bson.pick [ 4; 60; 2 * (n + 1) ]))) in
+          let range = { Scan.lo; hi } and backwards = Random.bool () in
+          let entries = Scan.estimate txn table range way in
+          let expected = read backwards range and got = read ~from:way backwards range in
+          let what = Printf.sprintf "%d entries, %s to %s, backwards %b" n lo (Option.value hi ~default:"the end") backwards in
+          check_eq what ~show:(String.concat " ") ~expected ~got;
+          let trial = tried backwards range in
+          check (what ^ ", tried") (trial = tried ~from:way backwards range);
+          let several = List.length expected in
+          if several < 20 then check_eq (what ^ ", estimated") ~show:(fun (a, b) -> Printf.sprintf "%d and %d" a b) ~expected:(several, several) ~got:(entries, trial.all)
+        done;
+        (* it does not look for it again: from another place it goes on from there *)
+        if n > 100 then begin
+          ignore (Scan.estimate txn table { lo = key 100; hi = Some (key 110) } way);
+          check_eq "from there" ~show:(String.concat " ") ~expected:(List.map key [ 100; 102; 104; 106; 108 ]) ~got:(read ~from:way false { lo = key 90; hi = Some (key 110) })
+        end)
+  in
+  List.iter within [ 0; 1; 7; 200; 5000 ]
 
 let%test_unit "a trial of some steps" =
   Random.init 7;

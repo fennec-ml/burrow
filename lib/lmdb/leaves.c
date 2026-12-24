@@ -214,27 +214,26 @@ static size_t distance(const MDB_cursor *from, const MDB_cursor *to) {
   return (size_t)(far + 0.5);
 }
 
-/* As a rule a range ends in the leaf where it begins, and one way is enough. */
-static int ends(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, MDB_cursor *from, MDB_cursor *to) {
-  int rc = usable(txn, table);
-  if (rc != MDB_SUCCESS) return rc;
-  mdb_cursor_init(from, txn, table, NULL);
-  if ((rc = descend(from, &lo, lo.mv_size ? 0 : MDB_PS_FIRST)) != MDB_SUCCESS) return rc;
-  MDB_page *leaf = from->mc_pg[from->mc_top];
-  if (hi.mv_data && NUMKEYS(leaf) && compare(&hi, NODEPTR(leaf, NUMKEYS(leaf) - 1)) <= 0) {
-    *to = *from;
-    position(to, &hi);
-    return MDB_SUCCESS;
+/* The other end of a way that begins forwards. As a rule it is in the same leaf, and nobody has to go down once more. */
+static int end_of(walk *w, MDB_cursor *to) {
+  MDB_cursor *from = Cursor(w);
+  from->mc_ki[from->mc_top] = w->at;
+  if (w->more) {
+    mdb_cursor_init(to, from->mc_txn, from->mc_dbi, NULL);
+    return descend(to, &w->hi, w->hi.mv_data ? 0 : MDB_PS_LAST);
   }
-  mdb_cursor_init(to, txn, table, NULL);
-  return descend(to, &hi, hi.mv_data ? 0 : MDB_PS_LAST);
+  *to = *from;
+  to->mc_ki[to->mc_top] = w->end;
+  return MDB_SUCCESS;
 }
 
-int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n) {
-  MDB_cursor from, to;
-  int rc = ends(txn, table, lo, hi, &from, &to);
-  *n = rc == MDB_SUCCESS ? distance(&from, &to) : 0;
-  return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
+int walk_estimate(walk *w, MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n) {
+  MDB_cursor to;
+  int rc = walk_start(w, txn, table, lo, hi, 0);
+  *n = w->at < w->end ? w->end - w->at : 0;
+  if (rc != MDB_SUCCESS || !w->more || (rc = end_of(w, &to)) != MDB_SUCCESS) return rc;
+  *n = distance(Cursor(w), &to);
+  return MDB_SUCCESS;
 }
 
 /* To about this part of the entries between two places. What is below a few nodes is as much as their pages have, and below many it is taken for
@@ -276,10 +275,12 @@ static int go_between(MDB_cursor *c, const MDB_cursor *from, const MDB_cursor *t
 
 int walk_spread(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards, walk *ways, uint32_t n, size_t *all) {
   MDB_cursor from, to;
-  int rc = ends(txn, table, lo, hi, &from, &to);
-  *all = rc == MDB_SUCCESS ? distance(&from, &to) : 0;
-  if (rc != MDB_SUCCESS || *all == 0) return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
-  if ((rc = walk_start(&ways[0], txn, table, lo, hi, backwards)) != MDB_SUCCESS) return rc;
+  int rc = walk_start(&ways[0], txn, table, lo, hi, 0);
+  *all = 0;
+  if (rc != MDB_SUCCESS || walk_is_over(&ways[0]) || (rc = end_of(&ways[0], &to)) != MDB_SUCCESS) return rc;
+  from = *Cursor(&ways[0]);
+  if ((*all = distance(&from, &to)) == 0) return MDB_SUCCESS;
+  if (backwards && (rc = walk_start(&ways[0], txn, table, lo, hi, 1)) != MDB_SUCCESS) return rc;
   for (uint32_t i = 1; i < n; i++) {
     walk *w = &ways[i];
     MDB_cursor *c = Cursor(w);
