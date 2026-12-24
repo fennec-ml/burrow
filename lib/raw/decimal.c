@@ -91,6 +91,35 @@ int spell_digits(wide n, char to[MOST_DIGITS]) {
   return size;
 }
 
+int spell_decimal(const decimal *d, char to[LONGEST_SPELLED]) {
+  char *p = to, digits[MOST_DIGITS];
+  if (d->kind == NOT_A_NUMBER) { memcpy(to, "NaN", 3); return 3; }
+  if (d->is_negative) *p++ = '-';
+  if (d->kind == INFINITE) { memcpy(p, "Infinity", 8); return (int)(p + 8 - to); }
+  const int size = d->digits ? spell_digits(d->digits, digits) : (digits[0] = '0', 1), first = d->power + size - 1;
+  /* those before the point, if it is written without a power */
+  int before = d->power == 0 ? size : d->power < 0 && first >= -6 ? first + 1 : 1;
+  const int has_power = d->power > 0 || first < -6;
+  if (before <= 0) {
+    *p++ = '0', *p++ = '.';
+    for (; before < 0; before++) *p++ = '0';
+  } else {
+    memcpy(p, digits, (size_t)before);
+    p += before;
+    if (before < size) *p++ = '.';
+  }
+  memcpy(p, digits + before, (size_t)(size - before));
+  p += size - before;
+  if (has_power) {
+    char power[MOST_DIGITS];
+    const int n = first ? spell_digits((wide)(first < 0 ? -first : first), power) : (power[0] = '0', 1);
+    *p++ = 'E', *p++ = first < 0 ? '-' : '+';
+    memcpy(p, power, (size_t)n);
+    p += n;
+  }
+  return (int)(p - to);
+}
+
 /* ---- arithmetic --------------------------------------------------------------------------------------------- */
 
 /* As near as 34 digits can be to n, and to a little more than that if there is a [rest]: then n has 36 digits at least. */

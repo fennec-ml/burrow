@@ -150,7 +150,29 @@ let rec find path (v : Bson.t) =
 
 let top path = match String.index_opt path '.' with Some i -> String.sub path 0 i | None -> path
 let tops paths = List.sort_uniq String.compare (List.map top paths)
-let length_of path = path ^ ".$size"
+
+(* no field has this name *)
+let kind = "\000"
+let kind_of path = path ^ "." ^ kind
+
+type tree = Nothing | All | Part of { name : string; inside : tree; others : tree }
+
+let few = 64
+
+(* In their order those with the same first name lie together. Behind a number who knows whether it is an element or a field, and a path that ends with a dot leads
+   to the array itself: there it is all. *)
+let tree paths =
+  let ends = function [] -> true | next :: _ -> next = "" || index_of ~digits:true next >= 0 in
+  let rec split name below = function (first :: rest) :: more when String.equal first name -> split name (rest :: below) more | others -> (below, others) in
+  let rec grow = function
+    | [] -> Nothing
+    | (name :: _) :: _ as paths when name <> kind ->
+      let below, others = split name [] paths in
+      Part { name; inside = (if List.exists ends below || List.compare_length_with below few > 0 then All else grow below); others = grow others }
+    | _ :: more -> grow more
+  in
+  grow (List.sort_uniq (List.compare String.compare) (List.map (String.split_on_char '.') paths))
+
 let get doc path = if String.contains path '.' then find (parse path) doc else Bson.get doc path
 
 (* made at run time: a constant could be shared with others *)

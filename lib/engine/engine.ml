@@ -718,6 +718,7 @@ type cursor = {
   of_ : collection;
   life : int;
   q : Observer.query;
+  only : string list option;
   scored : bool;
   tail : bool;
   raw : bool;
@@ -726,12 +727,12 @@ type cursor = {
   mutable rest : rest;
 }
 
-let cursor engine ?hint ?min ?max ?vars ?sort ?skip ?limit ?fields ?(tail = false) ?(scored = false) c selector =
+let cursor engine ?hint ?min ?max ?vars ?sort ?skip ?limit ?fields ?only ?(tail = false) ?(scored = false) c selector =
   let vars = vars_of engine c vars in
   let q = query ~vars ?sort ?skip ?limit ?fields selector in
   let from_view w = from_view engine w ~vars ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector) in
   let hint = index_of ?min ?max ?collation:vars.collation c hint in
-  { engine; of_ = c; life = c.life; q = { q with scored = q.scored || scored }; scored; tail; raw = false; hint; from_view; rest = All }
+  { engine; of_ = c; life = c.life; q = { q with scored = q.scored || scored }; only; scored; tail; raw = false; hint; from_view; rest = All }
 
 let raw_buckets engine ?sort c = { (cursor engine ?sort c (Document [])) with raw = true }
 let most_raw_bytes = 1024 * 1024
@@ -741,7 +742,7 @@ let at_end cursor = cursor.rest = Nothing
 (* [put] is for the documents of a collection, see {!Reader.next_into}, [made] for those that a view has made, and [encoded] for the
    measurements and the buckets of a time series, all of which it takes. *)
 let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~put ~made ~encoded =
-  let { engine; of_; life; q; tail; raw; hint; from_view; rest; _ } = cursor in
+  let { engine; of_; life; q; only; tail; raw; hint; from_view; rest; _ } = cursor in
   let some_of all =
     match Option.map (fun more -> List.concat (List.of_seq more)) (Reader.take ~docs ~put:made (Seq.return all)).more with
     | None | Some [] -> Nothing
@@ -758,7 +759,7 @@ let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~put ~made ~encoded =
           List.iter (fun bucket -> encoded (Limits.encode_made bucket)) found;
           rest
         | Some _ when tail -> Query.Refused.refuse 168 "Tailable cursors are not supported in aggregation."
-        | Some series -> let found, rest = Reader.next_measured ?most:engine.most w of_ series q ~from ~docs ~bytes in List.iter encoded found; rest
+        | Some series -> let found, rest = Reader.next_measured ?most:engine.most ?only w of_ series q ~from ~docs ~bytes in List.iter encoded found; rest
       in
       match rest with None -> Nothing | Some rest -> Rest rest
   in
@@ -784,7 +785,7 @@ let next_list ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~unpack ~size =
   Reader.all_listed found
 
 let next ?tx ?pace ?effort cursor docs =
-  let give = Reader.project ~scored:cursor.scored cursor.q in
+  let give = Reader.project ~scored:cursor.scored ?only:cursor.only cursor.q in
   next_list ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give ~make:Fun.id ~unpack:Codec.decode ~size:(fun _ -> 0)
 
 let next_encoded ?tx ?pace ?effort cursor ~docs ~bytes =

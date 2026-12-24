@@ -46,8 +46,8 @@ let needed rest : Bson.t =
 let in_parts (ask : Ask.t) e t =
   let found (first : Aggregate.find) rest =
     let sort = match t.sort with Some natural when first.sort = Document [] -> natural | _ -> first.sort in
-    Engine.cursor e ?hint:t.hint ~vars:t.vars ~sort ~skip:first.skip ?limit:first.limit ~fields:(needed rest) ~scored:(Aggregate.scored rest) t.base
-      first.selector
+    let fields, only = match Aggregate.copied rest with Some shown -> (Some (Projection.to_bson shown), None) | None -> (None, Aggregate.paths rest) in
+    Engine.cursor e ?hint:t.hint ~vars:t.vars ~sort ~skip:first.skip ?limit:first.limit ?fields ?only ~scored:(Aggregate.scored rest) t.base first.selector
   in
   let whole = compile ask t in
   if t.raw then if Aggregate.goes_one_by_one whole then Some (None, buckets e t, whole) else None

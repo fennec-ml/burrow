@@ -1,6 +1,6 @@
 (* The lite edition has no pipelines, and so none that update. *)
 
-type change = { apply : Bson.t -> Bson.t; keeps : string -> bool; reads : string list option; copied : Projection.t option }
+type change = { apply : Bson.t -> Bson.t; fate : string -> Projection.fate; reads : string list option; copied : Projection.t option }
 
 let none () = Lite.without "pipelines"
 let of_spec _ = none ()

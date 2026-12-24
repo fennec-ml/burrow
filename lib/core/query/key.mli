@@ -144,7 +144,7 @@ val duplicate : spec -> Bson.t list -> 'a
     @raise Refused.Refused with 11000 *)
 
 val reads : spec -> string list option
-(** The top-level fields of a document that its entries depend on; [None] if that is all of it. *)
+(** The paths in a document that its entries depend on, see {!Expr.paths}; [None] if that is all of it. *)
 
 val text_document : spec -> Text_index.t -> id:string -> Bson.t -> Text_index.document option
 (** What a text index is given of one, if it speaks of it.

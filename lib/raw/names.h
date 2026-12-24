@@ -64,6 +64,7 @@
 #define decimal_of_text burrow_decimal_of_text
 #define double_below burrow_double_below
 #define put_decimal burrow_put_decimal
+#define spell_decimal burrow_spell_decimal
 #define spell_digits burrow_spell_digits
 #define whole_below burrow_whole_below
 /* order.h */

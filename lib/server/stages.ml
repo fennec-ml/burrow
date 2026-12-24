@@ -405,7 +405,7 @@ let keeps_order asked =
   plain_fields asked.fields
   &&
   let projection = Projection.compile asked.fields in
-  List.for_all (fun (name, _) -> Projection.keeps projection (Path.top name)) (Bson.fields asked.sort)
+  List.for_all (fun (name, _) -> Projection.(fate projection (Path.top name) = Stays)) (Bson.fields asked.sort)
 
 let skipped asked input = above "SKIP" [ ("skipAmount", number asked.skip) ] input ~given:(max 0 (input.given - asked.skip))
 

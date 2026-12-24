@@ -106,10 +106,11 @@ type t = {
 let key = Store.numbered
 let lsn_of raw = Store.number (Raw.key raw)
 let entry t txn lsn = Store.find txn t.table (key lsn)
-let begins raw = lsn_of raw - number (Raw.decode ~only:[ "i" ] raw) "i"
+let begins = let decode = Raw.decode ~only:[ "i" ] in fun raw -> lsn_of raw - number (decode raw) "i"
 
 (* A transaction at the front may have lost its beginning, and with it its time. *)
-let time_of t txn raw = Option.fold ~none:Clock.none ~some:(fun raw -> time (Raw.decode ~only:[ "t" ] raw)) (entry t txn (begins raw))
+let time_in = let decode = Raw.decode ~only:[ "t" ] in fun raw -> time (decode raw)
+let time_of t txn raw = Option.fold ~none:Clock.none ~some:time_in (entry t txn (begins raw))
 
 let first t txn = Option.fold ~none:(t.begun.lsn + 1) ~some:lsn_of (Store.first txn t.table)
 let place t txn raw = { lsn = lsn_of raw; time = time_of t txn raw }
@@ -147,14 +148,17 @@ let using t txn ~after ~upto f =
 (* what the first entry says for all of its transaction *)
 type heading = { from : int; time : Clock.time; session : Bson.t option; share : share option }
 
-let heading raw = let d = Raw.decode ~only:[ "t"; "s"; "n" ] raw in { from = lsn_of raw; time = time d; session = Bson.get d "s"; share = share d }
+let heading =
+  let decode = Raw.decode ~only:[ "t"; "s"; "n" ] in
+  fun raw -> let d = decode raw in { from = lsn_of raw; time = time d; session = Bson.get d "s"; share = share d }
 
 let gather heading_ ~after ~ns ~bytes most raws =
+  let decode = Raw.decode ~only:[ "i"; "c"; "command" ] in
   let rec go n bytes all h last raws =
     match if n = 0 || bytes <= 0 then Seq.Nil else raws () with
     | Seq.Nil -> (List.rev all, { lsn = last; time = h.time })
     | Cons (raw, raws) ->
-      let own = Raw.decode ~only:[ "i"; "c"; "command" ] raw and lsn = lsn_of raw in
+      let own = decode raw and lsn = lsn_of raw in
       let h = if Bson.get own "i" = None then heading raw else h in
       let wanted = match ns with Some ns -> field own "c" = String ns || Bson.get own "command" <> None | None -> true in
       if wanted then
@@ -172,8 +176,9 @@ let read t txn ~after ?(upto = max_int) ?ns ?(bytes = max_int) most =
 let many = 10_000
 
 let collections t txn ~after =
+  let decode = Raw.decode ~only:[ "c"; "command" ] in
   let names raw =
-    let d = Raw.decode ~only:[ "c"; "command" ] raw in
+    let d = decode raw in
     List.filter_map (function Some (Bson.String name) when name <> "" -> Some name | _ -> None) [ Bson.get d "c"; Bson.get (field d "command") "rename" ]
   in
   if (last t txn).lsn - after > many then None

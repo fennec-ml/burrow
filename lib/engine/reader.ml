@@ -4,7 +4,7 @@ let at_once = 256
 
 (* what C is not sure about; a document can take long, so others go on after each *)
 let matches w selector =
-  let decode = Raw.decode ?only:(Matcher.fields selector) in
+  let decode = Raw.decode ?only:(Matcher.paths selector) in
   fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (decode raw) end
 
 (* the same for one that C has not been asked about *)
@@ -40,7 +40,7 @@ let scanning (w : _ Catalog.work) records selector ~wanted (way : Way.t) =
 (* If nobody knows how many are wanted, it begins with a few. *)
 let nearing (w : _ Catalog.work) records (near : Matcher.near) ~wanted ?behind way (n : _ Plan.nearest) =
   let path = Path.parse near.field and matches = matches w near.others and from = Matcher.distance near in
-  let distance raw = from (Raw.decode ~only:[ path.name ] raw) in
+  let distance = let decode = Raw.decode ~only:[ near.field ] in fun raw -> from (decode raw) in
   let measure raw = if matches raw then let d = distance raw in if Geo.is_in_range near.centre d then Some d else None else None in
   let search, close = Way.nearest w records ~at_once:(min at_once wanted) ?behind way n near.centre in
   let most = ref (if wanted <= at_once then wanted else 32) in
@@ -114,8 +114,7 @@ let only_soon w records selector way ~skip ~limit ~most =
 let sorted (w : _ Catalog.work) records selector order ~skip ~limit way : Raw.t list Seq.t =
  fun () ->
   let matches = matches w selector and test = Way.test way selector in
-  let only = List.map (fun (name, _) -> Path.top name) (Sorter.fields order) in
-  let key raw = Sort_key.of_document order (Raw.decode ~only raw) in
+  let key = let decode = Raw.decode ~only:(List.map fst (Sorter.fields order)) in fun raw -> Sort_key.of_document order (decode raw) in
   let scan, close_scan = Way.scan w records way in
   let sort = Sort.create ~skip ~limit in
   let close = Store.hold w.txn (fun () -> Sort.close sort) in
@@ -146,7 +145,7 @@ let way ?now w c records q = planned Way.choose ?now w c records q
 
 (* from near to far, where no index gives them so *)
 let by_distance ?most w records (q : Observer.query) near way =
-  let distance = Matcher.distance near and decode = Raw.decode ?only:(Matcher.fields q.selector) in
+  let distance = Matcher.distance near and decode = Raw.decode ?only:(Matcher.paths q.selector) in
   let nearest = Best.make (Observer.wanted q) (fun (a, _) (b, _) -> Float.compare a b) in
   let add raw = Best.add nearest (distance (decode raw), raw) in
   Seq.iter (List.iter add) (limited_to (if q.limit = 0 then most else None) (matching w records q.selector way));
@@ -197,12 +196,13 @@ let with_score ?only =
 
 let is_whole (q : Observer.query) = q.projection == Projection.none
 
-let project ?(scored = false) (q : Observer.query) =
+let project ?(scored = false) ?only (q : Observer.query) =
   match Shown.of_query q with
-  | _ when is_whole q && not q.scored -> let decode = Raw.decode ?only:None in fun ?score:_ raw -> decode raw
+  | _ when is_whole q && not q.scored -> let decode = Raw.decode ?only in fun ?score:_ raw -> decode raw
   | Some shown -> fun ?score:_ raw -> Shown.decode shown raw
   | None ->
-    let decode = Raw.decode ?only:(if Projection.positional q.projection then None else Projection.fields q.projection) and show = Observer.project q in
+    let only = if is_whole q then only else if Projection.positional q.projection then None else Projection.paths q.projection in
+    let decode = Raw.decode ?only and show = Observer.project q in
     if q.scored then fun ?score raw -> let doc = Scored.put score (decode raw) in if scored then Scored.carry doc (show doc) else show doc
     else fun ?score:_ raw -> show (decode raw)
 
@@ -423,7 +423,7 @@ let next_measured ?most ?only w c series (q : Observer.query) ~from ~docs ~bytes
   let from = match from with Some (Measured rest) -> rest | _ -> Unpacked.beginning q in
   let encode = encode q in
   let document raw = encode raw in
-  let only = match only with None -> Projection.fields q.projection | only -> only in
+  let only = match only with None -> Projection.paths q.projection | only -> only in
   let found, rest = Unpacked.next w asked ?most ?only ~source:{ read } ~document ~from ~docs ~bytes () in
   (found, Option.map (fun rest -> Measured rest) rest)
 
@@ -436,7 +436,7 @@ let all ?most w c (q : Observer.query) =
   match Catalog.series w c with
   | None -> find ?most w c q ~give:(project q)
   | Some series when in_parts q -> List.map Codec.decode (fst (next_measured ?most w c series q ~from:None ~docs:max_int ~bytes:max_int))
-  | Some series -> given (limited_to most (measured ?only:(Projection.fields q.projection) w c series q)) (project q)
+  | Some series -> given (limited_to most (measured ?only:(Projection.paths q.projection) w c series q)) (project q)
 
 (* ---- counting and grouping ---------------------------------------------------------------------------------- *)
 
@@ -471,10 +471,10 @@ let count (w : _ Catalog.work) c ?(most = max_int) selector =
 
 (* The entries of one key lie side by side, and each has the key first and then where its document lies. *)
 let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =
-  let left = ref bytes and groups = ref [] in
+  let left = ref bytes and groups = ref [] and decode = Raw.decode ~only:[ "_id" ] in
   let id place =
     let found = Option.bind (Catalog.table w c) (fun records -> Store.find w.txn records place) in
-    let it = Option.fold ~none:(Bson.Document []) ~some:(Raw.decode ~only:[ "_id" ]) found in
+    let it = Option.fold ~none:(Bson.Document []) ~some:decode found in
     left := !left - Codec.length it;
     Option.value ~default:Bson.Null (Bson.get it "_id")
   in
@@ -562,7 +562,7 @@ let has_place (c : Catalog.collection) name =
 (* How far a measurement is it says itself, and its bucket nothing of that. *)
 let from_near ?only w c series (q : Observer.query) near =
   let distance = Matcher.distance near and nearest = Best.make (Observer.wanted q) (fun (a, _) (b, _) -> Float.compare a b) in
-  Seq.iter (fun doc -> Best.add nearest (distance doc, doc)) (decoded (measured ?only:(Unpacked.both only (Matcher.fields q.selector)) w c series q));
+  Seq.iter (fun doc -> Best.add nearest (distance doc, doc)) (decoded (measured ?only:(Unpacked.both only (Matcher.paths q.selector)) w c series q));
   Seq.drop q.skip (Seq.map snd (List.to_seq (Best.list nearest)))
 
 (* ---- one document of each group ------------------------------------------------------------------------------ *)
@@ -603,7 +603,7 @@ let one_of_each (w : _ Catalog.work) c records ?collation ?(also = fun ~most:_ -
 let standing (w : _ Catalog.work) records selector (way : Way.t) (single : Grouping.single) =
   let spec = Option.fold ~none:Key.id ~some:(fun (index : Catalog.index) -> index.spec) (index_of way.plan) in
   let names = List.filteri (fun n _ -> n < way.plan.each) (List.map (fun (f : Key.field) -> f.name) spec.fields) in
-  let decode = Raw.decode ~only:(Path.tops names) and last = ref "" in
+  let decode = Raw.decode ~only:names and last = ref "" in
   fun raw ->
     let doc = decode raw in
     let value name = Option.value ~default:Bson.Null (Path.get doc name) in
@@ -666,7 +666,7 @@ let in_order w ?collation values =
 
 let distinct w c ?collation selector key =
   let path = Distinct.path key in
-  let only = [ path.name ] and series = Catalog.series w c and q = Observer.matching selector in
+  let only = [ key ] and series = Catalog.series w c and q = Observer.matching selector in
   let beginning () = match series with Some series -> each (measured ~only w c series q) | None -> for_values w c ?collation selector key in
   match values w ?collation ~passing:(series <> None) selector path (beginning ()) ~give:(fun _ found -> in_order w ?collation found) with
   | Some values -> values
@@ -737,7 +737,7 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into (w : _ Cata
   only_first w c q;
   let run stages docs = aggregate_over ?most ?into w catalog docs stages in
   let came_together n = Option.iter (fun effort -> Effort.together effort n) effort in
-  let only = Aggregate.fields rest in
+  let only = Aggregate.paths rest in
   let near = if series = None then None else Matcher.near q.selector in
   Option.iter (fun (near : Matcher.near) -> if not (is_measured near.field || has_place c near.field) then Plan.nothing_near ()) near;
   let near = if Unpacked.is_sorted q then None else near in

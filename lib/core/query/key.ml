@@ -398,9 +398,9 @@ let own_fields (spec : spec) =
 let tops_of = function { part = Some { view = Values _ | Below _; _ }; _ } -> Some [] | { paths; _ } -> Wildcard.tops paths
 
 let reads (spec : spec) =
-  let own = List.map (fun (f : field) -> f.path.name) (own_fields spec) in
+  let own = List.map (fun (f : field) -> f.name) (own_fields spec) in
   let texts = Option.fold ~none:(Some []) ~some:(fun (text : Text_index.t) -> text.reads) spec.text in
-  let filter = Option.fold ~none:(Some []) ~some:(fun (_, filter) -> Matcher.fields filter) spec.partial in
+  let filter = Option.fold ~none:(Some []) ~some:(fun (_, filter) -> Matcher.paths filter) spec.partial in
   let paths = Option.fold ~none:(Some []) ~some:tops_of spec.wildcard in
   match (texts, filter, paths) with Some texts, Some filter, Some paths -> Some (own @ texts @ filter @ paths) | _ -> None
 

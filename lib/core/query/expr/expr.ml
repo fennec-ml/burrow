@@ -152,7 +152,7 @@ let paths e =
   and part found : string * Bson.t -> _ = function
     | ("$literal" | "$const"), _ -> found
     | "$getField", _ -> raise Whole
-    | "$size", (String s | Array [ String s ]) -> List.map Path.length_of (path s) @ found
+    | ("$size" | "$type" | "$isArray" | "$isNumber"), (String s | Array [ String s ]) -> List.map Path.kind_of (path s) @ found
     | "sortBy", Document order -> List.map fst order @ found
     | _, e -> go found e
   in

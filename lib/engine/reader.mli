@@ -34,7 +34,7 @@ val next_measured :
   ?most:int -> ?only:string list -> _ Catalog.work -> Catalog.collection -> Kind.series -> Observer.query -> from:rest option -> docs:int ->
   bytes:int -> string list * rest option
 (** The next measurements of a time series, encoded and as the projection wants them.
-    @param only without all but these of their fields, if there is no projection *)
+    @param only for who asks for no more than what is at these paths, if there is no projection *)
 
 val next_raw :
   _ Catalog.work -> Catalog.collection -> Kind.series -> Observer.query -> from:rest option -> docs:int -> bytes:int -> Bson.t list * rest option
@@ -58,8 +58,9 @@ val all_listed : 'a listed -> 'a list
 val with_score : ?only:string list -> ?score:float -> Raw.t -> Bson.t
 (** The document, see {!Query.Scored}. *)
 
-val project : ?scored:bool -> Observer.query -> ?score:float -> Raw.t -> Bson.t
-(** @param scored the score stays with it, as with {!with_score} *)
+val project : ?scored:bool -> ?only:string list -> Observer.query -> ?score:float -> Raw.t -> Bson.t
+(** @param scored the score stays with it, as with {!with_score}
+    @param only for who asks for no more than what is at these paths, if there is no projection *)
 
 val is_whole : Observer.query -> bool
 (** Whether the documents are shown as they are. *)

@@ -103,8 +103,9 @@ let stages ~vars ~indexes spec : Pipeline.t =
           set place v (set distance (Bson.Float (!last *. times)) doc))
         out
   in
-  let sets = List.filter_map (Option.map List.hd) [ distance; place ] in
-  let reads = match field Pipeline.nobody with field -> Some (Path.top field :: sets) | exception Refused _ -> None in
-  let found = { Pipeline.name; spec; kind = Near find; reads; keeps = Fun.const true; flow = in_order } in
-  let told = { found with kind = Change None; keeps = (fun field -> not (List.mem field sets)); flow = tell } in
-  found :: Pipeline.matching ~vars (Pipeline.conditions query) :: (if sets = [] then [] else [ told ])
+  let tops = List.filter_map (Option.map List.hd) [ distance; place ] in
+  let fate field : Projection.fate = if List.mem (Some [ field ]) [ distance; place ] then Goes else if List.mem field tops then Changes else Stays in
+  let reads = match field Pipeline.nobody with field -> Some [ field ] | exception Refused _ -> None in
+  let found = { Pipeline.name; spec; kind = Near find; reads; fate = Fun.const Projection.Stays; flow = in_order } in
+  let told = { found with kind = Change None; fate; flow = tell } in
+  found :: Pipeline.matching ~vars (Pipeline.conditions query) :: (if tops = [] then [] else [ told ])

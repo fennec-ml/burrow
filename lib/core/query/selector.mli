@@ -63,7 +63,7 @@ type node =
   | Nor of node list
   | Text of Text_index.asked  (** can be asked of a document {!Matcher.with_text} only *)
   | Doc of {
-      reads : string list option;  (** the top-level fields that it depends on, if that is known *)
+      reads : string list option;  (** the paths that it reads, if they are known *)
       test : test;
       known : node option;  (** what holds if this does, for who looks for an index *)
     }

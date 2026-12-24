@@ -401,7 +401,17 @@ let in_turn ts =
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
 
 let paths t = t.reads
-let fields t = Option.map Path.tops t.reads
+
+let entered t =
+  let rec inside tree =
+    let one = function
+      | name, Tree sub when sub.computes -> ( match inside sub with [] -> [ Path.kind_of name ] | paths -> List.map (fun path -> name ^ "." ^ path) paths)
+      | _ -> []
+    in
+    List.concat_map one tree.nodes
+  in
+  inside t.tree
+
 let only names = { none with others = false; tree = of_nodes (List.map (fun name -> (name, Keep)) names) }
 
 let to_bson t : Bson.t =
@@ -420,4 +430,12 @@ let copies t =
   all t.tree
 
 let shows t name = match find name t.tree with None -> t.others | Some Drop -> false | Some _ -> true
-let keeps t name = match find name t.tree with None -> t.others | Some Keep -> true | Some _ -> false
+
+type fate = Stays | Changes | Goes
+
+let fate t name =
+  match find name t.tree with
+  | None -> if t.others then Stays else Goes
+  | Some Keep -> Stays
+  | Some (Tree _ | First _) -> Changes
+  | Some (Drop | Compute _) -> Goes

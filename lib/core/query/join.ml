@@ -204,13 +204,13 @@ let lookup context spec =
       let stays (stage : Pipeline.stage) = let spec = Bson.Document [ (stage.name, stage.spec) ] in (not (varies spec)) && are_steady [ spec ] in
       let rec split fixed = function stage :: rest when stays stage -> split (stage :: fixed) rest | rest -> (List.rev fixed, rest) in
       let fixed, others = split [] (matching own @ behind) in
-      let found = lazy (Flow.up_to (if others = [] then max_int else few) (run ?asked:(Pipeline.fields ?asked others) [] fixed)) in
+      let found = lazy (Flow.up_to (if others = [] then max_int else few) (run ?asked:(Pipeline.paths ?asked others) [] fixed)) in
       let rest = through others and alone = alone () in
       fun doc -> match Lazy.force found with Some docs -> bind doc; put doc (rest docs) | None -> alone doc
     in
     (* and several with one request *)
     let together by =
-      let rest = through behind and asked_of_all = Option.map (List.cons (Path.top by.field)) (Pipeline.fields ?asked behind) in
+      let rest = through behind and asked_of_all = Option.map (List.cons by.field) (Pipeline.paths ?asked behind) in
       let find conditions = run ?asked:asked_of_all (conditions @ own) [] and alone = alone () and answers = answers () in
       fun docs ->
         let look doc = bind doc; let keys = by.keys doc in let question = question keys in (doc, keys, question, Answers.find answers question) in

@@ -38,4 +38,8 @@ int whole_below(const decimal *d, int64_t *n);
 enum { MOST_DIGITS = 39 };
 int spell_digits(wide n, char to[MOST_DIGITS]);
 
+/* The text that Decimal.to_string makes, and how long it is. */
+enum { LONGEST_SPELLED = 48 };
+int spell_decimal(const decimal *d, char to[LONGEST_SPELLED]);
+
 #endif

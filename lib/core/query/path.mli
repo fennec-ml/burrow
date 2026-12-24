@@ -51,8 +51,18 @@ val top : string -> string
 val tops : string list -> string list
 (** The same of several, each once. *)
 
-val length_of : string -> string
-(** Stands for the number of elements that an array at this path has, where it is said what is read: nothing that is in them. *)
+val kind_of : string -> string
+(** Stands for what kind of value there is at this path, and how many elements if it is an array, where it is said what is read: nothing that is in them. *)
+
+(** Paths side by side, as C goes through them. Of what lies at a name either all is wanted, or some of what is inside, or nothing but the {!kind_of} it. An
+    element of an array that has no fields is not wanted, only its place.
+    @canonical Burrow_core.Query.Path.tree *)
+type tree = Nothing | All | Part of { name : string; inside : tree; others : tree }
+
+val tree : string list -> tree
+
+val few : int
+(** With more names than this on one level it is faster to take all of it. *)
 
 val exists : t -> open_last:bool -> missing:bool -> (Bson.t -> bool) -> Bson.t -> bool
 (** [exists path ~open_last ~missing test doc]: whether [test] holds for some value at the path. [open_last] also offers the

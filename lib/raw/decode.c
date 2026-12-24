@@ -1,16 +1,20 @@
-/* Documents as OCaml's values, the same ones that Codec.decode makes. The list of the fields grows at its end: each cell is put behind the
-   last one.
+/* Documents as OCaml's values, the same ones that Codec.decode makes, or of each only what some paths ask for: see Path.tree. The list of the
+   fields grows at its end: each cell is put behind the last one.
 
    Names repeat from document to document and are made once: [names] has the latest, by their hash. Other domains write to it at any time, so
    what was read from it is checked and not read again. */
 
-#include <caml/fail.h>
-
+#include "decimal.h"
+#include "decode.h"
 #include "hash.h"
 #include "heap.h"
 
-/* [most]: the words of all fields that are wanted, about. [end]: of what is read. Nothing behind it is touched. If [many] names are wanted of
-   a large document, each has one of the [bits], which most of the others have not. */
+#define Name(tree) Field(tree, 0)
+#define Inside(tree) Field(tree, 1)
+#define Others(tree) Field(tree, 2)
+
+/* [most]: the words of what is wanted around here, about. [end]: of what is read. Nothing behind it is touched. If [many] names are wanted of a large
+   document, each has one of the [bits], which most of the others have not. */
 enum { LARGE = 1 << 16, BITS = 1024 };
 typedef struct { heap h; const value *names; size_t most; bytes end; int many; uint64_t bits[BITS / 64]; } task;
 
@@ -50,22 +54,32 @@ static inline value name(task *t, const field *f, uint64_t last) {
   return s;
 }
 
-/* a bit for the place that this name has among those that are wanted, or 0 */
-static inline uint64_t is_wanted(const task *t, value names, const field *f, uint64_t last) {
-  if (t->many) {
+/* a bit for each of the names side by side, which are no more than 64 */
+static inline uint64_t names_of(value tree) {
+  uint64_t all = 0;
+  for (; Is_block(tree); tree = Others(tree)) all = all << 1 | 1;
+  return all;
+}
+
+/* What is wanted of this field, whose name has come then, or 0. */
+static inline value wanted_of(const task *t, value tree, const field *f, uint64_t last, int is_first, uint64_t *left) {
+  if (is_first && t->many) {
     const uint64_t bit = hash_until(f->name, f->name_size, last) % BITS;
     if (!(t->bits[bit / 64] >> bit % 64 & 1)) return 0;
   }
-  for (uint64_t place = 1; names != Val_emptylist; names = Field(names, 1), place <<= 1)
-    if (is_string(Field(names, 0), f->name, f->name_size, last)) return place;
+  for (uint64_t bit = 1; Is_block(tree); tree = Others(tree), bit <<= 1)
+    if (is_string(Name(tree), f->name, f->name_size, last)) {
+      *left &= ~bit;
+      return Inside(tree);
+    }
   return 0;
 }
 
-static void mark(task *t, value names) {
+static void mark(task *t, value tree) {
   t->many = 1;
   memset(t->bits, 0, sizeof t->bits);
-  for (; names != Val_emptylist; names = Field(names, 1)) {
-    const value name = Field(names, 0);
+  for (; Is_block(tree); tree = Others(tree)) {
+    const value name = Name(tree);
     const uint64_t bit = hash_until((bytes)String_val(name), string_size(name), ((const uint64_t *)name)[Wosize_val(name) - 1]) % BITS;
     t->bits[bit / 64] |= 1ull << bit % 64;
   }
@@ -86,6 +100,23 @@ static inline value text_of(task *t, bytes p, size_t n, size_t more) {
   if (words > PIECE) return long_text(t, p, n, more);
   room(&t->h, words, words + about(t, p + n));
   return string(&t->h, p, n, last_word(p, n, t->end));
+}
+
+static value decimal_text(task *t, bytes p, size_t more) {
+  char s[LONGEST_SPELLED];
+  const decimal d = decimal_at(p);
+  const size_t n = (size_t)spell_decimal(&d, s), words = string_words(n) + 3;
+  room(&t->h, words + more, more + about(t, p));
+  return block1(&t->h, Decimal128, string(&t->h, (bytes)s, n, last_word((bytes)s, n, (bytes)s + sizeof s)));
+}
+
+static value regex(task *t, const raw *v, size_t more) {
+  const bytes options = zero(v->at, v->at + v->size) + 1;
+  const size_t n = (size_t)(options - 1 - v->at), m = v->size - n - 2, words = string_words(n) + string_words(m) + 5 + more;
+  if (words > PIECE) return 0;
+  room(&t->h, words, words + about(t, v->at));
+  const value pattern = string(&t->h, v->at, n, last_word(v->at, n, t->end));
+  return block2(&t->h, Regex, pattern, string(&t->h, options, m, last_word(options, m, t->end)));
 }
 
 /* one without others inside */
@@ -109,28 +140,40 @@ static inline value plain(task *t, const raw *v, size_t more) {
     case BINARY:
       if (v->size < 5 || v->at[4] == 2) return 0;
       return block2(h, Binary, Val_long(v->at[4]), text_of(t, v->at + 5, v->size - 5, more + 3));
+    case DECIMAL: return decimal_text(t, v->at, more);
+    case REGEX: return regex(t, v, more);
     default: return 0;
   }
 }
 
-/* A document or an array, or what it has of the fields that are [wanted], until none is [left] that has not come yet: some names come twice. */
-static value fields(task *t, raw v, int levels, const value *wanted, uint64_t left, size_t more) {
+/* A document or an array, or what is [wanted] of it, until no name is [left] that has not come yet: some come twice. Of what an array has the documents
+   and arrays count, each with what is wanted of the array, and of all else only that it is there. */
+static value fields(task *t, raw v, int levels, const value *wanted, size_t more) {
   CAMLparam0();
-  CAMLlocal2(list, tail);
+  CAMLlocal3(list, tail, below);
+  const int named = v.type == DOCUMENT;
+  uint64_t left = wanted && named ? names_of(*wanted) : 1;
+  const size_t most = t->most, here = wanted && named ? (size_t)__builtin_popcountll(left) * (FIELD + VALUE) + VALUE : v.size / 2 + VALUE;
   rest r = inside(v);
-  int found = levels > 0 ? FOUND : BROKEN, named = v.type == DOCUMENT;
+  int found = levels > 0 ? FOUND : BROKEN;
   field f;
   list = tail = Val_emptylist;
+  if (here > most) t->most = here < PIECE ? here : PIECE;
   while (found == FOUND && left && (found = next(&r, &f)) == FOUND) {
-    uint64_t last = last_word(f.name, f.name_size, t->end);
-    if (wanted) {
-      const uint64_t place = is_wanted(t, *wanted, &f, last);
-      if (!place) continue;
-      left &= ~place;
+    const uint64_t last = named ? last_word(f.name, f.name_size, t->end) : 0;
+    const int is_open = f.value.type == DOCUMENT || f.value.type == ARRAY;
+    const value *of = wanted;
+    if (wanted && named) {
+      const value its = wanted_of(t, *wanted, &f, last, levels == LEVELS, &left);
+      if (!its) continue;
+      if (its == All) of = NULL;
+      else { below = its; of = &below; }
     }
-    size_t words = FIELD + (named ? string_words(f.name_size) + 1 : 0);
+    const size_t words = FIELD + (named ? string_words(f.name_size) + 1 : 0);
     if (words > FIELD + NAME) CAMLreturn(0);
-    value x = f.value.type == DOCUMENT || f.value.type == ARRAY ? fields(t, f.value, levels - 1, NULL, 1, words) : plain(t, &f.value, words);
+    value x;
+    if (of && !named && (!is_open || *of == Nothing)) { x = Null; room(&t->h, words, words + about(t, r.at)); }
+    else x = is_open ? fields(t, f.value, levels - 1, of, words) : plain(t, &f.value, words);
     if (!x) CAMLreturn(0);
     if (named) x = block2(&t->h, 0, name(t, &f, last), x);
     x = block2(&t->h, 0, x, Val_emptylist);
@@ -140,26 +183,17 @@ static value fields(task *t, raw v, int levels, const value *wanted, uint64_t le
     tail = x;
   }
   if (found == BROKEN) CAMLreturn(0);
+  t->most = most;
   room(&t->h, 2 + more, more + about(t, r.at));
   CAMLreturn(block1(&t->h, named ? Document : Array, list));
 }
 
-/* Null, which it can be, also if Codec has to make it. No more than 64 fields are [wanted], for each has a bit. */
 value burrow_raw_decode(value names, value at, value size, value type, value wanted) {
   CAMLparam2(names, wanted);
   raw v = { (bytes)Long_val(at), (uint32_t)Long_val(size), (uint8_t)Long_val(type) };
   task t;
-  t.h = (heap){ NULL, NULL, NULL }, t.names = &names, t.most = PIECE, t.end = v.at + v.size, t.many = 0;
-  int all = Is_none(wanted);
-  uint64_t left = 1;
-  if (!all) {
-    wanted = Some_val(wanted);
-    const uint32_t n = length(wanted);
-    if (n > 64) caml_invalid_argument("Raw.decode: too many names");
-    left = n ? ~0ull >> (64 - n) : 0;
-    t.most = n * (FIELD + VALUE) + VALUE;
-    if (n * (size_t)v.size > LARGE) mark(&t, wanted);
-  }
-  value made = v.type == DOCUMENT || v.type == ARRAY ? fields(&t, v, LEVELS, all ? NULL : &wanted, left, 0) : plain(&t, &v, 0);
+  t.h = (heap){ NULL, NULL, NULL }, t.names = &names, t.most = 0, t.end = v.at + v.size, t.many = 0;
+  if (wanted != All && (size_t)__builtin_popcountll(names_of(wanted)) * v.size > LARGE) mark(&t, wanted);
+  const value made = v.type == DOCUMENT || v.type == ARRAY ? fields(&t, v, LEVELS, wanted == All ? NULL : &wanted, 0) : plain(&t, &v, 0);
   CAMLreturn(made ? made : Null);
 }

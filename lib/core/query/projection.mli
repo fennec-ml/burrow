@@ -41,8 +41,9 @@ val positional : t -> bool
 val paths : t -> string list option
 (** What it reads, see {!Expr.paths}; [None] for the whole document. *)
 
-val fields : t -> string list option
-(** The top-level fields among them. *)
+val entered : t -> string list
+(** Of the same kind: where something is made inside of something else. An array there gets it in each element, so with an empty one nothing is computed that
+    could fail. *)
 
 val only : string list -> t
 (** These top-level fields, each named once. *)
@@ -62,5 +63,8 @@ val asked : t -> Selector.inner list
 val shows : t -> string -> bool
 (** Whether a top-level field can appear in the result. *)
 
-val keeps : t -> string -> bool
-(** Whether a top-level field comes out as it went in, there or not. *)
+(** What becomes of a top-level field, there or not: it comes out as it went in, something in it is another, or it is gone, or another one is in its place.
+    @canonical Burrow_core.Query.Projection.fate *)
+type fate = Stays | Changes | Goes
+
+val fate : t -> string -> fate

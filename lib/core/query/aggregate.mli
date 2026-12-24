@@ -89,8 +89,11 @@ val is_near : t -> bool
 val check_measurements : is_measured:(string -> bool) -> t -> unit
 (** Of a time series, see {!Nearby.check_measurements}. *)
 
+val paths : t -> string list option
+(** What it asks for, as {!Expr.paths} says it; [None] for the whole document. *)
+
 val fields : t -> string list option
-(** The top-level fields that it asks for; [None] for the whole document. *)
+(** The top-level fields among it. *)
 
 val grouping : t -> (Grouping.t * t) option
 (** If it begins with a [$group] that can be done where the documents lie: that, and the stages after it. *)

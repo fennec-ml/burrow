@@ -63,7 +63,7 @@ let begins_with_text = function ("$match", spec) :: _ -> Text_index.is_asked_in 
 let rec asked_first = function [] | ("$redact", _) :: _ -> false | (_, spec) :: rest -> Scored.is_asked spec || asked_first rest
 
 let without_score =
-  { name = "$unset"; spec = Bson.str Scored.field; kind = Change None; reads = Some []; keeps = Fun.const true; flow = Fun.const (Flow.map Scored.bare) }
+  { name = "$unset"; spec = Bson.str Scored.field; kind = Change None; reads = Some []; fate = Fun.const Projection.Stays; flow = Fun.const (Flow.map Scored.bare) }
 
 (* ---- every stage ----------------------------------------------------------------------------------- *)
 
@@ -88,18 +88,18 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     let indexes (host : host) = Option.fold ~none:[] ~some:host.indexes from in
     compile { place with vars = (if inside = "$facet" then vars else { vars with meta = Unknown }); inside = inside :: place.inside; indexes } stages
   in
-  (* what sets a field inside of another needs that one *)
-  let stage ?(kind = Other) ?(sets = []) reads flow =
-    let sets = Path.tops sets in
-    { name; spec; kind; reads = Option.map (List.append sets) reads; keeps = (fun name -> not (List.mem name sets)); flow }
+  let stage ?(kind = Other) ?(sets = []) ?(changes = []) reads flow =
+    let tops = Path.tops (sets @ changes) in
+    let fate name : Projection.fate = if List.mem name sets then Goes else if List.mem name tops then Changes else Stays in
+    { name; spec; kind; reads; fate; flow }
   in
   let join reads flow =
     let sets = named spec "as" in
     stage ~kind:(Join { at = List.hd sets; flow }) ~sets reads (flow ~asked:None)
   in
-  let gives_others reads flow = { (stage reads flow) with keeps = Fun.const false } in
+  let gives_others reads flow = { (stage reads flow) with fate = Fun.const Projection.Goes } in
   match Stage.change ~vars name spec with
-  | Some { apply; keeps; reads; copied } -> [ { (stage ~kind:(Change copied) reads (Fun.const (Flow.map apply))) with keeps } ]
+  | Some { apply; fate; reads; copied } -> [ { (stage ~kind:(Change copied) reads (Fun.const (Flow.map apply))) with fate } ]
   | None -> (
     match name with
     | "$match" -> ( match spec with Document _ -> [ matching ~vars (conditions spec) ] | _ -> refuse 15959 "the match filter must be an expression in an object")
@@ -111,8 +111,9 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     | "$sample" -> [ stage (Some []) (Fun.const (Stage.sample spec)) ]
     | "$redact" -> [ stage (Expr.paths spec) (Fun.const (Stage.redact ~vars ~asked:place.asked spec)) ]
     | "$unwind" ->
-      let flow = Stage.unwind spec and paths = Option.get (Expr.paths spec) in
-      [ stage ~kind:Unwind ~sets:(paths @ named spec "includeArrayIndex") (Some paths) (Fun.const flow) ]
+      let flow = Stage.unwind spec in
+      let at = List.hd (Option.get (Expr.paths spec)) in
+      [ stage ~kind:(Unwind at) ~sets:(named spec "includeArrayIndex") ~changes:[ at ] (Some [ Path.kind_of at ]) (Fun.const flow) ]
     | "$count" -> [ gives_others (Some []) (Fun.const (Stage.count spec)) ]
     | "$group" -> [ gives_others (Expr.paths spec) (Fun.const (Group.group ~vars spec)) ]
     | "$sortByCount" -> read place "$group" (Group.by_count spec) @ read place "$sort" (Bson.doc [ ("count", Int (-1)) ])
@@ -125,7 +126,9 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
       let flow = Window.set_fields ~vars spec in
       [ stage ~kind:(if has_order spec then Ordering else Other) ~sets:(named spec "output") (Expr.paths spec) (Fun.const flow) ]
     | "$fill" -> List.concat_map (fun (name, spec) -> read place name spec) (Window.fill ~vars spec)
-    | "$densify" -> [ stage ~kind:Ordering ~sets:(named spec "field" @ named spec "partitionByFields") (Some []) (Fun.const (Densify.densify ~vars spec)) ]
+    | "$densify" ->
+      let flow = Densify.densify ~vars spec and paths = named spec "field" @ named spec "partitionByFields" in
+      [ stage ~kind:Ordering ~changes:paths (Some paths) (Fun.const flow) ]
     | "$geoNear" -> Nearby.stages ~vars ~indexes:place.indexes spec
     | "$lookup" ->
       let flow = Join.lookup { vars; compile } spec in
@@ -138,7 +141,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
       [ stage ~kind:(Union flow) (Some []) (flow ~asked:None) ]
     | "$facet" ->
       let facets = facets (compile ~vars ~inside:name) spec in
-      let also names (_, pipeline) = Option.bind names (fun names -> Option.map (List.append names) (fields pipeline)) in
+      let also names (_, pipeline) = Option.bind names (fun names -> Option.map (List.append names) (paths pipeline)) in
       [ gives_others (List.fold_left also (Some []) facets) (facet facets) ]
     | "$out" | "$merge" -> ignore (Output.read ~vars name spec); []
     | "$documents" | "$collStats" | "$indexStats" | "$planCacheStats" | "$changeStream" | "$changeStreamSplitLargeEvent" -> []
@@ -208,7 +211,8 @@ let run ?most ?(host = nobody) ?into t docs =
 let output t = t.output
 let scored t = t.scored
 let split ?(host = nobody) ?conditions t = let find, stages = split host ?conditions t.stages in (find, { t with stages })
-let fields t = Option.map (List.filter (( != ) Scored.field)) (fields ?asked:t.asked t.stages)
+let paths t = Option.map (List.filter (( != ) Scored.field)) (paths ?asked:t.asked t.stages)
+let fields t = Option.map Path.tops (paths t)
 let is_empty t = t.stages = []
 
 let copied t = match t.stages with [ { kind = Change copied; _ } ] when (not t.scored) && t.asked = None -> copied | _ -> None
@@ -264,4 +268,4 @@ let counted t =
   let counts, stages = List.split (List.map counting t.stages) in
   (counts, { t with stages })
 
-let goes_one_by_one t = List.for_all (fun stage -> match stage.kind with Match _ | Change _ | Unwind -> true | _ -> stage.name = "$redact") t.stages
+let goes_one_by_one t = List.for_all (fun stage -> match stage.kind with Match _ | Change _ | Unwind _ -> true | _ -> stage.name = "$redact") t.stages

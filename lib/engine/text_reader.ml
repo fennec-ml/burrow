@@ -36,7 +36,7 @@ let fetch t key =
 let start (w : _ Catalog.work) records ({ plan; look } : Way.t) ~scored =
   let words = (searched plan).words in
   let txn = (w.txn : _ Store.txn :> [ `R | `W ] Store.txn) and text = Option.get words.index.spec.text in
-  let passed = Array.make (Text_index.places words.search) 0 and only = Matcher.fields words.beside in
+  let passed = Array.make (Text_index.places words.search) 0 and decode = Raw.decode ?only:(Matcher.paths words.beside) in
   let rec t =
     { txn;
       records;
@@ -45,7 +45,7 @@ let start (w : _ Catalog.work) records ({ plan; look } : Way.t) ~scored =
       words;
       text;
       lookup = { table = Texts.table w words.index; document; passed };
-      matches = (fun raw -> Matcher.is_all words.beside || Matcher.matches words.beside (Raw.decode ?only raw));
+      matches = (fun raw -> Matcher.is_all words.beside || Matcher.matches words.beside (decode raw));
       last = "";
       documents = 0;
       matched = 0 }
@@ -104,7 +104,7 @@ let rec known t ~again all () =
 
 (* Of each only its key is kept, and what it is sorted by. *)
 let sorted t (q : Observer.query) others =
-  let only = List.filter_map (fun (name, _) -> if name == Scored.field then None else Some (Path.top name)) (Sorter.fields q.order) in
+  let only = List.filter_map (fun (name, _) -> if name == Scored.field then None else Some name) (Sorter.fields q.order) in
   let decode = Raw.decode ~only in
   let with_document raw (known : known) = (known, Scored.put known.score (decode raw)) in
   let seen = Hashtbl.create 64 in

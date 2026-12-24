@@ -2,6 +2,7 @@
 
 #include <caml/alloc.h>
 
+#include "decode.h"
 #include "filter.h"
 #include "found.h"
 #include "path.h"
@@ -301,13 +302,11 @@ value burrow_shown_encode(value v, value raw) {
   return text;
 }
 
-value burrow_raw_decode(value names, value at, value size, value type, value wanted);
-
 /* the same as OCaml's value, or Null */
 value burrow_shown_decode(value names, value v, value raw) {
   uint8_t small[SMALL], *at = small;
   const intnat size = show_one(v, raw, small, &at);
-  const value made = size < 0 ? Null : burrow_raw_decode(names, Val_long((intnat)at), Val_long(size), Val_long(DOCUMENT), Val_none);
+  const value made = size < 0 ? Null : burrow_raw_decode(names, Val_long((intnat)at), Val_long(size), Val_long(DOCUMENT), All);
   if (at != small) free(at);
   return made;
 }

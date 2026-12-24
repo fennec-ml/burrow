@@ -16,14 +16,14 @@ let of_buckets t = t.buckets
 
 (* ---- one bucket ------------------------------------------------------------------------------------- *)
 
-let head bucket = Raw.decode ~only:[ "_id"; "control"; "meta" ] bucket
+let head = Raw.decode ~only:[ "_id"; "control"; "meta" ]
 let both a b = match (a, b) with Some a, Some b -> Some (List.sort_uniq String.compare (a @ b)) | _ -> None
 
 (* how to read those that match out of one, with these of their fields and those that the selector asks *)
 let reading (w : _ Catalog.work) t ?only () =
   let area = Columns.area () in
   let close = Store.hold w.txn (fun () -> Columns.close area) in
-  let test = Some (Raw.test t.q.selector) and with_asked = both only (Matcher.fields t.q.selector) in
+  let test = Some (Raw.test t.q.selector) and with_asked = both only (Matcher.paths t.q.selector) in
   let read ~head bucket =
     Catalog.keep_pace w;
     let packed = Bucket.packed t.series ~rows:(Bucket.count_in head) in
@@ -118,11 +118,12 @@ let read_all (q : Observer.query) source run rest =
 
 (* what [document] makes of a measurement goes with its key, and that is empty where there is no order *)
 let run_of w t ?only ~document () =
-  let sorts_by = List.map (fun (name, _) -> Path.top name) (Sorter.fields t.q.order) in
+  let sorts_by = List.map fst (Sorter.fields t.q.order) in
+  let decode = Raw.decode ~only:sorts_by in
   let read, close = reading w t ?only:(both only (Some sorts_by)) () in
   let run bucket =
     let found = read ~head:(head bucket) bucket in
-    if is_sorted t.q then List.stable_sort by_key (List.map (fun raw -> (Sort_key.of_document t.q.order (Raw.decode ~only:sorts_by raw), document raw)) found)
+    if is_sorted t.q then List.stable_sort by_key (List.map (fun raw -> (Sort_key.of_document t.q.order (decode raw), document raw)) found)
     else List.map (fun raw -> ("", document raw)) found
   in
   (run, close)

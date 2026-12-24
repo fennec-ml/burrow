@@ -2,7 +2,7 @@
 
     {[
       let twice =
-        Pipeline.{ name = "$set"; spec; kind = Change None; reads = Some [ "n" ]; keeps = (( <> ) "n"); flow = (fun _ -> Flow.map twice) }
+        Pipeline.{ name = "$set"; spec; kind = Change None; reads = Some [ "n" ]; fate = (function "n" -> Goes | _ -> Stays); flow = (fun _ -> Flow.map twice) }
       in
       Pipeline.arrange [ twice; Pipeline.matching [ Bson.doc [ ("city", Bson.str "Bonn") ] ] ]
       (* the condition goes first, for [twice] does not touch the city *)
@@ -11,7 +11,7 @@
 type host = {
   run : vars:Vars.t -> string -> ?asked:string list -> Bson.t list -> t -> Flow.sink -> unit;
       (** All documents of another collection that meet these conditions go through these stages, and into the sink. The variables have the
-          values of now. If only some fields of what comes out are [asked] for, others need not be there. *)
+          values of now. If only some paths of what comes out are [asked] for, the rest need not be there. *)
   indexes : string -> Key.spec list;  (** those of another collection *)
   view : string -> Bson.t list;  (** the stages by which another one is a view, down to a collection that is none *)
   pace : (unit -> unit) option;  (** called for each document that a stage gives *)
@@ -29,9 +29,9 @@ and kind =
   | Limit of int
   | Change of Projection.t option  (** makes one document of each, and so does a [Join] *)
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
-      (** puts documents of another collection at a path, and is given which of their fields the stages behind it ask for *)
+      (** puts documents of another collection at a path, and is given which paths in them the stages behind it ask for *)
   | Union of (asked:string list option -> host -> Flow.stage)  (** lets others follow *)
-  | Unwind
+  | Unwind of string  (** takes the array at this path apart *)
   | Other
 
 and stage = {
@@ -39,7 +39,7 @@ and stage = {
   spec : Bson.t;
   kind : kind;
   reads : string list option;  (** the paths that it asks for, see {!Expr.paths}; [None] for the whole document *)
-  keeps : string -> bool;  (** whether a top-level field comes out as it went in *)
+  fate : string -> Projection.fate;  (** what becomes of a top-level field *)
   flow : host -> Flow.stage;
 }
 (** @canonical Burrow_core.Query.Aggregate.stage *)
@@ -95,6 +95,6 @@ val among : (string -> Bson.t Seq.t) -> host
 val nobody : host
 (** Who has no other collections. *)
 
-val fields : ?asked:string list -> t -> string list option
-(** The top-level fields that it asks for; [None] for the whole document.
-    @param asked those that somebody asks for of what comes out, if it is not all of it *)
+val paths : ?asked:string list -> t -> string list option
+(** What it asks for, as {!Expr.paths} says it; [None] for the whole document.
+    @param asked what somebody asks for of what comes out, if it is not all of it *)

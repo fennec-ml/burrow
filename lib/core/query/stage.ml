@@ -3,16 +3,13 @@ open Options
 
 (* ---- one document for each ------------------------------------------------------------------- *)
 
-type change = { apply : Bson.t -> Bson.t; keeps : string -> bool; reads : string list option; copied : Projection.t option }
+type change = { apply : Bson.t -> Bson.t; fate : string -> Projection.fate; reads : string list option; copied : Projection.t option }
 
-(* [spec] says what is computed. What changes something inside of a field needs that one. *)
-let fields ?(spec = Bson.Null) p ~changed =
-  let reads =
-    match Projection.paths p with None when Projection.keeps p "" -> Option.map (List.append (Path.tops changed)) (Expr.paths spec) | reads -> reads
-  in
-  { apply = Projection.apply p; keeps = Projection.keeps p; reads; copied = (if Projection.copies p then Some p else None) }
-
-let inside = List.filter (fun path -> String.contains path '.')
+(* [spec] says what is computed *)
+let fields ?(spec = Bson.Null) p =
+  let own () = Option.map (List.append (Projection.entered p)) (Expr.paths spec) in
+  let reads = match Projection.paths p with None when Projection.fate p "" = Stays -> own () | reads -> reads in
+  { apply = Projection.apply p; fate = Projection.fate p; reads; copied = (if Projection.copies p then Some p else None) }
 
 let root ?vars ?late e =
   let value = Expr.compile ?vars ?late e in
@@ -21,7 +18,7 @@ let root ?vars ?late e =
     | Document _ as doc -> doc
     | v -> refuse 40228 "'newRoot' expression must evaluate to an object, but resulting value was: %s" (Bson.brief (Fold.or_null v))
   in
-  { apply; keeps = Fun.const false; reads = Expr.paths e; copied = None }
+  { apply; fate = Fun.const Projection.Goes; reads = Expr.paths e; copied = None }
 
 let unset : Bson.t -> string list = function
   | String name -> [ name ]
@@ -32,15 +29,14 @@ let unset : Bson.t -> string list = function
 (* What is made of a document has its score. *)
 let scored (vars : Vars.t) change =
   if vars.meta <> Scores then change
-  else { change with apply = (fun doc -> Scored.carry doc (change.apply doc)); keeps = (fun name -> name == Scored.field || change.keeps name) }
+  else { change with apply = (fun doc -> Scored.carry doc (change.apply doc)); fate = (fun name -> if name == Scored.field then Stays else change.fate name) }
 
 let change ?(vars = Vars.none) ?late name spec =
-  let names spec = List.map fst (Bson.fields spec) in
   match name with
-  | "$project" -> Some (scored vars (fields ~spec (Projection.project ~vars ?late spec) ~changed:(inside (names spec))))
+  | "$project" -> Some (scored vars (fields ~spec (Projection.project ~vars ?late spec)))
   (* a field that is there keeps its place *)
-  | "$addFields" | "$set" -> Some (fields ~spec (Projection.add_fields ~stage:name ~vars ?late spec) ~changed:(names spec))
-  | "$unset" -> let paths = unset spec in Some (fields (Projection.remove paths) ~changed:(inside paths))
+  | "$addFields" | "$set" -> Some (fields ~spec (Projection.add_fields ~stage:name ~vars ?late spec))
+  | "$unset" -> Some (fields (Projection.remove (unset spec)))
   | "$replaceRoot" -> Some (scored vars (root ~vars ?late (need any (read name [ "newRoot" ] spec ~wrong:40229) "newRoot")))
   | "$replaceWith" -> Some (scored vars (root ~vars ?late spec))
   | _ -> None

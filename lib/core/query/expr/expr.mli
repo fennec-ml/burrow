@@ -26,7 +26,7 @@ val run : t -> Bson.t -> Bson.t
     @raise Refused.Refused where MongoDB fails too: a string in [$add], a division by zero. *)
 
 val paths : Bson.t -> string list option
-(** What an expression, or a document of several, reads: all that is at these paths, or {!Path.length_of} one. [None] for the whole document. *)
+(** What an expression, or a document of several, reads: all that is at these paths, or {!Path.kind_of} one. [None] for the whole document. *)
 
 val fields : Bson.t -> string list option
 (** The top-level fields among them. *)

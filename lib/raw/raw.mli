@@ -17,7 +17,8 @@ val find : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> string -> t option
 (** The record with this key. *)
 
 val decode : ?only:string list -> t -> Bson.t
-(** As {!Burrow_core.Codec.decode}, or with these of its fields only. For several documents it is given the names once. *)
+(** As {!Burrow_core.Codec.decode}, or only what is at these paths and on the way there: there all is as it is in the whole document, see
+    {!Burrow_core.Query.Path.type-tree}, and everywhere else can be more than that. For several documents it is given the paths once. *)
 
 val names : string array
 (** The names of fields that came by last, which C makes only once. *)

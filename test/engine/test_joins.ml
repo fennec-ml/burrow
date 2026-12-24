@@ -145,8 +145,8 @@ let%test_unit "what is another one each time" =
 let asked pipeline =
   let times = ref [] in
   let run ~vars _ ?asked _ stages (_ : Query.Output.writing) =
-    let only = Aggregate.fields (Aggregate.part ?asked ~vars stages) in
-    times := Option.fold ~none:"all" ~some:(fun names -> String.concat " " (List.sort_uniq String.compare names)) only :: !times
+    let said path = String.concat "." (List.map (fun name -> if Query.Path.kind_of "" = "." ^ name then "?" else name) (String.split_on_char '.' path)) in
+    times := Option.fold ~none:"all" ~some:(fun paths -> String.concat " " (List.map said paths)) (Aggregate.paths (Aggregate.part ?asked ~vars stages)) :: !times
   in
   ignore (Aggregate.run ~host:{ Aggregate.nobody with run } (Aggregate.compile (List.map (parsed ~at:"found") pipeline)) (List.to_seq (List.filteri (fun n _ -> n < 2) mines)));
   String.concat ", " (List.rev !times)
@@ -155,14 +155,14 @@ let%test_unit "and no more than that" =
   let by_k = List.hd joins in
   let is what expected stages = check_eq what ~show:Fun.id ~expected ~got:(asked stages) in
   is "they come out" "all" [ by_k ];
-  is "one field" "k v" [ by_k; {|{"$group": {"_id": "$@.v.x"}}|} ];
+  is "one field" "k v.x" [ by_k; {|{"$group": {"_id": "$@.v.x"}}|} ];
   is "one by one" "k name" [ by_k; {|{"$unwind": "$@"}|}; {|{"$project": {"@.name": 1}}|} ];
-  is "what is in one of them" "k parts" [ by_k; {|{"$unwind": "$@"}|}; {|{"$unwind": "$@.parts"}|}; {|{"$sortByCount": "$@.parts.a"}|} ];
+  is "what is in one of them" "k parts.? parts.a" [ by_k; {|{"$unwind": "$@"}|}; {|{"$unwind": "$@.parts"}|}; {|{"$sortByCount": "$@.parts.a"}|} ];
   is "how many there are" "k" [ by_k; {|{"$set": {"n": {"$size": "$@"}}}|}; {|{"$unset": "@"}|} ];
   is "whether there is one" "k" [ by_k; {|{"$match": {"@": {"$size": 0}}}|}; {|{"$count": "n"}|} ];
   is "all of each" "all" [ by_k; {|{"$group": {"_id": "$k", "them": {"$push": "$@"}}}|} ];
   is "one of them" "all" [ by_k; {|{"$match": {"@.0.name": "n1"}}|}; {|{"$count": "n"}|} ];
-  is "without a part" "all" [ by_k; {|{"$unset": "@.v"}|}; {|{"$group": {"_id": "$@.name"}}|} ];
+  is "without a part" "k name" [ by_k; {|{"$unset": "@.v"}|}; {|{"$group": {"_id": "$@.name"}}|} ];
   is "a pipeline that says so" "_id k name" [ {|{"$lookup": {"from": "others", "localField": "k", "foreignField": "k", "pipeline": [{"$project": {"name": 1}}], "as": "@"}}|} ];
-  is "a way through them" "_id k next v" [ List.nth joins 7; {|{"$group": {"_id": "$@.v.x"}}|} ];
-  is "a join behind a join" "k next, name v" [ by_k; {|{"$lookup": {"from": "others", "localField": "@.next", "foreignField": "v.x", "as": "more"}}|}; {|{"$group": {"_id": "$more.name"}}|} ]
+  is "a way through them" "_id k next v.x" [ List.nth joins 7; {|{"$group": {"_id": "$@.v.x"}}|} ];
+  is "a join behind a join" "k next, name v.x" [ by_k; {|{"$lookup": {"from": "others", "localField": "@.next", "foreignField": "v.x", "as": "more"}}|}; {|{"$group": {"_id": "$more.name"}}|} ]

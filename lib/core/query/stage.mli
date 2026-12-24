@@ -16,7 +16,7 @@ val check_length : Bson.t list -> unit
 
 type change = {
   apply : Bson.t -> Bson.t;
-  keeps : string -> bool;  (** whether a top-level field comes out as it went in *)
+  fate : string -> Projection.fate;  (** what becomes of a top-level field *)
   reads : string list option;  (** the paths that the result depends on, but for what is kept with all other fields *)
   copied : Projection.t option;  (** what does the same, if it only copies: see {!Projection.copies} *)
 }

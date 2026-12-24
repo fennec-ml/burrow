@@ -8,7 +8,7 @@ let key t = copy t.key t.key_size
 
 external held : unit -> int = "burrow_raw_held" [@@noalloc]
 external seed : int -> unit = "burrow_raw_seed" [@@noalloc]
-external decode_bytes : string array -> int -> int -> int -> string list option -> Bson.t = "burrow_raw_decode"
+external decode_bytes : string array -> int -> int -> int -> Query.Path.tree -> Bson.t = "burrow_raw_decode"
 external passes : Query.Selector.test -> t -> int = "burrow_raw_passes" [@@noalloc]
 
 (* the names of fields that came by last, so that each is made once; the length has to be a power of two *)
@@ -16,20 +16,17 @@ let names = Array.make 2048 ""
 let () = seed (Random.State.bits (Random.State.make_self_init ()))
 
 (* C answers with null, which no document is, if it does not know better than Codec. *)
-let read only t =
-  match (decode_bytes names t.at t.size 3 only, only) with
-  | Null, None -> Codec.decode (document t)
-  | Null, Some only -> Codec.decode_fields only (document t)
-  | doc, _ -> doc
+let read tree codec t = match decode_bytes names t.at t.size 3 tree with Null -> codec (document t) | doc -> doc
 
 (* C goes through the names for each field, and has a bit for each. If they are many it is faster to read everything and to ask a table. *)
 let decode ?only =
-  match only with
-  | Some names when List.compare_length_with names 64 > 0 ->
+  match Option.map Query.Path.tops only with
+  | None -> read All Codec.decode
+  | Some tops when List.compare_length_with tops Query.Path.few <= 0 -> read (Query.Path.tree (Option.get only)) (Codec.decode_fields tops)
+  | Some tops ->
     let wanted = Hashtbl.create 256 in
-    List.iter (fun name -> Hashtbl.replace wanted name ()) names;
-    fun t -> Bson.Document (List.filter (fun (name, _) -> Hashtbl.mem wanted name) (Bson.fields (read None t)))
-  | only -> read only
+    List.iter (fun name -> Hashtbl.replace wanted name ()) tops;
+    fun t -> Bson.Document (List.filter (fun (name, _) -> Hashtbl.mem wanted name) (Bson.fields (read All Codec.decode t)))
 
 (* Codec knows documents only *)
 let as_field kind bytes =
@@ -75,6 +72,6 @@ let test matcher =
 let ask test raw = match passes test raw with 0 -> Some false | 1 -> Some true | _ -> None
 
 let value ~at ~size ~kind =
-  match decode_bytes names at size kind None with
+  match decode_bytes names at size kind All with
   | Null when kind <> 0 -> ( match Codec.decode (as_field kind (copy at size)) with Document [ (_, v) ] -> v | _ -> Null)
   | v -> v
