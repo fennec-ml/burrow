@@ -62,3 +62,24 @@ let%test "what is no number has always the same bits" =
   let others = List.map Int64.float_of_bits [ 0x7ff8_0000_0000_0001L; 0xfff8_0000_0000_0000L ] in
   let ways = [ [ infinity; neg_infinity ]; [ neg_infinity; infinity; 1. ]; others; List.rev others; [ infinity; neg_infinity; nan ]; [ nan; infinity; neg_infinity ] ] in
   List.for_all (fun numbers -> of_ numbers = 0x7ff8_0000_0000_0000L) ways
+
+external decimal_sum : float array -> bool -> string -> string = "burrow_test_decimal_sum"
+
+let%test_unit "with decimals among them they come to the same digits" =
+  Random.init 33;
+  let bytes (d : Decimal.t) = Codec.decimal_bytes d in
+  for _ = 1 to 100_000 do
+    let name, _, number = kinds.(Random.int (Array.length kinds)) in
+    let numbers = Array.init (1 + Random.int 6) (fun _ -> number ()) and exact = Random_numbers.any_decimal () in
+    let are_whole = Array.for_all (fun x -> Float.is_integer x && Float.abs x < 9e18) numbers in
+    let there = Query.Total.floats () and n = Array.length numbers in
+    Array.iter (Query.Total.add_float there) numbers;
+    let expected ~doubles = Query.Total.(sum (given there ~ints:(n - doubles) ~longs:0 ~doubles ~decimals:1 ~exact)) in
+    let is are_doubles =
+      let expected = expected ~doubles:(if are_doubles then n else 0) in
+      if decimal_sum numbers are_doubles (bytes exact) <> bytes (Bson.decimal expected) then
+        fail (Printf.sprintf "%s, %d of them and %s: not %s" name n (Decimal.to_string exact) (Bson.to_string expected))
+    in
+    is true;
+    if are_whole then is false
+  done

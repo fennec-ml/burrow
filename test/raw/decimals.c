@@ -16,14 +16,15 @@ static value bytes_of(const decimal *d) {
 }
 
 value burrow_test_read_decimal(value v) { const decimal d = decimal_in(v); return bytes_of(&d); }
-value burrow_test_add_decimals(value a, value b) { const decimal d = add_decimals(decimal_in(a), decimal_in(b)); return bytes_of(&d); }
 
-/* or none, if C leaves it to OCaml */
-static value bytes_if(int is_known, const decimal *d) { return is_known ? bytes_of(d) : caml_alloc_string(0); }
-value burrow_test_multiply_decimals(value a, value b) { decimal d; const int is_known = multiply_decimals(decimal_in(a), decimal_in(b), &d); return bytes_if(is_known, &d); }
-value burrow_test_divide_decimals(value a, value b) { decimal d; const int is_known = divide_decimals(decimal_in(a), decimal_in(b), &d); return bytes_if(is_known, &d); }
-value burrow_test_rest_of_decimals(value a, value b) { decimal d; const int is_known = rest_of_decimals(decimal_in(a), decimal_in(b), &d); return bytes_if(is_known, &d); }
+#define OF_TWO(name, compute) value name(value a, value b) { const decimal d = compute(decimal_in(a), decimal_in(b)); return bytes_of(&d); }
+OF_TWO(burrow_test_add_decimals, add_decimals)
+OF_TWO(burrow_test_multiply_decimals, multiply_decimals)
+OF_TWO(burrow_test_divide_decimals, divide_decimals)
+OF_TWO(burrow_test_rest_of_decimals, rest_of_decimals)
+
 value burrow_test_decimal_of_double(value f) { const decimal d = decimal_of_double(Double_val(f)); return bytes_of(&d); }
+value burrow_test_decimal_nearest_to(value f) { const decimal d = decimal_nearest_to(Double_val(f)); return bytes_of(&d); }
 
 value burrow_test_decimal_to_places(value v, value places, value how) {
   const decimal d = decimal_to_places(decimal_in(v), Int_val(places), (enum rounding)Int_val(how));

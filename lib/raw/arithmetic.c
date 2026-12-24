@@ -114,7 +114,7 @@ static slot product_with_others(desk *f, const node *n, uint64_t i) {
     if (v.type == DECIMAL || product.type == DECIMAL) {
       const decimal by = decimal_in(&v);
       if (k == 0) d = by;
-      else if (!multiply_decimals(product.type == DECIMAL ? d : decimal_in(&product), by, &d)) return odd_value;
+      else d = multiply_decimals(product.type == DECIMAL ? d : decimal_in(&product), by);
       product.type = DECIMAL;
       continue;
     }
@@ -185,16 +185,18 @@ static int is_zero(const slot *v) {
 }
 
 static slot divide(desk *f, const node *n, const slot *a, const slot *b) {
-  decimal d;
   if (!is_a_number(a) || !is_a_number(b) || is_zero(b)) return odd_value;
   if (a->type != DECIMAL && b->type != DECIMAL) return real_number(real_of(a) / real_of(b));
-  return divide_decimals(decimal_in(a), decimal_in(b), &d) ? decimal_number(f, n->level, &d) : odd_value;
+  const decimal d = divide_decimals(decimal_in(a), decimal_in(b));
+  return decimal_number(f, n->level, &d);
 }
 
 static slot rest_of_division(desk *f, const node *n, const slot *a, const slot *b) {
-  decimal d;
   if (!is_a_number(a) || !is_a_number(b) || is_zero(b)) return odd_value;
-  if (a->type == DECIMAL || b->type == DECIMAL) return rest_of_decimals(decimal_in(a), decimal_in(b), &d) ? decimal_number(f, n->level, &d) : odd_value;
+  if (a->type == DECIMAL || b->type == DECIMAL) {
+    const decimal d = rest_of_decimals(decimal_in(a), decimal_in(b));
+    return decimal_number(f, n->level, &d);
+  }
   if (a->type == DOUBLE || b->type == DOUBLE) return real_number(fmod(real_of(a), real_of(b)));
   return whole_number(b->whole == -1 ? 0 : a->whole % b->whole, a->type == INT64 || b->type == INT64);
 }

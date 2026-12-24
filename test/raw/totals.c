@@ -28,3 +28,14 @@ value burrow_test_add_at_once(value before, value numbers) {
   Store_field(all, 2, Val_bool(could));
   CAMLreturn(all);
 }
+
+/* What these numbers, some of which are doubles or none, come to with decimals that already come to [exact], in 16 bytes. */
+value burrow_test_decimal_sum(value numbers, value are_doubles, value exact) {
+  decimals d = { .sum = decimal_at((bytes)String_val(exact)), .numbers = 1 };
+  total t = { .doubles = Bool_val(are_doubles), .decimals = &d };
+  for (uint32_t i = 0; i < Wosize_val(numbers) / Double_wosize; i++) add_double(&t, Double_flat_field(numbers, i));
+  const decimal sum = decimal_sum_in(&t);
+  uint8_t to[16];
+  put_decimal(to, &sum);
+  return caml_alloc_initialized_string(16, (const char *)to);
+}

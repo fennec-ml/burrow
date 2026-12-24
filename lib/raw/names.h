@@ -62,6 +62,7 @@
 #define compare_decimals burrow_compare_decimals
 #define compare_with_double burrow_compare_with_double
 #define decimal_at burrow_decimal_at
+#define decimal_nearest_to burrow_decimal_nearest_to
 #define decimal_of_double burrow_decimal_of_double
 #define decimal_of_long burrow_decimal_of_long
 #define decimal_of_text burrow_decimal_of_text

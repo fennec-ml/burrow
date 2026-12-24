@@ -56,12 +56,15 @@ static inline slot sum_in(const total *t) {
   return (slot){ .type = is_long ? INT64 : INT32, .size = is_long ? 8 : 4, .whole = n };
 }
 
-/* The same with its decimals, if there are any. 0 if only OCaml knows: of doubles among them 34 digits count. */
-static inline int decimal_sum_in(const total *t, decimal *sum) {
-  if (t->doubles || !(t->sum < 0x1p100 && t->sum > -0x1p100)) return 0;
-  const __int128 whole = (__int128)t->sum + (__int128)t->lost;
-  *sum = add_decimals(t->decimals->sum, (decimal){ .digits = (wide)(whole < 0 ? -whole : whole), .is_negative = whole < 0 });
-  return 1;
+/* The same with its decimals, of which there are some. Whole numbers are what they are, and of doubles, and of what they have lost, 34 digits count. */
+static inline decimal decimal_sum_in(const total *t) {
+  const double sum = double_in(t);
+  decimal others;
+  if (!t->doubles && sum < 0x1p100 && sum > -0x1p100) {
+    const __int128 whole = (__int128)t->sum + (__int128)t->lost;
+    others = (decimal){ .digits = (wide)(whole < 0 ? -whole : whole), .is_negative = whole < 0 };
+  } else others = sum - sum == 0 ? add_decimals(decimal_nearest_to(sum), decimal_nearest_to(t->lost)) : decimal_of_double(sum);
+  return add_decimals(t->decimals->sum, others);
 }
 
 /* Many doubles for one total, without counting them. The first one does nothing and is 0 if they have to be added one after the other. */

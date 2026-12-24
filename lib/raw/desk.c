@@ -43,9 +43,9 @@ slot decimal_number(desk *f, int level, const decimal *d) {
 }
 
 slot total_number(desk *f, int level, const total *t, int is_mean) {
-  decimal sum;
   if (!t->decimals) return !is_mean ? sum_in(t) : t->numbers ? real_number(double_in(t) / (double)t->numbers) : null_value;
-  if (!decimal_sum_in(t, &sum) || (is_mean && !divide_decimals(sum, decimal_of_long((int64_t)(t->numbers + t->decimals->numbers)), &sum))) return odd_value;
+  decimal sum = decimal_sum_in(t);
+  if (is_mean) sum = divide_decimals(sum, decimal_of_long((int64_t)(t->numbers + t->decimals->numbers)));
   return decimal_number(f, level, &sum);
 }
 
