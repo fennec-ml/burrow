@@ -10,7 +10,7 @@
  (foreign_stubs
   (language c)
   (names among apart area arithmetic asked beside between calculate column columns compare condition decimal decode desk filling filter formula found gather
-   gathered group held helpers key keys lines logic many near order outside path pieces place polygon portion scan sent shown sort total unwritten)
+   gathered group held helpers key keys lines logic many near order outside path pieces piles place polygon portion scan sent shown sort total unwritten)
   (include_dirs ../lmdb)
   ; products are rounded before they are added to something: see unfused.mli
   (flags

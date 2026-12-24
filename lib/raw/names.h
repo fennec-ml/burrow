@@ -129,6 +129,15 @@
 #define values_at burrow_values_at
 #define values_in_part burrow_values_in_part
 #define values_inside burrow_values_inside
+/* piles.h */
+#define begin_piles burrow_begin_piles
+#define cut_pile burrow_cut_pile
+#define forget_piles burrow_forget_piles
+#define is_to_be_cut burrow_is_to_be_cut
+#define leave_texts burrow_leave_texts
+#define next_in_order burrow_next_in_order
+#define pile_with_room burrow_pile_with_room
+#define widen_piles burrow_widen_piles
 /* desk.h, formula.h */
 #define compute burrow_compute
 #define compute_choice burrow_compute_choice

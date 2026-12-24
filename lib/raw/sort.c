@@ -1,9 +1,5 @@
-/* Sorting the documents of a scan. Of each only the key is kept, and where it lies. They are sorted in piles, and those are
-   merged when they are asked for, so that no call takes long, however many there are. If only the first so many are wanted, a
-   pile is cut to them when it is full, and what comes after the last of them is not even added.
-
-   A text is a key with the id of its document, so that those with equal keys come by their ids, and one page after the other shows each
-   of them once. Behind it is its item.
+/* Sorting the documents of a scan. Of each only the key is kept, and where it lies. A text is a key with the id of its document, so that those with equal keys
+   come by their ids, and one page after the other shows each of them once. Behind it is its item.
 
    An entry of an index can have the whole key. Then its document is not fetched before it is given, unless it has to say whether it counts at all: that
    is asked before a pile is cut, of the first ones first, and of no more than it takes to know those that are wanted. If all of a pile are too few, it is
@@ -18,22 +14,15 @@
 #include "collate.h"
 #include "held.h"
 #include "key.h"
-#include "lines.h"
-#include "queue.h"
+#include "piles.h"
 #include "scan.h"
-
-typedef struct { buffer texts; line *lines, first; uint32_t count, room, at; } pile; /* first: of those that are left, from [at] on */
 
 typedef struct {
   taker taker; /* the first of all, for this is what the scan knows */
-  size_t wanted, most, taken; /* most: in a pile */
-  pile *piles; /* the last one is being filled */
-  size_t count, room;
-  size_t open, seen; /* so many in that one have not said yet whether they count, and so many entries came by */
-  int merging, bounded, asks_all; /* bounded: nothing after [last] counts, which is in the last pile */
-  line last;
-  buffer other; /* where the texts of that go next */
-  MDB_txn *txn; /* and where the documents are */
+  piles piles;
+  size_t taken, open, seen; /* open: so many in the pile that is being filled have not said yet whether they count; seen: so many entries came by */
+  int asks_all;
+  MDB_txn *txn; /* where the documents are */
   MDB_dbi records;
   finder finder;
   uint32_t together; /* so many of them are fetched at once */
@@ -44,100 +33,30 @@ typedef struct {
 
 #define Sort_val(v) ((sort *)Nativeint_val(v))
 
-enum { PILE = 4096, FEW = 8, MOST_CUT = 32768, MOST_BYTES = 1 << 26 };
-
-/* ---- piles ------------------------------------------------------------------------------------------------ */
-
-static void drop(pile *p) { free(p->texts.at); free(p->lines); }
-
 static inline item item_of_line(const pile *p, const line *l) {
   item i;
   memcpy(&i, p->texts.at + l->at + l->size, sizeof i);
   return i;
 }
 
-/* leaves the first so many, whose texts move together; false without memory, as all of these */
-static int leave(sort *s, pile *p, size_t count) {
-  buffer *b = &s->other, old = p->texts;
-  b->size = 0;
-  p->count = (uint32_t)count;
-  for (line *l = p->lines; l < p->lines + count; l++) {
-    if (!put(b, old.at + l->at, l->size + sizeof(item))) return 0;
-    *l = line_of(b->at, b->size - l->size - sizeof(item), l->size);
-  }
-  p->texts = *b;
-  s->other = old;
-  return 1;
-}
-
-/* Where so many have to be asked until those are known that are wanted, a pile has room for four times as many: it is full when there are four times as many in all. */
-static void widen(sort *s, size_t asked) {
-  const size_t most = asked < FEW ? 4 * FEW : asked < MOST_CUT / 2 ? 4 * asked : 2 * MOST_CUT;
-  if (most > s->most) s->most = most;
-}
-
-/* Only those that are wanted, which are the first of its lines, with the last of them behind the others. The next time it is worth it when there are twice as many. */
-static int cut(sort *s, pile *p) {
-  const size_t most = 2 * s->wanted > FEW ? 2 * s->wanted : FEW;
-  if (!leave(s, p, s->wanted)) return 0;
-  s->bounded = 1;
-  s->last = p->lines[s->wanted - 1];
-  if (s->most < most) s->most = most;
-  return 1;
-}
-
-/* Where the next one goes: the last pile, or a new one. If some have to be asked before that is cut, it takes more than it should until then. */
+/* Where the next one goes. If some have to be asked before that pile is cut, it takes more than it should until then. */
 static pile *with_room(sort *s) {
-  pile *p = s->count ? &s->piles[s->count - 1] : NULL;
-  if (p && (p->count >= s->most || p->texts.size > MOST_BYTES)) {
-    const int is_cut = s->wanted <= MOST_CUT && p->count >= (s->bounded ? 2 * s->wanted : s->wanted);
-    if (is_cut && s->open) s->taker.has_enough = 1;
-    else if (!is_cut) {
-      sort_lines(p->texts.at, p->lines, p->count);
-      p = NULL;
-    } else {
-      first_lines(p->texts.at, p->lines, p->count, s->wanted);
-      if (!cut(s, p)) return NULL;
-      if (s->asks_all) s->asks_all = 0, widen(s, s->seen);
-    }
-  }
-  if (!p) {
-    if (s->count == s->room) {
-      pile *more = realloc(s->piles, (2 * s->room + 4) * sizeof(pile));
-      if (!more) return NULL;
-      s->piles = more;
-      s->room = 2 * s->room + 4;
-    }
-    p = &s->piles[s->count++];
-    *p = (pile){ .count = 0 };
-    s->open = 0;
-    s->bounded = s->wanted == 0; /* by a text that has no bytes: nothing is before that */
-  }
-  if (p->count == p->room) {
-    uint32_t room = p->room ? 4 * p->room : FEW;
-    line *more = realloc(p->lines, room * sizeof(line));
-    if (!more) return NULL;
-    p->lines = more;
-    p->room = room;
-  }
+  pile *p = open_pile(&s->piles);
+  if (p) return p;
+  const int is_cut = is_to_be_cut(&s->piles), waits = is_cut && s->open;
+  if (waits) s->taker.has_enough = 1;
+  if (!(p = pile_with_room(&s->piles, waits))) return NULL;
+  if (is_cut && !waits && s->asks_all) s->asks_all = 0, widen_piles(&s->piles, s->seen);
+  if (p->count == 0) s->open = 0;
   return p;
 }
 
 /* the key of a document is at the end of the texts, from there on */
 static int add(sort *s, pile *p, size_t from, const item *found) {
-  buffer *b = &p->texts;
+  const int counts = add_text(&s->piles, p, from, found->key.mv_data, found->key.mv_size, found, sizeof *found);
   s->taken++;
-  if (!s->bounded || first_eight(b->at + from, b->size - from) <= s->last.start) {
-    if (!put(b, found->key.mv_data, found->key.mv_size)) return 0;
-    line l = line_of(b->at, from, b->size - from);
-    if (!s->bounded || is_before(b->at, &l, b->at, &s->last)) {
-      p->lines[p->count++] = l;
-      s->open += !found->sure;
-      return put(b, found, sizeof(item)) && b->size <= UINT32_MAX;
-    }
-  }
-  b->size = from;
-  return 1;
+  s->open += counts > 0 && !found->sure;
+  return counts >= 0;
 }
 
 /* ---- what goes in ------------------------------------------------------------------------------------------ */
@@ -151,16 +70,17 @@ static inline uint64_t least_with(bytes p, size_t size, bytes end, uint8_t turn)
 /* whether all texts with this beginning come after the last one that counts */
 static int is_behind(const sort *s, const buffer *b, size_t from) {
   const size_t size = b->size - from;
-  return s->bounded && memcmp(b->at + from, b->at + s->last.at, size < s->last.size ? size : s->last.size) > 0;
+  const line *last = &s->piles.last;
+  return s->piles.bounded && memcmp(b->at + from, b->at + last->at, size < last->size ? size : last->size) > 0;
 }
 
 /* Whether the first field says that already. Of many nearly all are behind those that are wanted, so only as much is read as it takes for this. */
 static inline int comes_after(const sort *s, const entry *e, const sort_key *key, size_t whole) {
   const int first = key->field[0].at;
   bytes p = (bytes)e->key.mv_data + key->from, end = (bytes)e->key.mv_data + e->key.mv_size, next;
-  if (!s->bounded || first < 0 || e->key.mv_size >= whole) return 0;
+  if (!s->piles.bounded || first < 0 || e->key.mv_size >= whole) return 0;
   for (int i = key->known; i < first; i++) if (!(p = behind(p, end, key->turned[i]))) return 0;
-  return (next = behind(p, end, key->turned[first])) && least_with(p, next - p, end, key->field[0].turn) > s->last.start;
+  return (next = behind(p, end, key->turned[first])) && least_with(p, next - p, end, key->field[0].turn) > s->piles.last.start;
 }
 
 /* the text of an entry, unless one of its values has lost its end, or it has not all of the key and may be one of the first */
@@ -192,14 +112,14 @@ static enum taken take_in(sort *s, const entry *e, const sort_key *key, size_t w
     s->taken += taken != NEEDED;
     return taken;
   }
-  if (!e->sure) widen(s, s->wanted);
+  if (!e->sure) widen_piles(&s->piles, s->piles.wanted);
   return add(s, p, from, &(item){ id, { 0, NULL }, e->sure }) ? TAKEN : NO_ROOM;
 }
 
 static enum taken take_entry(taker *by, const entry *e, const sort_key *key, size_t whole) {
   sort *s = (sort *)by;
   s->seen++;
-  if (key->is_whole ? s->asks_all && !e->sure : !s->bounded) return NEEDED;
+  if (key->is_whole ? s->asks_all && !e->sure : !s->piles.bounded) return NEEDED;
   if (!comes_after(s, e, key, whole)) return take_in(s, e, key, whole);
   s->taken++;
   return key->leads ? BEHIND : TAKEN;
@@ -210,17 +130,13 @@ value burrow_sort_create(value wanted) {
   if (!s) caml_raise_out_of_memory();
   s->taker = (taker){ take_entry, 0, AT_FIRST, AT_FIRST };
   s->together = AT_FIRST;
-  s->wanted = Long_val(wanted);
-  s->most = s->wanted > MOST_CUT ? PILE : s->wanted > 0 ? s->wanted : 1;
+  begin_piles(&s->piles, Long_val(wanted), sizeof(item));
   return caml_copy_nativeint((intnat)s);
 }
 
 value burrow_sort_close(value v) {
-  sort *s = Sort_val(v);
-  for (size_t i = 0; i < s->count; i++) drop(&s->piles[i]);
-  free(s->piles);
-  free(s->other.at);
-  free(s);
+  forget_piles(&Sort_val(v)->piles);
+  free(Sort_val(v));
   return Val_unit;
 }
 
@@ -245,18 +161,19 @@ static void look_at(sort *s, item *some, uint32_t n, value test, enum answer *co
 
 /* On with a full pile, for so many steps. What only OCaml can say goes to the items. It is to be called again if the pile is full still. */
 static void settle(sort *s, value test, items *left, size_t until) {
-  pile *p = &s->piles[s->count - 1];
+  const size_t wanted = s->piles.wanted;
+  pile *p = last_pile(&s->piles);
   uint32_t known = 0, at = 0, steps = 0;
-  const uint32_t few = s->wanted < AT_FIRST ? (uint32_t)s->wanted : AT_FIRST;
+  const uint32_t few = wanted < AT_FIRST ? (uint32_t)wanted : AT_FIRST;
   size_t work = 0, size = 0;
   sort_lines(p->texts.at, p->lines, p->count);
-  while (known < s->wanted && at < p->count && left->count < left->room && size < BYTES && steps + work / A_STEP < until) {
+  while (known < wanted && at < p->count && left->count < left->room && size < BYTES && steps + work / A_STEP < until) {
     item some[MOST_TOGETHER];
     enum answer counts[MOST_TOGETHER];
     uint32_t place[MOST_TOGETHER], n = 0, to = at;
     const uint32_t room = left->room - left->count, most = room < s->together ? room : s->together;
     /* as many as are missing, and if one has to be fetched, a few */
-    for (size_t missing = s->wanted - known, enough = so_many_for(missing, s->asked_of, s->counted); to < p->count && n < most && (n < enough || (n > 0 && n < few)); to++) {
+    for (size_t missing = wanted - known, enough = so_many_for(missing, s->asked_of, s->counted); to < p->count && n < most && (n < enough || (n > 0 && n < few)); to++) {
       const item it = item_of_line(p, &p->lines[to]);
       if (!it.sure) some[n] = it, place[n++] = to;
       else if (missing > 0) enough = --missing > 0 ? so_many_for(missing, s->asked_of, s->counted) : 0;
@@ -277,14 +194,14 @@ static void settle(sort *s, value test, items *left, size_t until) {
     steps += n;
   }
   int done;
-  if (known >= s->wanted) widen(s, at), done = cut(s, p);
+  if (known >= wanted) widen_piles(&s->piles, at), done = cut_pile(&s->piles);
   else if (at == p->count) {
-    done = leave(s, p, known);
+    done = leave_texts(&s->piles, known);
     s->asks_all = 1;
-    s->most = s->wanted;
+    s->piles.most = wanted;
   } else {
     memmove(&p->lines[known], &p->lines[at], (p->count - at) * sizeof(line));
-    if (!leave(s, p, known + p->count - at)) caml_raise_out_of_memory();
+    if (!leave_texts(&s->piles, known + p->count - at)) caml_raise_out_of_memory();
     return;
   }
   if (!done) caml_raise_out_of_memory();
@@ -294,7 +211,8 @@ static void settle(sort *s, value test, items *left, size_t until) {
 
 /* Whether there are more than are wanted, and some of them have not said yet whether they count. */
 static int is_full(const sort *s, const scan *from) {
-  return s->taker.has_enough || (s->open > 0 && scan_is_over(from) && s->count == 1 && s->wanted <= MOST_CUT && s->wanted < s->piles->count);
+  const piles *p = &s->piles;
+  return s->taker.has_enough || (s->open > 0 && scan_is_over(from) && p->count == 1 && p->wanted <= MOST_CUT && p->wanted < last_pile(p)->count);
 }
 
 value burrow_sort_full(value v, value from) { return Val_bool(is_full(Sort_val(v), scan_of(from))); }
@@ -322,7 +240,7 @@ value burrow_sort_take(value v, value from, value test, value order, value most)
   if (key && (s->asks_all || !key->is_whole)) {
     const pile *p = with_room(s);
     if (!p) caml_raise_out_of_memory();
-    const size_t enough = s->most - p->count + (s->bounded ? s->brought / 8 : 0);
+    const size_t enough = s->piles.most - p->count + (s->piles.bounded ? s->brought / 8 : 0);
     if (enough < wanted) wanted = (uint32_t)enough;
   }
   check(next_entries(scan_of(from), test, wanted, steps, &s->taker));
@@ -359,57 +277,25 @@ value burrow_sort_fetched(value v) { return Val_long(Sort_val(v)->fetched); }
 value burrow_sort_sure(value v) {
   const sort *s = Sort_val(v);
   size_t n = 0;
-  for (size_t i = 0; i < s->count; i++) n += s->piles[i].count;
+  for (size_t i = 0; i < s->piles.count; i++) n += s->piles.all[i].count;
   return Val_long(n - s->open);
 }
 
 /* ---- the result -------------------------------------------------------------------------------------- */
 
-static int before(const void *a, const void *b) {
-  const pile *p = a, *q = b;
-  return is_before(p->texts.at, &p->first, q->texts.at, &q->first);
+static int next_item(sort *s, item *next) {
+  const bytes its = next_in_order(&s->piles);
+  if (its) memcpy(next, its, sizeof *next);
+  return its != NULL;
 }
 
-/* false if there is no other, as in a pile whose documents were all left to OCaml */
-static int go_on(pile *p) {
-  if (p->at == p->count) return 0;
-  p->first = line_of(p->texts.at, p->lines[p->at].at, p->lines[p->at].size);
-  p->at++;
-  return 1;
-}
-
-/* the piles, of which the last one is not sorted yet, become a queue */
-static void begin_to_merge(sort *s) {
-  size_t piles = s->count;
-  if (s->merging) return;
-  if (piles) sort_lines(s->piles[piles - 1].texts.at, s->piles[piles - 1].lines, s->piles[piles - 1].count);
-  s->count = 0;
-  for (size_t i = 0; i < piles; i++) {
-    pile p = s->piles[i];
-    if (go_on(&p)) rise(s->piles, s->count++, sizeof p, &p, before);
-    else drop(&p);
-  }
-  s->merging = 1;
-}
-
-static item next_of_all(sort *s) {
-  pile p = s->piles[0];
-  const item found = item_of_line(&p, &p.first);
-  if (!go_on(&p)) {
-    drop(&p);
-    p = s->piles[--s->count];
-  }
-  sink(s->piles, s->count, sizeof p, &p, before);
-  return found;
-}
-
-value burrow_sort_ended(value v) { return Val_bool(Sort_val(v)->merging && Sort_val(v)->count == 0); }
+value burrow_sort_ended(value v) { return Val_bool(are_over(&Sort_val(v)->piles)); }
 
 value burrow_sort_skip(value v, value most) {
   sort *s = Sort_val(v);
+  item skipped;
   long n = 0;
-  begin_to_merge(s);
-  for (; n < STEPS && n < Long_val(most) && s->count; n++) next_of_all(s);
+  while (n < STEPS && n < Long_val(most) && next_item(s, &skipped)) n++;
   return Val_long(n);
 }
 
@@ -421,15 +307,14 @@ value burrow_sort_next(value v, value test, value most, value steps_, value only
   const uint32_t all = Long_val(most) < GIVEN ? (uint32_t)Long_val(most) : GIVEN;
   uint32_t n = 0;
   size_t work = 0, size = 0;
-  begin_to_merge(s);
   /* unless entries came by, all of them have their documents, and count */
-  if (Bool_val(only_keys) || s->seen == 0) while (n < all && s->count) found[n++] = next_of_all(s);
-  for (uint32_t steps = 0; n < all && s->count && size < BYTES && steps + work / A_STEP < until;) {
+  if (Bool_val(only_keys) || s->seen == 0) while (n < all && next_item(s, &found[n])) n++;
+  for (uint32_t steps = 0; n < all && !are_over(&s->piles) && size < BYTES && steps + work / A_STEP < until;) {
     item *some = &found[n];
     enum answer counts[MOST_TOGETHER];
     /* if nothing is asked of them, all of them are given */
     uint32_t m = 0, at_once = test == Val_none ? so_many_together(s->txn) : s->together;
-    while (m < at_once && n + m < all && s->count) some[m++] = next_of_all(s);
+    while (m < at_once && n + m < all && next_item(s, &some[m])) m++;
     look_at(s, some, m, test, counts, &work, &size);
     for (uint32_t i = 0; i < m; i++) if (counts[i] != NO) found[n++] = some[i];
     steps += m;
