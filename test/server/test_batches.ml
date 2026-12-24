@@ -88,6 +88,55 @@ let%test_unit "some of their fields" =
         [ [ ("a", i 1) ]; [ ("_id", i 0); ("t", Bool true); ("none", i 1) ]; [ ("_id", i 1) ]; [ ("a", i 0) ]; [ ("b.a", i 1) ]; [ ("a", i 1); ("m", s "$a") ];
           [ ("b", i 1); ("a", d [ ("$add", l [ s "$a"; i 1 ]) ]) ]; [ ("_id", i 0); ("a", d [ ("$literal", i 1) ]) ] ])
 
+(* Each of them has all that the document has beside its list, so all of them can be far more than what was read. *)
+let%test_unit "a document that becomes many" =
+  with_client (fun _ run ->
+      let filled k = d [ ("_id", i k); ("l", l (List.init (k * 37 mod 11) i)); ("m", d [ ("t", s (String.make k 't')) ]) ] in
+      let all = List.init 60 filled in
+      insert run "c" all;
+      let also = [ d [ ("$match", d [ ("l", d [ ("$ne", i 3) ]) ]) ]; d [ ("$set", d [ ("n", d [ ("$add", l [ s "$l"; s "$_id" ]) ]) ]) ] ] in
+      let unwound = d [ ("$unwind", s "$l") ] :: also in
+      let expected = Query.Aggregate.(run (compile unwound) (List.to_seq all)) in
+      let aggregate name size = [ ("aggregate", s name); ("pipeline", l unwound); ("cursor", d [ ("batchSize", i size) ]) ] in
+      List.iter
+        (fun size ->
+          let found = batches run "c" (aggregate "c" size) ~more:[ ("batchSize", i size) ] in
+          same (Printf.sprintf "%d at once" size) expected (List.concat found);
+          check "each full but the last" (List.for_all (fun batch -> List.length batch = size) (List.rev (List.tl (List.rev found)))))
+        [ 1; 2; 7; 64; 1000 ];
+      (* by server and client, in megabytes *)
+      let making f =
+        let made () = let minor, promoted, major = Gc.counters () in (minor +. major -. promoted) /. 131072. in
+        let before = made () in
+        let n = List.length (documents "firstBatch" (f ())) in
+        (n, made () -. before)
+      in
+      insert run "large" (List.init 4 (fun k -> d [ ("_id", i k); ("l", l (List.init 100 i)); ("t", s (String.make 1_000_000 't')) ]));
+      let n, made = making (fun () -> run (aggregate "large" 101)) in
+      check_eq "as many as a batch has room for" ~show:string_of_int ~expected:16 ~got:n;
+      check (Printf.sprintf "%.0f MB for 16 of 400" made) (made < 200.);
+      insert run "many" (List.init 100 (fun k -> d [ ("_id", i k); ("l", l (List.init 5000 i)) ]));
+      let n, made = making (fun () -> run (aggregate "many" 101)) in
+      check_eq "one batch" ~show:string_of_int ~expected:101 ~got:n;
+      check (Printf.sprintf "%.0f MB for 101 of 500,000" made) (made < 100.))
+
+(* as a mongod does *)
+let%test_unit "a mistake is told by the batch that comes to it" =
+  with_client (fun _ run ->
+      insert run "c" (List.mapi (fun k values -> d [ ("_id", i k); ("l", l (List.map i values)) ]) [ [ 1; 2; 3 ]; [ 4; 0; 5 ]; [ 6 ] ]);
+      let stages = [ d [ ("$unwind", s "$l") ]; d [ ("$set", d [ ("z", d [ ("$divide", l [ i 12; s "$l" ]) ]) ]) ] ] in
+      let show l = String.concat " " (List.map string_of_int l) in
+      let before (size, expected) =
+        let size = ("batchSize", i size) in
+        let rec go command name found =
+          match run command with
+          | answer -> go [ ("getMore", get "cursor.id" answer); ("collection", s "c"); size ] "nextBatch" (List.length (documents name answer) :: found)
+          | exception Query.Refused.Refused (2, _) -> List.rev found
+        in
+        check_eq "the batches before it" ~show ~expected ~got:(go [ ("aggregate", s "c"); ("pipeline", l stages); ("cursor", d [ size ]) ] "firstBatch" [])
+      in
+      List.iter before [ (1, [ 1; 1; 1; 1 ]); (2, [ 2; 2 ]); (3, [ 3 ]); (4, [ 4 ]); (5, []); (101, []) ])
+
 let%test_unit "a batch has 16 MB, or one document" =
   with_client (fun _ run ->
       let mega = 1024 * 1024 in

@@ -22,14 +22,33 @@ let rec put all n ~docs = function
 let encode docs = List.map Limits.encode_made docs
 let at_a_time = 100
 
-(* what the stages make of so many documents, until there are enough or no more *)
-let through ask from stages ~docs over =
-  let some n = Engine.next ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) from (min at_a_time (docs - n)) in
-  filled (fun all ->
-      let rec go (n, left) =
-        if n >= docs || left <> [] || Engine.at_end from then left else go (put all n ~docs (encode (Aggregate.run stages (List.to_seq (some n)))))
-      in
-      go (put all 0 ~docs over))
+(* What the stages make of some documents, until there are enough or no more. A document can become many, each with all that it has beside what they were made
+   of. So the next one goes through once there is nothing left of the one before it, and what is not sent yet stays as values, which share the rest. A mistake
+   behind a full batch is for who asks for the next one. *)
+let through ask (p : Cursors.piped) ~docs =
+  let some n = Engine.next ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ~bytes:most_bytes p.from (min at_a_time (docs - n)) in
+  let n = ref 0 and over = ref [] in
+  let is_full () = !n >= docs || not (List.is_empty !over) in
+  let fill all =
+    let fits doc = Gathered.put_text all (Limits.encode_made doc) ~bytes:most_bytes && (incr n; true) in
+    let rec from_before = function doc :: rest when not (is_full ()) && fits doc -> from_before rest | rest -> rest in
+    let push doc = if is_full () || not (fits doc) then over := doc :: !over; true in
+    let rec coming () =
+      match p.coming with
+      | _ when is_full () -> Seq.Nil
+      | doc :: rest -> p.coming <- rest; Seq.Cons (doc, coming)
+      | [] when Engine.at_end p.from -> Seq.Nil
+      | [] -> p.coming <- some !n; coming ()
+    in
+    p.over <- from_before p.over;
+    if List.is_empty p.over && not (is_full ()) then begin
+      Option.iter raise p.wrong;
+      (try ignore (Aggregate.run ~into:{ push; finish = ignore } p.through coming) with Refused.Refused _ as e when is_full () -> p.wrong <- Some e);
+      p.over <- List.rev !over
+    end
+  in
+  let some, () = filled fill in
+  (some, List.is_empty p.over && Option.is_none p.wrong && List.is_empty p.coming && Engine.at_end p.from)
 
 (* What comes next, and whether that was the last of it. If there are as many as were asked for MongoDB does not look for more behind
    them: so the cursor goes on, and the batch after it can be empty. *)
@@ -48,9 +67,8 @@ let next ask (source : Cursors.source) ~docs ~wait : Codec.part * bool * _ =
     let some = match (look (), t.again) with None, Some again when wait > 0. -> Running.waiting ask.running (fun () -> again ~seconds:wait look) | some, _ -> some in
     (Raws (Option.value ~default:[] some), t.at_end (), [])
   | Piped p ->
-    let some, over = through ask p.from p.through ~docs p.over in
-    p.over <- over;
-    (Apart some, is_last some (over = [] && Engine.at_end p.from), [])
+    let some, is_over = through ask p ~docs in
+    (Apart some, is_last some is_over, [])
   | Ready r ->
     let some, rest = of_these r.rest in
     r.rest <- rest;

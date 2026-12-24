@@ -929,9 +929,10 @@ let next_list ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~unpack ~size =
     ~encoded:(fun document -> ignore (Reader.list found ~bytes:max_int ~give:unpack ~size [ document ] ~most:1));
   Reader.all_listed found
 
-let next ?tx ?pace ?effort cursor docs =
-  let give = Reader.project ~keep:cursor.keep ?only:cursor.only cursor.q in
-  next_list ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give ~make:Fun.id ~unpack:Codec.decode ~size:(fun _ -> 0)
+let next ?tx ?pace ?effort ?(bytes = max_int) cursor docs =
+  let project = Reader.project ~keep:cursor.keep ?only:cursor.only cursor.q and size = ref 0 in
+  let give ?score (raw : Raw.t) = size := raw.size; project ?score raw in
+  next_list ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make:Fun.id ~unpack:Codec.decode ~size:(fun _ -> !size)
 
 let next_encoded ?tx ?pace ?effort cursor ~docs ~bytes =
   next_list ?tx ?pace ?effort cursor ~docs ~bytes ~give:(Reader.encode cursor.q) ~make:Limits.encode_made ~unpack:Fun.id ~size:String.length

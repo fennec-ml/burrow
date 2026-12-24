@@ -1,9 +1,11 @@
 open Burrow
 open Query
 
+type piped = { from : Engine.cursor; through : Aggregate.t; mutable coming : Bson.t list; mutable over : Bson.t list; mutable wrong : exn option }
+
 type source =
   | Found of { from : Engine.cursor; mutable most : int; by_id : bool }
-  | Piped of { from : Engine.cursor; through : Aggregate.t; mutable over : string list }
+  | Piped of piped
   | Tail of {
       next : pace:(unit -> unit) -> effort:Effort.t -> docs:int -> string list;
       at_end : unit -> bool;

@@ -2,11 +2,18 @@
 
 open Burrow
 
+type piped = {
+  from : Engine.cursor;
+  through : Query.Aggregate.t;
+  mutable coming : Bson.t list;  (** those that were read and have not gone through yet *)
+  mutable over : Bson.t list;  (** what was made of the last one that has, beyond the last batch *)
+  mutable wrong : exn option;  (** and the mistake that is behind these *)
+}
+
 type source =
   | Found of { from : Engine.cursor; mutable most : int; by_id : bool }
       (** documents, read when they are asked for; there can be so many more of them. With one [by_id] a client is told that it is the last. *)
-  | Piped of { from : Engine.cursor; through : Query.Aggregate.t; mutable over : string list }
-      (** the same through stages that take one document after the other, and what they gave beyond the last batch *)
+  | Piped of piped  (** the same through stages that take one document after the other *)
   | Tail of {
       next : pace:(unit -> unit) -> effort:Effort.t -> docs:int -> string list;
       at_end : unit -> bool;

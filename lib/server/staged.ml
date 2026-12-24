@@ -85,7 +85,7 @@ let in_parts (ask : Ask.t) e t =
 let cursor ask e t : Cursors.source =
   match in_parts ask e t with
   | Some (Some first, from, rest) when Aggregate.(is_empty rest || copied rest <> None) -> Cursors.found from ~limit:first.limit first.selector
-  | Some (_, from, rest) -> Piped { from; through = rest; over = [] }
+  | Some (_, from, rest) -> Piped { from; through = rest; coming = []; over = []; wrong = None }
   | None -> Ready { rest = during ask t (fun () -> all_encoded ask e t) }
 
 let read ask e t () =

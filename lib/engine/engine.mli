@@ -432,7 +432,8 @@ val raw_buckets : t -> ?sort:Bson.t -> collection -> cursor
     than it is asked for.
     @param sort [{$natural: -1}] *)
 
-val next : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> int -> Bson.t list
+val next : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?bytes:int -> cursor -> int -> Bson.t list
+(** @param bytes no more than what takes so many where it lies, but one at least *)
 
 val next_encoded : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> docs:int -> bytes:int -> string list
 (** Without a projection they are as they lie on the disk. *)
