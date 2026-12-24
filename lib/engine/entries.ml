@@ -156,10 +156,13 @@ let enter_all catalog (w : work) c (index : Catalog.index) (id, doc, (e : Index.
   List.iter (enter w index ~id ~beside:(Index.beside index.spec (ids w c index) ~id e doc)) e.keys;
   Texts.enter w index ~id doc
 
-(* what one index has of a document *)
+(* What one index has of a document. If that is refused all of the document is told, not only what the index reads. *)
 let of_raw (index : Catalog.index) =
   let decode = decode index in
-  fun raw -> let doc = decode raw in (Raw.key raw, doc, of_record index doc)
+  fun raw ->
+    let doc = decode raw in
+    let entries = try of_record index doc with Refused.Refused _ -> of_record index (Raw.decode raw) in
+    (Raw.key raw, doc, entries)
 
 let enter_again catalog (w : work) c index id =
   let raw = Option.bind (Catalog.table w c) (fun records -> Store.find w.txn records id) in

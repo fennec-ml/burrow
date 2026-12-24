@@ -13,7 +13,7 @@ type t =
 exception No_place of string
 (** Why it is none: MongoDB's words, or most of them. *)
 
-val read : ?asked:bool -> Bson.t -> t
+val read : ?asked:bool -> ?name:string -> Bson.t -> t
 (** What is in a document can still have a {!flaw}. [asked]: it is in a question, and has none. There a polygon may say with its
     coordinate system that it is to the left of its border, even if that is most of the earth, and a pair is on the earth and has
     nothing behind it. *)

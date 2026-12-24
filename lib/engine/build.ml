@@ -9,9 +9,8 @@ let at_a_time = 4000
 
 type gathered = { entries : Filling.t; mutable arrays : int list; paths : (string, int) Hashtbl.t; mutable cut : bool }
 
-let add g (index : Catalog.index) ids decode raw =
-  let doc = decode raw and id = Raw.key raw in
-  let e = Entries.of_record index doc in
+let add g (index : Catalog.index) ids read raw =
+  let id, doc, (e : Index.entries) = read raw in
   g.arrays <- Index.join e.arrays g.arrays;
   g.cut <- g.cut || e.cut;
   List.iter (fun (path, what) -> Hashtbl.replace g.paths path (what lor Option.value ~default:0 (Hashtbl.find_opt g.paths path))) e.paths;
@@ -29,9 +28,9 @@ let take g (index : Catalog.index) ids decode scan =
 let gather (w : _ Catalog.work) c (index : Catalog.index) g ~from ~share =
   Option.bind (Catalog.table w c) @@ fun records ->
   let scan, close = Store.walk w.txn records ~certain:(index.spec.partial = None) { lo = from; hi = None } and decode = Entries.decode index in
-  let ids = Entries.ids w c index in
+  let ids = Entries.ids w c index and read = Entries.of_raw index in
   while not (Scan.at_end scan || Scan.documents scan >= at_a_time || Filling.bytes g.entries > share) do
-    List.iter (add g index ids decode) (take g index ids decode scan);
+    List.iter (add g index ids read) (take g index ids decode scan);
     Catalog.keep_pace w
   done;
   let next = if Scan.at_end scan then None else Some (Filling.last g.entries ^ "\000") in
@@ -81,7 +80,8 @@ let next_texts (w : _ Catalog.work) c (spec : Key.spec) text ~from =
     let scan, close = Store.walk w.txn records { lo = from; hi = None } and decode = Raw.decode ?only:(Key.reads spec) in
     let look (found, size, _) (raw : Raw.t) =
       let id = Raw.key raw in
-      let text = Key.text_document spec text ~id (decode raw) in
+      let of_doc = Key.text_document spec text ~id in
+      let text = try of_doc (decode raw) with Refused.Refused _ -> of_doc (Raw.decode raw) in
       let of_text = Option.fold ~none:0 ~some:(fun (document : Text_index.document) -> document.size) text in
       (Option.fold ~none:found ~some:(fun text -> text :: found) text, size + of_text + 100 + (raw.size / 8), id)
     in

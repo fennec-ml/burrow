@@ -40,7 +40,6 @@ let check_wildcard given =
 let check_value plugin (v : Bson.t) =
   match (v, Bson.as_float v) with
   | String s, _ when Some s <> plugin -> refuse "Can't use more than one index plugin for a single index."
-  | String "", _ -> refuse "Values in the index key pattern cannot be empty strings"
   | String "wildcard", _ -> refuse "The key pattern value for an 'wildcard' index must be a non-zero number, not a string."
   | String _, _ -> ()
   | _, Some f -> if f = 0. || Float.is_nan f then refuse "Values in the index key pattern cannot be %s." (if f = 0. then "0" else "NaN")
@@ -71,6 +70,7 @@ let check ~projected given =
   check_plugin plugin;
   if plugin = Some "wildcard" then check_wildcard given;
   List.iter (fun ((_, v) as field) -> check_value plugin v; check_name field) given;
+  if plugin = Some "" then refuse "Values in the index key pattern cannot be empty strings";
   if (not projected) && List.compare_length_with given 1 > 0 && List.exists (fun (name, v) -> name = "$**" && not (is_text v)) given then
     refuse "Compound wildcard indexes on all fields must also specify 'wildcardProjection' option"
 

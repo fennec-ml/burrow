@@ -286,7 +286,7 @@ let has_path ?collation path = function
 
 (* in which it has them in its refusals *)
 let order_told =
-  let first = [ "v"; "unique"; "prepareUnique"; "hidden"; "key"; "name" ] and last = [ "originalSpec"; "collation" ] in
+  let first = [ "v"; "unique"; "prepareUnique"; "hidden"; "key"; "name" ] and last = levels @ [ sphere_version; "originalSpec"; "collation" ] in
   first @ List.filter (fun name -> not (List.mem name first || List.mem name last)) order @ last
 
 let told t = Bson.Document (described order_told t)
@@ -306,6 +306,8 @@ let known ?(told = told) ?(filter = Fun.id) t all =
     Bson.equal a.keys b.keys && a.unique = b.unique && a.sparse = b.sparse && paths a = paths b && Collation.same a.collation b.collation
     && Option.equal Bson.equal (filter a) (filter b)
   in
+  (* one of a time series has within it what it was asked for as, and there its name stands, too *)
+  let asked_as t = List.assoc_opt "originalSpec" (Bson.fields (told t)) in
   let refuse code why o = Refused.refuse code "%s. Requested index: %s, existing index: %s" why (Message.value (told t)) (Message.value (told o)) in
   match List.find_opt (fun (o : spec) -> o.name = t.name) all with
   | _ when String.equal t.name first -> true
@@ -318,7 +320,8 @@ let known ?(told = told) ?(filter = Fun.id) t all =
       o
   | None -> (
     match List.find_opt (alike t) all with
-    | Some o when same o { t with name = o.name } -> Refused.refuse 85 "Index already exists with a different name: %s" o.name
+    | Some o when same o { t with name = o.name } && Option.equal Bson.equal (asked_as o) (asked_as t) ->
+      Refused.refuse 85 "Index already exists with a different name: %s" o.name
     | Some o -> refuse 85 "An equivalent index already exists with a different name and options" o
     | None ->
       let other = if t.kind = Text then List.find_opt (fun (o : spec) -> o.kind = Text) all else None in
@@ -337,12 +340,23 @@ let arrays (spec : spec) doc =
   let of_field (f : field) = Path.arrays f.path doc in
   if List.for_all (fun f -> of_field f = 0) spec.fields then [] else List.map of_field spec.fields
 
+let parallel other first = Refused.refuse 171 "cannot index parallel arrays [%s] [%s]" other first
+
+let check_hashed (spec : spec) doc =
+  let rec to_array path = function name :: more when Path.arrays (Path.parse path) doc = 0 -> to_array (path ^ "." ^ name) more | _ -> path in
+  let check (f : field) =
+    if Path.arrays f.path doc <> 0 then
+      let path = match String.split_on_char '.' f.name with first :: more -> to_array first more | [] -> f.name in
+      Refused.refuse 16766 "Error: hashed indexes do not currently support array values. Found array at path: %s" path
+  in
+  List.iter check spec.fields
+
 let placed (spec : spec) = List.map (fun (f : field) -> (f.path, f.is_place)) spec.fields
 
 (* the ordinary fields of a text index, those before the texts and those after them *)
 let around_texts (spec : spec) (text : Text_index.t) doc =
   let value (f : field) =
-    if Path.arrays f.path doc <> 0 then Refused.refuse 201 "Field '%s' of text index contains an array in document: %s" f.name (Bson.to_string doc);
+    if Path.arrays f.path doc <> 0 then Refused.refuse 201 "Field '%s' of text index contains an array in document: %s" f.name (Message.value doc);
     Option.value ~default:Bson.Null (Path.find f.path doc)
   in
   let values = List.mapi (fun at f -> (at < text.before, value f)) spec.fields in
@@ -362,8 +376,9 @@ let tuples (spec : spec) doc =
   | { partial = Some (_, m); _ } when not (Matcher.matches m doc) -> []
   | { text = Some text; _ } -> of_terms spec text doc
   | { kind = Sphere | Plane; frame; _ } -> Placed.tuples frame (placed spec) doc
-  | { kind = Hashed; _ } when arrays spec doc <> [] -> Refused.refuse 16766 "hashed indexes do not currently support array values"
-  | { sparse; fields; _ } -> Path.tuples ~sparse ~parallel:171 (List.map (fun (f : field) -> f.path) fields) doc
+  | { sparse; fields; kind; _ } ->
+    if kind = Hashed then check_hashed spec doc;
+    Path.tuples ~sparse ~parallel (List.map (fun (f : field) -> f.path) fields) doc
 
 let key_of_term = "u"
 

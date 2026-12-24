@@ -4,7 +4,7 @@ exception No_place of string
 
 let wrong format = Printf.ksprintf (fun why -> raise (No_place why)) format
 let kind = Option.fold ~none:"missing" ~some:Schema.type_name
-let shown = Bson.to_string
+let shown = Message.value
 
 (* ---- a pair of numbers: the first two of an array or of a document's fields ------------------------------- *)
 
@@ -16,12 +16,11 @@ let number : Bson.t -> float = function
   | v -> wrong "Point must only contain numeric elements, instead got type %s" (Schema.type_name v)
 
 let pair ?(alone = false) v =
-  match members v with
-  | a :: b :: rest ->
-    if alone && rest <> [] then wrong "Point must only contain two numeric elements";
-    let x = number a and y = number b in
-    if Float.is_finite x && Float.is_finite y then (x, y) else wrong "Point coordinates must be finite numbers"
-  | _ -> wrong "Point must only contain numeric elements, instead got type missing"
+  let next = function a :: more -> (number a, more) | [] -> wrong "Point must only contain numeric elements, instead got type missing" in
+  let x, more = next (members v) in
+  let y, more = next more in
+  if alone && more <> [] then wrong "Point must only contain two numeric elements";
+  if Float.is_finite x && Float.is_finite y then (x, y) else wrong "Point coordinates must be finite numbers"
 
 (* ---- the parts of GeoJSON ------------------------------------------------------------------------------------ *)
 
@@ -116,7 +115,7 @@ let kinds = [ "Point"; "LineString"; "Polygon"; "MultiPoint"; "MultiLineString";
 
 let flaw = function At _ -> None | Figures l -> List.find_map Flaw.find l
 
-let read ?(asked = false) (v : Bson.t) =
+let read ?(asked = false) ?(name = "") (v : Bson.t) =
   let is_pair = match v with Document ((_, a) :: (_, b) :: _) -> Num.is_number a && Num.is_number b | Array _ -> true | _ -> false in
   match (v, Bson.get_string v "type") with
   | Document _, Some "Point" -> let x, y = point v in At (x, y)
@@ -126,4 +125,4 @@ let read ?(asked = false) (v : Bson.t) =
     place
   | Document _, _ when not is_pair -> wrong "unknown GeoJSON type: %s" (shown v)
   | (Document _ | Array _), _ -> let x, y = if asked then on_earth (pair ~alone:true v) else pair v in At (x, y)
-  | v, _ -> wrong "geo element must be an array or object: %s" (shown v)
+  | v, _ -> wrong "geo element must be an array or object: %s: %s" name (shown v)

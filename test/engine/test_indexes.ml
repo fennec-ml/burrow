@@ -28,6 +28,17 @@ let%test_unit "so many and no more" =
       Engine.create_indexes db c [ spec 64 ];
       check "with the one of the _id" (Engine.number_of_indexes c = 64))
 
+let%test_unit "what is refused of a document that is there is shown with all of it" =
+  with_docs [ doc 1 [ ("other", i 7); ("p", s "x"); ("a", l [ i 1 ]) ] ] (fun db c ->
+      let refused why keys =
+        let is_told = function Query.Refused.Refused (_, said) -> said = why | _ -> false in
+        check_raises why is_told (fun () -> Engine.create_indexes db c [ Query.Key.of_description (d [ ("key", d keys) ]) ])
+      in
+      let all = {|{ _id: 1, other: 7, p: "x", a: [ 1 ] }|} in
+      refused (Printf.sprintf {|Can't extract geo keys: %s  geo element must be an array or object: p: "x"|} all) [ ("p", s "2dsphere") ];
+      refused (Printf.sprintf "geo field only has 1 element :: caused by :: %s" all) [ ("a", s "2d") ];
+      check "and there is no index" (Engine.index_names c = []))
+
 let%test_unit "unique, of long values that differ at the end" =
   with_db (fun db ->
       let c = Engine.collection db "t" in

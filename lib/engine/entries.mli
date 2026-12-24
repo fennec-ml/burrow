@@ -16,6 +16,10 @@ val decode : Catalog.index -> Raw.t -> Bson.t
 val of_record : Catalog.index -> Bson.t -> Index.entries
 (** Of a document that has these. *)
 
+val of_raw : Catalog.index -> Raw.t -> string * Bson.t * Index.entries
+(** Its key, what is read of it, and its entries.
+    @raise Query.Refused.Refused if the index can have none of it: then with the whole document *)
+
 val of_new : work -> Catalog.collection -> check:bool -> id:string -> Bson.t Lazy.t -> encoded:string -> t
 (** [id] is the key under which it is going to lie. Often its bytes are enough.
     @param check whether another document may have a key already

@@ -26,14 +26,14 @@ let few = 16
 
 let cells : Geojson.t -> string list = function
   | At (x, y) when Globe.is_on x y -> [ Cell.point (Cell.of_point (Globe.point x y)) ]
-  | At (x, y) -> raise (Geojson.No_place (Printf.sprintf "can't project geometry into spherical CRS: %s" (Bson.to_string (Array [ Float x; Float y ]))))
+  | At (x, y) -> raise (Geojson.No_place (Printf.sprintf "can't project geometry into spherical CRS: %s" (Message.value (Array [ Float x; Float y ]))))
   | Figures figures ->
     let key ((cell : Cell.t), inside) = if cell.level = Cell.deepest then Cell.area (Cell.above cell (cell.level - 1)) ~inside:false else Cell.area cell ~inside in
     List.sort_uniq String.compare (List.map key (Cover.cells Cell.sphere [ Area.round figures ] ~most:few))
 
 (* The elements of an array can be places beside it, as they are for a selector. *)
-let on_sphere (v : Bson.t) =
-  let place = Geojson.read v in
+let on_sphere name (v : Bson.t) =
+  let place = Geojson.read ~name v in
   Option.iter (fun why -> raise (Geojson.No_place why)) (Geojson.flaw place);
   match v with
   | Array l when List.exists is_container l ->
@@ -43,17 +43,17 @@ let on_sphere (v : Bson.t) =
 
 let given path doc = match List.sort_uniq Bson.compare (values path doc) with [ (Null | Array [] | Document []) ] -> [] | l -> l
 
-let on_earth doc path =
-  match given path doc with
-  | [] -> []
-  | l -> ( try List.concat_map on_sphere l with Geojson.No_place why -> Refused.refuse 16755 "Can't extract geo keys: %s  %s" (Bson.to_string doc) why)
+let on_earth doc (path : Path.t) =
+  let rec last (path : Path.t) = match path.rest with Some rest -> last rest | None -> path.name in
+  try List.concat_map (on_sphere (last path)) (given path doc)
+  with Geojson.No_place why -> Refused.refuse 16755 "Can't extract geo keys: %s  %s" (Message.value doc) why
 
 (* ---- on a plane, where there are pairs and nothing else ----------------------------------------------- *)
 
 let members : Bson.t -> Bson.t list = function Array l -> l | Document d -> List.map snd d | _ -> []
 
 let on_plane (frame : Cell.frame) doc path =
-  let refuse code format = Printf.ksprintf (fun why -> Refused.refuse code "%s :: caused by :: %s" why (Bson.to_string doc)) format in
+  let refuse code format = Printf.ksprintf (fun why -> Refused.refuse code "%s :: caused by :: %s" why (Message.value doc)) format in
   let until = frame.from +. frame.width in
   let is_in x = x >= frame.from && x <= until in
   let pair v =

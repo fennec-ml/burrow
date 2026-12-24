@@ -250,6 +250,12 @@ let same_array a b =
     a.element = b.element && same a.start b.start
   | _ -> true
 
+let name_of = function
+  | Value _ | Nothing -> ""
+  | Opens { start; rest; element; _ } ->
+    let rec last = function Some p when p.rest != rest -> last p.rest | Some p -> p.name | None -> "" in
+    if start == rest then string_of_int element else last start
+
 (* An element is not opened again. One that the path names by its number at the end stays whole, whichever element is asked. *)
 let enter elements = function
   | (Value _ | Nothing) as place -> fun _ _ -> place
@@ -265,7 +271,10 @@ let enter elements = function
       match match e with Bson.Document fields -> Bson.field p.name fields | _ -> None with
       | None -> there
       | Some v when numbered = None -> follow path i p.rest v
-      | Some _ -> Refused.refuse 16746 "Ambiguous field name found in array: '%s' is an element, and a field of one" p.name)
+      | Some _ ->
+        Refused.refuse 16746
+          "Ambiguous field name found in array (do not use numeric field names in embedded elements in an array), field: '%s' for array: %s" p.name
+          (Message.value (Document (List.mapi (fun at e -> (string_of_int at, e)) elements))))
 
 (* what most documents have: no array on the way, nor at the end *)
 let rec straight path (v : Bson.t) =
@@ -282,7 +291,7 @@ let tuples ?(sparse = false) ~parallel paths doc =
   let rec expand places =
     match List.find_opt (function Opens _ -> true | Value _ | Nothing -> false) places with
     | Some (Opens { elements; _ } as first) ->
-      if not (List.for_all (same_array first) places) then Refused.refuse parallel "cannot index parallel arrays, nor sort by them";
+      Option.iter (fun other -> parallel (name_of other) (name_of first)) (List.find_opt (fun place -> not (same_array first place)) places);
       let empty = function Opens { rest = None; _ } -> Value empty | Opens _ -> Nothing | place -> place in
       Pace.step ();
       if elements = [] then expand (List.map empty places)

@@ -47,6 +47,26 @@ let%test_unit "what makes it another one" =
   is "or by what they say" "there" (answer [ filter up ] ~there:[ filter equal ] ~filter:(first ()));
   is "which can be another thing" "86" (answer [ filter (Bson.int 2) ] ~there:[ filter equal ] ~filter:(first ()))
 
+let%test_unit "what it cannot have of a document is told" =
+  let l = Bson.array and i = Bson.int in
+  let below = Bson.doc [ ("e", l [ i 1 ]); ("f", l [ i 2 ]) ] and other = Bson.doc [ ("0", i 5) ] in
+  let doc = Bson.doc [ ("_id", i 1); ("a", l [ i 1; i 2 ]); ("b", l [ i 3 ]); ("d", below); ("n", l [ i 4; other ]); ("t", Bson.str "x") ] in
+  let refused why keys =
+    let spec = index [ ("key", Bson.doc keys) ] in
+    check_raises why (function Refused.Refused (_, said) -> said = why | _ -> false) (fun () -> Key.entries spec doc)
+  in
+  refused "cannot index parallel arrays [b] [a]" [ ("a", up); ("t", up); ("b", up); ("d.e", up) ];
+  refused "cannot index parallel arrays [f] [e]" [ ("d.e", up); ("d.f", up) ];
+  let hashed = "Error: hashed indexes do not currently support array values. Found array at path: " in
+  refused (hashed ^ "d.e") [ ("t", up); ("d.e.x.y", Bson.str "hashed") ];
+  refused (hashed ^ "a") [ ("a", up); ("t", Bson.str "hashed") ];
+  refused
+    "Ambiguous field name found in array (do not use numeric field names in embedded elements in an array), field: '0' for array: { 0: 4, 1: { 0: 5 } }"
+    [ ("n.0", up) ];
+  let all = {|{ _id: 1, a: [ 1, 2 ], b: [ 3 ], d: { e: [ 1 ], f: [ 2 ] }, n: [ 4, { 0: 5 } ], t: "x" }|} in
+  refused (Printf.sprintf {|Can't extract geo keys: %s  geo element must be an array or object: t: "x"|} all) [ ("t", Bson.str "2dsphere") ];
+  refused (Printf.sprintf "geo field only has 1 element :: caused by :: %s" all) [ ("b", Bson.str "2d") ]
+
 let%test_unit "some mistakes are found when it is made, and not before" =
   let both = index [ ("key", Bson.doc [ ("a", Bson.str "hashed") ]); ("unique", yes) ] in
   check_raises "hashed and unique" (function Refused.Refused (16764, _) -> true | _ -> false) (fun () -> Key.check_build both);

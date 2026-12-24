@@ -81,11 +81,13 @@ let prefix t key =
   | f :: _, v :: _ -> f.dir * if v == Path.empty then 1 else Bson.prefix v
   | _ -> 0
 
+let parallel _ _ = Refused.refuse 2 "cannot sort with keys that are parallel arrays"
+
 let key t doc =
   let entries key = if Option.is_none t.collation then key else List.map (Collation.sorted t.collation) key in
   if t.whole then entries [ Option.value ~default:Bson.Null (Bson.get doc "_id") ]
   else
-    match Path.tuples ~parallel:2 t.paths doc with
+    match Path.tuples ~parallel t.paths doc with
     | [ key ] -> entries key
     | first :: others ->
       let least best key = let key = entries key in if compare_keys t key best < 0 then key else best in
