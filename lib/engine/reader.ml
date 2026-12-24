@@ -570,7 +570,9 @@ let calculating (w : _ Catalog.work) ?collation selector asked ~come ~give =
 (* One that knows the number without a look at any document needs nothing else. *)
 let columns_to_count w c records selector (usual : Way.plan) ~most =
   if most < max_int || usual.exact then None
-  else Column_way.choose w c records selector ~usual ~calculation:(Calculation.of_ How_many ?collation:(Matcher.collation selector))
+  else
+    let usual = Way.weight w c records usual in
+    Column_way.choose w c records selector ~usual ~calculation:(Calculation.of_ How_many ?collation:(Matcher.collation selector))
 
 let count (w : _ Catalog.work) c ?(most = max_int) selector =
   let all = Observer.matching selector in
@@ -642,7 +644,7 @@ let columns_for ?wanted w c records (q : Observer.query) usual =
 (* The plan to all documents, and the columns that can be read in their place if that takes less. *)
 let plans ?most ?wanted w c records q =
   let usual = planned Way.plan w c records q in
-  (usual, if most = None then columns_for ?wanted w c records q usual else None)
+  (usual, if most = None then columns_for ?wanted w c records q (Way.weight w c records usual) else None)
 
 (* A way was [given_up] before one of these was turned to. *)
 let following ?most ?given_up w c records q (usual, columns) =
@@ -881,43 +883,49 @@ let sort_of part ~(find : Aggregate.find) ?sort (q : Observer.query) =
   let sort = if find.sort = Bson.Document [] then sort else Some find.sort in
   if part.minds || Sorter.natural q.order then sort else None
 
-(* and to read them by itself *)
+(* what it asks for by itself *)
 let by_itself ~vars ~(find : Aggregate.find) ?sort q part =
-  let its, rest = Aggregate.split ~conditions:[ find.selector ] part.alone in
-  (first ~vars ?sort:(sort_of part ~find ?sort q) its, rest)
+  first ~vars ?sort:(sort_of part ~find ?sort q) (fst (Aggregate.split ~conditions:[ find.selector ] part.alone))
 
-let to_read_alone (w : _ Catalog.work) c records ~vars ~find ?sort q part =
-  let q, rest = by_itself ~vars ~find ?sort q part in
+type weighed = { asked : Observer.query; usual : Way.plan; weight : Way.weight }
+
+let weighed w c records asked = let usual = planned Way.plan w c records asked in { asked; usual; weight = Way.weight w c records usual }
+
+(* and to read them by itself. To plan that can be a lot of work, and whoever asks for no more than all others has the [same] plan as they. *)
+let to_read_alone (w : _ Catalog.work) c records ~vars ~find ?sort ~same q part =
+  let its, rest = Aggregate.split part.alone in
   let wanted = Calculation.wanted rest in
+  let { asked = q; usual; weight } =
+    if its = { selector = Document []; sort = Document []; skip = 0; limit = None } then same part
+    else weighed w c records (by_itself ~vars ~find ?sort q part)
+  in
   if wanted = Some How_many && Matcher.is_all q.selector && w.hint = None then 0
   else
-    let usual, columns = plans ?wanted w c records q in
-    match columns with
+    match columns_for ?wanted w c records q weight with
     | Some columns -> columns.takes
     | None ->
-      let found = Way.expected w records usual and all = Way.to_read w c records usual in
-      let first_ones n = if usual.sorted then int_of_float (float_of_int n *. float_of_int (Observer.wanted q) /. float_of_int (Int.max 1 found)) else n in
+      let found = Lazy.force weight.found and all = Lazy.force weight.takes in
+      let taken = Int.min found (Observer.wanted q) in
       if wanted = Some How_many && usual.exact then found / 16
-      else Int.min all (first_ones all) + (Int.min found (Observer.wanted q) * to_take part)
+      else (if usual.sorted && taken > 0 then all / found * taken else all) + (taken * to_take part)
 
 (* Which of them are to be read by themselves, for an index knows what they ask for, or a better way to it. The others share what is read once for all, and
    none does if that is not worth it for those that are left. Of parts that mind the order in which the documents come only one can go its own way, for all
    have to see the same one. To think about a part takes as long as to look at fifty documents. *)
-let apart (w : _ Catalog.work) records usual parts ~to_read ~to_read_alone =
-  let found = Way.expected w records usual in
+let apart { weight; _ } parts ~to_read_alone =
+  let found = Lazy.force weight.found and to_read = Lazy.force weight.takes in
   let shares = List.map (fun part -> found * to_take part) parts in
   let of_all = List.map (Fun.const false) parts and sum = List.fold_left ( + ) in
   if sum to_read shares < 1000 * List.length parts then of_all
   else
-    let alone = List.map to_read_alone parts and is_one = List.compare_length_with (List.filter (fun part -> part.minds) parts) 1 <= 0 in
-    let goes part (share, alone) = alone < share && (is_one || not part.minds) in
-    let both = List.combine shares alone in
-    let going = List.map2 goes parts both in
-    let with_others = List.fold_left2 (fun n it (share, alone) -> n + if it then alone else share) to_read going both in
+    let is_one = List.compare_length_with (List.filter (fun part -> part.minds) parts) 1 <= 0 in
+    let alone = List.map (fun part -> if is_one || not part.minds then to_read_alone part else max_int) parts in
+    let going = List.map2 ( > ) shares alone in
+    let with_others = List.fold_left2 (fun n it (share, alone) -> n + if it then alone else share) to_read going (List.combine shares alone) in
     let is_only_one = List.compare_length_with (List.filter not going) 1 <= 0 in
     if is_one && (is_only_one || sum 0 alone <= with_others) then List.map (Fun.const true) parts else going
 
-type shared = { parts : part list; asked : Observer.query; usual : Way.plan; going : bool list }
+type shared = { parts : part list; together : weighed; going : bool list }
 
 (* The documents come in an order only if a part minds it that does not sort them itself. That it cannot be done is told by one that sorts them. *)
 let sharing (w : _ Catalog.work) c records ~vars ~find ?sort (q : Observer.query) (facets : Aggregate.facets) =
@@ -929,12 +937,14 @@ let sharing (w : _ Catalog.work) c records ~vars ~find ?sort (q : Observer.query
   let parts, asked =
     if by_themselves <> [] && is_told && not (List.exists is_left by_themselves) then (by_themselves, { q with order = Sorter.none }) else (parts (), q)
   in
-  let usual = planned Way.plan w c records asked in
+  let together = weighed w c records asked in
+  let in_any_order = lazy (if Sorter.fields asked.order = [] then together else weighed w c records { asked with order = Sorter.none }) in
+  let same part = if part.minds then together else Lazy.force in_any_order in
   let going =
     if is_series || not is_all then List.map (Fun.const false) parts
-    else apart w records usual parts ~to_read:(Way.to_read w c records usual) ~to_read_alone:(to_read_alone w c records ~vars ~find ?sort q)
+    else apart together parts ~to_read_alone:(to_read_alone w c records ~vars ~find ?sort ~same q)
   in
-  { parts; asked; usual; going }
+  { parts; together; going }
 
 let rec aggregate_over ?most ?into (w : _ Catalog.work) docs pipeline =
   (* nothing may be written once it reads *)
@@ -991,7 +1001,7 @@ and by_value w ~(vars : Vars.t) name ~at ?asked conditions =
     { at_once = (fun () -> By_value.at_once t); find = By_value.find t }
   | _ -> Aggregate.nobody.by_value ~vars name ~at conditions
 
-(* What one reads for all of these parts, and what each has found of it. *)
+(* What one reads for all of these parts, and what each has found of it. Those that calculate go through each document together. *)
 and in_one_pass (w : _ Catalog.work) ~(vars : Vars.t) ~passing batches parts ~others =
   let run stages docs = aggregate_over w docs stages in
   let batches, are_few =
@@ -1001,56 +1011,74 @@ and in_one_pass (w : _ Catalog.work) ~(vars : Vars.t) ~passing batches parts ~ot
       | Left found -> (Seq.return found, true)
       | Right batches -> (Seq.map snd batches, false)
   in
-  let begin_ (number, part) =
-    match part.taking with
-    | Sorted (q, rest) ->
-      let sort = Sort.create ~wanted:(Observer.wanted q) in
-      let close = Store.hold w.txn (fun () -> Sort.close sort) in
-      let key = let decode = Raw.decode ~only:(List.map fst (Sorter.fields q.order)) in fun raw -> Sort_key.of_document q.order (decode raw) in
-      let take raw = if not (Sort.give sort raw q.order) then Sort.add sort raw ~key:(key raw) in
-      let source =
-        { next = (fun ?steps most -> Sort.next sort None ~most ?steps); pass = Some (fun most -> Sort.skip sort ~most); far = None;
-          at_end = (fun () -> Sort.at_end sort); documents = Fun.const 0; spent = Fun.const 0; foretells = false; close }
-      in
-      let limit = if q.limit = 0 then max_int else q.limit in
-      let found () = run rest (Chain.decoded ?only:(Aggregate.paths rest) (some_of w source ~skip:q.skip ~limit ~at_once)) in
-      Either.Left (number, (fun batch -> List.iter take batch; true), found)
-    | Counted (counted, after) when not are_few ->
-      let n = ref 0 in
-      Left (number, (fun batch -> n := !n + List.length batch; true), fun () -> run after (List.to_seq (counted !n)))
-    | Calculated (asked, after) when not are_few ->
-      let t, close = begun w ?collation:vars.collation ~matches:(Fun.const true) asked in
-      let give stages : Chain.found -> _ = function
-        | Made docs -> run stages docs
-        | Written batches -> run stages (Chain.decoded ?only:(Aggregate.paths stages) batches)
-      in
-      let found () = Chain.go_on ~hold:(Store.hold w.txn) ~pace:(fun () -> Catalog.keep_pace w) ~vars t ~close after ~give in
-      Left (number, (fun batch -> Calculate.give ~passing t batch; true), found)
-    | Counted _ | Calculated _ | Each -> Right number
+  let sorted (q : Observer.query) rest =
+    let sort = Sort.create ~wanted:(Observer.wanted q) in
+    let close = Store.hold w.txn (fun () -> Sort.close sort) in
+    let key = let decode = Raw.decode ~only:(List.map fst (Sorter.fields q.order)) in fun raw -> Sort_key.of_document q.order (decode raw) in
+    let take raw = if not (Sort.give sort raw q.order) then Sort.add sort raw ~key:(key raw) in
+    let source =
+      { next = (fun ?steps most -> Sort.next sort None ~most ?steps); pass = Some (fun most -> Sort.skip sort ~most); far = None;
+        at_end = (fun () -> Sort.at_end sort); documents = Fun.const 0; spent = Fun.const 0; foretells = false; close }
+    in
+    let limit = if q.limit = 0 then max_int else q.limit in
+    let found () = run rest (Chain.decoded ?only:(Aggregate.paths rest) (some_of w source ~skip:q.skip ~limit ~at_once)) in
+    ((fun batch -> List.iter take batch; true), found)
   in
-  let own, left = List.partition_map begin_ parts in
-  let push, found_by_others =
-    if left = [] then (Fun.const false, Fun.const [])
+  let counted made rest =
+    let n = ref 0 in
+    ((fun batch -> n := !n + List.length batch; true), fun () -> run rest (List.to_seq (made !n)))
+  in
+  let calculated asked rest =
+    let t, close = begun w ?collation:vars.collation ~matches:(Fun.const true) asked in
+    let give stages : Chain.found -> _ = function
+      | Made docs -> run stages docs
+      | Written batches -> run stages (Chain.decoded ?only:(Aggregate.paths stages) batches)
+    in
+    (t, fun () -> Chain.go_on ~hold:(Store.hold w.txn) ~pace:(fun () -> Catalog.keep_pace w) ~vars t ~close rest ~give)
+  in
+  let taker (number, part) =
+    match part.taking with
+    | Sorted (q, rest) -> Some (number, sorted q rest)
+    | Counted (made, rest) -> Some (number, counted made rest)
+    | _ -> None
+  and calculation (number, part) =
+    match part.taking with Calculated (asked, rest) when not are_few -> let t, found = calculated asked rest in Some (number, (asked, t, found)) | _ -> None
+  in
+  let takers = List.filter_map taker parts and calculations = List.filter_map calculation parts in
+  let calculate, close =
+    match calculations with
+    | [] -> ([], ignore)
+    | [ (_, (_, t, _)) ] -> ([ (fun batch -> Calculate.give ~passing t batch; true) ], ignore)
+    | _ ->
+      let common, sources = Common.for_ (List.map (fun (_, (asked, _, _)) -> asked) calculations) in
+      let read () = List.iter2 (fun (_, (_, t, _)) source -> Calculate.read t source) calculations sources in
+      ([ (fun batch -> Common.give ~passing common batch read; true) ], Store.hold w.txn (fun () -> Common.close common))
+  in
+  let left = List.filter_map (fun (n, _) -> if List.mem_assoc n takers || List.mem_assoc n calculations then None else Some n) parts in
+  let decoded, found_by_others =
+    if left = [] then ([], Fun.const [])
     else
       let others = others left in
       let decode = Raw.decode ?only:(Aggregate.paths others) and push, found = Aggregate.start ~host:(host w) others in
-      ((fun batch -> List.for_all (fun raw -> push (decode raw)) batch), found)
+      ([ (fun batch -> List.for_all (fun raw -> push (decode raw)) batch) ], found)
   in
-  let takers = List.map (fun take -> (take, ref true)) (push :: List.map (fun (_, take, _) -> take) own) in
+  let all = List.map (fun take -> (take, ref true)) (calculate @ decoded @ List.map (fun (_, (take, _)) -> take) takers) in
   let take_all batch =
-    List.iter (fun (take, wants) -> if !wants then wants := take batch) takers;
-    List.exists (fun (_, wants) -> !wants) takers
+    List.iter (fun (take, wants) -> if !wants then wants := take batch) all;
+    List.exists (fun (_, wants) -> !wants) all
   in
   ignore (Seq.for_all take_all batches);
-  let of_others : Bson.t list -> Bson.t list list = function
-    | [ Document found ] -> List.map (function _, Bson.Array docs -> docs | _ -> []) found
-    | _ -> []
+  close ();
+  let of_others : Bson.t list list =
+    match found_by_others () with [ Document found ] -> List.map (function _, Bson.Array docs -> docs | _ -> []) found | _ -> []
   in
-  List.combine left (of_others (found_by_others ())) @ List.map (fun (number, _, found) -> (number, found ())) own
+  List.combine left of_others
+  @ List.map (fun (n, (_, found)) -> (n, found ())) takers
+  @ List.map (fun (n, (_, _, found)) -> (n, found ())) calculations
 
 (* the document that a [$facet] makes *)
 and in_facets (w : _ Catalog.work) c records ~vars ~find ?sort q (facets : Aggregate.facets) =
-  let { parts; asked; usual; going } = sharing w c records ~vars ~find ?sort q facets in
+  let { parts; together = { asked; usual; _ }; going } = sharing w c records ~vars ~find ?sort q facets in
   let numbered = List.mapi (fun number (part, goes) -> (number, part, goes)) (List.combine parts going) in
   let of_all = List.filter_map (fun (number, part, goes) -> if goes then None else Some (number, part)) numbered in
   let found =
@@ -1146,7 +1174,7 @@ let plan w c ?single ?wanted (q : Observer.query) =
       let columns =
         match (wanted : Calculation.wanted option) with
         | Some How_many -> columns_to_count w c records q.selector usual ~most:(Observer.wanted q)
-        | _ -> columns_for ?wanted w c records q usual
+        | _ -> columns_for ?wanted w c records q (Way.weight w c records usual)
       in
       match Option.bind single (Way.one_of_each w c records ?collation:q.collation ?most:(takes columns) q.selector ~other:usual) with
       | Some plan -> plan
@@ -1157,11 +1185,12 @@ let plan w c ?single ?wanted (q : Observer.query) =
 (* the one for all parts that share it, or else that of the first part *)
 let plan_facets w c ~vars ~find q facets =
   Option.bind (table w c q) (fun records ->
-      let { parts; usual; going; _ } = sharing w c records ~vars ~find q facets in
+      let { parts; together; going } = sharing w c records ~vars ~find q facets in
       if List.for_all Fun.id going then
-        let q, rest = by_itself ~vars ~find q (List.hd parts) in
+        let first = List.hd parts in
+        let q = by_itself ~vars ~find q first and _, rest = Aggregate.split first.alone in
         plan w c ?single:(Option.map fst (Aggregate.single rest q.order)) ?wanted:(Calculation.wanted rest) q
-      else Some (Way.shown usual))
+      else Some (Way.shown together.usual))
 
 let explain w c q =
   match table w c q with

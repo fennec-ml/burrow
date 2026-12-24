@@ -32,6 +32,11 @@ val to_read : _ Catalog.work -> Catalog.collection -> Store.db -> plan -> int
 val expected : _ Catalog.work -> Store.db -> plan -> int
 (** About how many entries or records it leads to. *)
 
+type weight = { found : int Lazy.t; takes : int Lazy.t }
+
+val weight : _ Catalog.work -> Catalog.collection -> Store.db -> plan -> weight
+(** {!expected} and {!to_read}, for who asks for them several times. With many ranges each is a lot of work. *)
+
 val again : _ Catalog.work -> Catalog.collection -> plan -> t
 (** To go on with a plan that was made before. *)
 

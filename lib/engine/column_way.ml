@@ -20,19 +20,19 @@ let to_read (w : _ Catalog.work) records index (c : Calculation.t) ~found =
   let looked_up = Array.fold_left ( + ) 0 (Array.mapi asked (numbers index c)) in
   begun + (rows * ((2 * fields) - c.deciding) / 16) + ((Store.notes w.txn table + looked_up) * Way.costs.fetched)
 
-let choose (w : _ Catalog.work) (c : Catalog.collection) records selector ~usual ~calculation =
+let choose (w : _ Catalog.work) (c : Catalog.collection) records selector ~(usual : Way.weight) ~calculation =
   let hint = match w.hint with Some { on; index; _ } when String.equal on c.name -> Some index | _ -> None in
   let is_named (i : Catalog.index) = Option.fold ~none:true ~some:(String.equal i.spec.name) hint in
   match List.filter (fun (i : Catalog.index) -> i.spec.kind = Columns && (not i.spec.hidden) && is_named i && Catalog.usable w i) c.indexes with
   | [] -> None
   | first :: others -> (
-    let most = if hint = None then Way.to_read w c records usual else max_int in
+    let most = if hint = None then Lazy.force usual.takes else max_int in
     (* it takes at least so much, for a single field *)
     if most <= begun + (Store.entries w.txn records / 16) then None
     else
       match calculation ?test:(if Matcher.is_all selector then None else Some (Raw.test selector)) () with
       | Some calculation when hint <> None || Calculation.reads_only_fields calculation ->
-        let found = Way.expected w records usual in
+        let found = Lazy.force usual.found in
         let made index = { index; calculation; plan = plan_of index; takes = to_read w records index calculation ~found } in
         let less a index = let b = made index in if b.takes < a.takes then b else a in
         let best = List.fold_left less (made first) others in

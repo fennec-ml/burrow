@@ -139,3 +139,31 @@ let%test_unit "what a stage in front makes up it makes up once" =
       match Engine.aggregate db c [ stage "$set" (d [ ("r", stage "$rand" (d [])) ]); facet [ ("a", total); ("b", total); ("c", last); ("d", last) ] ] with
       | [ Document [ (_, a); (_, b); (_, c); (_, d) ] ] -> check "the same for all parts" (Bson.same a b && Bson.same c d)
       | _ -> fail "one document")
+
+(* Of each way to the documents: what it goes by, how often it was taken, and how many documents were looked at on it. *)
+let ways db c stages =
+  let effort = Effort.make () in
+  ignore (Engine.aggregate db ~effort c stages);
+  let by (scan : _ Query.Plan.scan) = match scan.source with Records -> "records" | Entries (i : Query.Plan.about) -> i.spec.name in
+  let tell (look : Effort.look) = Printf.sprintf "%s, %d, %d" (String.concat "+" (List.map by look.plan.scans)) look.times look.documents in
+  List.map tell (Effort.looks effort)
+
+let%test_unit "a part goes its own way where that takes less" =
+  let docs = List.init 4000 (fun k -> d [ ("_id", i k); ("shop", i (k mod 40)); ("price", i (k * 7 mod 1000)); ("kind", i (k mod 5)); ("name", s "x") ]) in
+  with_docs docs (fun db c ->
+      let are what ?(front = []) parts expected = check_eq what ~show:(String.concat " | ") ~expected ~got:(ways db c (front @ [ facet parts ])) in
+      let by name = [ stage "$group" (d [ ("_id", s name); ("n", sum (i 1)); ("all", sum (s "$price")) ]) ] and total = [ stage "$count" (s "n") ] in
+      let groups = [ ("total", total); ("kinds", by "$kind"); ("shops", by "$shop"); ("names", by "$name") ] in
+      let cheap = [ stage "$sort" (d [ ("price", up); ("_id", up) ]); stage "$limit" (i 3) ] in
+      are "what all of them read is read once" groups [ "records, 1, 4000" ];
+      index db c [ ("shop", up) ];
+      index db c [ ("price", up); ("_id", up) ];
+      let shops = [ stage "$match" (d [ ("shop", d [ ("$lt", i 8) ]) ]) ] and few = [ stage "$match" (d [ ("price", i 7) ]); stage "$count" (s "n") ] in
+      are "and those of some shops" ~front:shops groups [ "shop_1, 1, 800" ];
+      are "with a condition for one of them" ~front:shops (("few", few) :: groups) [ "shop_1, 1, 800"; "price_1__id_1, 1, 4" ];
+      are "an index has the first ones" (("cheap", cheap) :: groups) [ "records, 1, 4000"; "price_1__id_1, 1, 3" ];
+      index db c [ ("kind", up); ("price", up) ];
+      let of_kind = [ stage "$match" (d [ ("kind", i 2) ]) ] and low = ("low", stage "$match" (d [ ("price", d [ ("$lt", i 50) ]) ]) :: by "$name") in
+      are "what is asked of all of them helps one" ~front:of_kind (low :: groups) [ "kind_1_price_1, 2, 840" ];
+      Test_column_way.columns db c [ "shop"; "price"; "kind" ];
+      are "and columns the others, but for what they lack" (("cheap", cheap) :: groups) [ "price_1__id_1, 1, 3"; "columns, 2, 0"; "records, 1, 4000" ])
