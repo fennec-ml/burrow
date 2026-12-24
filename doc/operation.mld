@@ -90,6 +90,22 @@ its address, and none needs to know of the others.
 
 A container is on another machine if it runs in a virtual one, as with Docker on a Mac.
 
+{1 Threads, signals and forks}
+
+A debugger shows threads that the program has not begun itself:
+
+- {b One for each database} that was written to lately. It brings to the disk what is new, so with [sync=none] there is none.
+- {b Some that calculate.} A [$group] or a sum over many documents is shared out once it has gone on for a moment, to no more threads than the program may use
+  processors. {!Burrow.Helpers.use} gives it fewer.
+- {b Those of Eio}, in which it waits for the disk while other fibers go on.
+
+The first two are no domains, so the collector does not wait for them, and they are gone five seconds after there was something to do. No signal comes to them:
+those that the program handles come to it as they did before.
+
+In a process that was forked the databases of its parent are closed ({!Burrow.Engine.Closed}). Nothing that it does with them reaches the parent, and it can
+open the same addresses for itself, as another program would. But it cannot go on with the loop of Eio that its parent is in: fork before [Eio_main.run], or in
+a thread that has nothing to do with that. Who only starts another program need not think of this.
+
 {1 Letting others in}
 
 [mongosh] and every driver can look into the databases of a program, in two ways.
