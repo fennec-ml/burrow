@@ -218,10 +218,10 @@ let follows t = t.follows
 
 (* ---- writing ------------------------------------------------------------------------------------------ *)
 
-(* The first entry is written last, when it can have its time. *)
-type added = { from : int; next : int; head : (string * Codec.part) list; copied : Clock.time }
+(* The first entry is written last, when it can have its time. What came before that has the one that was given last. *)
+type added = { from : int; next : int; head : (string * Codec.part) list; given : Clock.time }
 
-let behind { lsn; time = _ } = { from = lsn + 1; next = lsn + 1; head = []; copied = Clock.none }
+let behind { lsn; time = _ } = { from = lsn + 1; next = lsn + 1; head = []; given = Clock.none }
 let nothing = behind start
 
 let added t txn =
@@ -247,7 +247,7 @@ let copy t txn (e : entry) =
   let own = fields ~ns:e.ns ~uuid:e.uuid ~id:e.id ?before:e.before e.what in
   let own = if e.index = 0 then as_first ~time:e.time ?session:e.session ?share:e.share own else as_later ~index:e.index own in
   Store.put txn t.table (key e.lsn) (Codec.assemble own);
-  { from = e.lsn + 1; next = e.lsn + 1; head = []; copied = e.time }
+  { from = e.lsn + 1; next = e.lsn + 1; head = []; given = e.time }
 
 (* ---- in a draft *)
 
@@ -332,16 +332,21 @@ let trim t txn { bytes; seconds; at_least } ~time ~added =
 (* What is written next has to be later. *)
 let latest t = max t.last.time (Store.give_time t.store)
 
-let close t txn ?session ?share ?time ({ from; next; head; copied } as added) =
+let seal t txn ?session ?share ?time ({ from; next; head; _ } as added) =
+  if next = from then added
+  else begin
+    let time = match time with Some time -> time | None -> Clock.take (next - from) ~after:(latest t) in
+    Store.put txn t.table (key from) (Codec.assemble (as_first ~time ?session ?share head));
+    { from = next; next; head = []; given = time }
+  end
+
+let close t txn { next; given; _ } =
   match t.reach with
   | None -> start
-  | Some _ when next = from && copied = Clock.none -> t.last
+  | Some _ when given = Clock.none -> t.last
   | Some reach ->
-    let is_copy = count added = 0 in
-    let time = match time with _ when is_copy -> copied | Some time -> time | None -> Clock.take (count added) ~after:(latest t) in
-    if not is_copy then Store.put txn t.table (key from) (Codec.assemble (as_first ~time ?session ?share head));
     t.at <- -1;
-    trim t txn reach ~time ~added:(next - 1 - t.last.lsn);
-    { lsn = next - 1; time }
+    trim t txn reach ~time:given ~added:(next - 1 - t.last.lsn);
+    { lsn = next - 1; time = given }
 
 let committed t ~id last = if kept t then begin t.at <- id; t.last <- last end

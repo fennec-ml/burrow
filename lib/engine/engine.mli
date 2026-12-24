@@ -178,11 +178,13 @@ val commit_draft : t -> ?by:Bson.t -> ?pace:(unit -> unit) -> ?note:(t -> sessio
     succeeds or fails, the draft is over.
     @param by as in {!commit_txn}
     @param pace is called when its turn to write has come, and now and then after that. If it raises, nothing is written
-    @param note may write more in the same transaction, into the database that it is given. It is not called if nothing has changed.
+    @param note may write more in the same transaction, into the database that it is given. It is not called if nothing has changed, and again if what it has
+    written the first time was given up.
     @raise Query.Refused.Refused (112) if somebody has changed the same who did not heed it *)
 
 val commit_drafts : t list -> ?by:Bson.t -> ?pace:(unit -> unit) -> ?note:(t -> session -> unit) -> unit -> unit
-(** The same for drafts of several databases: all of it is there from one moment on, or nothing, as with {!in_all}. *)
+(** The same for drafts of several databases: all of it is there from one moment on, or nothing, as with {!in_all}. Those who come while others are at it
+    go together, and share the trips to the disk. *)
 
 val end_draft : t -> unit
 (** Nothing of it has ever been there. Of one that is over, it is nothing. *)

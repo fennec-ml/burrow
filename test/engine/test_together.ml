@@ -99,6 +99,69 @@ let%test_unit "drafts of several, and somebody is in the way of one" =
       Engine.commit_drafts (List.map of_ fourth) ~note ();
       check "one alone" (in_both 4 = (Some 40, None) && (last_of b).lsn = before && notes a = 2 && notes b = 1))
 
+(* The first one waits until nobody else writes into [a], and the others for him. *)
+let at_the_same_time (a, _) commits =
+  let tx = Engine.begin_txn a in
+  let result commit () = match commit () with () -> `Done | exception e when refused_with 112 e -> `Refused in
+  let gone_after yields commit = Eio.Fiber.first (result commit) (fun () -> for _ = 1 to yields do Eio.Fiber.yield () done; `Gone) in
+  let one (patience, commit) = match patience with Some yields -> gone_after yields commit | None -> result commit () in
+  Eio.Fiber.pair (fun () -> Eio.Fiber.List.map one commits) (fun () -> for _ = 1 to 5 do Eio.Fiber.yield () done; Engine.abort_txn a tx) |> fst
+
+let%test_unit "many clients at a time" =
+  with_databases [ "a"; "b"; "c" ] (fun dbs ->
+      let a = List.nth dbs 0 and b = List.nth dbs 1 and c = List.nth dbs 2 in
+      let commit ?patience ?(is_late = fun _ -> false) ?note n into =
+        let drafts = List.map (fun (db, _) -> its_t (Engine.draft db)) into in
+        List.iter (fun (draft, c) -> put draft c n n) drafts;
+        (* somebody who does not heed what is claimed *)
+        List.iter (fun ((db, c) as it) -> if is_late it then put db c n 0) into;
+        (patience, fun () -> Engine.commit_drafts (List.map of_ drafts) ~by:(d [ ("txnNumber", i n) ]) ?note ())
+      in
+      let commits_of (db, _) = let tx = Engine.begin_txn ~snapshot:true db in let n = Engine.moment tx in Engine.abort_txn db tx; n in
+      let number doc = if Bson.get doc "v" = Bson.get doc "_id" then Bson.get_int doc "v" else None in
+      let there (db, c) = List.filter_map number (Engine.find db c ~sort:(d [ ("_id", up) ]) all) in
+      let number (e : Oplog.entry) = Option.map (fun by -> (Option.get (Bson.get_int by "txnNumber"), e)) e.session in
+      let numbers (db, _) = List.filter_map number (tail db) in
+      (* the collections are there *)
+      List.iter (fun (db, c) -> put db c 0 1) dbs;
+      let before = commits_of a in
+      let some = [ commit 1 [ a; b ]; commit 2 [ b; a ]; commit 3 [ b; c ]; commit 4 [ a; b; c ] ] in
+      check "all succeed" (at_the_same_time a some = [ `Done; `Done; `Done; `Done ]);
+      check "each in its own" (List.map there dbs = [ [ 1; 2; 4 ]; [ 1; 2; 3; 4 ]; [ 3; 4 ] ]);
+      check "the first one by itself, and then the others at once" (commits_of a = before + 2);
+      let share (e : Oplog.entry) = Option.map (fun ({ ahead; all } : Oplog.share) -> (ahead, all)) e.share and time (_, (e : Oplog.entry)) = e.time in
+      let in_b = numbers b in
+      check "in the log each is one by itself, and later than the one before" (List.sort_uniq compare (List.map time in_b) = List.map time in_b);
+      check "with its share" (List.map (fun (n, e) -> (n, share e)) in_b = [ (1, Some (1, 2)); (2, Some (1, 2)); (3, Some (0, 2)); (4, Some (1, 3)) ]);
+      let is_the_same ((n, _) as it) = match List.assoc_opt n in_b with Some e -> e.time = time it | None -> false in
+      check "at one time everywhere" (List.for_all (fun it -> List.for_all is_the_same (numbers it)) dbs);
+      let is it other = of_ it == of_ other in
+      let some = [ commit 5 [ a; b ]; commit 6 [ b; a ] ~is_late:(is b); commit 7 [ c; b ] ] in
+      check "one is refused at once" (at_the_same_time a some = [ `Done; `Refused; `Done ]);
+      check "and no other" (List.map there dbs = [ [ 1; 2; 4; 5 ]; [ 1; 2; 3; 4; 5; 7 ]; [ 3; 4; 7 ] ]);
+      let some = [ commit 8 [ a; b ]; commit 9 [ a; c ]; commit 10 [ a; b ] ~is_late:(is b); commit 11 [ b; c ] ] in
+      check "one is refused after it has written something" (at_the_same_time a some = [ `Done; `Done; `Refused; `Done ]);
+      check "and nothing of it is there" (List.map there dbs = [ [ 1; 2; 4; 5; 8; 9 ]; [ 1; 2; 3; 4; 5; 7; 8; 11 ]; [ 3; 4; 7; 9; 11 ] ]);
+      let some = [ commit 12 [ a; b ] ~patience:2; commit 13 [ a; b ]; commit 14 [ b; c ] ~patience:1; commit 15 [ c; a ] ] in
+      check "some do not wait so long, and one of them was the first" (at_the_same_time a some = [ `Gone; `Done; `Gone; `Done ]);
+      check "nothing of them is there" (List.map there dbs = [ [ 1; 2; 4; 5; 8; 9; 13; 15 ]; [ 1; 2; 3; 4; 5; 7; 8; 11; 13 ]; [ 3; 4; 7; 9; 11; 15 ] ]);
+      let measured = Engine.collection (of_ a) "measured" in
+      Engine.create_collection (of_ a) measured ~kind:(Kind.series "t") ();
+      let measures db tx = if db == of_ a then ignore (Engine.insert db ~tx measured (d [ ("t", Bson.Date 1L) ])) in
+      let some = [ commit 16 [ a; b ]; commit 17 [ a; b ] ~note:measures; commit 18 [ a; b ] ~is_late:(is a) ] in
+      check "one is refused after another one" (at_the_same_time a some = [ `Done; `Done; `Refused ]);
+      check "who keeps what it has put off until its end" (Engine.count (of_ a) measured all = 1);
+      let give_up = ref ignore in
+      let gives_up (patience, commit) =
+        let with_ it = give_up := (fun () -> Eio.Cancel.cancel it Exit); commit () in
+        (patience, fun () -> try Eio.Cancel.sub with_ with Eio.Cancel.Cancelled _ -> ())
+      in
+      let gives_up_now _ _ = !give_up (); Eio.Fiber.yield () in
+      let some = [ commit 19 [ a; b ]; gives_up (commit 20 [ a; b ]); commit 21 [ a; b ] ~note:gives_up_now ] in
+      check "one gives up while it does it for others" (at_the_same_time a some = [ `Done; `Done; `Done ]);
+      check "and all is done" (List.for_all (fun n -> List.mem n (there a) && List.mem n (there b)) [ 19; 20; 21 ]);
+      check "all is sound" (List.for_all (fun (db, c) -> Check.is_sound (Engine.check db c) && Engine.states db = 0) dbs))
+
 let%test_unit "one moment of all of them" =
   with_databases [ "a"; "b"; "c" ] (fun dbs ->
       let write n = Engine.in_all (List.map of_ dbs) (fun session -> List.iter (fun (db, c) -> put ~tx:(session db) db c 1 n) dbs) in
@@ -211,6 +274,7 @@ let%test_unit "random transactions over three databases" =
           | 0, l when List.length l < 5 -> open_ := begin_ () :: l
           | 1, _ -> at_once ()
           | (2 | 3), (_ :: _ as l) -> end_ (List.nth l (Random.int (List.length l)))
+          | 4, l when Random.int 4 = 0 -> Eio.Fiber.all (at_once :: List.map (fun it () -> end_ it) l)
           | _, (_ :: _ as l) -> move (List.nth l (Random.int (List.length l)))
           | _, [] -> open_ := [ begin_ () ]
         done;

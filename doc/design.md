@@ -115,6 +115,10 @@ note is gone and before the disk has the mark, that file would stay there for ev
 knows that the file is gone. Nobody waits for that either: there is room for four notes, which take turns, and by the time that a place is needed again the
 commits in between have put the mark in order with their own pages.
 
+Transactions that come at the same time share all this, as single writes share a trip to the disk. The first one goes by itself, and those who come meanwhile go
+together, whichever databases they write into: that is one commit with one decision. In the logs each is still one by itself, with a time of its own. If one
+of them is refused, the others are done without it.
+
 A copy of a directory has the note as well. If it lies beside the others it finds the decision, but its mark does not count, for it is not the one that is
 waited for. If it lies anywhere else it finds none, and is as it was before that commit. What `Engine.backup` writes has no note.
 

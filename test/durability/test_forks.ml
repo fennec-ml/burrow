@@ -95,7 +95,9 @@ let with_directory f = let dir = Filename.temp_dir "burrow-forks" "" in Fun.prot
 
 let is_closed f = match f () with _ -> false | exception Store.Closed -> true
 let of_ who = d [ ("by", Bson.str who) ]
-let insert db who k = ignore (Engine.insert db (Engine.collection db "t") (d [ ("_id", Bson.str (Printf.sprintf "%s %d" who k)); ("by", Bson.str who) ]))
+let insert ?tx db who k =
+  let doc = d [ ("_id", Bson.str (Printf.sprintf "%s %d" who k)); ("by", Bson.str who) ] in
+  ignore (Engine.insert db ?tx (Engine.collection db "t") doc)
 let count db who = Engine.count db (Engine.collection db "t") (of_ who)
 let with_database dir f = Eio_main.run @@ fun _ -> Eio.Switch.run @@ fun sw -> f (Engine.open_ ~sw ~durability:Relaxed dir)
 
@@ -197,6 +199,43 @@ let%test_unit "a child can read what its parent was just writing into several da
   in
   Fun.protect (fun () -> List.iter ends_well (List.init 5 (fun _ -> fork_halfway ()))) ~finally:(fun () -> Atomic.set is_over true; Thread.join other);
   Option.iter raise (Atomic.get failed)
+
+(* A commit of several goes from one to the next, and others wait until it is through. The children are forked wherever their parent is in that. *)
+let%test_unit "a child writes into several databases, as its parent does" =
+  with_directory @@ fun dir ->
+  let with_both f =
+    Eio_main.run @@ fun _ ->
+    Eio.Switch.run @@ fun sw ->
+    f (List.map (fun name -> Engine.open_ ~sw ~durability:No_sync (Filename.concat dir name)) [ "one"; "two" ])
+  in
+  let at_once dbs who n = Engine.in_all dbs (fun session -> List.iter (fun db -> insert ~tx:(session db) db who n) dbs) in
+  let by_drafts dbs who n =
+    let drafts = List.map (fun (db, at) -> Engine.draft ~at db) (snd (Engine.now dbs)) in
+    List.iter (fun draft -> insert draft who n) drafts;
+    Engine.commit_drafts drafts ()
+  in
+  let either dbs who n = if n mod 2 = 0 then at_once dbs who n else by_drafts dbs who n in
+  let is_over = Atomic.make false and failed = Atomic.make None and times = Atomic.make 0 and of_parent = Atomic.make ([], []) in
+  let parent dbs =
+    let drafts = List.map Engine.draft dbs in
+    List.iter (fun draft -> insert draft "nobody" 1) drafts;
+    Atomic.set of_parent (dbs, drafts);
+    while not (Atomic.get is_over) do Atomic.incr times; either dbs "parent" (Atomic.get times) done;
+    List.iter Engine.end_draft drafts
+  in
+  let child n () =
+    let dbs, drafts = Atomic.get of_parent and who = Printf.sprintf "child %d" n in
+    check "those of its parent are closed" (is_closed (fun () -> at_once dbs who 0) && is_closed (Engine.commit_drafts drafts));
+    with_both (fun dbs -> List.iter (either dbs who) [ 1; 2; 3 ])
+  in
+  let other = Thread.create (fun () -> try with_both parent with e -> Atomic.set failed (Some e)) () in
+  let fork_somewhere n = Unix.sleepf (0.0001 *. float_of_int (n mod 7)); ends_well (fork (child n)) in
+  while Atomic.get times < 2 && Atomic.get failed = None do Unix.sleepf 0.001 done;
+  Fun.protect (fun () -> for n = 1 to 40 do fork_somewhere n done) ~finally:(fun () -> Atomic.set is_over true; Thread.join other);
+  Option.iter raise (Atomic.get failed);
+  let has db (who, n) = check (Printf.sprintf "all that %s has written is there" who) (count db who = n) in
+  let all = ("parent", Atomic.get times) :: List.init 40 (fun n -> (Printf.sprintf "child %d" (n + 1), 3)) in
+  with_both (List.iter (fun db -> List.iter (has db) all))
 
 let%test_unit "what its parent is in the middle of goes on" =
   with_directory @@ fun dir ->

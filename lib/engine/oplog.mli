@@ -142,14 +142,18 @@ val follow : t -> [ `W ] Store.txn -> bool -> unit -> unit
 (** From now on, or not any more. That is written in the database, too, and it says how to take it back. *)
 
 val count : added -> int
-(** How many entries, but for those that were written elsewhere. *)
+(** How many entries, since the last time that it was sealed, and but for those that were written elsewhere. *)
 
 val latest : t -> Clock.time
 (** What is written next gets a later time. This too is only for a transaction that is to be committed now. *)
 
-val close : t -> [ `W ] Store.txn -> ?session:Bson.t -> ?share:share -> ?time:Clock.time -> added -> place
-(** Gives them their time, and drops old ones. The transaction is to be committed now.
+val seal : t -> [ `W ] Store.txn -> ?session:Bson.t -> ?share:share -> ?time:Clock.time -> added -> added
+(** All that was added until now gets its time, and is one transaction for who reads the log. More can be added after that, which is another one, though
+    both are committed at once. That is to be done now.
     @param time later than {!latest}, for one that is written into several databases *)
+
+val close : t -> [ `W ] Store.txn -> added -> place
+(** Drops old ones, after the last was sealed. *)
 
 val committed : t -> id:int -> place -> unit
 (** With what {!close} gave, and the number of the transaction. *)
