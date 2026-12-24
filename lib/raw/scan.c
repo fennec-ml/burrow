@@ -412,9 +412,9 @@ value burrow_scan_estimate(value txn, value table, value lo, value hi) {
   return Val_long(n);
 }
 
-/* What so many steps come to: how many entries lie there, how many of them have to be read, where a jump is as much as a few of them, and how many fit. Those that are
-   jumped over fit all or not at all, for it goes to the next of which the answer is another one. */
-typedef struct { size_t gone, read, fit; } trial;
+/* What so many steps come to: how many entries lie there, how many of them have to be read, where a jump is as much as a few of them, and how many fit, which was found out
+   from so many. Those that are jumped over fit all or not at all, for it goes to the next of which the answer is another one: that is one answer for all of them. */
+typedef struct { size_t gone, read, fit, asked; } trial;
 
 static trial tried(scan *s, run *r, size_t most, size_t left) {
   trial t = { 0 };
@@ -429,6 +429,7 @@ static trial tried(scan *s, run *r, size_t most, size_t left) {
     for (uint32_t i = 0; i < n; i++) t.fit += fit = fits_in(s, r, &next[i], &to) != NO;
     t.gone += n;
     t.read += n;
+    t.asked += n;
     s->steps += n;
     if (!to.unknown) {
       const walk here = r->walk;
@@ -460,10 +461,12 @@ value burrow_scan_try(value v, value most) {
   const range *in = &s->asked.ranges[r->at];
   r->inside = in->inside;
   walk ways[PLACES];
-  size_t all, seen = 0;
+  size_t all, asked = 0;
+  double passed = 0;
   check(walk_spread(s->txn, r->table, in->lo, in->hi, r->backwards, ways, PLACES, &all));
   if (all == 0) return found_out(0, 0, 0);
-  double read = 0, fit = 0;
+  /* at a place, and in all that was passed there */
+  double read = 0, fit = 0, read_there = 0, fit_there = 0;
   for (size_t i = 0, n = 0; i < PLACES; i++) {
     r->walk = ways[i];
     const trial t = tried(s, r, Long_val(most) / PLACES, all - all / PLACES * i);
@@ -473,10 +476,15 @@ value burrow_scan_try(value v, value most) {
     n++;
     read += ((double)t.read / t.gone - read) / n;
     fit += ((double)t.fit / t.gone - fit) / n;
-    seen += t.read;
+    asked += t.asked;
+    const double here = t.gone < all / PLACES ? t.gone : (double)all / PLACES;
+    passed += here;
+    read_there += here * t.read / t.gone;
+    fit_there += here * t.fit / t.gone;
   }
-  /* of a few that were looked at nobody knows that none fits, or that all do */
-  return found_out(all, read * all, (fit * seen + 1) / (seen + 2) * all);
+  /* Between them it is thought to be the same, but if a few were asked nobody knows that no other one fits, or that all do. Those that fit have to be read. */
+  const double others = all - passed, may_fit = (fit * asked + 1) / (asked + 2), have_to = read - fit + may_fit;
+  return found_out(all, read_there + others * (have_to < 1 ? have_to : 1), fit_there + others * may_fit);
 }
 
 value burrow_scan_close(value v) {

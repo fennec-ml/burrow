@@ -92,16 +92,20 @@ let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int
     in
     fun () -> go (source w records selector ~wanted:(Num.sum skip limit) way) skip limit ()
 
-(* The first of them, if they are among so many documents. The source stays open. *)
+(* The first of them, if they are among so many documents. It goes on for as many again while so much was found that no more than these should be missing. The
+   source stays open. *)
 let soon (w : _ Catalog.work) s ~skip ~limit ~most =
+  let all = Num.sum skip limit in
   let rec go left found =
     Catalog.keep_pace w;
     if left = 0 || s.at_end () then Some (fst (drop skip (List.concat (List.rev found))))
     else
-      let steps = most - s.spent () in
+      let spent = s.spent () in
+      let is_near = spent >= most && spent / (all - left + 1) <= most / left in
+      let steps = (if is_near then Num.sum most most else most) - spent in
       if steps < 0 then None else let batch = s.next ~steps:(steps + 1) left in go (left - List.length batch) (batch :: found)
   in
-  go (Num.sum skip limit) []
+  go all []
 
 (* the same, for who wants no more of it *)
 let only_soon w records selector way ~skip ~limit ~most =

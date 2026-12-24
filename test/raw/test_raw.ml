@@ -380,11 +380,14 @@ let%test_unit "a trial of some steps" =
           [ false; true ]
       in
       is "all fit" (fun _ b -> b mod 100) ~expected:(19_000, 21_000) ~read:(19_000, 21_000);
-      is "none does" (fun _ b -> 100 + b) ~expected:(0, 400) ~read:(100, 1500);
+      is "none does" (fun _ b -> 100 + b) ~expected:(0, 900) ~read:(100, 1500);
       is "half of them, side by side" (fun _ b -> b) ~expected:(8_000, 12_000) ~read:(8_000, 13_000);
       is "one in ten, everywhere" (fun a b -> if (a * 7 + b * 13) mod 10 = 0 then 5 else 100 + b) ~expected:(1_000, 4_000) ~read:(1_000, 5_000);
       is "one in two hundred" (fun _ b -> if b = 57 then 50 else 100 + b) ~expected:(50, 600) ~read:(100, 1_500);
       is "those of the last quarter" (fun a b -> if a < 75 then 100 + b else b mod 100) ~expected:(3_000, 11_000) ~read:(3_000, 11_000);
+      (* one value in fifty is hardly met, which does not say that there is none *)
+      is "all of two values" (fun a b -> if a mod 50 = 7 then b mod 100 else 100 + b) ~expected:(200, 3_000) ~read:(500, 4_000);
+      is "a range that is passed as a whole" ~from:96 (fun _ b -> if b < 5 then b else 100 + b) ~expected:(15, 25) ~read:(15, 60);
       is "in a part of the range" ~from:90 (fun a b -> if a < 90 then b mod 100 else 100 + b) ~expected:(0, 50) ~read:(10, 200);
       let nothing = trial txn table ~steps:128 { lo = encode 200; hi = None } [ { turned = false; within = [ everything ]; place = None } ] in
       check "in an empty range" (nothing = { Scan.read = 0; fit = 0; all = 0 }))

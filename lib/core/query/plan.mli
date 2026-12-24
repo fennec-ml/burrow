@@ -81,6 +81,7 @@ type costs = {
   lying : int;  (** to look at it where it lies among all of them *)
   tested : int;  (** to read an entry and look at its later values, which are asked for something *)
   fetched : int;  (** to go to it from an entry *)
+  asked : int;  (** to ask it for one more thing than the first *)
   placed : int;  (** to bring it into the order of insertion, where that is wanted *)
   compared : int;  (** into any other, if it is not among the first ones that are wanted *)
   sorted : int;  (** and what more it is if it may be one of them *)

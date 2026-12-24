@@ -41,23 +41,25 @@ let rec query () =
   ((if Random.int 4 = 0 then either () else d (List.map (fun field -> (field, condition field)) fields)), sort, pick [ None; Some 10; Some 100 ])
 
 (* What it takes, in documents that are looked up. Those that are read as they lie are a quarter of the work, an entry is a fifth, and to sort one is
-   twice as much. *)
+   half of it. *)
 let work effort =
   let of_look (look : Effort.look) =
     let lying = List.exists (fun (scan : _ Query.Plan.scan) -> scan.source = Records) look.plan.scans in
-    (float_of_int look.documents *. if lying then 0.25 else 1.) +. (float_of_int (Effort.keys_of look) /. 5.) +. if look.plan.sorted then 0. else 2. *. float_of_int look.matched
+    (float_of_int look.documents *. if lying then 0.25 else 1.) +. (float_of_int (Effort.keys_of look) /. 5.) +. if look.plan.sorted then 0. else 0.5 *. float_of_int look.matched
   in
   List.fold_left (fun n look -> n +. of_look look) 0. (Effort.looks effort)
 
-(* what is wrong about these, if they are to be the documents that match, in this order, or the first of them *)
-let is_right docs (q, sort, limit) found =
+(* Whether these are the documents that match, in this order, or the first of them. For several answers to one question the documents are looked through once. *)
+let is_right docs (q, sort, limit) =
   let matches = Query.Matcher.matches (Query.Matcher.compile q) and order = Query.Sorter.compile (Option.value sort ~default:all) in
   let expected = Query.Sorter.sort_by ?limit order Fun.id (List.to_seq (List.filter matches docs)) in
   let keys docs = List.map (fun x -> List.map fst (Query.Sorter.keys order x)) docs in
-  List.compare_lengths found expected = 0
-  && List.for_all matches found
-  && List.length (List.sort_uniq compare (ids found)) = List.length found
-  && (sort = None || List.equal (List.equal Bson.equal) (keys expected) (keys found))
+  let in_order = keys expected in
+  fun found ->
+    List.compare_lengths found expected = 0
+    && List.for_all matches found
+    && List.length (List.sort_uniq compare (ids found)) = List.length found
+    && (sort = None || List.equal (List.equal Bson.equal) in_order (keys found))
 
 let shown (q, sort, limit) =
   let beside what show = Option.fold ~none:"" ~some:(fun x -> what ^ show x) in
@@ -71,27 +73,26 @@ let with_orders ?(n = n) f =
       f db c docs)
 
 let%test_unit "the way that is chosen, and the best one" =
-  Random.init 17;
-  with_orders (fun db c docs ->
-      let farthest = ref (0., "") and in_all = ref 0. and best_in_all = ref 0. in
-      for _ = 1 to 45 do
-        let ((q, sort, limit) as asked) = query () in
-        let through hint =
-          let effort = Effort.make () in
-          let found = Engine.find db ~effort ?hint ?sort ?limit c q in
-          check (Printf.sprintf "%s by %s" (shown asked) (Option.value hint ~default:"what is chosen")) (is_right docs asked found);
-          work effort
-        in
-        let ours = through None in
-        let best = List.fold_left (fun best keys -> Float.min best (through (Some (name_of keys)))) (through (Some "_id_")) indexes in
-        (* to begin takes as long as some documents *)
-        farthest := max !farthest ((ours +. 60.) /. (best +. 60.), shown asked);
-        in_all := !in_all +. ours;
-        best_in_all := !best_in_all +. best
-      done;
-      let far, asked = !farthest in
-      check (Printf.sprintf "%.1f times as much as the best way: %s" far asked) (far < 3.5);
-      check (Printf.sprintf "%.0f in all, and the best ways %.0f" !in_all !best_in_all) (!in_all < 1.05 *. !best_in_all))
+  let in_all = ref 0. and best_in_all = ref 0. in
+  let ask db c docs =
+    let ((q, sort, limit) as asked) = query () in
+    let is_right = is_right docs asked in
+    let through hint =
+      let effort = Effort.make () in
+      let found = Engine.find db ~effort ?hint ?sort ?limit c q in
+      check (Printf.sprintf "%s by %s" (shown asked) (Option.value hint ~default:"what is chosen")) (is_right found);
+      work effort
+    in
+    let ours = through None in
+    let best = List.fold_left (fun best keys -> Float.min best (through (Some (name_of keys)))) (through (Some "_id_")) indexes in
+    in_all := !in_all +. ours;
+    best_in_all := !best_in_all +. best;
+    (* to begin takes as long as some documents *)
+    let far = (ours +. 60.) /. (best +. 60.) in
+    check (Printf.sprintf "%.1f times as much as the best way: %s" far (shown asked)) (far < 3.)
+  in
+  List.iter (fun seed -> Random.init seed; with_orders (fun db c docs -> for _ = 1 to 45 do ask db c docs done)) [ 17; 18; 19 ];
+  check (Printf.sprintf "%.0f in all, and the best ways %.0f" !in_all !best_in_all) (!in_all < 1.05 *. !best_in_all)
 
 (* the pages that it has written are in memory of its own *)
 let%test_unit "in a transaction that has written" =

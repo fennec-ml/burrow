@@ -10,11 +10,14 @@ let on_scan : (string -> selector:Bson.t -> unit) ref = ref (fun _ ~selector:_ -
 let table w records (s : Catalog.index Plan.scan) = match s.source with Records -> records | Entries i -> Catalog.to_read w i
 
 (* of many only some are looked at, which stand for the others *)
-let of_many ~most count l =
+let some ~most l =
   let all = List.length l in
-  let some = if all <= most then l else List.filteri (fun i _ -> i mod (all / most) = 0) l in
+  if all <= most then l else List.filteri (fun i _ -> i mod (all / most) = 0) l
+
+let of_many ~most count l =
+  let some = some ~most l in
   let sum = List.fold_left (fun n it -> n + count it) 0 some in
-  if all <= most then sum else sum * all / List.length some
+  if List.compare_lengths l some = 0 then sum else sum * List.length l / List.length some
 
 (* [$nin] leaves ranges with one value between them. They do not stand for each other: nearly everything can be behind the last value. So they are taken for
    one, and it is the values of which some stand for the others. *)
@@ -55,16 +58,22 @@ let part w records scans : Scan.part =
     runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run w records s) s.runs) scans;
     certain = List.for_all (fun (s : _ Plan.scan) -> s.certain) scans }
 
-(* A few steps through the first of its ranges that has anything stand for all of them. One inside of an area comes first: at the border of it few may be
-   in it. *)
+(* A few steps through the largest of its ranges stand for all of them. One inside of an area comes first: at the border of it few may be in it. *)
 let tried (w : _ Catalog.work) records scan ~entries ~steps : Plan.reads =
   let all = List.concat_map (fun (r : Plan.run) -> List.map (fun range -> (r, range)) r.ranges) (Index.fit scan).runs in
-  let inside, others = List.partition (fun (_, (_, inside)) -> inside) all in
-  let table = table w records scan and runs = inside @ others in
-  let has_some (_, (range, _)) = Store.estimate w.txn table range > 0 in
-  match if List.compare_length_with runs 1 = 0 then runs else List.filter has_some (List.filteri (fun i _ -> i < 8) runs) with
-  | [] -> { read = entries; fit = entries }
-  | (run, range) :: _ ->
+  let inside, others = List.partition (fun (_, (_, inside)) -> inside) all and table = table w records scan in
+  let largest = function
+    | [ only ] -> Some only
+    | ranges ->
+      let larger found ((_, (range, _)) as it) =
+        let size = Store.estimate w.txn table range in
+        match found with Some (most, _) when most >= size -> found | _ -> if size > 0 then Some (size, it) else found
+      in
+      Option.map snd (List.fold_left larger None (some ~most:8 ranges))
+  in
+  match match largest inside with None -> largest others | found -> found with
+  | None -> { read = entries; fit = entries }
+  | Some (run, range) ->
     let how = { Scan.once = Never; each = 0; nulls = 0; whole = Index.whole (Entries ()) } in
     let only = { scan with runs = [ { run with ranges = [ range ] } ] } in
     let trial, close = Store.scan w.txn ~records ~how ~at_once:0 [ part w records [ only ] ] in
@@ -92,7 +101,7 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.co
     documents = Store.entries w.txn records;
     estimate = estimate w records;
     tried = tried w records;
-    costs = { lying = 5 + opened; tested = 4; fetched = 20 + opened; placed = 0; compared = 3; sorted = 40 } }
+    costs = { lying = 5 + opened; tested = 4; fetched = 20 + opened; asked = 2; placed = 0; compared = 3; sorted = 16 } }
 
 (* ---- an index that somebody insists on ---------------------------------------------------------------- *)
 

@@ -34,7 +34,7 @@ type 'i t = {
 and 'i searched = { words : 'i Text_way.t; others : (Matcher.t * 'i t) option }
 
 type about = { spec : Key.spec; arrays : int list; cut : bool }
-type costs = { lying : int; tested : int; fetched : int; placed : int; compared : int; sorted : int }
+type costs = { lying : int; tested : int; fetched : int; asked : int; placed : int; compared : int; sorted : int }
 type reads = { read : int; fit : int }
 
 (* what a query is sorted by *)
@@ -464,15 +464,19 @@ let once f =
     | Some found -> found
     | None -> let found = f scan in known := (scan.runs, found) :: !known; found
 
+(* What one document costs. Where an entry says all there is to know, it is asked nothing. *)
+let to_look_at t scan =
+  (match scan.source with Records -> t.costs.lying | Entries _ -> t.costs.fetched) + if scan.certain then 0 else t.costs.asked
+
 (* What it costs to go a way to its end, before anything is put in order. There are at least [known] documents on it. *)
 let cost t reads ~reading ~known way =
   let to_read scan =
     let { read; _ } = reads scan in
-    read * match scan.source with Records -> t.costs.lying | Entries _ -> if asked scan = 0 then 1 else t.costs.tested
+    read * match scan.source with Records -> to_look_at t scan | Entries _ -> if asked scan = 0 then 1 else t.costs.tested
   in
-  let found scan = match scan.source with Records -> 0 | Entries _ -> (reads scan).fit in
-  let to_fetch = match way.through with [ { source = Entries _; _ } as scan ] -> Int.max known (found scan) | _ -> sum found way in
-  sum to_read way + if reading || not way.exact then to_fetch * t.costs.fetched else 0
+  let known = match way.through with [ _ ] -> known | _ -> 0 in
+  let to_fetch scan = match scan.source with Records -> 0 | Entries _ -> Int.max known (reads scan).fit * to_look_at t scan in
+  sum to_read way + if reading || not way.exact then sum to_fetch way else 0
 
 (* To sort so many. If only the first ones are wanted, the later one comes the less of a chance it has to be one of them. *)
 let to_sort t ~wanted n =
@@ -601,8 +605,16 @@ let followed ?(each = 0) ?(nulls = 0) ?(whole = false) ?instead (w : _ way) =
   let in_doubt = List.exists (fun s -> List.exists (fun v -> v.place <> None) s.values) w.through in
   { scans = w.through; nearest = None; text = None; merged = w.merged; sorted = w.sorted; loose = w.loose; each; nulls; exact = w.exact && not in_doubt; whole; instead }
 
+(* the conditions that a document may be asked for, one after the other *)
+let rec conditions = function
+  | Selector.And l | Or l | Nor l -> List.fold_left (fun n node -> n + conditions node) 0 l
+  | Field _ | Text _ | Doc _ -> 1
+
+(* how many documents one looks at on this way for as much *)
+let worth t (w : _ way) cost = cost / List.fold_left (fun most scan -> Int.max most (to_look_at t scan)) 1 w.through
+
 let search t nodes sort ~reading ~wanted =
-  let t = { t with estimate = once t.estimate } in
+  let t = { t with estimate = once t.estimate; costs = { t.costs with asked = t.costs.asked * Int.max 0 (conditions (And nodes) - 1) } } in
   let ways ~gaps reads =
     let plain, in_order = ways ~gaps t (cost t reads ~reading ~known:0) sort nodes in
     let narrow = List.filter (fun w -> w.narrow) plain in
@@ -613,13 +625,13 @@ let search t nodes sort ~reading ~wanted =
   (* the one that costs least to its end, and the other for as long as it costs no more than that *)
   let either to_end ~surest ~soonest =
     let most = to_end surest in
-    if soonest == surest || is_certain soonest || to_end soonest <= most then plan soonest else plan soonest ~instead:(most / t.costs.fetched, lazy (plan surest))
+    if soonest == surest || is_certain soonest || to_end soonest <= most then plan soonest else plan soonest ~instead:(worth t soonest most, lazy (plan surest))
   in
   let best (to_end, until_enough) ways = (Option.get (least to_end ways), Option.get (least until_enough ways)) in
   let all = ways ~gaps:false (guessed t) in
   if all = [] then refuse_paths t nodes;
   (* No other way reads fewer documents, and to count there is none to read. Only if many of them are wanted it can be faster to take them as they lie. *)
-  let are_few w = cost t (guessed t) ~reading ~known:0 w <= t.documents * t.costs.lying in
+  let are_few w = cost t (guessed t) ~reading ~known:0 w <= t.documents * (t.costs.lying + t.costs.asked) in
   let is_perfect w = is_certain w && w.narrow && (sort.by <> [] || wanted < max_int || (not reading) || are_few w) in
   match match List.find_opt (fun w -> w.sure) all with None -> List.find_opt is_perfect all | sure -> sure with
   | Some w -> plan w
@@ -644,7 +656,7 @@ let search t nodes sort ~reading ~wanted =
       in
       (* often enough of them are found while others would still think *)
       let thinking = trying * steps * to_try in
-      if wanted < max_int && soonest.sorted && until_enough soonest <= thinking then plan soonest ~instead:(thinking / t.costs.fetched, lazy (think ())) else think ()
+      if wanted < max_int && soonest.sorted && until_enough soonest <= thinking then plan soonest ~instead:(worth t soonest thinking, lazy (think ())) else think ()
 
 (* an index of texts that somebody insists on without a [$text] *)
 let insisted_texts t =

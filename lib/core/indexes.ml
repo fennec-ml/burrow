@@ -105,7 +105,7 @@ let rec find all ~collation ~ids ~docs ?scored selector order ~reading ~wanted =
       documents = Entries.size ids;
       estimate = count;
       tried = (fun _ ~entries ~steps:_ -> { read = entries; fit = entries });
-      costs = { lying = 10; tested = 1; fetched = 25; placed = 8; compared = 6; sorted = 40 } }
+      costs = { lying = 10; tested = 1; fetched = 25; asked = 0; placed = 8; compared = 6; sorted = 40 } }
   in
   let { Plan.scans; text; sorted; loose; instead; _ } as plan = Plan.choose choice selector order ~reading ~wanted in
   let doc at = (at, Docs.find docs at) and next = Docs.next docs in
