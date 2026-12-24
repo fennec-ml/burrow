@@ -9,7 +9,7 @@ let path name = Query.Path.of_names (String.split_on_char '.' name)
 
 let compiled exprs =
   let paths = Dynarray.create () in
-  let field p = match Dynarray.find_index (( = ) p) paths with Some n -> n | None -> Dynarray.add_last paths p; Dynarray.length paths - 1 in
+  let field p = match List.find_index (( = ) p) (Dynarray.to_list paths) with Some n -> n | None -> Dynarray.add_last paths p; Dynarray.length paths - 1 in
   let formula = compile ~field exprs in
   (formula, List.map Query.Path.to_string (Dynarray.to_list paths))
 

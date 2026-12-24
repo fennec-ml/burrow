@@ -76,14 +76,14 @@
     "Burrow_core Burrow_mongoc Burrow_mongoc__"
     %{within_mongoc}))))
 
-; Of the warnings only those that tell of a missing argument or a missing case.
+; Of the warnings only those that tell of a missing argument or a missing case. An older dune does not even show where the private modules are.
 
 (library
  (name examples)
  (modules examples)
  (modes byte)
  (flags
-  (:standard -w -a+5+6+8+10 \ -open Burrow_core))
+  (:standard -w -a+5+6+8+10 -I mongoc/.burrow_mongoc.objs/byte \ -open Burrow_core))
  (libraries names burrow burrow.db burrow.server burrow.text burrow-mongoc burrow_raw eio_main))
 
 (rule

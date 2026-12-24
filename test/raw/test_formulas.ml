@@ -9,7 +9,7 @@ external compute : Burrow_raw.Source.t -> Formula.t -> Query.Path.t array -> Que
 let formula exprs =
   let paths = Dynarray.create () in
   let field path =
-    match Dynarray.find_index (( = ) path) paths with Some n -> n | None -> Dynarray.add_last paths path; Dynarray.length paths - 1
+    match List.find_index (( = ) path) (Dynarray.to_list paths) with Some n -> n | None -> Dynarray.add_last paths path; Dynarray.length paths - 1
   in
   let formula = Formula.compile ~field exprs in
   (formula, Dynarray.to_array paths)

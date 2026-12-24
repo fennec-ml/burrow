@@ -183,6 +183,11 @@ function caml_sys_executable_name() {
   return "";
 }
 
+//Provides: caml_sys_proc_self_exe const
+function caml_sys_proc_self_exe() {
+  return 0;
+}
+
 //Provides: caml_sys_get_config const
 function caml_sys_get_config() {
   return [0, "Unix", 32, 0];

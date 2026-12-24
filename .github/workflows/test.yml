@@ -15,15 +15,18 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     strategy:
       fail-fast: false
+      # a release is made with 5.4, and somebody who comes today gets 5.5
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - { os: ubuntu-latest, ocaml: "5.4" }
+          - { os: macos-latest, ocaml: "5.5" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
         with:
-          ocaml-compiler: "5.4"
+          ocaml-compiler: ${{ matrix.ocaml }}
       - uses: actions/cache@v6
         with:
           path: ~/.cache/burrow-mongoc

@@ -24,11 +24,14 @@
  (preprocess
   (pps hunt.ppx)))
 
+; The program is released with the newest version of each package. Older ones need others, and they are what is tried with the oldest OCaml.
+
 (rule
  (alias runtest)
  (enabled_if
   (and
    (= %{profile} dev)
+   (>= %{ocaml_version} 5.3)
    %{bin-available:ocamlfind}))
  (action
   (run sh %{dep:notices.sh} %{dep:../../burrow.opam} %{dep:../../bin/NOTICES})))
