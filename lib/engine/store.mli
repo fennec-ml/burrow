@@ -159,6 +159,19 @@ val using : _ txn -> (unit -> 'a) -> 'a
 (** For each question in one that goes on after it. A scan stays where it is once there is enough, and the memory of all these is given back as soon as nobody
     is in the middle of something. *)
 
+val ask : _ txn -> (unit -> 'a) -> 'a
+(** The same for one that reads. Many can do that at once. *)
+
+val change : _ txn -> (unit -> 'a) -> 'a
+(** The same for one that writes, beside whom there is nobody else. Raises [Invalid_argument], as {!ask} does, if somebody is in the middle of something that
+    does not go with it. *)
+
+val in_turn : _ txn -> (unit -> 'a) -> 'a
+(** For what is a {!change} as a whole, and is made of several, one after the other. *)
+
+val check_alone : _ txn -> unit
+(** Nobody is in the middle of either. Raises [Invalid_argument] otherwise. *)
+
 val is_used : _ txn -> bool
 (** Somebody is in the middle of something. *)
 

@@ -35,12 +35,14 @@ let end_ d =
     Snapshot.release d.at
   end
 
-let using d f =
+let through d go f =
   let leave = Store.stay d.real.store in
-  Fun.protect ~finally:leave (fun () -> if Atomic.get d.is_over then invalid_arg "Engine: this transaction is over"; Store.using d.txn f)
+  Fun.protect ~finally:leave (fun () -> if Atomic.get d.is_over then invalid_arg "Engine: this transaction is over"; go d.txn f)
+
+let using d f = through d Store.using f
 
 let check_whole d = Store.check_whole d.txn
-let read d f = using d (fun () -> check_whole d; f d.own.catalog (d.txn :> [ `R | `W ] Store.txn))
+let read d f = through d Store.ask (fun () -> check_whole d; f d.own.catalog (d.txn :> [ `R | `W ] Store.txn))
 let has_written d = d.touched <> [] || Oplog.count d.log > 0
 
 let names d =
@@ -133,7 +135,7 @@ let look d fresh =
 (* ---- statements ---------------------------------------------------------------------------------------------------- *)
 
 let write d body =
-  using d @@ fun () ->
+  through d Store.change @@ fun () ->
   check_whole d;
   let w = Catalog.work d.own.catalog ~log:d.log d.txn and fresh = ref [] in
   w.guard <- Some (guard d fresh);
@@ -190,7 +192,7 @@ let bring_documents d (w : Write.work) (c : Catalog.collection) =
   if not (List.for_all is_alone !gained) then conflict ()
 
 let bring d (w : Write.work) =
-  using d @@ fun () ->
+  through d Store.change @@ fun () ->
   if Oplog.kept d.real.log <> Oplog.kept d.own.log then conflict ();
   let made, there = List.partition Catalog.is_own (List.rev d.touched) in
   Snapshot.read d.at (fun was -> check_catalog d ~was ~now:w.txn there);

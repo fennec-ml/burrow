@@ -129,7 +129,8 @@ let write_texts w =
     w.texts <- Text_writer.none
   end
 
-let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
+(* whoever has their turn meanwhile can have ended it *)
+let keep_pace w = match w.pace with Some pace -> pace (); if Store.is_over w.txn then invalid_arg "Engine: this transaction is over" | None -> ()
 let usable w index = index.ready || List.memq index w.built
 
 let accompanied w ?pace ?effort ?hint f =

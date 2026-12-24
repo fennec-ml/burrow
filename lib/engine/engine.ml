@@ -131,6 +131,7 @@ let seal t ?by ?share ?time (w : Write.work) =
 (* the last that is written, and where the log ends then *)
 let close t ?by (w : Write.work) =
   Store.check_whole w.txn;
+  Store.check_alone w.txn;
   Catalog.pack w;
   Catalog.write_texts w;
   Catalog.pack_columns w;
@@ -351,7 +352,7 @@ let whole_in tx f =
   let it = to_write tx in
   Store.check_whole it.work.txn;
   let before = Store.writes it.work.txn in
-  try using it f with e -> if Store.writes it.work.txn > before then Store.spoil it.work.txn e; raise e
+  try Store.change it.work.txn (fun () -> f it.work) with e -> if Store.writes it.work.txn > before then Store.spoil it.work.txn e; raise e
 
 let accompanied w ?pace ?effort ?hint f = if pace = None && effort = None && hint = None then f w else Catalog.accompanied w ?pace ?effort ?hint f
 
@@ -370,7 +371,7 @@ let change t ?tx body = match tx with Some tx -> whole_in tx body | None -> subm
 
 (* What an open draft has changed stops those who write for themselves, if they heed it. *)
 let heeding t (w : Write.work) f =
-  if Claims.is_empty t.claims || Option.is_some t.draft then f w
+  if Claims.is_empty t.claims then f w
   else begin
     let before = w.guard and check what = Option.iter (fun holder -> raise (Held holder)) (Claims.holder t.claims what) in
     w.guard <- Some { document = (fun c key -> check (Claims.document c key)); value = (fun c index key -> check (Claims.value c index key)) };
@@ -378,10 +379,11 @@ let heeding t (w : Write.work) f =
   end
 
 let together t ?(alone = false) ?(heeds = false) f =
-  let f w = f (session t w) in
-  submit t ~alone (if heeds then fun w -> heeding t w f else f)
+  let f (w : Write.work) = f (session t w) in
+  if Option.is_some t.draft then submit t ~alone (fun w -> Store.in_turn w.txn (fun () -> f w))
+  else submit t ~alone (if heeds then fun w -> heeding t w f else f)
 let is_heeding tx = Option.is_some (to_write tx).work.guard
-let part tx f = let it = to_write tx in using it (fun w -> inside w (fun w -> f (session it.within w)))
+let part tx f = let { work; within; _ } = to_write tx in Store.change work.txn (fun () -> inside work (fun w -> f (session within w)))
 let clash tx = (to_write tx).work.clash
 let invalid tx = (to_write tx).work.invalid
 
@@ -630,7 +632,7 @@ let in_state t ?tx ?pace ?effort ?hint (f : [ `R | `W ] Catalog.work -> 'a) : 'a
   | Some (Writing it) ->
     going_on it;
     Store.check_whole it.work.txn;
-    using it (fun w -> Catalog.settle w; accompanied (w :> [ `R | `W ] Catalog.work) ?pace ?effort ?hint f)
+    Store.ask it.work.txn (fun () -> Catalog.settle it.work; accompanied (it.work :> [ `R | `W ] Catalog.work) ?pace ?effort ?hint f)
   | _ when Atomic.get t.closed -> raise Closed
   | None ->
     let read () = match t.draft with Some (draft, _) -> Draft.read draft own | None -> within t ~using:(Store.read t.store) own in

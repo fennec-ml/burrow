@@ -68,7 +68,10 @@ val destroy : t -> bool
 (** {2 Transactions} *)
 
 type session
-(** What is written in it is seen by it alone until it is committed. All other writes wait meanwhile. *)
+(** What is written in it is seen by it alone until it is committed. All other writes wait meanwhile.
+
+    It is for one at a time. Who writes in it, or commits it, while another fiber is in the middle of something in it, gets an [Invalid_argument], as does who
+    reads in the middle of a write. Many can read in it at once, and in a snapshot always. *)
 
 val begin_txn : ?snapshot:bool -> ?awaited:bool -> t -> session
 (** Whoever begins one has to end it, also when something fails, for nobody else can write before that. If the database is closed
@@ -172,7 +175,7 @@ val draft : ?at:state -> t -> t
 (** All that reads and writes documents can be used with it, and with collections that it was asked for, and what makes collections, and indexes of those
     that it has made. Whatever else is done to a collection is refused (263), as in a transaction of MongoDB. It is one itself, and {!begin_txn}, {!in_all}
     and this raise [Invalid_argument] for it, while the function of {!together} is a part of it. It waits for nobody, nobody waits for it, and any number of
-    them can be open. What it writes stays in memory, up to a gigabyte.
+    them can be open. What it writes stays in memory, up to a gigabyte. Like a {!session} it is for one at a time.
 
     Of two that change the same document the second is refused (112) when it does so, and so is one that comes after somebody has changed the
     document in the database itself. The same holds for a key of a unique index. What a draft only reads may change meanwhile. After a write was

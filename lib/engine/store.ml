@@ -28,6 +28,7 @@ type +'m txn = {
   is_draft : bool;
   mutable held : held list;
   mutable users : int; (* so many are in the middle of doing something in it, for they may have to wait, and go on then *)
+  mutable busy : int; (* so many of them have asked for something, or -1 if somebody is writing *)
   mutable writes : int;
   mutable spoilt : exn option; (* see [spoil] *)
   mutable over : bool;
@@ -200,7 +201,7 @@ let rec with_a_place ?(until = infinity) f x =
     Waiting.a_moment ();
     with_a_place ~until:(Float.min until (now +. patience)) f x
 
-let fresh ?(is_draft = false) store raw = { raw; store; is_draft; held = []; users = 0; writes = 0; spoilt = None; over = false; begun = None }
+let fresh ?(is_draft = false) store raw = { raw; store; is_draft; held = []; users = 0; busy = 0; writes = 0; spoilt = None; over = false; begun = None }
 
 let forget_way txn = if Option.is_some txn.begun then txn.begun <- None
 
@@ -208,11 +209,20 @@ let forget_way txn = if Option.is_some txn.begun then txn.begun <- None
 let let_go txn = List.iter (fun h -> h.release ()) txn.held; txn.held <- []
 let end_ txn = let_go txn; forget_way txn; txn.over <- true
 
-let using txn f =
+let used txn step f =
   txn.users <- txn.users + 1;
-  let leave () = txn.users <- txn.users - 1; if txn.users = 0 then let_go txn in
+  txn.busy <- txn.busy + step;
+  let leave () = txn.users <- txn.users - 1; txn.busy <- txn.busy - step; if txn.users = 0 then let_go txn in
   match f () with x -> leave (); x | exception e -> leave (); raise e
 
+let using txn f = used txn 0 f
+
+(* What is read lies in the pages, and these move when somebody writes. *)
+let is_busy () = invalid_arg "Engine: a transaction is for one at a time, and somebody is in the middle of something in this one"
+let check_alone txn = if txn.busy <> 0 then is_busy ()
+let ask txn f = if txn.busy < 0 then is_busy () else used txn 1 f
+let change txn f = check_alone txn; used txn (-1) f
+let in_turn txn f = let busy = txn.busy in txn.busy <- 0; Fun.protect f ~finally:(fun () -> txn.busy <- busy)
 let is_used txn = txn.users > 0
 let is_over txn = txn.over
 

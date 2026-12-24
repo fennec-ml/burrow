@@ -79,6 +79,38 @@ let%test_unit "some ask in the same transaction at once, and one that is through
       Engine.end_draft draft;
       Engine.abort_txn db tx)
 
+let%test_unit "whoever writes in a transaction is alone in it" =
+  with_docs (List.init 1000 (fun n -> doc n [])) (fun db c ->
+      let misused what f = check_raises what (function Invalid_argument _ -> true | _ -> false) (fun () -> ignore (f ())) in
+      let once f = let done_ = ref false in fun () -> if not !done_ then begin done_ := true; f () end in
+      let ask db ?tx ?pace c = List.length (Engine.find db ?tx ?pace c all) and insert db ?tx c = Engine.insert db ?tx c (doc 5000 []) in
+      let change_all db ?tx ?pace c = (Engine.update db ?tx ?pace c ~multi:true ~upsert:false all (set [ ("n", i 1) ])).matched in
+      let each what db ?tx c =
+        let in_a_question () =
+          misused (what ^ ": a write in the middle of a question") (fun () -> insert db ?tx c);
+          count (what ^ ": another question") 1000 (ask db ?tx c)
+        and in_a_write () =
+          misused (what ^ ": a question in the middle of a write") (fun () -> ask db ?tx c);
+          misused (what ^ ": another write") (fun () -> insert db ?tx c)
+        in
+        count (what ^ ": the question has its answer") 1000 (ask db ?tx c ~pace:(once in_a_question));
+        count (what ^ ": the write is done") 1000 (change_all db ?tx c ~pace:(once in_a_write));
+        ignore (insert db ?tx c);
+        count (what ^ ": and then it goes on") 1001 (ask db ?tx c)
+      in
+      let tx = Engine.begin_txn db and draft = Engine.draft db in
+      each "in a session" db ~tx c;
+      each "in a draft" draft (Engine.collection draft "t");
+      let in_a_question f = ask db ~tx c ~pace:(once f) in
+      count "a part is a write" 1001 (in_a_question (fun () -> misused "it" (fun () -> Engine.part tx ignore)));
+      misused "it is over when it is committed" (fun () -> in_a_question (fun () -> misused "a commit" (fun () -> Engine.commit_txn db tx)));
+      misused "so is a draft" (fun () -> ask draft (Engine.collection draft "t") ~pace:(once (fun () -> misused "a commit" (Engine.commit_draft draft))));
+      let tx = Engine.begin_txn db in
+      misused "or if it is given up" (fun () -> ignore (insert db ~tx c); ask db ~tx c ~pace:(once (fun () -> Engine.abort_txn db tx)));
+      count "nothing of all that is there" 1000 (ask db c);
+      ignore (insert db c);
+      count "and all can write" 1001 (ask db c))
+
 let%test_unit "a session that is over is not used again" =
   with_docs [ d [ ("_id", i 1) ] ] (fun db c ->
       let insert ?tx n = ignore (Engine.insert db ?tx c (d [ ("_id", i n) ])) in
