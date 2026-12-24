@@ -24,8 +24,8 @@ memory of the disk, and Burrow asks with [F_FULLFSYNC].
 
 {1 The files}
 
-A database is a directory with [data.mdb], [lock.mdb] and [sync.mdb], which says what of the first one is safely on the disk. They belong together. Several
-processes on one machine can have it open, and if one of them wants to be safe from a power failure, all of them help. A network file system cannot hold it.
+A database is a directory with [data.mdb], [lock.mdb] and [sync.mdb], which says what of the first one is safely on the disk. They belong together. A network
+file system cannot hold them.
 
 [data.mdb] grows as needed and is not made smaller: space of what was deleted is used again. A copy with [~compact:true] is as small as can be.
 
@@ -76,13 +76,30 @@ again, which makes a second machine that follows the first. {!Burrow_server.Repl
 A copy that follows another database lets no documents expire, for it hears of that. With the first write of its own it is a database like any other, and cannot
 follow any more.
 
+{1 Several programs at once}
+
+Programs on one machine can share a database: an app in several processes, a job beside it, or the program [burrow] for a look with [mongosh]. Each opens it by
+its address, and none needs to know of the others.
+
+- {b What one has written all others see} as soon as its write returns. Their live queries and change streams hear of it at once.
+- {b One of them writes at a time.} The others wait for it, as long as its transaction takes. A read does not wait, but for two: the one that opens the
+  database, and the first one after another program has made or dropped a collection or an index.
+- {b One that is killed} leaves nothing to clear away. Its transaction has never been, and whoever waited for it goes on at once. Only a live query may hear up
+  to ten seconds later of the last thing that it wrote.
+- {b One with [sync=full]} is safe from a power failure, whatever the others have in their addresses.
+
+A container is on another machine if it runs in a virtual one, as with Docker on a Mac.
+
 {1 Letting others in}
 
-For a look into the databases of a program that has no port there is the program [burrow], which comes with the package. [burrow --dbpath /var/lib/app] serves the
-directory that they are in, and [mongosh main] shows the one that is called [main]. The program can have them open meanwhile, and its live queries hear of what
-is changed there. {!page-server} is about that server.
+[mongosh] and every driver can look into the databases of a program, in two ways.
 
-An address with a port lets [mongosh] and drivers in for as long as the program runs. By default only programs on the same machine reach it.
+{b Beside it}: the program [burrow] comes with the package. [burrow --dbpath /var/lib/app] serves the directory that the databases are in, and [mongosh main]
+shows the one that is called [main]. The program needs nothing for that, may run meanwhile, and is not held up by what is asked there. {!page-server} is about
+that server.
+
+{b Through it}: an address with a port, as [burrow://127.0.0.1:27017/var/lib/app/main], lets them in for as long as the program runs. By default only programs on
+the same machine reach it.
 
 - Give it a user. Without one, whoever reaches the port may do everything.
 - For another machine to connect, name the address to listen on, and use [tls], since a password is safe on the way but the documents are not.

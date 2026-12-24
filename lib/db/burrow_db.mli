@@ -12,7 +12,10 @@
     {!Burrow_core.Url} has all addresses.
 
     A call can let other fibers go on: while it waits for a server, and on the disk of this process every two milliseconds. In a
-    transaction there it does not. *)
+    transaction there it does not.
+
+    Every domain and thread of the program can use it. A write needs the domain where the database was opened as well, so that one must not stand still: it
+    waits for others with [Eio.Domain_manager.run], and not with [Domain.join]. *)
 
 type t
 

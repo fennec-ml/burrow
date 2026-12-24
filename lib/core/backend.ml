@@ -98,7 +98,9 @@ module type S = sig
       {[
         let unpaid = Ejson.of_string {|{"paid": false, "total": {"$gte": 100}}|} in
         Burrow_db.find orders (Backend.query ~selector:unpaid ~sort:(Bson.doc [ ("total", Bson.int (-1)) ]) ~limit:20 ())
-      ]} *)
+      ]}
+      Without a [sort] they come in any order: in memory in that of the inserts, and on disk in that of the [_id]s, which are random texts if nobody gave
+      any. So a test in memory does not notice that a [sort] is missing. *)
 
   val find_one : collection -> query -> Bson.t option
 

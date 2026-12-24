@@ -31,6 +31,8 @@ change streams, views, capped collections and time series are for those who come
    else writes to its database until it is there.}
 {- A transaction over several databases is on the disk before its commit returns, even if that is not asked for, and until then nobody else writes to them.
    The log and the change streams tell what it did database by database, in the order of their names.}
+{- Without a sort, and with [$natural], documents come in the order of their [_id], where a [mongod] has that of the inserts. For the ObjectIds that one program
+   makes this is the same. A capped collection keeps the order of the inserts.}
 {- What a transaction writes is in memory until it commits. One may have a gigabyte for that, in which each new document counts twice, and all together a
    quarter of the memory that the server may have, which in a container is what that has been given. A write that goes beyond it is refused (388).}
 {- A command may take a gigabyte of memory, or half of what there is if that is less, and is refused then (146). A single stage has no limit of its own, and
