@@ -171,7 +171,8 @@ let tree paths =
       Part { name; inside = (if List.exists ends below || List.compare_length_with below few > 0 then All else grow below); others = grow others }
     | _ :: more -> grow more
   in
-  grow (List.sort_uniq (List.compare String.compare) (List.map (String.split_on_char '.') paths))
+  if List.compare_length_with (tops paths) few > 0 then All
+  else grow (List.sort_uniq (List.compare String.compare) (List.map (String.split_on_char '.') paths))
 
 let get doc path = if String.contains path '.' then find (parse path) doc else Bson.get doc path
 

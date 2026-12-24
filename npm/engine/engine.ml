@@ -105,7 +105,7 @@ let difference now was big =
 
 let matcher selector =
   let m = Query.Matcher.compile (Value.selector selector) in
-  let part = Value.part (Query.Matcher.fields m) in
+  let part = Value.part (Query.Matcher.paths m) in
   one (fun doc -> bool (Query.Matcher.matches m (part doc)))
 
 (* it tells what [$] stands for in a document *)
@@ -128,8 +128,7 @@ let projector projection options =
 (* The given objects themselves, in their new order. *)
 let sort docs order limit =
   let order = Query.Sorter.of_find (Choices.sort order) and docs = to_list docs in
-  let top (path, _) = List.hd (String.split_on_char '.' path) in
-  let keys = Value.part (Some (List.map top (Query.Sorter.fields order))) in
+  let keys = Value.part (Some (List.map fst (Query.Sorter.fields order))) in
   let docs = if Query.Sorter.backwards order then List.rev docs else docs in
   of_list (Query.Sorter.sort_by ?limit:(if nothing limit then None else Some (to_int limit)) order keys (List.to_seq docs))
 

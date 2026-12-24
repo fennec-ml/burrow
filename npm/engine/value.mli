@@ -17,11 +17,9 @@ val selector : Js.t -> Bson.t
 (** Also an [_id] by itself. A field that is [undefined] is null here, so that a mistake finds nothing instead of everything, and
     so does no selector at all. *)
 
-val part : string list option -> Js.t -> Bson.t
-(** {!document} with only these fields, in this order. *)
-
-val ordered_part : string list option -> Js.t -> Bson.t
-(** With only these fields, in the order in which the document has them. *)
+val part : ?in_order:bool -> string list option -> Js.t -> Bson.t
+(** {!document}, or of it only what is at these paths, as {!Burrow_core.Query.Matcher.paths} says it. To be given them once, for many documents.
+    @param in_order the fields come as the document has them, for which all its names have to be looked at *)
 
 val to_js : big:bool -> Bson.t -> Js.t
 (** New objects each time. With [big] every long is a bigint. *)

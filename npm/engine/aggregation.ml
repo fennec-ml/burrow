@@ -15,4 +15,4 @@ let of_collection c stages ~named =
 let of_objects objects stages ~named =
   let host = Query.Aggregate.among (fun name -> List.to_seq (named name)) and pipeline = Query.Aggregate.compile stages in
   if Query.Aggregate.output pipeline <> None then Refused.refuse 72 "$out and $merge write into a collection, and here is none";
-  Query.Aggregate.run ~host pipeline (Seq.map (Value.ordered_part (Query.Aggregate.fields pipeline)) (List.to_seq objects))
+  Query.Aggregate.run ~host pipeline (Seq.map (Value.part ~in_order:true (Query.Aggregate.paths pipeline)) (List.to_seq objects))

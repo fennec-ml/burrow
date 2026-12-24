@@ -64,9 +64,9 @@ val kind_of : string -> string
 type tree = Nothing | All | Part of { name : string; inside : tree; others : tree }
 
 val tree : string list -> tree
+(** With more names than {!few} on one level it takes all that is there, which is faster than to ask for each of them. *)
 
 val few : int
-(** With more names than this on one level it is faster to take all of it. *)
 
 val exists : t -> open_last:bool -> missing:bool -> (Bson.t -> bool) -> Bson.t -> bool
 (** [exists path ~open_last ~missing test doc]: whether [test] holds for some value at the path. [open_last] also offers the

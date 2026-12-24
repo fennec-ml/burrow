@@ -1,6 +1,6 @@
 // What becomes of JavaScript's values on their way in and out, and the functions for objects without a collection.
 
-import { equal, ok, refused, same, test, thrown } from "./check.mjs";
+import { equal, fail, ok, refused, same, test, thrown } from "./check.mjs";
 import {
   aggregate, applyUpdate, Binary, BSONRegExp, Code, Collection, compare, Decimal128, Double, EJSON, find, matcher, matches, MaxKey, MinKey, ObjectId,
   project, setClasses, sort, Timestamp,
@@ -130,6 +130,26 @@ await test("finding and sorting gives the objects themselves", () => {
   same(sort(docs, { "a.b": -1 }), [docs[1], docs[0], docs[2]]);
   equal(docs[0].n, 3);
   refused(72, () => find(docs, {}, { hint: 1 }));
+});
+
+await test("of an object only what is asked for is read", () => {
+  const closed = (o, name) => Object.defineProperty(o, name, { enumerable: true, get: () => fail(`${name} is read`) }), line = (n) => closed({ n }, "m");
+  const doc = closed({ z: 1, a: closed({ q: 1, p: { r: 2, n: 4 }, o: 3 }, "c"), list: [line(1), 5, line(2), [line(3)]], x: 3 }, "d");
+  for (const selector of [{ x: 3 }, { "a.q": 1, "a.p.r": { $gt: 1 } }, { "list.n": 2 }, { list: { $size: 4 } }, { "a.none": null, list: { $exists: true } }])
+    ok(matches(selector, doc), JSON.stringify(selector));
+  same(sort([doc, { a: { q: 0 } }], { "a.q": 1 }).map((o) => o.a.q), [0, 1]);
+  const shown = aggregate([doc], [{ $project: { x: 1, "a.o": 1, "a.p.r": 1, "a.q": 1, z: 1, n: { $size: "$list" }, sum: { $sum: "$list.n" } } }]);
+  equal(JSON.stringify(shown), '[{"z":1,"a":{"q":1,"p":{"r":2},"o":3},"x":3,"n":4,"sum":3}]');
+});
+
+await test("nor what is in itself, or in what it is made from", () => {
+  const round = { name: "round", list: [] };
+  round.self = round;
+  round.list.push(round.list);
+  ok(matches({ name: "round", list: { $size: 1 } }, { ...round, list: [1] }));
+  refused(15, () => matches({ "list.a": 1 }, round));
+  same(aggregate([Object.assign(Object.create(null), { a: 1 })], [{ $project: { a: 1, b: { $type: "$toString" }, c: { $type: "$a.constructor" }, d: { $type: "$__proto__.a" } } }]),
+    [{ a: 1, b: "missing", c: "missing", d: "missing" }]);
 });
 
 await test("updating", () => {

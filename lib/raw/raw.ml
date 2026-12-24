@@ -20,10 +20,10 @@ let read tree codec t = match decode_bytes names t.at t.size 3 tree with Null ->
 
 (* C goes through the names for each field, and has a bit for each. If they are many it is faster to read everything and to ask a table. *)
 let decode ?only =
-  match Option.map Query.Path.tops only with
+  match Option.map (fun paths -> (Query.Path.tree paths, Query.Path.tops paths)) only with
   | None -> read All Codec.decode
-  | Some tops when List.compare_length_with tops Query.Path.few <= 0 -> read (Query.Path.tree (Option.get only)) (Codec.decode_fields tops)
-  | Some tops ->
+  | Some (((Nothing | Part _) as tree), tops) -> read tree (Codec.decode_fields tops)
+  | Some (All, tops) ->
     let wanted = Hashtbl.create 256 in
     List.iter (fun name -> Hashtbl.replace wanted name ()) tops;
     fun t -> Bson.Document (List.filter (fun (name, _) -> Hashtbl.mem wanted name) (Bson.fields (read All Codec.decode t)))

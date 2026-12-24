@@ -138,36 +138,40 @@ let selector v : Bson.t =
   | (String _ | Int _ | Int64 _ | Float _ | Object_id _ | Binary _) as id -> by_id id
   | v -> Refused.refuse 14 "a selector is an object or an _id, not %s" (Bson.to_string v)
 
-let has v name = to_bool (meth (expr "Object") "hasOwn" [| v; text name |])
-let one_by_one v = is v "object" && (not (same v null)) && is_plain v
+(* a {!Query.Path.tree}, with a Map of the names, for JavaScript has its own *)
+type wanted = Whole | Only of field list * t
+and field = { name : string; its : t; wanted : wanted }
 
-let part names v =
-  match names with
-  | Some names when one_by_one v ->
-    let field name =
-      match if has v name then get v (text name) else undefined with
-      | x when absent x -> None
-      | x -> Some (name, read ~absent_too:false 2 x)
-    in
-    Bson.Document (List.filter_map field names)
-  | _ -> document v
+let wanted paths =
+  let rec go : Query.Path.tree -> wanted = function
+    | All -> Whole
+    | tree -> let names = names tree in Only (names, make (expr "Map") [| of_list (List.map (fun f -> array [| f.its; any f |]) names) |])
+  and names = function Part { name; inside; others } -> { name; its = text name; wanted = go inside } :: names others | Nothing | All -> [] in
+  match paths with None -> Whole | Some paths -> go (Query.Path.tree paths)
 
-let ordered_part = function
-  | None -> document
-  | Some names ->
-    let wanted = make (expr "Set") [| of_list (List.map text names) |] in
-    let rec go v names i rest =
-      if i < 0 then rest
-      else
-        let name = item names i in
-        let x = if to_bool (meth wanted "has" [| name |]) then get v name else undefined in
-        go v names (i - 1) (if absent x then rest else (to_text name, read ~absent_too:false 2 x) :: rest)
-    in
-    fun v ->
-      if one_by_one v then
-        let names = keys v in
-        Document (go v names (length names - 1) [])
-      else document v
+(* An element of an array that has no fields only counts. *)
+let rec part_of ~in_order wanted depth v : Bson.t =
+  match wanted with
+  | Only (names, by_name) when is v "object" && (not (same v null)) && depth <= deepest && (is_array v || is_plain v) ->
+    if is_array v then
+      Array (List.init (length v) (fun i -> match item v i with x when is x "object" -> part_of ~in_order wanted (depth + 1) x | _ -> Bson.Null))
+    else if in_order && List.compare_length_with names 1 > 0 then let keys = keys v in Document (those by_name depth v keys (length keys - 1) [])
+    else
+      let one f rest = if to_bool (meth (expr "Object") "hasOwn" [| v; f.its |]) then with_field ~in_order f depth v rest else rest in
+      Document (List.fold_right one names [])
+  | _ -> read ~absent_too:false depth v
+
+and those by_name depth v keys i rest =
+  if i < 0 then rest
+  else
+    let f = meth by_name "get" [| item keys i |] in
+    those by_name depth v keys (i - 1) (if same f undefined then rest else with_field ~in_order:true (own f) depth v rest)
+
+and with_field ~in_order f depth v rest =
+  let x = get v f.its in
+  if absent x then rest else (f.name, part_of ~in_order f.wanted (depth + 1) x) :: rest
+
+let part ?(in_order = false) paths = let wanted = wanted paths in fun v -> a_document (part_of ~in_order wanted 1 v)
 
 (* ---- to JavaScript ------------------------------------------------------------------------ *)
 
