@@ -11,6 +11,11 @@ let memory = memory ()
 let limit = Option.fold ~none:memory ~some:(min memory) (Burrow_system.memory_limit ())
 let cores = Burrow_system.processors ()
 
+let random_numbers () =
+  match Mirage_crypto_rng.default_generator () with
+  | _ -> ()
+  | exception Mirage_crypto_rng.No_default_generator -> Mirage_crypto_rng_unix.use_default ()
+
 let read file = match In_channel.with_open_bin file In_channel.input_all with text -> Some text | exception Sys_error _ -> None
 let lines file = Option.fold ~none:[] ~some:(String.split_on_char '\n') file
 

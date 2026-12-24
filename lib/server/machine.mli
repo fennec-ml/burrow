@@ -28,6 +28,9 @@ type usage = {
 
 val usage : unit -> usage
 
+val random_numbers : unit -> unit
+(** From now on there are some: from where the program has said, or else from the system. *)
+
 (** {1 Commands} *)
 
 val host_info : Ask.t -> Answer.t

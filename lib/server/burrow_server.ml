@@ -27,8 +27,6 @@ let profiling ?(sample_rate = 1.) ?filter what =
 
 type t = { server : Server.t; hear : Event.t -> unit; mutable clients : int; mutable closed : unit Eio.Promise.t list  (* one for each address *) }
 
-let seeded = lazy (Mirage_crypto_rng_unix.use_default ())
-
 let account (tuning : Tuning.t) u =
   let account = Account.make u.name ~db:Accounts.home in
   Account.can_log_in account (Account.with_password ~mechanisms:[ Sha256 ] ~rounds:(fun _ -> tuning.sha256_rounds) ~user:u.name u.password);
@@ -39,7 +37,7 @@ let for_connections () = 4 * Machine.open_files () / 5
 
 let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica_set ?log ?(max_message_bytes = 48_000_000) ?(max_connections = 10_000)
     ?max_command_memory ?(test_commands = false) ?(on_event = ignore) ?slow_ms ?(profiling = profiling `Nothing) ?program databases =
-  Lazy.force seeded;
+  Machine.random_numbers ();
   (* the first database does it as well, but there may be none yet *)
   Burrow_system.install ();
   let usual = Tuning.usual ?slow_ms ?command_memory:max_command_memory ~memory:Machine.limit () in

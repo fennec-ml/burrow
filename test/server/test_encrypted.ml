@@ -25,6 +25,15 @@ let%test_unit "two files make a server that encrypts" =
   let tls = Result.get_ok (Tls.Config.client ~authenticator:(fun ?ip:_ ~host:_ _ -> Ok None) ()) in
   is "a ping" "ok" (Bson.Float 1.) (Client.run (Client.connect ~sw ~net ~tls addr) ~db:"t" [ ("ping", i 1) ])
 
+let%test_unit "where random numbers come from is for the program to say" =
+  let mine = Mirage_crypto_rng.(create ~seed:"some words" (module Fortuna)) in
+  Mirage_crypto_rng.set_default_generator mine;
+  Fun.protect ~finally:Mirage_crypto_rng_unix.use_default @@ fun () ->
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  ignore (Burrow_server.make ~sw (Burrow.Databases.at ~sw (directory ())));
+  check "it stays" (Mirage_crypto_rng.default_generator () == mine)
+
 let%test_unit "a port that is taken is named" =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->

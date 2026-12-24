@@ -31,7 +31,7 @@ let log_in t (user, password) =
   if payload last <> expected then raise Scram.Failed
 
 let connect ~sw ~net ?tls ?login address =
-  if tls <> None || login <> None then Mirage_crypto_rng_unix.use_default ();
+  if tls <> None || login <> None then Machine.random_numbers ();
   let flow = Eio.Net.connect ~sw net address in
   let over flow =
     { send = (fun s -> Eio.Flow.copy_string s flow); from = Eio.Buf_read.of_flow flow ~max_size:(64 * 1024 * 1024); lock = Eio.Mutex.create (); last = 0 }
