@@ -1,6 +1,7 @@
 {0 Operation}
 
-What to know before a [burrow://] database holds data that matters.
+What to know before a [burrow://] database holds data that matters. Much of it is done with the {!Burrow.Engine} behind the database: {!Burrow_db.engine} gives it,
+and in the examples here it is called [db].
 
 {1 What a returned write means}
 

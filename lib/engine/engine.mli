@@ -454,7 +454,8 @@ val notes : t -> (string -> string -> 'a option) -> 'a list
 (** {2 Operation} *)
 
 val backup : t -> ?compact:bool -> string -> unit
-(** The state of this moment, into a new directory that can be opened as a database. Others go on writing. *)
+(** The state of this moment, into a new directory that can be opened as a database. Others go on writing. Raises [Sys_error] if there is one already.
+    @param compact without the room that is free in it, which takes more of the processor: so it is if nothing is said *)
 
 val usage : t -> Store.usage
 

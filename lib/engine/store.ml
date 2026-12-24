@@ -127,7 +127,8 @@ let give_time t : Clock.time = L.give_time t.env
 let settle t (time : Clock.time) = within t (fun () -> L.settle t.env time)
 
 let backup t ~dir ~compact =
-  (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());
+  let dir = directory ~sync:true dir in
+  if Sys.file_exists (Filename.concat dir "data.mdb") then raise (Sys_error (dir ^ ": there is a database already"));
   within t (fun () ->
       Waiting.aside (fun () -> guarded (fun () -> L.env_copy t.env dir ~compact; L.sync_names (Filename.dirname dir)) ());
       (* who goes on from the copy with the log must not have what a power failure takes away here *)

@@ -19,6 +19,7 @@ type collection =
 let () = Burrow_system.install ()
 let in_memory () = Memory (Hashtbl.create 16, Mutex.create ())
 let embedded engine = Embedded engine
+let engine = function Embedded engine -> Some engine | Memory _ | Remote _ -> None
 
 let connect_to ~sw ?net (url : Url.t) =
   match url with

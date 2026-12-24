@@ -135,6 +135,17 @@ let%test_unit "what takes long lets others go on" =
       equal "but nobody in a transaction" true (turns_beside (fun () -> transaction (fun () -> equal "count" many (count c costly))) <= 2);
       all "remove" (fun () -> remove c costly))
 
+let%test_unit "what an address opens on disk has an engine, which copies it" =
+  equal "one in memory has none" true (engine (in_memory ()) = None);
+  on_disk (fun ~dir db ->
+      ignore (insert (collection db "a") some);
+      let copy = Filename.concat dir "copies/today" in
+      let make () = Burrow.Engine.backup (Option.get (engine db)) copy in
+      make ();
+      Hunt_unit.check_raises "a second one is not written over it" (function Sys_error _ -> true | _ -> false) make;
+      ignore (insert (collection db "a") some);
+      Eio.Switch.run (fun sw -> equal "the copy is a database" 1 (count (collection (connect ~sw ("burrow://" ^ copy)) "a") every)))
+
 let%test_unit "an address with a mistake, or a server without its driver, is refused with the reason" =
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->

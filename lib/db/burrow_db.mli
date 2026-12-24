@@ -33,6 +33,13 @@ val in_memory : unit -> t
 val embedded : Burrow.Engine.t -> t
 (** An engine the program already opened. *)
 
+val engine : t -> Burrow.Engine.t option
+(** What is behind a database on disk, for what only that has: copies, its log, sizes, and what a query costs. [None] for one in memory or on a server.
+    {[
+      let db = Burrow_db.connect ~sw "burrow:///var/lib/app/main" in
+      Option.iter (fun engine -> Burrow.Engine.backup engine "/backup/monday") (Burrow_db.engine db)
+    ]} *)
+
 type collection
 
 val collection : t -> string -> collection

@@ -80,7 +80,7 @@ val settle : t -> Clock.time -> bool
     earlier one, to something that is not committed yet. *)
 
 val backup : t -> dir:string -> compact:bool -> unit
-(** A copy of the state of this moment into [dir], while others read and write. *)
+(** A copy of the state of this moment into [dir], while others read and write. Raises [Sys_error] if there is a database already. *)
 
 val held : unit -> int
 (** The bytes that queries in this domain hold outside of OCaml's heap, in whatever database: for their groups, and to sort. *)
