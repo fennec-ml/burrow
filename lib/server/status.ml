@@ -7,16 +7,16 @@ let compatibility = "8.3"
 let largest_document = 16 * 1024 * 1024
 let largest_batch = 100_000
 let started = Unix.gettimeofday ()
-let hostname = lazy (Unix.gethostname ())
+let hostname = Unix.gethostname ()
 
 (* the port is said if it is not the usual one *)
 let host (ask : Ask.t) =
-  let name = Lazy.force hostname and reached = Lazy.force ask.peer.reached in
+  let reached = ask.peer.reached in
   match String.rindex_opt reached ':' with
-  | None -> name
+  | None -> hostname
   | Some i ->
     let port = String.sub reached i (String.length reached - i) in
-    if port = Printf.sprintf ":%d" Url.default_port then name else name ^ port
+    if port = Printf.sprintf ":%d" Url.default_port then hostname else hostname ^ port
 
 let version_array =
   Bson.Array (List.map (fun n -> Bson.Int (int_of_string n)) (String.split_on_char '.' version) @ [ Bson.Int 0 ])

@@ -73,12 +73,11 @@ let shown address = host_and_port (Eio_unix.Net.sockaddr_to_unix address)
 (* Answers are small, and not to wait for more; and who has vanished without a word is to be noticed. *)
 let prepare flow =
   match Eio_unix.Resource.fd_opt flow with
-  | None -> lazy "localhost"
+  | None -> "localhost"
   | Some fd ->
     Eio_unix.Fd.use_exn "prepare" fd (fun fd ->
         (try Unix.setsockopt fd TCP_NODELAY true; Unix.setsockopt fd SO_KEEPALIVE true with Unix.Unix_error _ -> ());
-        let here = Unix.getsockname fd in
-        lazy (host_and_port here))
+        host_and_port (Unix.getsockname fd))
 
 let is_local : Eio.Net.Sockaddr.stream -> bool = function
   | `Unix _ -> true

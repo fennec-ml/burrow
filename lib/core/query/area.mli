@@ -34,7 +34,7 @@ type t =
 type figure = {
   shape : Shape.t;
   circle : Globe.circle;  (** that it is in *)
-  pieces : piece list Lazy.t;  (** those of its edges, on the faces that it reaches *)
+  pieces : unit -> piece list;  (** those of its edges, on the faces that it reaches; made when somebody asks first *)
 }
 (** A shape on the sphere, prepared. The edges of a polygon have numbers through all rings, each that of its first corner. Of a
     shape that is all but a ring, the pieces are those of the ring.

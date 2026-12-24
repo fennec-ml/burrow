@@ -49,14 +49,14 @@ let index_key v =
 
 let rotate x n = Int32.(logor (shift_right_logical x n) (shift_left x (32 - n)))
 
-(* The first 32 bits behind the point of a root of the first primes. Whoever loads this in a browser waits for what is not lazy. *)
+(* the first 32 bits behind the point of a root of the first primes *)
 let roots count root =
   let rec is_prime ?(d = 2) n = d * d > n || (n mod d <> 0 && is_prime ~d:(d + 1) n) in
   let fraction n = Int64.(to_int32 (of_float (Float.rem (root (float_of_int n)) 1. *. 0x1p32))) in
   Seq.ints 2 |> Seq.filter is_prime |> Seq.take count |> Seq.map fraction |> Array.of_seq
 
-let begin_with = lazy (roots 8 Float.sqrt)
-let of_round = lazy (roots 64 Float.cbrt)
+(* whoever loads this in a browser does not wait for them *)
+let constants = Once.make (fun () -> (roots 8 Float.sqrt, roots 64 Float.cbrt))
 
 let sha256 s =
   let ( +% ) = Int32.add and ( ^% ) = Int32.logxor and ( &% ) = Int32.logand and shift = Int32.shift_right_logical in
@@ -67,7 +67,8 @@ let sha256 s =
   Bytes.blit_string s 0 padded 0 size;
   Bytes.set padded size '\x80';
   Bytes.set_int64_be padded ((64 * blocks) - 8) (Int64.of_int (8 * size));
-  let sum = Array.copy (Lazy.force begin_with) and of_round = Lazy.force of_round and words = Array.make 64 0l in
+  let begin_with, of_round = Once.get constants in
+  let sum = Array.copy begin_with and words = Array.make 64 0l in
   for block = 0 to blocks - 1 do
     for i = 0 to 63 do
       words.(i) <-

@@ -4,7 +4,7 @@ type t = {
   number : int;
   address : string;
   local : bool;
-  reached : string Lazy.t;
+  reached : string;
   hear : Event.t -> unit;
   stop : exn -> unit;
   mutable account : Account.t option;

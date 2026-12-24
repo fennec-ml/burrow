@@ -14,7 +14,7 @@ type piece = {
 }
 
 type t = Box of float array | Disc of float array | Flat of piece | Cap of float array | Round of piece list
-type figure = { shape : Shape.t; circle : Globe.circle; pieces : piece list Lazy.t }
+type figure = { shape : Shape.t; circle : Globe.circle; pieces : unit -> piece list }
 
 (* The width of the largest {!Leaf} on a face of the cube, and a little more: a border that is farther away does not touch the square
    that a point is in. *)
@@ -181,10 +181,11 @@ let pieces shapes =
   on_faces filled around (-1) @ on_faces others (Array.make Cube.faces 0) 0
 
 let figure (shape : Shape.t) =
-  { shape; circle = Shape.circle shape; pieces = lazy (pieces [ (match shape with Drawn { border; _ } -> Polygon [ border ] | Point _ | Line _ | Polygon _ -> shape) ]) }
+  let made = Once.make (fun () -> pieces [ (match shape with Drawn { border; _ } -> Polygon [ border ] | Point _ | Line _ | Polygon _ -> shape) ]) in
+  { shape; circle = Shape.circle shape; pieces = (fun () -> Once.get made) }
 
 let round = function
-  | [ { shape = Point _ | Line _ | Polygon _; pieces; _ } ] -> Round (Lazy.force pieces)
+  | [ { shape = Point _ | Line _ | Polygon _; pieces; _ } ] -> Round (pieces ())
   | figures -> Round (pieces (List.map (fun f -> f.shape) figures))
 
 let flat corners =
@@ -253,7 +254,7 @@ let in_pieces pieces p =
   let see found piece = if found = Inside || piece.face <> face then found else match in_piece piece (q.x /. q.z) (q.y /. q.z) with Outside -> found | where -> where in
   List.fold_left see Outside pieces
 
-let in_figure f p = in_pieces (Lazy.force f.pieces) p
+let in_figure f p = in_pieces (f.pieces ()) p
 let certain is_in = if is_in then Inside else Outside
 
 let at_point t (p : Globe.t) =
@@ -305,7 +306,7 @@ let pairs a b f =
       done
     done
   in
-  List.iter (fun q -> List.iter (fun p -> if p.face = q.face then on_face p q) (Lazy.force a.pieces)) (Lazy.force b.pieces)
+  List.iter (fun q -> List.iter (fun p -> if p.face = q.face then on_face p q) (a.pieces ())) (b.pieces ())
 
 (* Those whose rectangles touch, with some room around them. Where there are many in a band, they are taken from below to above: then
    nothing touches an edge that begins higher than it ends. *)
@@ -332,4 +333,4 @@ let own_pairs a f =
       done
     done
   in
-  List.iter (fun p -> for k = 0 to bands p - 1 do in_band p k done) (Lazy.force a.pieces)
+  List.iter (fun p -> for k = 0 to bands p - 1 do in_band p k done) (a.pieces ())

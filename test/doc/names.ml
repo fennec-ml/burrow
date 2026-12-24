@@ -26,6 +26,7 @@ module Latest = Latest
 module Letters = Letters
 module Natural = Natural
 module Notation = Notation
+module Once = Once
 module Reads = Reads
 module Options = Options
 module Pace = Pace

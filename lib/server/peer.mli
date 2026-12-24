@@ -6,7 +6,7 @@ type t = private {
   number : int;
   address : string;
   local : bool;  (** it comes from this machine *)
-  reached : string Lazy.t;  (** the address of ours that it is connected to *)
+  reached : string;  (** the address of ours that it is connected to *)
   hear : Event.t -> unit;
   stop : exn -> unit;  (** ends the connection *)
   mutable account : Account.t option;  (** once it has logged in *)
@@ -16,7 +16,7 @@ type t = private {
   mutable sent : (float * int) option;  (** an answer that is on its way: since when, and its bytes *)
 }
 
-val make : local:bool -> reached:string Lazy.t -> hear:(Event.t -> unit) -> stop:(exn -> unit) -> string -> t
+val make : local:bool -> reached:string -> hear:(Event.t -> unit) -> stop:(exn -> unit) -> string -> t
 (** By its address. *)
 
 val is : t -> Account.t option -> unit

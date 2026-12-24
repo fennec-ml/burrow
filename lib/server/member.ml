@@ -2,7 +2,7 @@ open Burrow
 open Query
 
 let set (ask : Ask.t) = match ask.server.replica_set with Some set -> set | None -> Refused.refuse 76 "not running with --replSet"
-let me (ask : Ask.t) s = Bson.str (Replica_set.host s ~reached:(Lazy.force ask.peer.reached))
+let me (ask : Ask.t) s = Bson.str (Replica_set.host s ~reached:ask.peer.reached)
 
 let begun ask =
   let s = set ask in
@@ -29,7 +29,7 @@ let status ask = Answer.values (state ask)
 
 let config ask =
   let _, c = begun ask in
-  Answer.values [ ("config", Configuration.shown c ~reached:(Lazy.force ask.peer.reached)) ]
+  Answer.values [ ("config", Configuration.shown c ~reached:ask.peer.reached) ]
 
 (* ---- what it is to be ------------------------------------------------------------------------------------ *)
 
@@ -47,7 +47,7 @@ let becomes (ask : Ask.t) (s : Replica_set.t) c =
   Kept.write ask.server configurations ~instead_of:(Bson.doc []) (Configuration.document c);
   let first = s.configuration = None in
   s.configuration <- Some c;
-  Peer.tell ask.peer (Configured { first; configuration = Configuration.shown c ~reached:(Lazy.force ask.peer.reached) })
+  Peer.tell ask.peer (Configured { first; configuration = Configuration.shown c ~reached:ask.peer.reached })
 
 (* Without a configuration, or with none in what is given, it is the usual one, and each client is told the address that it came by. *)
 let initiate (ask : Ask.t) =
