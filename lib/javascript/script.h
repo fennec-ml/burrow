@@ -9,7 +9,7 @@
 #include "machine.h"
 
 /* Kinds of values that JavaScript has not got, by their places among the prototypes. */
-enum kind { LONG, INT, DECIMAL128, OBJECT, BYTES, STAMP, SMALLEST, GREATEST, REFERENCE, ORDINARY, KINDS };
+enum kind { LONG, INT, DECIMAL128, OBJECT, BYTES, STAMP, SMALLEST, GREATEST, REFERENCE, ORDINARY, SOURCE, PLACE, KINDS };
 
 /* The code of one with a scope, unless its lengths say that this goes on behind it. Before it is the size of both, and behind it at least an empty document. */
 static inline bool without_scope(raw v, raw *code) {
@@ -38,7 +38,7 @@ typedef struct { uint8_t *at; size_t size, room; bool keeps, has_kept; } buffer;
 static inline bool is_undefined(raw v) { return v.type == SYMBOL && v.size == sizeof UNDEFINED_BETWEEN && !memcmp(v.at, UNDEFINED_BETWEEN, v.size); }
 
 typedef struct {
-  JSValue prototypes[KINDS], pattern, emit;
+  JSValue prototypes[KINDS], least, greatest, pattern, emit;
   JSAtom obj, id, number, emit_name;
   /* the document of a condition twice, as [this] and as [obj]: they are used again if nobody has kept them */
   JSValue root[2];
@@ -66,6 +66,7 @@ JSValue new_document(JSContext *ctx, source *s, raw at, enum kind kind);
 JSValue box(JSContext *ctx, enum kind kind, int type, const void *at, size_t size);
 /* what it is, or NULL for others */
 const boxed *unboxed(JSValueConst v);
+static inline bool is_id(JSValueConst v) { const boxed *b = unboxed(v); return b && b->type == OBJECT_ID; }
 source *new_source(JSContext *ctx, const uint8_t *bytes, size_t size);
 void leave_source(JSContext *ctx, source *s);
 

@@ -1629,3 +1629,1123 @@
 => {"results":[]}
 {"mapReduce": "c", "map": "function() { delete globalThis.emit; emit(1, 1) }", "reduce": "function(k, vs) { return Array.sum(vs) }", "out": {"inline": 1}, "sort": {"k": 1, "_id": 1}}
 => {"error":{"$numberInt":"139"},"says":"Executor error during MapReduce command on namespace: javascript.c :: caused by :: ReferenceError: emit is not defined :\n@:1:39\n"}
+
+# what makes each kind of value, and what makes none
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(undefined) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong('') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: could not convert string to long long :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong('x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: could not convert string to long long :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(' 5') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: could not convert string to long long :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong('5 ') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: could not convert string to long long :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong('+5') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong('5.7') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: could not convert string to long long :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong('0x10') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: could not convert string to long long :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong('9223372036854775807') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"9223372036854775807"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong('9223372036854775808') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: could not convert string to long long :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong('-9223372036854775808') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"-9223372036854775808"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(5.9) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: number passed to NumberLong must be representable as an int64_t :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(-5.9) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: number passed to NumberLong must be representable as an int64_t :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(NaN) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: number passed to NumberLong must be representable as an int64_t :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(1e30) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: number passed to NumberLong must be representable as an int64_t :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"1"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong([]) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(['5']) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong({}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong({valueOf() { return 7 }}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"7"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong({valueOf() { throw 5 }}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"8"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: uncaught exception: 5"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(NumberLong(5)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(NumberDecimal('5.5')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(5n) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: TypeError: can't convert BigInt to number :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(Symbol('x')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: TypeError: can't convert symbol to number :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(new Date(5)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(1, 2) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: NumberLong needs 0, 1 or 3 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(5, 0, 6) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"6"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(4294967298, 1, 2) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"4294967298"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(-1, 4294967295, 4294967295) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberLong":"-1"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(0, '1', 2) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: top must be a number :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberLong(1, 2, 3, 4) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: NumberLong needs 0, 1 or 3 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt(null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt('5.5') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt('x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt(NaN) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt(1e10) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"1410065408"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt(2147483648) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"-2147483648"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt(-5.5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"-5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt(true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"1"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt([5.5]) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt({}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt(NumberLong(5)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt(NumberDecimal('5.5')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt(new Date(5)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberInt":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberInt(1, 2) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: NumberInt takes 0 or 1 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal(undefined) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Unable to write Decimal128 value. :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal(null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Unable to write Decimal128 value. :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Input is not a valid Decimal128 value. :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Input is not a valid Decimal128 value. :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal(0.1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"0.100000000000000"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal(1/3) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"0.333333333333333"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal(-0) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"-0"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal(NaN) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"NaN"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal(1e400) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"Infinity"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal(123456789012345680000) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"1.23456789012346E+20"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('1e6144') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"1.000000000000000000000000000000000E+6144"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('1e6145') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Input out of range of Decimal128 value (inexact). :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('12e6144') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Input out of range of Decimal128 value (inexact). :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('1.5e6144') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"1.500000000000000000000000000000000E+6144"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('1e-6176') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"1E-6176"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('1e-6177') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Input out of range of Decimal128 value (inexact). :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('10e-6177') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"1E-6176"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('0e99999') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"0E+6111"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('1' + '2'.repeat(40)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Input out of range of Decimal128 value (inexact). :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('5.' + '0'.repeat(50)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"5.000000000000000000000000000000000"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('0.' + '0'.repeat(50) + '5') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"5E-51"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal(' 5') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Input is not a valid Decimal128 value. :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('.5') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"0.5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('5.') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"5"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('.') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Input is not a valid Decimal128 value. :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('1e+0003') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"1E+3"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('1e') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Input is not a valid Decimal128 value. :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('1_000') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Input is not a valid Decimal128 value. :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('5\\0') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Input is not a valid Decimal128 value. :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('+inf') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"Infinity"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('-INFINITY') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"-Infinity"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('nAn') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"NaN"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('snan') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Input is not a valid Decimal128 value. :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal(NumberLong('9223372036854775807')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$numberDecimal":"9223372036854775807"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal(['5']) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Unable to write Decimal128 value. :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return NumberDecimal('5', 6) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: NumberDecimal takes 0 or 1 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ObjectId('5F0000000000000000000001') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$oid":"5f0000000000000000000001"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ObjectId('5f00') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10448"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: invalid object id: length :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ObjectId('zz0000000000000000000001') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10430"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: invalid object id: not hex :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ObjectId(5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10448"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: invalid object id: length :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ObjectId(null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10448"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: invalid object id: length :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ObjectId('') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10448"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: invalid object id: length :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ObjectId(ObjectId('5f0000000000000000000001')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10448"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: invalid object id: length :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ObjectId('5f0000000000000000000001', 5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$oid":"5f0000000000000000000001"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return UUID('00000000-0000-0000-0000-00000000000a') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"AAAAAAAAAAAAAAAAAAAACg==","subType":"04"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return UUID('0'.repeat(32)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"AAAAAAAAAAAAAAAAAAAAAA==","subType":"03"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return UUID('0'.repeat(31)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"207"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Invalid UUID string: 0000000000000000000000000000000 :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return UUID('0000000000-000000-0000-000000000001') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"207"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Invalid UUID string: 0000000000-000000-0000-000000000001 :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return UUID('g'.repeat(32)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"9"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: The character \\x67 failed to parse from hex. :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return UUID(5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"207"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Invalid UUID string: 5 :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return UUID(null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"207"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Invalid UUID string: null :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return UUID('') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"207"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Invalid UUID string:  :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return MD5() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: MD5 needs 1 argument :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return MD5('0'.repeat(32)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"AAAAAAAAAAAAAAAAAAAAAA==","subType":"05"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return MD5('0'.repeat(30)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: MD5 string must have 32 characters :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return MD5('x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: MD5 string must have 32 characters :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return MD5(5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: MD5 string must have 32 characters :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: BinData takes 2 arguments -- BinData(subtype,data) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(0) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: BinData takes 2 arguments -- BinData(subtype,data) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(0, 'AAA=') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"AAA=","subType":"00"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(0, 'AAA') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10270"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: invalid base64 :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(0, 'AA\\nAA') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10270"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: invalid base64 :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(0, 'AA-_') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40537"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Invalid base64 character :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(0, 'AB==') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"AA==","subType":"00"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(0, '====') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40537"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Invalid base64 character :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(0, '') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"","subType":"00"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(0, null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: BinData data must be a String :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(0, 5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: BinData data must be a String :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(255, 'AAAA') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"AAAA","subType":"ff"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(256, 'AAAA') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: BinData subtype must be a Number between 0 and 255 inclusive :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(-1, 'AAAA') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: BinData subtype must be a Number between 0 and 255 inclusive :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(0.9, 'AAAA') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"AAAA","subType":"00"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData('0', 'AAAA') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: BinData subtype must be a Number between 0 and 255 inclusive :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(0, 'AAAA\\0') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10270"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: invalid base64 :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(0, 'AAAA', 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: BinData takes 2 arguments -- BinData(subtype,data) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return BinData(4, 'AAAA') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"AAAA","subType":"04"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return HexData() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: HexData needs 2 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return HexData(0, '0a0B') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"Cgs=","subType":"00"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return HexData(0, '0a0') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: BinData hex string must be an even length :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return HexData(0, '0g') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"9"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: The character \\x67 failed to parse from hex. :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return HexData(0, '') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"","subType":"00"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return HexData(0, 5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: BinData data must be a String :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return HexData(255, '00') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$binary":{"base64":"AA==","subType":"ff"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return HexData(256, '00') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: HexData subtype must be a Number between 0 and 255 inclusive :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return HexData('0', '00') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: HexData subtype must be a Number between 0 and 255 inclusive :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBRef() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef needs 2 or 3 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBRef('a') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef needs 2 or 3 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBRef('a', 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$ref":"a","$id":{"$numberDouble":"1.0"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBRef('a', 1, 'b') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$ref":"a","$id":{"$numberDouble":"1.0"},"$db":"b"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBRef(5, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef 1st parameter must be a string :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBRef('', 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$ref":"","$id":{"$numberDouble":"1.0"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBRef('a', 1, null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef 3rd parameter must be a string :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBRef('a', 1, undefined) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef 3rd parameter must be a string :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBRef('a', 1, '') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$ref":"a","$id":{"$numberDouble":"1.0"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBRef('a', 1, 'b', 5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef needs 2 or 3 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBRef('a', undefined) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$ref":"a","$id":null}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBRef(Object('a'), 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef 1st parameter must be a string :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new DBRef() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef needs 2 or 3 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new DBRef('a') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef needs 2 or 3 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new DBRef('a', 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$ref":"a","$id":{"$numberDouble":"1.0"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new DBRef('a', 1, 'b') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$ref":"a","$id":{"$numberDouble":"1.0"},"$db":"b"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new DBRef(5, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef 1st parameter must be a string :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new DBRef('', 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$ref":"","$id":{"$numberDouble":"1.0"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new DBRef('a', 1, null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef 3rd parameter must be a string :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new DBRef('a', 1, undefined) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef 3rd parameter must be a string :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new DBRef('a', 1, '') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$ref":"a","$id":{"$numberDouble":"1.0"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new DBRef('a', 1, 'b', 5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef needs 2 or 3 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new DBRef('a', undefined) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$ref":"a","$id":null}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new DBRef(Object('a'), 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBRef 1st parameter must be a string :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBPointer() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBPointer needs 2 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBPointer('a') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBPointer needs 2 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBPointer('a', 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBPointer 2nd parameter must be an ObjectId :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBPointer('a', '5f0000000000000000000001') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBPointer 2nd parameter must be an ObjectId :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBPointer('a', ObjectId('5f0000000000000000000001'), 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBPointer needs 2 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBPointer(5, ObjectId('5f0000000000000000000001')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: DBPointer 1st parameter must be a string :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":""}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code(5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: code must be a string :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code(null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: code must be a string :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', 5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', {}, 5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Code needs 0, 1 or 2 arguments :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":"x"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('x')} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$code":"x"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('x')] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$code":"x"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('x')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"code\" : \"x\" }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('x')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"x\",\"scope\":{}\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('x')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["code"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('x')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"code\":\"x\"}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new Code('x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":"x"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: new Code('x')} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$code":"x"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [new Code('x')] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$code":"x"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(new Code('x')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"code\" : \"x\" }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(new Code('x')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"x\",\"scope\":{}\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(new Code('x')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["code"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(new Code('x')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"code\":\"x\"}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', {}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":"x","scope":{}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('x', {})} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$code":"x","$scope":{}}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('x', {})] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$code":"x","$scope":{}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('x', {})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"code\" : \"x\", \"scope\" : { } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('x', {})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"x\",\"scope\":{}\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('x', {})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["code","scope"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('x', {})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"code\":\"x\",\"scope\":{}}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', {a: 1, b: {c: [1, 'y']}}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":"x","scope":{"a":{"$numberDouble":"1.0"},"b":{"c":[{"$numberDouble":"1.0"},"y"]}}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('x', {a: 1, b: {c: [1, 'y']}})} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$code":"x","$scope":{"a":{"$numberDouble":"1.0"},"b":{"c":[{"$numberDouble":"1.0"},"y"]}}}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('x', {a: 1, b: {c: [1, 'y']}})] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$code":"x","$scope":{"a":{"$numberDouble":"1.0"},"b":{"c":[{"$numberDouble":"1.0"},"y"]}}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('x', {a: 1, b: {c: [1, 'y']}})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n\t\"code\" : \"x\",\n\t\"scope\" : {\n\t\t\"a\" : 1,\n\t\t\"b\" : {\n\t\t\t\"c\" : [\n\t\t\t\t1,\n\t\t\t\t\"y\"\n\t\t\t]\n\t\t}\n\t}\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('x', {a: 1, b: {c: [1, 'y']}})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"x\",\"scope\":{ a: 1.0, b: { c: [ 1.0, \"y\" ] } }\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('x', {a: 1, b: {c: [1, 'y']}})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["code","scope"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('x', {a: 1, b: {c: [1, 'y']}})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"code\":\"x\",\"scope\":{\"a\":1,\"b\":{\"c\":[1,\"y\"]}}}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', []) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":"x","scope":[]}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('x', [])} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$code":"x"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('x', [])] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$code":"x"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('x', [])) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"code\" : \"x\", \"scope\" : [ ] }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('x', [])) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"x\",\"scope\":{}\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('x', [])) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["code","scope"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('x', [])) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"code\":\"x\",\"scope\":[]}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', [1]) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":"x","scope":[{"$numberDouble":"1.0"}]}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('x', [1])} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$code":"x"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('x', [1])] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$code":"x"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('x', [1])) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"code\" : \"x\", \"scope\" : [ 1 ] }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('x', [1])) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"x\",\"scope\":{ 0: 1.0 }\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('x', [1])) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["code","scope"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('x', [1])) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"code\":\"x\",\"scope\":[1]}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('x', null)} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:26\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('x', null)] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:23\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('x', null)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:29\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('x', null)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:29\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('x', null)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:34\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('x', null)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:37\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', undefined) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('x', undefined)} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:26\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('x', undefined)] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:23\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('x', undefined)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:29\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('x', undefined)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:29\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('x', undefined)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:34\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('x', undefined)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: scope must be an object :\n@:1:37\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', new Date(0)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":"x","scope":{"$date":{"$numberLong":"0"}}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('x', new Date(0))} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$code":"x"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('x', new Date(0))] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$code":"x"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('x', new Date(0))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"code\" : \"x\", \"scope\" : ISODate(\"1970-01-01T00:00:00Z\") }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('x', new Date(0))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"x\",\"scope\":{}\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('x', new Date(0))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["code","scope"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('x', new Date(0))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"code\":\"x\",\"scope\":\"1970-01-01T00:00:00.000Z\"}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', () => 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":"x","scope":{"$code":"() => 1"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('x', () => 1)} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$code":"x"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('x', () => 1)] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$code":"x"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('x', () => 1)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"code\" : \"x\", \"scope\" : () => 1 }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('x', () => 1)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"x\",\"scope\":{}\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('x', () => 1)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["code","scope"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('x', () => 1)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"code\":\"x\"}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', NumberLong(5)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":"x","scope":{"$numberLong":"5"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('x', NumberLong(5))} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$code":"x"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('x', NumberLong(5))] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$code":"x"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('x', NumberLong(5))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"code\" : \"x\", \"scope\" : NumberLong(5) }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('x', NumberLong(5))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"x\",\"scope\":{}\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('x', NumberLong(5))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["code","scope"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('x', NumberLong(5))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"code\":\"x\",\"scope\":{\"$numberLong\":\"5\"}}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', Code('y', {a: 1})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":"x","scope":{"$code":"y","$scope":{"a":{"$numberDouble":"1.0"}}}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('x', Code('y', {a: 1}))} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$code":"x","$scope":{"code":"y","scope":{"a":{"$numberDouble":"1.0"}}}}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('x', Code('y', {a: 1}))] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$code":"x","$scope":{"code":"y","scope":{"a":{"$numberDouble":"1.0"}}}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('x', Code('y', {a: 1}))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"code\" : \"x\", \"scope\" : { \"code\" : \"y\", \"scope\" : { \"a\" : 1 } } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('x', Code('y', {a: 1}))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"x\",\"scope\":{ code: \"y\", scope: { a: 1.0 } }\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('x', Code('y', {a: 1}))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["code","scope"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('x', Code('y', {a: 1}))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"code\":\"x\",\"scope\":{\"code\":\"y\",\"scope\":{\"a\":1}}}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('a\\0b') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":"a\u0000b"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('a\\0b')} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$code":"a\u0000b"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('a\\0b')] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$code":"a\u0000b"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('a\\0b')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"code\" : \"a\\u0000b\" }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('a\\0b')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"a\u0000b\",\"scope\":{}\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('a\\0b')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["code"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('a\\0b')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"code\":\"a\\u0000b\"}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('\\ud800') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":"�"}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('\\ud800')} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$code":"�"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('\\ud800')] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$code":"�"}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('\\ud800')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"code\" : \"\\ud800\" }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('\\ud800')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"�\",\"scope\":{}\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('\\ud800')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["code"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('\\ud800')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"code\":\"\\ud800\"}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', {a: undefined, b: null}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"code":"x","scope":{"a":null,"b":null}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: Code('x', {a: undefined, b: null})} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$code":"x","$scope":{"a":null,"b":null}}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [Code('x', {a: undefined, b: null})] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$code":"x","$scope":{"a":null,"b":null}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Code('x', {a: undefined, b: null})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"code\" : \"x\", \"scope\" : { } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(Code('x', {a: undefined, b: null})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"x\",\"scope\":{ a: undefined, b: null }\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(Code('x', {a: undefined, b: null})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["code","scope"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(Code('x', {a: undefined, b: null})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"code\":\"x\",\"scope\":{\"b\":null}}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return DBPointer('a', ObjectId('5f0000000000000000000001')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return {a: DBPointer('a', ObjectId('5f0000000000000000000001'))} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$ref":"a","$id":{"$oid":"5f0000000000000000000001"}}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return [DBPointer('a', ObjectId('5f0000000000000000000001'))] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[{"$ref":"a","$id":{"$oid":"5f0000000000000000000001"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(DBPointer('a', ObjectId('5f0000000000000000000001'))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"DBPointer(\"a\", ObjectId(\"5f0000000000000000000001\"))"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return String(DBPointer('a', ObjectId('5f0000000000000000000001'))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"DBPointer(\"a\", ObjectId(\"5f0000000000000000000001\"))"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Object.keys(DBPointer('a', ObjectId('5f0000000000000000000001'))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["ns","id"]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(DBPointer('a', ObjectId('5f0000000000000000000001'))) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"ns\":\"a\",\"id\":{\"$oid\":\"5f0000000000000000000001\"}}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var c = Code('x'); c.code = 5; return {c} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: code must be a string"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var c = Code('x'); c.scope = 5; return {c} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"c":{"$code":"x"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var c = Code('x'); c.scope = {a: 1}; return {c} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"c":{"$code":"x","$scope":{"a":{"$numberDouble":"1.0"}}}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var c = Code('x'); c.x = 1; return {c} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"c":{"$code":"x"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var c = Code('x'); delete c.code; return {c} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: code must be a string"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var c = Code('x'); delete c.scope; return {c} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"c":{"$code":"x"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var c = Code('x'); Object.setPrototypeOf(c, null); return {c} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"c":{"$code":"x"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var c = Code('x'); c = Object.create(c); return {c} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"c":{}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var c = Code('x'); Object.defineProperty(c, 'code', {get() { throw 5 }}); return {c} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"1"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: 5"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var c = Code('x'); Object.defineProperty(c, 'scope', {get() { return {a: 2} }}); return {c} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"c":{"$code":"x","$scope":{"a":{"$numberDouble":"2.0"}}}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Code('x', {a: 'y\"z', b: NumberLong(5), c: new Date(0), d: [1, 'x'], e: null, f: true, g: 1.5, h: ObjectId('5f0000000000000000000001'), i: {}, j: [], k: NumberInt(5), l: /x/g, m: 1e21, n: -0}).toString() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Code({\"code\":\"x\",\"scope\":{ a: \"y\"z\", b: 5, c: new Date(0), d: [ 1.0, \"x\" ], e: null, f: true, g: 1.5, h: ObjectId('5f0000000000000000000001'), i: {}, j: [], k: 5, l: /x/g, m: 1e+21, n: -0.0 }\"})"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var p = DBPointer('a', ObjectId('5f0000000000000000000001')); p.x = 5; return {p, l: [p.ns, p.id, p.getCollection(), p.getId(), p.toString()]} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"p":{"$ref":"a","$id":{"$oid":"5f0000000000000000000001"}},"l":["a",{"$oid":"5f0000000000000000000001"},"a",{"$oid":"5f0000000000000000000001"},"DBPointer(\"a\", ObjectId(\"5f0000000000000000000001\"))"]}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var p = DBPointer('a', ObjectId('5f0000000000000000000001')); p.ns = 5; return {p} }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"p":{"$ref":"5","$id":{"$oid":"5f0000000000000000000001"}}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var r = DBRef('a', 1, 'b'); return [r.getRef(), r.getId(), r.getDb(), r.getCollection(), r.tojson(), String(r), Object.keys(r)] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["a",{"$numberDouble":"1.0"},"b","a","DBRef(\"a\", 1, \"b\")","DBRef(\"a\", 1, \"b\")",["$ref","$id","$db"]]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return sleep() === undefined }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"16259"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: sleep takes a single numeric argument -- sleep(milliseconds) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return sleep('5') === undefined }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"16259"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: sleep takes a single numeric argument -- sleep(milliseconds) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return sleep(NumberLong(1)) === undefined }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"16259"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: sleep takes a single numeric argument -- sleep(milliseconds) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return sleep(null) === undefined }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"16259"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: sleep takes a single numeric argument -- sleep(milliseconds) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return sleep(1, 2) === undefined }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"16259"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: sleep takes a single numeric argument -- sleep(milliseconds) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return sleep(NaN) === undefined }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return sleep(-1) === undefined }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":true}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return hex_md5() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10261"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: hex_md5 takes a single string argument -- hex_md5(string) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return hex_md5(5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10261"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: hex_md5 takes a single string argument -- hex_md5(string) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return hex_md5(null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10261"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: hex_md5 takes a single string argument -- hex_md5(string) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return hex_md5('a', 'b') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"10261"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: hex_md5 takes a single string argument -- hex_md5(string) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return hex_md5('\\ud800') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"9b759040321a408a5c7768b4511287a6"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return hex_md5('ä') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"8419b71c87a225a2c70b50486fbee545"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return hex_md5('') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"d41d8cd98f00b204e9800998ecf8427e"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return hex_md5('a\\0b') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"70350f6027bce3713f6b76473084309b"}]}}
+
+# ISODate, which does not ask whether there is such a day
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798675200000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('20261231') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798675200000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('202612') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date: 202612 :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date: 2026-12 :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date: 2026 :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-02-30') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1772409600000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-00-01') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1764547200000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-13-01') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798761600000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-99-99') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"2033251200000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31T24:00:00Z') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798761600000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31T25:61:61Z') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798768921000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31T23Z') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798758000000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31T23:59Z') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798761540000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31T235959') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798761599000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('20261231235959') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date: 20261231235959 :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31 23:59:59') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798761599000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31t23:59:59z') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date: 2026-12-31t23:59:59z :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31T23:59:59.5Z') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798761599500"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31T23:59:59.1234567Z') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798761599123"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31T23:59:59.9999Z') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798761600000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31T23:59:59,5Z') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date: 2026-12-31T23:59:59,5Z :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31T23:59+01') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798757940000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31T23:59-0130') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798766940000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31T23:59+99:99') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798399200000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31Z') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date: 2026-12-31Z :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31T') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date: 2026-12-31T :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate(' 2026-12-31') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date:  2026-12-31 :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31\\n') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date: 2026-12-31\n :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('0000-01-01') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"-62167219200000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('0070-01-01') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"-59958144000000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('9999-12-31T23:59:59.999Z') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"253402300799999"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate(true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date: true :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate(1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date: 1 :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate({}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date: [object Object] :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: invalid ISO date: x :\nISODate@src/mongo/shell/types.js:79:21\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return ISODate('2026-12-31', 5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798675200000"}}}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new ISODate('2026-12-31') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"$date":{"$numberLong":"1798675200000"}}}]}}
+
+# dates as text
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(Date.UTC(2026, 6, 4, 5, 6, 7)); d.setUTCFullYear(-271821); return [d.toUTCString(), d.toJSON(), d.tojson(), tojson({d}), d] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Sun, 04 Jul -271821 05:06:07 GMT","-271821-07-04T05:06:07.000Z","ISODate(\"-271821-07-04T05:06:07Z\")","{ \"d\" : ISODate(\"-271821-07-04T05:06:07Z\") }",{"$date":{"$numberLong":"-8639993501633000"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(Date.UTC(2026, 6, 4, 5, 6, 7)); d.setUTCFullYear(-9999); return [d.toUTCString(), d.toJSON(), d.tojson(), tojson({d}), d] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Wed, 04 Jul -9999 05:06:07 GMT","-009999-07-04T05:06:07.000Z","ISODate(\"-009999-07-04T05:06:07Z\")","{ \"d\" : ISODate(\"-009999-07-04T05:06:07Z\") }",{"$date":{"$numberLong":"-377689200833000"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(Date.UTC(2026, 6, 4, 5, 6, 7)); d.setUTCFullYear(-1); return [d.toUTCString(), d.toJSON(), d.tojson(), tojson({d}), d] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Sun, 04 Jul -0001 05:06:07 GMT","-000001-07-04T05:06:07.000Z","ISODate(\"-000001-07-04T05:06:07Z\")","{ \"d\" : ISODate(\"-000001-07-04T05:06:07Z\") }",{"$date":{"$numberLong":"-62182839233000"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(Date.UTC(2026, 6, 4, 5, 6, 7)); d.setUTCFullYear(0); return [d.toUTCString(), d.toJSON(), d.tojson(), tojson({d}), d] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Tue, 04 Jul 0000 05:06:07 GMT","0000-07-04T05:06:07.000Z","ISODate(\"0000-07-04T05:06:07Z\")","{ \"d\" : ISODate(\"0000-07-04T05:06:07Z\") }",{"$date":{"$numberLong":"-62151216833000"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(Date.UTC(2026, 6, 4, 5, 6, 7)); d.setUTCFullYear(1); return [d.toUTCString(), d.toJSON(), d.tojson(), tojson({d}), d] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Wed, 04 Jul 0001 05:06:07 GMT","0001-07-04T05:06:07.000Z","ISODate(\"0001-07-04T05:06:07Z\")","{ \"d\" : ISODate(\"0001-07-04T05:06:07Z\") }",{"$date":{"$numberLong":"-62119680833000"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(Date.UTC(2026, 6, 4, 5, 6, 7)); d.setUTCFullYear(99); return [d.toUTCString(), d.toJSON(), d.tojson(), tojson({d}), d] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Sat, 04 Jul 0099 05:06:07 GMT","0099-07-04T05:06:07.000Z","ISODate(\"0099-07-04T05:06:07Z\")","{ \"d\" : ISODate(\"0099-07-04T05:06:07Z\") }",{"$date":{"$numberLong":"-59027079233000"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(Date.UTC(2026, 6, 4, 5, 6, 7)); d.setUTCFullYear(999); return [d.toUTCString(), d.toJSON(), d.tojson(), tojson({d}), d] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Thu, 04 Jul 0999 05:06:07 GMT","0999-07-04T05:06:07.000Z","ISODate(\"0999-07-04T05:06:07Z\")","{ \"d\" : ISODate(\"0999-07-04T05:06:07Z\") }",{"$date":{"$numberLong":"-30625844033000"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(Date.UTC(2026, 6, 4, 5, 6, 7)); d.setUTCFullYear(1969); return [d.toUTCString(), d.toJSON(), d.tojson(), tojson({d}), d] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Fri, 04 Jul 1969 05:06:07 GMT","1969-07-04T05:06:07.000Z","ISODate(\"1969-07-04T05:06:07Z\")","{ \"d\" : ISODate(\"1969-07-04T05:06:07Z\") }",{"$date":{"$numberLong":"-15620033000"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(Date.UTC(2026, 6, 4, 5, 6, 7)); d.setUTCFullYear(2026); return [d.toUTCString(), d.toJSON(), d.tojson(), tojson({d}), d] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Sat, 04 Jul 2026 05:06:07 GMT","2026-07-04T05:06:07.000Z","ISODate(\"2026-07-04T05:06:07Z\")","{ \"d\" : ISODate(\"2026-07-04T05:06:07Z\") }",{"$date":{"$numberLong":"1783141567000"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(Date.UTC(2026, 6, 4, 5, 6, 7)); d.setUTCFullYear(9999); return [d.toUTCString(), d.toJSON(), d.tojson(), tojson({d}), d] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Sun, 04 Jul 9999 05:06:07 GMT","9999-07-04T05:06:07.000Z","ISODate(\"9999-07-04T05:06:07Z\")","{ \"d\" : ISODate(\"9999-07-04T05:06:07Z\") }",{"$date":{"$numberLong":"253386680767000"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(Date.UTC(2026, 6, 4, 5, 6, 7)); d.setUTCFullYear(10000); return [d.toUTCString(), d.toJSON(), d.tojson(), tojson({d}), d] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Tue, 04 Jul 10000 05:06:07 GMT","+010000-07-04T05:06:07.000Z","ISODate(\"+010000-07-04T05:06:07Z\")","{ \"d\" : ISODate(\"+010000-07-04T05:06:07Z\") }",{"$date":{"$numberLong":"253418303167000"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(Date.UTC(2026, 6, 4, 5, 6, 7)); d.setUTCFullYear(275760); return [d.toUTCString(), d.toJSON(), d.tojson(), tojson({d}), d] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Fri, 04 Jul 275760 05:06:07 GMT","+275760-07-04T05:06:07.000Z","ISODate(\"+275760-07-04T05:06:07Z\")","{ \"d\" : ISODate(\"+275760-07-04T05:06:07Z\") }",{"$date":{"$numberLong":"8639993883967000"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(Date.UTC(2026, 6, 4, 5, 6, 7)); d.setUTCFullYear(NaN); return [d.toUTCString(), d.toJSON(), d.tojson(), tojson({d}), d] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Invalid Date",null,"ISODate(\"0NaN-NaN-NaNTNaN:NaN:NaNZ\")","{ \"d\" : ISODate(\"0NaN-NaN-NaNTNaN:NaN:NaNZ\") }",{"$date":{"$numberLong":"0"}}]}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new Date(NaN).toString() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Invalid Date"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new Date(NaN).toDateString() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Invalid Date"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new Date(NaN).toTimeString() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"Invalid Date"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new Date(NaN).toLocaleString() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"InvalidDate"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new Date(NaN).toLocaleDateString() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"InvalidDate"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new Date(NaN).toLocaleTimeString() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"InvalidDate"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return new Date(NaN).toISOString() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: RangeError: invalid date :\n@:1:36\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var d = new Date(2026, 6, 4, 5, 6, 7); return [d.toLocaleString(), d.toLocaleDateString(), d.toLocaleTimeString(), d.toDateString()] }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["Sat Jul  4 05:06:07 2026","07/04/2026","05:06:07","Sat Jul 04 2026"]}]}}
+
+# tojson
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"null"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(undefined) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"undefined"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson('x\"\\n\\u0001\\u2028ä') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"\"x\\\"\\n\\u0001 ä\""}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(-0) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"0"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(1e21) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"1e+21"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(1e-7) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"1e-7"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(NaN) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"NaN"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"true"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([]) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([[]]) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ [ ] ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([{}]) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ { } ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: []}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : [ ] }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([1, , 3]) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ 1, undefined, 3 ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([undefined, null]) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ undefined, null ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: null, b: undefined, c: 1}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"c\" : 1 }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {b: null}}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : { } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({'': 1, 'a b': 2, 'x\"y': 3, '\\n': 4}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"\" : 1, \"a b\" : 2, \"x\"y\" : 3, \" \" : 4 }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: 'x'.repeat(66)}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: 'x'.repeat(67)}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n\t\"a\" : \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: 'x'.repeat(80), b: [1, {c: 2}]}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n\t\"a\" : \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\n\t\"b\" : [\n\t\t1,\n\t\t{\n\t\t\t\"c\" : 2\n\t\t}\n\t]\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(function() {\n\treturn 1 }) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"function() {\n\treturn 1 }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({f: function() {\n\treturn 1 }}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"f\" : function() { return 1 } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(/x\\/y/gi) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"/x\\/y/gi"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: new Date(0)}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : ISODate(\"1970-01-01T00:00:00Z\") }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(new Error('x\\ny')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"new Error(\"x\\ny\")"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(new TypeError('x')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"new TypeError(\"x\")"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Object.assign(new Error('x'), {name: 'Mine', a: 1})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"new Mine(\"x\")"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: new Error('x')}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : new Error(\"x\") }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(new Set()) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"new Set([ ])"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(new Set([1, {a: 1}, 'x'])) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"new Set([ 1, { \"a\" : 1 }, \"x\" ])"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Symbol('x')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: tojson can't handle type symbol :\ntojson@src/mongo/shell/types.js:630:19\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(5n) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: tojson can't handle type bigint :\ntojson@src/mongo/shell/types.js:630:19\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: Symbol('x')}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: tojson can't handle type symbol :\ntojson@src/mongo/shell/types.js:630:19\ntojsonObject@src/mongo/shell/types.js:696:65\ntojson@src/mongo/shell/types.js:620:33\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: 5n}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: tojson can't handle type bigint :\ntojson@src/mongo/shell/types.js:630:19\ntojsonObject@src/mongo/shell/types.js:696:65\ntojson@src/mongo/shell/types.js:620:33\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Object.create(null)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[Object]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Object.assign(Object.create(null), {a: 1})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[Object]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({toString: 1, a: 3}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[Object]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Object.create({a: 1})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : 1 }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(new Uint8Array([1, 2])) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"0\" : 1, \"1\" : 2 }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(Object(true)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(new Proxy({a: 1}, {})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : 1 }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson(new Proxy([1], {})) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ 1 ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({get a() { return 1 }}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : 1 }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({get a() { throw new Error('no') }}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Error: no :\nget a@:1:46\ntojsonObject@src/mongo/shell/types.js:690:19\ntojson@src/mongo/shell/types.js:620:33\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({tojson() { return 'x\\n\\ty' }}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"x y"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {tojson() { return 'x\\n\\ty' }}}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : x y }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({tojson: 5}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"tojson\" : 5 }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: NumberLong(5), b: NumberInt(5), c: NumberDecimal('5.0'), d: ObjectId('5f0000000000000000000001'), e: BinData(0, 'AAAA'), f: Timestamp(1, 2), g: MinKey, h: MaxKey}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n\t\"a\" : NumberLong(5),\n\t\"b\" : NumberInt(5),\n\t\"c\" : NumberDecimal(\"5.0\"),\n\t\"d\" : ObjectId(\"5f0000000000000000000001\"),\n\t\"e\" : BinData(0,\"AAAA\"),\n\t\"f\" : Timestamp(1, 2),\n\t\"g\" : { \"$minKey\" : 1 },\n\t\"h\" : { \"$maxKey\" : 1 }\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: DBRef('a', {b: 1}, 'c'), b: Code('x'), c: DBPointer('a', ObjectId('5f0000000000000000000001'))}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n\t\"a\" : DBRef(\"a\", { \"b\" : 1 }, \"c\"),\n\t\"b\" : {\n\t\t\"code\" : \"x\"\n\t},\n\t\"c\" : DBPointer(\"a\", ObjectId(\"5f0000000000000000000001\"))\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {b: [1, {c: 2}]}}, '  ') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n  \"a\" : {\n    \"b\" : [\n      1,\n      {\n        \"c\" : 2\n      }\n    ]\n  }\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {b: [1, {c: 2}]}}, '', false) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n\t\"a\" : {\n\t\t\"b\" : [\n\t\t\t1,\n\t\t\t{\n\t\t\t\t\"c\" : 2\n\t\t\t}\n\t\t]\n\t}\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {b: [1, {c: 2}]}}, '', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : { \"b\" : [ 1, { \"c\" : 2 } ] } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {b: [1, {c: 2}]}}, '  ', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : { \"b\" : [ 1, { \"c\" : 2 } ] } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {b: [1, {c: 2}]}}, ' ', false, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n  \"a\" : {\n   \"b\" : [\n    1,\n    {\n     \"c\" : 2\n    }\n   ]\n  }\n }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {b: [1, {c: 2}]}}, undefined, 0) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n\t\"a\" : {\n\t\t\"b\" : [\n\t\t\t1,\n\t\t\t{\n\t\t\t\t\"c\" : 2\n\t\t\t}\n\t\t]\n\t}\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {b: [1, {c: 2}]}}, null, null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : { \"b\" : [ 1, { \"c\" : 2 } ] } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {b: [1, {c: 2}]}}, undefined, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : { \"b\" : [ 1, { \"c\" : 2 } ] } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {b: [1, {c: 2}]}}, undefined, 'x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : { \"b\" : [ 1, { \"c\" : 2 } ] } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {b: [1, {c: 2}]}}, undefined, undefined, 100) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\"a\" : [Object]\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {b: [1, {c: 2}]}}, undefined, undefined, 101) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[Object]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {b: [1, {c: 2}]}}, '--', false, 2) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n------\"a\" : {\n--------\"b\" : [\n----------1,\n----------{\n------------\"c\" : 2\n----------}\n--------]\n------}\n----}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([1, [2, {a: 3}]], '  ') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\n  1,\n  [\n    2,\n    {\n      \"a\" : 3\n    }\n  ]\n]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([1, [2, {a: 3}]], '', false) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\n\t1,\n\t[\n\t\t2,\n\t\t{\n\t\t\t\"a\" : 3\n\t\t}\n\t]\n]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([1, [2, {a: 3}]], '', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ 1, [ 2, { \"a\" : 3 } ] ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([1, [2, {a: 3}]], '  ', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ 1, [ 2, { \"a\" : 3 } ] ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([1, [2, {a: 3}]], ' ', false, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\n  1,\n  [\n   2,\n   {\n    \"a\" : 3\n   }\n  ]\n ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([1, [2, {a: 3}]], undefined, 0) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\n\t1,\n\t[\n\t\t2,\n\t\t{\n\t\t\t\"a\" : 3\n\t\t}\n\t]\n]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([1, [2, {a: 3}]], null, null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ 1, [ 2, { \"a\" : 3 } ] ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([1, [2, {a: 3}]], undefined, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ 1, [ 2, { \"a\" : 3 } ] ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([1, [2, {a: 3}]], undefined, 'x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ 1, [ 2, { \"a\" : 3 } ] ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([1, [2, {a: 3}]], undefined, undefined, 100) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t1,\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t[Array]\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([1, [2, {a: 3}]], undefined, undefined, 101) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[Array]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([1, [2, {a: 3}]], '--', false, 2) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\n------1,\n------[\n--------2,\n--------{\n----------\"a\" : 3\n--------}\n------]\n----]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([], '  ') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([], '', false) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([], '', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([], '  ', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([], ' ', false, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([], undefined, 0) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([], null, null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([], undefined, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([], undefined, 'x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([], undefined, undefined, 100) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([], undefined, undefined, 101) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[Array]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([], '--', false, 2) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({f: function() {\n return 1 }}, '  ') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n  \"f\" : function() {\n return 1 }\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({f: function() {\n return 1 }}, '', false) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n\t\"f\" : function() {\n return 1 }\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({f: function() {\n return 1 }}, '', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"f\" : function() {  return 1 } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({f: function() {\n return 1 }}, '  ', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"f\" : function() {\n return 1 } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({f: function() {\n return 1 }}, ' ', false, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n  \"f\" : function() {\n return 1 }\n }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({f: function() {\n return 1 }}, undefined, 0) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n\t\"f\" : function() {\n return 1 }\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({f: function() {\n return 1 }}, null, null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"f\" : function() {  return 1 } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({f: function() {\n return 1 }}, undefined, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"f\" : function() {  return 1 } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({f: function() {\n return 1 }}, undefined, 'x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"f\" : function() {\n return 1 } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({f: function() {\n return 1 }}, undefined, undefined, 100) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\"f\" : function() {\n return 1 }\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({f: function() {\n return 1 }}, undefined, undefined, 101) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[Object]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({f: function() {\n return 1 }}, '--', false, 2) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n------\"f\" : function() {\n return 1 }\n----}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({b: {d: 1, c: 2}, a: [{f: 1, e: 2}]}, '', true, 0, true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : [ { \"e\" : 2, \"f\" : 1 } ], \"b\" : { \"c\" : 2, \"d\" : 1 } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojsononeline({a: {b: [1, {c: 2}]}}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : { \"b\" : [ 1, { \"c\" : 2 } ] } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojsononeline({f: function() {\n return 1 }}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"f\" : function() {\n return 1 } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojsononeline('x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"\"x\""}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojsonObject({a: 1}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n\t\"a\" : 1\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojsonObject({a: 1}, '  ') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n  \"a\" : 1\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojsonObject([]) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Array.tojson([1, {a: 2}]) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\n\t1,\n\t{\n\t\t\"a\" : 2\n\t}\n]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Array.tojson([1, {a: 2}], '', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ 1, { \"a\" : 2 } ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return Array.tojson([], '  ') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({tojson(...l) { return JSON.stringify(l) }}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\"\",null,0,false]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({tojson(...l) { return JSON.stringify(l) }}, '  ') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\"  \",null,0,false]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({tojson(...l) { return JSON.stringify(l) }}, '', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\"\",true,0,false]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({tojson(...l) { return JSON.stringify(l) }}, ' ', false, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\" \",false,1,false]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({tojson(...l) { return JSON.stringify(l) }}, undefined, undefined, undefined, true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\"\",null,0,true]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {tojson(...l) { return JSON.stringify(l) }}}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : [\"\\t\",null,1,false] }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {tojson(...l) { return JSON.stringify(l) }}}, '  ') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n  \"a\" : [\"  \",null,1,false]\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {tojson(...l) { return JSON.stringify(l) }}}, '', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : [\"\",true,1,false] }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {tojson(...l) { return JSON.stringify(l) }}}, ' ', false, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n  \"a\" : [\" \",false,2,false]\n }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: {tojson(...l) { return JSON.stringify(l) }}}, undefined, undefined, undefined, true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : [\"\\t\",null,1,true] }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([{tojson(...l) { return JSON.stringify(l) }}]) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ [\"\\t\",null,1,false] ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([{tojson(...l) { return JSON.stringify(l) }}], '  ') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\n  [\"  \",null,1,false]\n]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([{tojson(...l) { return JSON.stringify(l) }}], '', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ [\"\",true,1,false] ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([{tojson(...l) { return JSON.stringify(l) }}], ' ', false, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[\n  [\" \",false,2,false]\n ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson([{tojson(...l) { return JSON.stringify(l) }}], undefined, undefined, undefined, true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"[ [\"\\t\",null,1,true] ]"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: [{tojson(...l) { return JSON.stringify(l) }}]}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : [ [\"\\t\",null,2,false] ] }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: [{tojson(...l) { return JSON.stringify(l) }}]}, '  ') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n  \"a\" : [\n    [\"  \",null,2,false]\n  ]\n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: [{tojson(...l) { return JSON.stringify(l) }}]}, '', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : [ [\"\",true,2,false] ] }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: [{tojson(...l) { return JSON.stringify(l) }}]}, ' ', false, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n  \"a\" : [\n   [\" \",false,3,false]\n  ]\n }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tojson({a: [{tojson(...l) { return JSON.stringify(l) }}]}, undefined, undefined, undefined, true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : [ [\"\\t\",null,2,true] ] }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var o = {}, all = o; for (var i = 0; i < 103; i++) all = {a: all}; return tojson(all, '', true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : { \"a\" : [Object] } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } }"}]}}
+
+# there is only one least value, and one greatest
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a, b) { return [a === MinKey, b === MaxKey, MinKey() === MinKey, new MinKey() === MinKey, a() === a, a === b] }", "args": ["$least", "$most"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[true,true,true,true,true,false]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a, b) { return [a instanceof MinKey, b instanceof MinKey, a.constructor === MinKey.constructor] }", "args": ["$least", "$most"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[true,false,true]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a, b) { return [tojson(a), tojson({b}), String(a), JSON.stringify({a, b})] }", "args": ["$least", "$most"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":["{ \"$minKey\" : 1 }","{ \"b\" : { \"$maxKey\" : 1 } }","[object MinKey]","{\"a\":{\"$minKey\":1},\"b\":{\"$maxKey\":1}}"]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a, b) { return [bsonWoCompare({a}, {a: 5}) < 0, bsonWoCompare({a: b}, {a: 5}) > 0, bsonWoCompare({a}, {a: MinKey})] }", "args": ["$least", "$most"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":[true,true,{"$numberDouble":"0.0"}]}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a, b) { return {a, b, c: MinKey, d: MaxKey(), l: [a, MinKey]} }", "args": ["$least", "$most"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":{"a":{"$minKey":1},"b":{"$maxKey":1},"c":{"$minKey":1},"d":{"$maxKey":1},"l":[{"$minKey":1},{"$minKey":1}]}}]}}
+{"aggregate": "kinds", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function(a, b) { return tojson(Object.assign(() => 1, {tojson: MinKey.tojson})) }", "args": ["$least", "$most"], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"() => 1"}]}}
+{"find": "kinds", "filter": {"$where": "this.least === MinKey && this.most === MaxKey"}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+
+# tostrictjson, which is of what a document would be, and toJsonForLog
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson(null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson(undefined) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson('x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson(5) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson(() => 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson(new Date(0)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson(/x/) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson(MinKey) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson(ObjectId('5f0000000000000000000001')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson(Timestamp(1, 2)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson(Code('x')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({}, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({}, undefined) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({}, true, 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40275"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: tostrictjson takes a single BSON object argument, and on optional boolean argument for prettyPrint -- tostrictjson(obj, prettyPrint = false) :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson([]) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({}, true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson([1, [2]]) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"0\" : 1, \"1\" : [ 2 ] }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson([1, [2]], true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n     \"0\" :  1,\n     \"1\" :  [\n         2 \n    ] \n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson(DBRef('a', 1)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"$ref\" : \"a\", \"$id\" : 1 }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson(new Error('x')) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({a: undefined, b: null, c: true, d: 'x\"\\n\\u0001ä', e: 1.5, f: NaN, g: Infinity, h: -0}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : { \"$undefined\" : true }, \"b\" : null, \"c\" : true, \"d\" : \"x\\\"\\n\\u0001ä\", \"e\" : 1.5, \"f\" : NaN, \"g\" : Infinity, \"h\" : -0 }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({a: 1/3, b: 0.1 + 0.2, c: 123456789012345680000, d: 1e15, e: 1e16, f: 5e-324, g: 1e-5, h: 1.7976931348623157e308}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : 0.3333333333333333, \"b\" : 0.3, \"c\" : 1.234567890123457e+20, \"d\" : 1000000000000000, \"e\" : 1e+16, \"f\" : 4.940656458412465e-324, \"g\" : 1e-05, \"h\" : 1.797693134862316e+308 }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({a: NumberLong(5), b: NumberInt(5), c: NumberDecimal('5.0'), d: ObjectId('5f0000000000000000000001'), e: BinData(0, 'AAAA'), f: BinData(128, ''), g: /x\\/y/gi, h: Timestamp(1, 2), i: MinKey, j: MaxKey}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : { \"$numberLong\" : \"5\" }, \"b\" : 5, \"c\" : { \"$numberDecimal\" : \"5.0\" }, \"d\" : { \"$oid\" : \"5f0000000000000000000001\" }, \"e\" : { \"$binary\" : \"AAAA\", \"$type\" : \"00\" }, \"f\" : { \"$binary\" : \"\", \"$type\" : \"80\" }, \"g\" : { \"$regex\" : \"x\\\\/y\", \"$options\" : \"gi\" }, \"h\" : { \"$timestamp\" : { \"t\" : 1, \"i\" : 2 } }, \"i\" : { \"$minKey\" : 1 }, \"j\" : { \"$maxKey\" : 1 } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({a: DBRef('a', 1, 'b'), b: Code('x'), c: Code('x', {a: 1, b: {c: 2}}), d: DBPointer('a', ObjectId('5f0000000000000000000001')), e: () => 1}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : { \"$ref\" : \"a\", \"$id\" : 1, \"$db\" : \"b\" }, \"b\" : { \"$code\" : \"x\" }, \"c\" : { \"$code\" : \"x\", \"$scope\" : { \"a\" : 1, \"b\" : { \"c\" : 2 } } }, \"d\" : { \"$ref\" : \"a\", \"$id\" : \"5f0000000000000000000001\" }, \"e\" : { \"$code\" : \"() => 1\" } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({a: new Date(-1), b: new Date(253402400000000)}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : { \"$date\" : { \"$numberLong\" : \"-1\" } }, \"b\" : { \"$date\" : { \"$numberLong\" : \"253402400000000\" } } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({a: Symbol('x')}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"16662"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: unable to convert JavaScript property to mongo element a :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({a: 5n}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"16662"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: unable to convert JavaScript property to mongo element a :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({'a\"b': 1, ['\\ud800']: 2}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\\\"b\" : 1, \"�\" : 2 }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({'a\\0b': 1}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"16985"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: JavaScript property (name) contains a null char which is not allowed in BSON.  :\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({a: [, 1], b: new Set([1]), c: Object(5), d: new Uint8Array([1, 2])}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{ \"a\" : [ { \"$undefined\" : true }, 1 ], \"b\" : {}, \"c\" : {}, \"d\" : { \"0\" : 1, \"1\" : 2 } }"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return tostrictjson({a: {b: [1, {}, [], [{c: 1}]]}, c: {}, d: NumberLong(5), e: DBRef('a', 1), f: Code('x', {a: 1})}, true) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\n     \"a\" :  {\n         \"b\" :  [\n             1,\n             {},\n             [],\n             [\n                 {\n                     \"c\" :  1 \n                } \n            ] \n        ] \n    },\n     \"c\" :  {},\n     \"d\" :  { \"$numberLong\" : \"5\" },\n     \"e\" :  {\n         \"$ref\" :  \"a\",\n         \"$id\" :  1 \n    },\n     \"f\" :  { \"$code\" : \"x\", \"$scope\" : { \"a\" : 1 } } \n}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var o = {}; o.o = o; return tostrictjson(o) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"17279"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: Exceeded depth limit of 150 when converting js object to BSON. Do you have a cycle? :\n@:1:43\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return toJsonForLog() }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"$undefined\":true}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return toJsonForLog(undefined) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"$undefined\":true}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return toJsonForLog(null) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"null"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return toJsonForLog('x') }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"\"x\""}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return toJsonForLog(() => 1) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":null}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return toJsonForLog({a: undefined, b: null, c: new Set([1, undefined, new Set([2])]), d: new Error('x'), e: Symbol('x'), f: () => 1, g: NaN, h: NumberLong(5), i: /x/g, j: [undefined, () => 1]}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"a\":{\"$undefined\":true},\"b\":null,\"c\":{\"$set\":[1,{\"$undefined\":true},{\"$set\":[2]}]},\"d\":{\"$error\":\"x\"},\"g\":null,\"h\":{\"$numberLong\":\"5\"},\"i\":{\"$regex\":\"x\",\"$options\":\"g\"},\"j\":[{\"$undefined\":true},null]}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return toJsonForLog({a: 5n}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: TypeError: BigInt value can't be serialized in JSON :\ntoJsonForLog@src/mongo/shell/types.js:770:17\n@:1:22\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return toJsonForLog(new Date(5)) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"$date\":\"1970-01-01T00:00:00.005+00:00\"}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return toJsonForLog({a: new Date(1e15)}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"a\":{\"$date\":\"+033658-09-27T01:46:40.000+00:00\"}}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return toJsonForLog({toJSON() { return 5 }}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"5"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return toJsonForLog({a: ObjectId('5f0000000000000000000001'), b: BinData(0, 'AAAA'), c: Timestamp(1, 2), d: NumberDecimal('1'), e: NumberInt(1), f: DBRef('a', 1), g: MinKey, h: Code('x')}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"a\":{\"$oid\":\"5f0000000000000000000001\"},\"b\":{\"$binary\":\"AAAA\",\"$type\":\"00\"},\"c\":{\"$timestamp\":{\"t\":1,\"i\":2}},\"d\":{\"$numberDecimal\":\"1\"},\"e\":1,\"f\":{\"$ref\":\"a\",\"$id\":1},\"g\":{\"$minKey\":1},\"h\":{\"code\":\"x\"}}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var o = {}; o.o = o; return toJsonForLog(o) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"o\":\"[recursive]\"}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var a = {x: 1}; return toJsonForLog({b: a, c: a, d: [a, a]}) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"r":"{\"b\":{\"x\":1},\"c\":{\"x\":1},\"d\":[{\"x\":1},{\"x\":1}]}"}]}}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { var o = {}; o.o = o; return JSON.stringify(o) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: TypeError: cyclic object value :\n@:1:48\n"}
+{"aggregate": "c", "pipeline": [{"$match": {"_id": 1}}, {"$project": {"r": {"$function": {"body": "function() { return JSON.stringify(5n) }", "args": [], "lang": "js"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"139"},"says":"Executor error during aggregate command on namespace: javascript.c :: caused by :: TypeError: BigInt value can't be serialized in JSON :\n@:1:27\n"}

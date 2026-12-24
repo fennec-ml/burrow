@@ -23,11 +23,12 @@ static void put_long(JSContext *ctx, buffer *b, uint64_t n) { n = little64(n); p
 
 size_t begin_document(JSContext *ctx, buffer *b) { put_number(ctx, b, 0); return b->size - 4; }
 
-void end_document(JSContext *ctx, buffer *b, size_t at) {
-  put_byte(ctx, b, 0);
+static void say_size(buffer *b, size_t at) {
   const uint32_t size = little32((uint32_t)(b->size - at));
   memcpy(b->at + at, &size, 4);
 }
+
+void end_document(JSContext *ctx, buffer *b, size_t at) { put_byte(ctx, b, 0), say_size(b, at); }
 
 static void put_name(JSContext *ctx, buffer *b, int type, const char *name, size_t size) {
   put_byte(ctx, b, (uint8_t)type);
@@ -73,16 +74,20 @@ void mend(uint8_t *at, size_t size) {
   }
 }
 
-static bool put_text(JSContext *ctx, buffer *b, int type, const char *name, size_t size, JSValueConst v) {
+static bool put_string(JSContext *ctx, buffer *b, JSValueConst v) {
   size_t n;
   const char *s = JS_ToCStringLen(ctx, &n, v);
   if (!s) return false;
-  put_name(ctx, b, type, name, size);
   put_number(ctx, b, (uint32_t)n + 1);
   put_bytes(ctx, b, s, n + 1);
   mend(b->at + b->size - n - 1, n);
   JS_FreeCString(ctx, s);
   return true;
+}
+
+static bool put_text(JSContext *ctx, buffer *b, int type, const char *name, size_t size, JSValueConst v) {
+  put_name(ctx, b, type, name, size);
+  return put_string(ctx, b, v);
 }
 
 /* what JavaScript gives for it itself, though somebody may have changed that */
@@ -247,6 +252,35 @@ static bool put_open(JSContext *ctx, buffer *b, JSValueConst v, int level) {
   return put_names(ctx, b, v, level);
 }
 
+/* None that is a value of BSON, or a function or a list. */
+static bool is_plain(JSContext *ctx, JSValueConst v) {
+  const JSClassID of = JS_IsObject(v) ? JS_GetClassID(v) : KEYS;
+  return of != KEYS && of != STAMPS && of != PLACES && !unboxed(v) && !JS_IsFunction(ctx, v) && !JS_IsArray(v) && !JS_IsDate(v) && !JS_IsRegExp(v);
+}
+
+static bool put_code(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v, int level) {
+  JSValue code = JS_GetPropertyStr(ctx, v, "code"), scope = JS_IsString(code) ? JS_GetPropertyStr(ctx, v, "scope") : JS_UNDEFINED;
+  bool is = !JS_IsException(code) && !JS_IsException(scope);
+  if (is && !JS_IsString(code)) refuse(ctx, 2, "code must be a string"), is = false;
+  if (is && is_plain(ctx, scope)) {
+    put_name(ctx, b, CODE_WITH_SCOPE, name, size);
+    const size_t at = begin_document(ctx, b);
+    is = put_string(ctx, b, code) && put_open(ctx, b, scope, level + 1);
+    say_size(b, at);
+  } else if (is) is = put_text(ctx, b, CODE, name, size, code);
+  JS_FreeValue(ctx, code), JS_FreeValue(ctx, scope);
+  return is;
+}
+
+static bool put_pointer(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v) {
+  JSValue of = JS_GetPropertyStr(ctx, v, "ns"), id = JS_IsException(of) ? JS_UNDEFINED : JS_GetPropertyStr(ctx, v, "id");
+  bool is = !JS_IsException(of) && !JS_IsException(id);
+  if (is && !is_id(id)) refuse(ctx, 2, "DBPointer 2nd parameter must be an ObjectId"), is = false;
+  if (is && (is = put_text(ctx, b, POINTER, name, size, of))) put_bytes(ctx, b, unboxed(id)->at, 12);
+  JS_FreeValue(ctx, of), JS_FreeValue(ctx, id);
+  return is;
+}
+
 static bool put_object(JSContext *ctx, buffer *b, const char *name, size_t size, JSValueConst v, int level) {
   const boxed *it = unboxed(v);
   if (it) {
@@ -254,11 +288,8 @@ static bool put_object(JSContext *ctx, buffer *b, const char *name, size_t size,
     put_bytes(ctx, b, it->at, it->size);
     return true;
   }
-  const script *all = this_script();
   if (JS_GetClassID(v) == KEYS) {
-    JSValue of = JS_GetPrototype(ctx, v);
-    put_name(ctx, b, JS_VALUE_GET_PTR(of) == JS_VALUE_GET_PTR(all->prototypes[SMALLEST]) ? MIN_KEY : MAX_KEY, name, size);
-    JS_FreeValue(ctx, of);
+    put_name(ctx, b, JS_VALUE_GET_PTR(v) == JS_VALUE_GET_PTR(this_script()->least) ? MIN_KEY : MAX_KEY, name, size);
     return true;
   }
   if (JS_IsFunction(ctx, v) && !JS_IsProxy(v)) return put_text(ctx, b, CODE, name, size, v);
@@ -276,6 +307,9 @@ static bool put_object(JSContext *ctx, buffer *b, const char *name, size_t size,
     put_name(ctx, b, TIMESTAMP, name, size), put_number(ctx, b, increment), put_number(ctx, b, seconds);
     return true;
   }
+  /* what a function gives back itself is a document */
+  if (level >= 0 && JS_GetClassID(v) == SOURCES) return put_code(ctx, b, name, size, v, level);
+  if (level >= 0 && JS_GetClassID(v) == PLACES) return put_pointer(ctx, b, name, size, v);
   put_name(ctx, b, DOCUMENT, name, size);
   return put_open(ctx, b, v, level);
 }

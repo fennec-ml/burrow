@@ -157,6 +157,8 @@ function changes_of(file) {
     before("int lre_check_timeout(", "return (", "burrow_look();")
     before("static JSValue json_parse_value(", "switch(s->token.val) {", "js_poll_interrupts(ctx);")
     before("static int js_json_to_str(", "indent1 = JS_UNDEFINED;", "js_poll_interrupts(ctx);")
+    change("", "\"circular reference\"", "\"cyclic object value\"")
+    change("", "BigInt are forbidden in JSON.stringify", "BigInt value can't be serialized in JSON")
     change("static JSValue JS_ThrowTypeErrorRevokedProxy(", "revoked proxy", "illegal operation attempted on a revoked proxy")
     before("static JSProxyData *get_proxy_method(", "if (js_check_stack_overflow(", "js_poll_interrupts(ctx);")
     before("static JSValue js_map_clear(", "map_delete_record(", "burrow_worked(64);")
@@ -167,6 +169,12 @@ function changes_of(file) {
     before("static JSValue js_global_encodeURI(", "c = string_get(p, k);", "burrow_worked(64);")
     before("static JSValue js_global_escape(", "c = string_get(p, i);", "burrow_worked(64);")
     before("static JSValue js_global_unescape(", "c = string_get(p, i);", "burrow_worked(64);")
+
+    # dates as MongoDB's engine writes them
+    change("static JSValue get_date_string(", "Date value is NaN", "invalid date")
+    change("", "\"Invalid Date\"", "fmt == 3 ? \"InvalidDate\" : \"Invalid Date\"")
+    before("", "if (part & 1) {", "if (fmt == 3) pos = burrow_local_date(buf, sizeof buf, part & 1, part & 2, fields), part = 0;")
+    change("", "/* XXX: tack the time zone code? */", "pos += burrow_zone(buf + pos, sizeof buf - (size_t)pos, this_val);")
 
     SCAN = "for (; k != stop; k += inc) {"
     for (i = 0; i < 11; i++) change(i ? "" : "static JSValue js_typed_array_indexOf(", SCAN, SCAN " burrow_passed((size_t)k);")

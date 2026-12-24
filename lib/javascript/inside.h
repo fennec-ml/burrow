@@ -11,6 +11,8 @@ extern const JSClassID burrow_first_class;
 #define VALUES (burrow_first_class + 1)
 #define KEYS (burrow_first_class + 2)
 #define STAMPS (burrow_first_class + 3)
+#define SOURCES (burrow_first_class + 4)
+#define PLACES (burrow_first_class + 5)
 
 /* where the turns are counted until it asks again whether others are to go on */
 int *burrow_turns_left(JSContext *ctx);
@@ -49,5 +51,9 @@ JSValue burrow_list(JSContext *ctx, uint32_t size, JSValue **elements);
 
 /* the milliseconds of a date, or NaN */
 double burrow_time(JSValueConst date);
+/* The name of the hours that a date is told in, as [ (CET)], and dates as they are written in no language: with the year, the month and all else that
+   QuickJS has made of it. Both say how long they are. */
+int burrow_zone(char *to, size_t size, JSValueConst date);
+int burrow_local_date(char *to, size_t size, bool has_day, bool has_time, const double *fields);
 
 #endif

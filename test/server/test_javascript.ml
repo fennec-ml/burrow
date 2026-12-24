@@ -7,11 +7,14 @@ let with_functions f =
   Fun.protect ~finally:(fun () -> Query.Script.library := before) f
 
 (* without what an engine says of a text that is no JavaScript *)
-let alike answer =
+let without_reason answer =
   let part = "SyntaxError: " in
   let n = String.length part in
   let rec go at = if at + n > String.length answer then answer else if String.sub answer at n = part then String.sub answer 0 at else go (at + 1) in
   go 0
+
+(* and without the lines that name places in a mongod's own scripts: in JSON the end of a line is a backslash and an n *)
+let alike answer = String.split_on_char '\\' (without_reason answer) |> List.filter (fun line -> not (contains line "@src/mongo/")) |> String.concat "\\"
 
 let%test_unit "as a real mongod answers" = with_functions (fun () -> as_recorded ~alike "javascript")
 
@@ -234,6 +237,8 @@ let%test_unit "one that computes ends in time as well, and in every stage" =
           [ group Null (d [ ("$sum", endless) ]) ]; [ group Null forever ]; [ d [ ("$facet", d [ ("a", l [ project endless ]) ]) ] ];
           [ d [ ("$sort", d [ ("n", i 1) ]) ]; d [ ("$addFields", d [ ("x", endless) ]) ] ];
           [ d [ ("$bucketAuto", d [ ("groupBy", endless); ("buckets", i 2) ]) ] ] ];
+      let circle = func "function() { const c = Code('x'); c.scope = c; return {c} }" [] in
+      refused 17279 (fun () -> run (pipeline [ project circle ]));
       refused 139 (fun () -> run (pipeline [ project (func "function() { let l = []; while (true) l.push([1]) }" []) ]));
       refused 10334 (fun () -> run (pipeline [ project (func "function() { return 'x'.repeat(17 << 20) }" []) ]));
       is_right where)

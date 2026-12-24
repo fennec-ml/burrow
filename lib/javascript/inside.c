@@ -117,6 +117,20 @@ JSValue burrow_list(JSContext *ctx, uint32_t size, JSValue **elements) {
 
 double burrow_time(JSValueConst date) { double ms = NAN; JSValue v = JS_VALUE_GET_OBJ(date)->u.object_data; JS_ToFloat64(NULL, &ms, v); return ms; }
 
+int burrow_zone(char *to, size_t size, JSValueConst date) {
+  const time_t at = (time_t)floor(burrow_time(date) / 1000);
+  struct tm local;
+  return localtime_r(&at, &local) ? (int)strftime(to, size, " (%Z)", &local) : 0;
+}
+
+int burrow_local_date(char *to, size_t size, bool has_day, bool has_time, const double *fields) {
+  const int year = (int)fields[0], month = (int)fields[1], day = (int)fields[2], h = (int)fields[3], m = (int)fields[4], s = (int)fields[5];
+  if (!has_time) return snprintf(to, size, "%02d/%02d/%d", month + 1, day, year);
+  const int first = has_day ? snprintf(to, size, "%.3s %.3s %2d ", day_names + 3 * (int)fields[7], month_names + 3 * month, day) : 0;
+  const int n = first + snprintf(to + first, size - (size_t)first, "%02d:%02d:%02d", h, m, s);
+  return has_day ? n + snprintf(to + n, size - (size_t)n, " %d", year) : n;
+}
+
 /* like [obj.name = v] for an object that nobody else changes, but for nothing if it is that already */
 void burrow_set(JSContext *ctx, JSValueConst obj, JSAtom name, JSValueConst v) {
   JSProperty *pr;

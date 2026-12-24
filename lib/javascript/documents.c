@@ -115,8 +115,8 @@ JSValue of_raw(JSContext *ctx, raw v, source *s, int level) {
   case TIMESTAMP: return stamp(ctx, v);
   case CODE: return code(ctx, v);
   case CODE_WITH_SCOPE: return without_scope(v, &v) ? code(ctx, v) : unreadable(ctx);
-  case MIN_KEY: return JS_NewObjectProtoClass(ctx, this_script()->prototypes[SMALLEST], KEYS);
-  case MAX_KEY: return JS_NewObjectProtoClass(ctx, this_script()->prototypes[GREATEST], KEYS);
+  case MIN_KEY: return JS_DupValue(ctx, this_script()->least);
+  case MAX_KEY: return JS_DupValue(ctx, this_script()->greatest);
   default: return unreadable(ctx);
   }
 }
@@ -201,10 +201,12 @@ static void free_document(JSRuntime *rt, JSValueConst v) {
 void define_documents(JSContext *ctx) {
   static JSClassExoticMethods asked = { .get_own_property = get_field };
   static const JSClassDef documents = { "BSON", .finalizer = free_document, .exotic = &asked }, values = { "BSONValue", .finalizer = free_box },
-    keys = { "BSONKey", .call = call_key }, stamps = { "Timestamp" };
+    keys = { "BSONKey", .call = call_key }, stamps = { "Timestamp" }, sources = { "Code" }, places = { "DBPointer" };
   JSRuntime *rt = JS_GetRuntime(ctx);
   JS_NewClass(rt, DOCUMENTS, &documents);
   JS_NewClass(rt, VALUES, &values);
   JS_NewClass(rt, KEYS, &keys);
   JS_NewClass(rt, STAMPS, &stamps);
+  JS_NewClass(rt, SOURCES, &sources);
+  JS_NewClass(rt, PLACES, &places);
 }

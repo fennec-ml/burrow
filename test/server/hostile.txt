@@ -403,3 +403,47 @@ for (var i = 0; i < 1e6; i++) this.l.push(this.n); this.l.length
 for (var i = 0; i < 1e6; i++) if (this['x' + i]) return true
 import('x'); import('/etc/hosts'); true
 import('x').catch((e) => { while (true) {} }); true
+# code, pointers and keys that are not what they were
+var c = Code('x'); c.scope = c; Object.bsonsize({c})
+var c = Code('x', {}); c.scope.c = c; Object.bsonsize({c})
+var c = Code('x', {}); c.scope.c = c; tojson(c).length
+var c = Code('x'); c.code = c; Object.bsonsize({c})
+var c = Code('x'); c.scope = [c, c]; Object.bsonsize({c})
+var c = Code('x'); Object.defineProperty(c, 'scope', {get() { while (true) {} }}); Object.bsonsize({c})
+var c = Code('x'); Object.defineProperty(c, 'scope', {get() { delete c.code; c.x = 5; return {c: 1} }}); Object.bsonsize({c}) > 0
+var c = Code('x', new Proxy({}, {ownKeys() { while (true) {} }})); Object.bsonsize({c})
+var c = Code('x'); for (var i = 0; i < 1e5; i++) c = Code('x', {c}); Object.bsonsize({c})
+var c = Code('x'); for (var i = 0; i < 1e5; i++) c = Code('x', {c}); tojson(c).length
+var c = {}; for (var i = 0; i < 60; i++) c = {a: Code('x', c), b: Code('x', c)}; Object.bsonsize(c)
+var c = {}; for (var i = 0; i < 60; i++) c = {a: Code('x', c), b: Code('x', c)}; tojson(c).length
+Object.bsonsize({c: Code('x'.repeat(2e7), {a: 1})})
+Code('x'.repeat(2e7)).tojson().length
+Object.setPrototypeOf(Code('x'), NumberLong.prototype).toString()
+var p = DBPointer('a.b', ObjectId()); p.id = p; Object.bsonsize({p})
+var p = DBPointer('a.b', ObjectId()); p.ns = p; Object.bsonsize({p})
+var p = DBPointer('a.b', ObjectId()); p.ns = {toString() { while (true) {} }}; Object.bsonsize({p})
+var p = DBPointer('a.b', ObjectId()); Object.defineProperty(p, 'ns', {get() { p.id = 5; return 'x' }}); Object.bsonsize({p})
+var p = DBPointer('x'.repeat(2e7), ObjectId()); Object.bsonsize({p})
+MinKey.tojson = () => { while (true) {} }; tojson({a: MinKey})
+MinKey.toString = null; MinKey.prototype.toString = null; String(MinKey)
+Object.setPrototypeOf(MinKey, null); tojson(MinKey) + Object.bsonsize({a: MinKey})
+MinKey.prototype.x = 1; MinKey.x = MinKey; Object.bsonsize({a: MinKey}) > 0
+# numbers and dates that are written with many digits
+NumberDecimal('0'.repeat(2e7) + '1').toString()
+NumberDecimal('1' + '0'.repeat(2e7)).toString()
+NumberDecimal('0.' + '0'.repeat(2e7) + '1').toString()
+NumberDecimal('1e' + '9'.repeat(2e7)).toString()
+NumberDecimal('1e-' + '0'.repeat(2e7) + '1').toString()
+NumberLong('0'.repeat(2e7) + '1').toString()
+NumberLong(' '.repeat(2e7) + '1').toString()
+ISODate('2026-12-24T10:00:00.' + '1'.repeat(2e7) + 'Z')
+ISODate('9'.repeat(2e7))
+new Date(8.64e15).toString() + new Date(-8.64e15).toString() + new Date(8.64e15).toLocaleString()
+tojson(new Date(8.64e15)) + tojson(new Date(-8.64e15)) + tojson(new Date(NaN))
+new Date(NaN).toString() + new Date(NaN).toLocaleDateString()
+for (var i = 0; i < 1e6; i++) new Date(i * 864e5).toString()
+tojson({a: 'x'.repeat(2e7)}).length
+tojson({a: '\u0001'.repeat(1e7)}).length
+tostrictjson({a: new Array(2 ** 32 - 1)}).length
+toJsonForLog({a: new Array(2 ** 32 - 1)}).length
+tojson({a: 1}, '\t'.repeat(1e7), false).length
