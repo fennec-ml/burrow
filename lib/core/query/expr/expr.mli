@@ -25,6 +25,9 @@ val constant : t -> Bson.t option
 val term : t -> Term.t
 (** What it is made of, for {!Formula}. *)
 
+val map : (Term.t -> Term.form) -> (Bson.t -> Bson.t) -> t -> t
+(** What a function makes of its value, or of {!missing}, and how that is said to who computes it in another way. If it needs no document it is done at once. *)
+
 val names : t -> string list option
 (** If it is nothing but what is at some place in the document: the names that lead there, and none for all of it. *)
 

@@ -7,18 +7,23 @@ let stages json = Option.get (Bson.get_list (Ejson.of_string ("{\"stages\":" ^ j
 let run pipeline docs = answer (fun () -> Query.Aggregate.run pipeline (List.to_seq docs))
 let calculation pipeline = let front, by, _ = Option.get (Query.Aggregate.grouping pipeline) in Query.Calculation.of_grouping ~front by
 
+(* what is left to do with the groups *)
+let behind pipeline groups = let _, _, rest = Option.get (Query.Aggregate.grouping pipeline) in Query.Aggregate.run rest (List.to_seq groups)
+
 (* what these stages make of the documents that are there, which has to be the same in both ways; and how many values C did not know, and how many
    documents came *)
-let ask txn table json =
-  let pipeline = Query.Aggregate.compile (stages json) in
+let ask_all txn table ?(what = "") stages =
+  let pipeline = Query.Aggregate.compile stages in
   let t = Calculate.begin_ ~matches:(fun _ -> true) (Option.get (calculation pipeline)) in
   Fun.protect ~finally:(fun () -> Calculate.close t) (fun () ->
       let expected = run pipeline (List.map Raw.decode (all txn table ())) in
-      let got = answer (fun () -> scanned txn table t; documents_of t) in
+      let got = answer (fun () -> scanned txn table t; behind pipeline (documents_of t)) in
       (match (expected, got) with
-       | Ok expected, Ok got -> same json ~expected:(Array expected) ~got:(Array got)
-       | _ -> check (json ^ " fails, and with this number") (expected = got));
+       | Ok expected, Ok got -> same what ~expected:(Array expected) ~got:(Array got)
+       | _ -> check (what ^ " fails, and with this number") (expected = got));
       (got, Calculate.odd t, Calculate.arrived t))
+
+let ask txn table json = ask_all txn table ~what:json (stages json)
 
 (* ---- whatever they are ------------------------------------------------------------------------------------------------------ *)
 
@@ -36,7 +41,7 @@ let same_groups counts txn table ?collation ?test ?matches pipeline ~asked docs 
     let matches = Option.map (fun matches raw -> matches (Raw.decode raw)) matches in
     let stages, pipeline = Query.Aggregate.counted pipeline in
     let come t = List.map (fun through -> Calculate.arrived ~through t) (Query.Calculation.gates_before front) in
-    match (run pipeline counted, answer (fun () -> calculating ?collation ?matches from calculation (fun t -> (documents_of t, come t)))) with
+    match (run pipeline counted, answer (fun () -> calculating ?collation ?matches from calculation (fun t -> (behind pipeline (documents_of t), come t)))) with
     | Ok expected, Ok (got, come) ->
       counts.groups <- counts.groups + List.length got;
       same what ~expected:(Array expected) ~got:(Array got);
@@ -112,13 +117,37 @@ let known =
        {"$match": {"x.a": {"$gt": 2}, "x.b": {"$lt": 50}, "o.p": {"$gte": 7}, "o.t": {"$exists": true}, "x.a.0": 3, "x.c": null}},
        {"$group": {"_id": "$s", "n": {"$sum": "$x.b"}}}]|};
     {|[{"$project": {"x": {"$ifNull": ["$z", {"p": "$o", "q": "$l"}]}, "s": 1}}, {"$match": {"x.p.t": "x", "x.q": {"$size": 3}, "n": null, "s": {"$ne": null}}},
-       {"$group": {"_id": "$s", "n": {"$sum": "$x.p.p"}}}]|} ]
+       {"$group": {"_id": "$s", "n": {"$sum": "$x.p.p"}}}]|};
+    (* between which bounds *)
+    {|[{"$bucket": {"groupBy": "$n", "boundaries": [0, 5, 10, 50], "default": "other", "output": {"n": {"$sum": 1}, "m": {"$sum": "$m"}}}}]|};
+    {|[{"$set": {"x": {"$multiply": ["$n", 2]}}}, {"$bucket": {"groupBy": {"$add": ["$x", 1]}, "boundaries": [1, 5.5, 15, 1000], "default": 0}}]|} ]
 
 let%test_unit "what C knows" =
   let empty, documents, _ = Test_formulas.usual in
   with_table (fun txn table ->
       fill txn table (empty :: documents);
       List.iter (fun json -> let _, odd, _ = ask txn table json in if odd > 0 then fail (Printf.sprintf "C does not know %d values of %s" odd json)) known)
+
+(* Each value goes where it belongs, whether it is a bound itself or lies between two of them. If there are more of them than C takes OCaml finds the place. *)
+let%test_unit "between few bounds, and many" =
+  with_table (fun txn table ->
+      let number k = Bson.Float (float_of_int k /. 2.) and text k = Bson.str (Printf.sprintf "%05d" k) in
+      List.iter
+        (fun bounds ->
+          fill txn table (d [] :: List.init ((4 * bounds) + 4) (fun k -> d [ ("n", number (k - 2)); ("s", text k) ]));
+          let ask by bound more =
+            let bucket = d ([ ("groupBy", Bson.str by); ("boundaries", Bson.array (List.init bounds bound)) ] @ more) in
+            let got, odd, _ = ask_all txn table [ d [ ("$bucket", bucket) ] ] in
+            check (Printf.sprintf "%d bounds: %d values of which C does not know the place" bounds odd) (odd > 0 = (bounds > 600));
+            Result.map List.length got
+          in
+          let even k = Bson.Int (2 * k) in
+          check "those between two bounds, and all others" (ask "$n" even [ ("default", Null) ] = Ok bounds);
+          ignore (ask "$s" (fun k -> text (3 * k)) [ ("default", Bson.Int 0) ]))
+        [ 2; 3; 4; 5; 9; 100; 600; 1500 ];
+      let bucket = d [ ("$bucket", d [ ("groupBy", Bson.str "$n"); ("boundaries", Bson.array [ Int 0; Int 5 ]) ]) ] in
+      let got, _, _ = ask_all txn table [ bucket ] in
+      check "one that is between none" (got = Error 7158303))
 
 let%test_unit "with one that only OCaml knows all are done there" =
   let is_known json = Option.is_some (calculation (Query.Aggregate.compile (stages (Printf.sprintf {|[%s, {"$group": {"_id": "$x"}}]|} json)))) in

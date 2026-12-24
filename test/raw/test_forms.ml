@@ -102,6 +102,6 @@ let%test_unit "every form of every field, for what is computed" =
           groups := !groups + List.length got;
           odd := !odd + unknown;
           let counted = List.concat (List.map2 (fun doc counts -> if counts = 1 then [ doc ] else []) docs flags) in
-          same (String.concat ", " (List.map show stages)) ~expected:(Array (run counted)) ~got:(Array got)
+          same (String.concat ", " (List.map show stages)) ~expected:(Array (run counted)) ~got:(Array (Test_fronts.behind pipeline got))
       done);
   check (Printf.sprintf "%d groups, %d values that C does not know" !groups !odd) (!groups > 5000 && !odd > 10_000)

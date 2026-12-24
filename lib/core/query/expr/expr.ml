@@ -104,6 +104,11 @@ let compile ?(vars = Vars.none) ?(late = false) e =
 let slots = function 0 -> [||] | 1 -> [| missing |] | 2 -> [| missing; missing |] | 3 -> [| missing; missing; missing |] | n -> Array.make n missing
 let run { term; size; _ } root = value { root; slots = slots size; turns = 0 } term
 let term t = t.term
+
+let map form f t =
+  let of_term = function Constant v -> Constant (f v) | Computed _ as term -> Computed { form = form term; run = (fun env -> f (value env term)) } in
+  { t with term = of_term t.term }
+
 let constant { term; _ } = match term with Constant v -> Some v | Computed _ -> None
 let missing = missing
 let truthy = truthy

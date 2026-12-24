@@ -21,6 +21,15 @@ let behind =
     [ above 20; sort [ ("n", down); ("_id", down) ]; stage "$project" (d [ ("n", i 1) ]) ];
     [ sort [ ("b", up) ]; group Null [ ("first", d [ ("$first", s "$_id") ]) ] ] ]
 
+(* a group by the bounds between which something lies, and in their order *)
+let bucket ?default bounds outputs =
+  let default = Option.to_list (Option.map (fun v -> ("default", v)) default) in
+  stage "$bucket" (d ([ ("groupBy", s "$b"); ("boundaries", l bounds) ] @ default @ [ ("output", d (("n", sum (i 1)) :: outputs)) ]))
+
+let buckets =
+  [ [ bucket [ i (-1); i 5; Float 7.75; i 20; i 100 ] [ ("a", sum (s "$a")) ] ]; [ bucket ~default:(s "x") [ i 5; i 7 ] []; limit 1 ];
+    [ bucket ~default:Null [ i 5; i 7; i 9; i 11 ] [ ("m", d [ ("$max", s "$a") ]) ]; sort [ ("n", down); ("_id", up) ]; limit 2 ] ]
+
 (* that C does, that it asks OCaml about for some of them, and that it leaves alone *)
 let twice = d [ ("$multiply", l [ s "$b"; i 2 ]) ]
 let expr op a b = ("$expr", d [ (op, l [ a; b ]) ])
@@ -54,7 +63,8 @@ let%test_unit "whatever is read, as values and as bytes" =
             check_docs what expected (Engine.aggregate db c stages);
             check (what ^ ", as bytes") (List.map Codec.encode expected = Engine.aggregate_encoded db c stages)
           in
-          List.iter (fun before -> List.iter same (List.map (fun behind -> before @ (by_a :: behind)) behind @ [ before @ [ count ] ])) before)
+          let each before = List.map (fun behind -> before @ (by_a :: behind)) behind @ List.map (List.append before) ([ count ] :: buckets) in
+          List.iter (fun before -> List.iter same (each before)) before)
         [ (c, []); (c, some); (view, []); (view, [ ("m", i 2) ]); (series, []); (series, some) ])
 
 (* It takes longer to begin a calculation in C than to go from one to the next, and which of both it is nobody sees. *)

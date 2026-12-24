@@ -21,6 +21,7 @@ and form =
   | Elements of t list
   | Let of (int * t) list * t
   | Loop of string * int * t list
+  | Between of t * Bson.t array * Bson.t option
 
 type frame = { mutable size : int; mutable failed : exn option; mutable used : t list }
 type scope = { vars : Vars.t; locals : (string * t) list; depth : int; late : bool; frame : frame; build : scope -> Bson.t -> t }

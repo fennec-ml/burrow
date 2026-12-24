@@ -187,6 +187,10 @@ and list vars depth =
 let one_of kind vars = expression vars kind (1 + Random.int 3)
 let expression ?(vars = []) () = expression vars (pick (Number :: Number :: Truth :: kinds)) (1 + Random.int 4)
 
+let folds any =
+  let fold n = (Printf.sprintf "f%d" n, d [ (pick [ "$sum"; "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], any ()) ]) in
+  List.init (1 + Random.int 4) fold
+
 (* by expressions, and with folds of some, which can come to anything *)
 let group ?vars () =
   let any = expression ?vars in
@@ -199,8 +203,14 @@ let group ?vars () =
     | 5 -> d [ ("x", any ()); ("y", any ()); ("z", any ()) ]
     | _ -> any ()
   in
-  let fold n = (Printf.sprintf "f%d" n, d [ (pick [ "$sum"; "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], any ()) ]) in
-  d [ ("$group", d (("_id", id) :: List.init (1 + Random.int 4) fold)) ]
+  d [ ("$group", d (("_id", id) :: folds any)) ]
+
+(* the same by where something lies between some bounds *)
+let bucket vars =
+  let kind = pick [ Number; Number; Text; Date ] in
+  let bounds = List.sort_uniq Bson.compare (List.init (2 + Random.int 5) (fun _ -> of_kind kind)) in
+  let default = match Random.int 3 with 0 -> [] | 1 -> [ ("default", Bson.Null) ] | _ -> [ ("default", Bson.Max_key) ] in
+  alone "$bucket" (d ([ ("groupBy", one_of kind vars); ("boundaries", Bson.array bounds) ] @ default @ [ ("output", d (folds (expression ~vars))) ]))
 
 (* ---- stages in front of a group -------------------------------------------------------------------------- *)
 
@@ -279,6 +289,6 @@ let stage vars =
 
 (* a group or a number, and what is done with a document before *)
 let stages () =
-  let last vars = if Random.int 6 = 0 then alone "$count" (Bson.str "n") else group ~vars () in
+  let last vars = match Random.int 12 with 0 | 1 -> alone "$count" (Bson.str "n") | 2 | 3 -> bucket vars | _ -> group ~vars () in
   let rec go vars n = if n = 0 then [ last vars ] else let stage, vars = stage vars in stage :: go vars (n - 1) in
   go [] (1 + Random.int 3)

@@ -5,6 +5,7 @@ type t = unit
 let at_one_time vars = vars
 let compile ?vars:_ ?late:_ _ = Lite.without "expressions"
 let term () = Lite.without "expressions"
+let map _ _ () = ()
 let constant () = None
 let names () = None
 let parts () = None

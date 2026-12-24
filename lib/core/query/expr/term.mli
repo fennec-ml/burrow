@@ -90,6 +90,9 @@ and form =
   | Loop of string * int * t list
       (** [$map] over an array, with a body; [$filter] with a test, and how many there may be; [$reduce] with a body, and what it begins with. The
           element is in this slot, its place in the next one; for a [$reduce] the value is in that, and the place behind it. *)
+  | Between of t * Bson.t array * Bson.t option
+      (** Which two of these bounds, which rise, a value is between: it is the lower one, or can be the same. What is given behind them is for a value that is
+          between none, and without that such a one is refused. *)
 
 type frame = { mutable size : int; mutable failed : exn option; mutable used : t list }
 (** What is found out about an expression while it is read: how many slots it needs, the first constant part that MongoDB refuses, and

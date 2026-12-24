@@ -116,6 +116,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     stage ~kind:(Join { at = List.hd sets; flow }) ~sets reads (flow ~asked:None)
   in
   let gives_others ?kind reads flow = { (stage ?kind reads flow) with fate = Fun.const Projection.Goes } in
+  let grouped group = gives_others ~kind:(Group group) (Expr.paths spec) (Fun.const (Group.flow group)) in
   let given () = Scored.given ~wanted:place.wanted ~later:place.later (name, spec) in
   match Stage.change ~vars name spec with
   | Some { how; fate; reads } -> [ { (stage ~kind:(Change (Some how)) reads (Fun.const (Flow.map (Stage.apply how)))) with fate } ]
@@ -140,12 +141,12 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
       let at = List.hd (Option.get (Expr.paths spec)) in
       [ stage ~kind:(Unwind at) ~sets:(named spec "includeArrayIndex") ~changes:[ at ] (Some [ Path.kind_of at ]) (Fun.const flow) ]
     | "$count" -> [ gives_others (Some []) (Fun.const (Stage.count spec)) ]
-    | "$group" -> let group = Group.compile ~vars spec in [ gives_others ~kind:(Group group) (Expr.paths spec) (Fun.const (Group.flow group)) ]
+    | "$group" -> [ grouped (Group.compile ~vars spec) ]
     | "$sortByCount" -> read place "$group" (Group.by_count spec) @ read place "$sort" (Bson.doc [ ("count", Int (-1)) ])
     | "$bucket" ->
       (* a mongod groups by one of two engines, with a number each, and in these it is always the older one *)
       let without = if List.mem "$facet" place.inside || List.mem "$lookup" place.inside then 40066 else 7158303 in
-      [ gives_others (Expr.paths spec) (Fun.const (Group.bucket ~vars ~without spec)) ]
+      grouped (Group.bucket ~vars ~without spec) :: read place "$sort" (Bson.doc [ ("_id", Int 1) ])
     | "$bucketAuto" -> [ gives_others (Expr.paths spec) (Fun.const (Group.bucket_auto ~vars spec)) ]
     | "$setWindowFields" ->
       let flow = Window.set_fields ~vars spec in
@@ -358,7 +359,8 @@ let counted t =
       | Union flow -> Union (fun ~asked host -> count (flow ~asked host))
       | kind -> kind
     in
-    ((Bson.Document [ (stage.name, stage.spec) ], n), { stage with kind; flow = (fun host -> count (stage.flow host)) })
+    let written = match stage.kind with Group group -> ("$group", Group.written group) | _ -> (stage.name, stage.spec) in
+    ((Bson.Document [ written ], n), { stage with kind; flow = (fun host -> count (stage.flow host)) })
   in
   let counts, stages = List.split (List.map counting t.stages) in
   (counts, with_stages t stages)

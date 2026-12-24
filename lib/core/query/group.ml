@@ -18,7 +18,7 @@ let add (outputs : outputs) { folds; _ } doc =
 let finish (outputs : outputs) { key; folds } : Bson.t =
   Document (("_id", key) :: Array.to_list (Array.map2 (fun (name, _) (f : Fold.t) -> (name, f.result ())) outputs folds))
 
-let by ?(sorted = false) ?collation key outputs : Flow.stage =
+let by ?collation key outputs : Flow.stage =
   Flow.gather (fun () ->
       let groups = Table.create 64 and all = ref [] and last = ref None in
       let found key =
@@ -37,11 +37,7 @@ let by ?(sorted = false) ?collation key outputs : Flow.stage =
         (match !last with Some g when g.key == key -> () | _ -> last := found key);
         add outputs (Option.get !last) doc
       in
-      let result () =
-        let all = if sorted then List.sort (fun a b -> Collation.compare collation a.key b.key) !all else List.rev !all in
-        Seq.map (finish outputs) (List.to_seq all)
-      in
-      { add; result })
+      { add; result = (fun () -> Seq.map (finish outputs) (List.to_seq (List.rev !all))) })
 
 (* A field alone is null where it is missing. Of several, what is missing is left out, and that is another key than null. *)
 let key ?vars (id : Bson.t) =
@@ -119,20 +115,37 @@ let bucket ?vars ~without spec =
   let default = Option.map (constant ?vars 40195) (any o "default") in
   if Option.fold ~none:false ~some:(fun v -> within (seen v)) default then
     refuse 40199 "The $bucket 'default' field must be less than the lowest boundary or greater than or equal to the highest boundary";
-  let outputs = outputs ?vars (or_count (document ~wrong:40196 o "output")) in
+  let fields = or_count (document ~wrong:40196 o "output") in
+  let outputs = outputs ?vars fields in
   let value = Expr.compile ?vars by_ in
+  let without = if Option.is_some (Expr.constant value) then 40069 else without in
   let rec below v low high =
     if high - low = 1 then bounds.(low)
     else
       let middle = (low + high) / 2 in
       if Bson.compare v edges.(middle) >= 0 then below v middle high else below v low middle
   in
-  let key doc =
-    let v = seen (Fold.or_null (Expr.run value doc)) in
+  let key v =
+    let v = seen (Fold.or_null v) in
     if within v then below v 0 last
     else match default with Some key -> key | None -> refuse without "$bucket could not find a matching bucket for an input, and no default was specified"
   in
-  by ~sorted:true ?collation key outputs
+  let id = Expr.map (fun value -> Between (value, bounds, default)) key value in
+  { spec = Document (("_id", by_) :: fields); id; key = Expr.run id; outputs; collation }
+
+let written t =
+  let just v = Bson.Document [ ("$const", v) ] in
+  let id by : Bson.t =
+    match Expr.term t.id with
+    | Computed { form = Between (_, bounds, default); _ } ->
+      let test op bound = Bson.Document [ (op, Array [ by; just bound ]) ] in
+      let within i = Bson.Document [ ("$and", Array [ test "$gte" bounds.(i); test "$lt" bounds.(i + 1) ]) ] in
+      let branch i = Bson.Document [ ("case", within i); ("then", just bounds.(i)) ] in
+      let default = Option.to_list (Option.map (fun v -> ("default", just v)) default) in
+      Document [ ("$switch", Document (("branches", Array (List.init (Array.length bounds - 1) branch)) :: default)) ]
+    | _ -> by
+  in
+  Bson.Document (List.map (function "_id", by -> ("_id", id by) | output -> output) (Bson.fields t.spec))
 
 (* ---- $bucketAuto ---------------------------------------------------------------------------- *)
 

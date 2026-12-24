@@ -133,6 +133,36 @@
 => {"error":{"$numberInt":"40260"}}
 {"from":"sizes","ask":[{"$bucket":{"groupBy":"$v","boundaries":[0,1,100],"default":1000,"output":{"n":{"$sum":1},"max":{"$max":"$v"}}}}]}
 => [{"_id":{"$numberInt":"0"},"n":{"$numberInt":"3"},"max":{"$numberDouble":"0.3"}},{"_id":{"$numberInt":"1"},"n":{"$numberInt":"1"},"max":{"$numberInt":"12"}},{"_id":{"$numberInt":"1000"},"n":{"$numberInt":"2"},"max":{"$numberInt":"131"}}]
+{"from":"ties","ask":[{"$bucket":{"groupBy":"$v","boundaries":[2,{"$numberDecimal":"5.0"},{"$numberDouble":"7.5"}],"default":null,"output":{"ids":{"$push":"$_id"}}}}]}
+=> [{"_id":null,"ids":[{"$numberInt":"4"}]},{"_id":{"$numberInt":"2"},"ids":[{"$numberInt":"3"}]},{"_id":{"$numberDecimal":"5.0"},"ids":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"5"}]}]
+{"from":"ties","ask":[{"$bucket":{"groupBy":"$v","boundaries":[5,6],"default":[1]}}]}
+=> [{"_id":{"$numberInt":"5"},"count":{"$numberInt":"2"}},{"_id":[{"$numberInt":"1"}],"count":{"$numberInt":"3"}}]
+{"from":"ties","ask":[{"$bucket":{"groupBy":"$v","boundaries":[5,6],"default":{"a":1},"output":{"most":{"$max":"$t"}}}},{"$limit":2}]}
+=> [{"_id":{"$numberInt":"5"},"most":{"$numberInt":"10"}},{"_id":{"a":{"$numberInt":"1"}},"most":{"$numberInt":"9"}}]
+{"from":"ties","ask":[{"$bucket":{"groupBy":"$v","boundaries":[2,8]}},{"$limit":1}]}
+=> {"error":{"$numberInt":"7158303"}}
+{"from":"ties","ask":[{"$bucket":{"groupBy":{"$literal":5},"boundaries":[0,9]}}]}
+=> [{"_id":{"$numberInt":"0"},"count":{"$numberInt":"5"}}]
+{"from":"ties","ask":[{"$bucket":{"groupBy":{"$literal":5},"boundaries":[6,9]}}]}
+=> {"error":{"$numberInt":"40069"}}
+{"from":"ties","ask":[{"$bucket":{"groupBy":"$$REMOVE","boundaries":[0,9],"default":"none"}}]}
+=> [{"_id":"none","count":{"$numberInt":"5"}}]
+{"from":"ties","ask":[{"$match":{"v":77}},{"$bucket":{"groupBy":{"$literal":5},"boundaries":[6,9]}}]}
+=> {"error":{"$numberInt":"40069"}}
+{"from":"ties","ask":[{"$match":{"v":77}},{"$bucket":{"groupBy":{"$literal":5},"boundaries":[0,9]}}]}
+=> []
+{"from":"ties","ask":[{"$bucket":{"groupBy":{"$add":["$v","$t"]},"boundaries":[0,12,15,99],"default":-1,"output":{"n":{"$sum":1},"first":{"$first":"$_id"}}}}]}
+=> [{"_id":{"$numberInt":"-1"},"n":{"$numberInt":"1"},"first":{"$numberInt":"4"}},{"_id":{"$numberInt":"0"},"n":{"$numberInt":"1"},"first":{"$numberInt":"3"}},{"_id":{"$numberInt":"15"},"n":{"$numberInt":"3"},"first":{"$numberInt":"1"}}]
+{"from":"docs","ask":[{"$bucket":{"groupBy":"$addr","boundaries":[{"city":"A"},{"city":"C"},{"city":"Z"}],"default":"other"}}]}
+=> [{"_id":"other","count":{"$numberInt":"6"}},{"_id":{"city":"A"},"count":{"$numberInt":"1"}},{"_id":{"city":"C"},"count":{"$numberInt":"1"}}]
+{"from":"docs","ask":[{"$bucket":{"groupBy":"$tags","boundaries":[["a"],["b"],["c","b"]],"default":"other"}}]}
+=> [{"_id":"other","count":{"$numberInt":"5"}},{"_id":["a"],"count":{"$numberInt":"1"}},{"_id":["b"],"count":{"$numberInt":"2"}}]
+{"from":"docs","ask":[{"$bucket":{"groupBy":"$name","boundaries":["a","z"],"default":0}}]}
+=> [{"_id":{"$numberInt":"0"},"count":{"$numberInt":"2"}},{"_id":"a","count":{"$numberInt":"6"}}]
+{"from":"ties","ask":[{"$lookup":{"from":"pairs","let":{"v":"$v"},"pipeline":[{"$bucket":{"groupBy":"$$v","boundaries":[0,5,9],"default":"x"}}],"as":"in"}}]}
+=> [{"_id":{"$numberInt":"1"},"v":{"$numberInt":"5"},"t":{"$numberInt":"10"},"in":[{"_id":{"$numberInt":"5"},"count":{"$numberInt":"3"}}]},{"_id":{"$numberInt":"2"},"v":{"$numberDouble":"5.0"},"t":{"$numberInt":"10"},"in":[{"_id":{"$numberInt":"5"},"count":{"$numberInt":"3"}}]},{"_id":{"$numberInt":"3"},"v":{"$numberInt":"2"},"t":{"$numberInt":"9"},"in":[{"_id":{"$numberInt":"0"},"count":{"$numberInt":"3"}}]},{"_id":{"$numberInt":"4"},"t":{"$numberInt":"8"},"in":[{"_id":"x","count":{"$numberInt":"3"}}]},{"_id":{"$numberInt":"5"},"v":{"$numberInt":"7"},"t":{"$numberInt":"8"},"in":[{"_id":{"$numberInt":"5"},"count":{"$numberInt":"3"}}]}]
+{"from":"ties","ask":[{"$lookup":{"from":"pairs","let":{"v":"$v"},"pipeline":[{"$bucket":{"groupBy":{"$add":["$$v","$a"]},"boundaries":[0,5,9]}}],"as":"in"}}]}
+=> {"error":{"$numberInt":"40066"}}
 # $lookup: null and what is missing find each other, an array finds what each of its elements does.
 {"from":"links","ask":[{"$sort":{"_id":1}},{"$lookup":{"from":"others","localField":"k","foreignField":"owner","as":"o"}},{"$project":{"o":{"$sortArray":{"input":"$o._id","sortBy":1}}}}]}
 => [{"_id":{"$numberInt":"1"},"o":[{"$numberInt":"101"},{"$numberInt":"103"},{"$numberInt":"104"}]},{"_id":{"$numberInt":"2"},"o":[]},{"_id":{"$numberInt":"3"},"o":[]},{"_id":{"$numberInt":"4"},"o":[{"$numberInt":"101"},{"$numberInt":"104"}]},{"_id":{"$numberInt":"5"},"o":[]},{"_id":{"$numberInt":"6"},"o":[]},{"_id":{"$numberInt":"7"},"o":[]},{"_id":{"$numberInt":"8"},"o":[]}]

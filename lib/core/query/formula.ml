@@ -525,7 +525,7 @@ let operator_of : string -> operator option = function
 
 let parts_of : form -> Term.t list = function
   | Other | Always _ | Root | Cell _ | Slot _ -> []
-  | Along (_, t) -> [ t ]
+  | Along (_, t) | Between (t, _, _) -> [ t ]
   | Operator (_, l) | Elements l | Loop (_, _, l) -> l
   | Named (_, l) | Object l -> List.map snd l
   | Let (vars, body) -> body :: List.map snd vars
@@ -570,6 +570,7 @@ let rec node b env (t : Term.t) =
     | Let (vars, body) -> let_ b env vars body
     | Loop _ -> ( match list b env ~above:(level_in b env t) t with Some l -> gathered b Array_of l | None -> reduce b env t)
     | Operator (op, l) -> ( match operator_of op with Some op -> operator b env op l | None -> unknown b)
+    | Between (t, bounds, default) -> between b (node b env t) bounds default
     | Other | Always _ | Cell _ | Named _ -> unknown b)
 
 (* All variables are computed, whether the rest needs them or not. *)
@@ -577,6 +578,16 @@ and let_ b env vars body =
   let vars = List.map (fun (slot, t) -> (slot, node b env t)) vars in
   let body = node b { env with slots = List.rev_append vars env.slots } body in
   match List.concat_map (fun (_, made) -> failing_in b made) vars with [] -> body | failing -> call b After (failing @ [ body ])
+
+(* A search among the bounds, which is short however many there are. *)
+and between b made bounds default =
+  let last = Array.length bounds - 1 and is_below i = call b Less [ made; constant b bounds.(i) ] in
+  let other = match default with Some key -> constant b key | None -> seldom b in
+  let rec among low high =
+    let middle = (low + high) / 2 in
+    if middle = low then constant b bounds.(low) else call b Choose [ is_below middle; among low middle; among middle high ]
+  in
+  call b Choose [ is_below 0; other; is_below last; among 0 last; other ]
 
 and operator b env (op : operator) (l : Term.t list) =
   let lazily = List.map (fun t -> node b (apart b env) t) in

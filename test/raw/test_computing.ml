@@ -49,7 +49,7 @@ let%test_unit "random selectors, in front of a group, of single values and of a 
               asked
           in
           let front, by, _ = Option.get (Query.Aggregate.grouping pipeline) in
-          same "groups" ~in_order:Fun.id
+          same "groups" ~in_order:(Test_fronts.behind pipeline)
             (fun () -> List.to_seq (Query.Aggregate.run pipeline (passing_ ())))
             (Query.Calculation.of_grouping ?collation ~test ~front by);
           let path = Query.Path.parse (Random_bson.pick [ "s"; "l"; "o.p"; "items.t"; "deep.items.q"; "none" ]) in

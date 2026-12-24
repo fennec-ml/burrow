@@ -41,6 +41,7 @@ let stages =
     {|{"$replaceRoot": {"newRoot": {"$mergeObjects": [{"$first": "$@"}, {"a": "$name"}]}}}|}; {|{"$replaceWith": "$@"}|}; {|{"$sortByCount": "$@.name"}|};
     {|{"$facet": {"a": [{"$unwind": "$@"}, {"$group": {"_id": "$@.v", "n": {"$sum": 1}}}, {"$sort": {"_id": 1}}], "b": [{"$count": "n"}], "c": [{"$limit": 2}]}}|};
     {|{"$facet": {"a": [{"$project": {"@.next": 1}}], "b": [{"$sortByCount": "$name"}]}}|}; {|{"$bucketAuto": {"groupBy": "$@.v.x", "buckets": 3}}|};
+    {|{"$bucket": {"groupBy": {"$size": "$@"}, "boundaries": [0, 1, 5], "default": "many", "output": {"names": {"$push": "$@.name"}}}}|};
     {|{"$setWindowFields": {"partitionBy": "$name", "sortBy": {"_id": 1}, "output": {"c": {"$sum": {"$size": "$@"}, "window": {"documents": ["unbounded", 0]}}}}}|};
     {|{"$setWindowFields": {"partitionBy": "$@.name", "sortBy": {"_id": 1}, "output": {"@.rank": {"$rank": {}}}}}|}; {|{"$unionWith": "others"}|};
     {|{"$lookup": {"from": "others", "localField": "@.next", "foreignField": "k", "as": "more"}}|};
@@ -62,6 +63,7 @@ let joins =
     {|{"$lookup": {"from": "others", "let": {"k": "$k"}, "pipeline": [{"$match": {"$expr": {"$eq": ["$k", "$$k"]}}}, {"$lookup": {"from": "others", "let": {"n": "$next"}, "pipeline": [{"$match": {"$expr": {"$and": [{"$eq": ["$k", "$$n"]}, {"$gt": ["$v.x", "$$k"]}]}}}, {"$project": {"n": "$$n", "k": "$$k"}}], "as": "more"}}], "as": "@"}}|};
     {|{"$lookup": {"let": {"x": "$v.x"}, "pipeline": [{"$documents": [{"_id": 1, "v": {"x": "$$x"}}, {"_id": 2, "name": "n1"}]}], "as": "@"}}|};
     {|{"$lookup": {"from": "others", "pipeline": [{"$sort": {"name": 1, "_id": 1}}, {"$limit": 3}], "as": "@"}}|};
+    {|{"$lookup": {"from": "others", "let": {"x": "$v.x"}, "pipeline": [{"$bucket": {"groupBy": {"$add": ["$next", "$$x"]}, "boundaries": [0, 3, 5, 6], "default": 9}}], "as": "@"}}|};
     {|{"$graphLookup": {"from": "others", "startWith": "$k", "connectFromField": "next", "connectToField": "k", "maxDepth": 1, "depthField": "depth", "as": "@"}}|};
     {|{"$graphLookup": {"from": "others", "startWith": "$v.x", "connectFromField": "v.x", "connectToField": "next", "restrictSearchWithMatch": {"tags": "t0"}, "as": "@"}}|} ]
 

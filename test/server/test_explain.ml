@@ -163,6 +163,16 @@ let%test_unit "pipelines, and views" =
       is "and of the next" "stages.2.nReturned" (i 1) answer;
       is "where it would go" "stages.3.$out" (d [ ("coll", s "o"); ("db", s "t") ]) answer;
       is "which did not happen" "n" (i 0) (run [ ("count", s "o") ]);
+      let bucket = d [ ("$bucket", d [ ("groupBy", s "$m"); ("boundaries", l [ i 0; i 10; i 25 ]); ("default", s "more") ]) ] in
+      let answer = explained run (pipeline [ bucket ]) in
+      let just v = d [ ("$const", v) ] in
+      let within low high = d [ ("$and", l [ d [ ("$gte", l [ s "$m"; just (i low) ]) ]; d [ ("$lt", l [ s "$m"; just (i high) ]) ] ]) ] in
+      let branch low high = d [ ("case", within low high); ("then", just (i low)) ] in
+      let which = d [ ("branches", l [ branch 0 10; branch 10 25 ]); ("default", just (s "more")) ] in
+      is "a bucket is a group" "stages.1.$group._id" (d [ ("$switch", which) ]) answer;
+      is "that counts" "stages.1.$group.count" (d [ ("$sum", i 1) ]) answer;
+      is "of so many" "stages.1.nReturned" (i 3) answer;
+      is "in their order" "stages.2.$sort.sortKey" (d [ ("_id", i 1) ]) answer;
       let shorter = run [ ("aggregate", s "c"); ("pipeline", l [ three ]); ("explain", yes) ] in
       is "said in the other way" "queryPlanner.winningPlan.inputStage.indexName" (s "n_1") shorter;
       is "where nothing is done" "executionStats" Null shorter;
