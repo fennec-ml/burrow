@@ -24,7 +24,7 @@ here begin with [open Burrow_core].
 | [burrow.text] | {!Burrow_text}, for indexes of texts and [$text] in all kinds of databases. | 0.6 MB more |
 | [burrow] | {!Burrow.Engine}, the database on disk with copies, sizes, the log and what a query costs, and {!Burrow.Databases}, a directory of them. | 7.5 MB |
 | [burrow.server] | {!Burrow_server}, which lets [mongosh] and drivers in. | as with [burrow.db] |
-| [burrow.core] | {!Burrow_core}, for values, queries and collections in memory alone. | 4 MB, or 160 KB for a browser to download |
+| [burrow.core] | {!Burrow_core}, for values, queries and collections in memory alone. | 4 MB, or 160 KB for a browser to download, built with [--profile release] |
 | [burrow.system] | {!Burrow_system}, for what [burrow.core] alone does not have: a clock for [$$NOW], time zones by name, and the orders of the languages. Everything else here has it. | 0.9 MB more |
 | [burrow.collation] | {!Burrow_collation}, these orders alone. | 0.7 MB more |
 }
@@ -37,13 +37,14 @@ What is linked and not used costs nothing but this room. Three of them are asked
 What goes into a collection and comes out of it is a {!Burrow_core.Bson.t}. Two functions take a type of yours there and back:
 
 {[
-  type order = { item : string; total : float; paid : bool }
+  type order = { item : string; total : float; paid : bool; since : float }
 
-  let to_doc { item; total; paid } = Bson.(doc [ ("item", str item); ("total", float total); ("paid", bool paid) ])
+  let to_doc { item; total; paid; since } =
+    Bson.(doc [ ("item", str item); ("total", float total); ("paid", bool paid); ("since", time since) ])
 
   let of_doc d =
-    match Bson.(get_string d "item", get_float d "total", get_bool d "paid") with
-    | Some item, Some total, Some paid -> Some { item; total; paid }
+    match Bson.(get_string d "item", get_float d "total", get_bool d "paid", get_time d "since") with
+    | Some item, Some total, Some paid, Some since -> Some { item; total; paid; since }
     | _ -> None
 
   let place order = Burrow_db.insert orders (to_doc order)
@@ -96,5 +97,5 @@ unique index can be relied on:
 {[
   match Burrow_db.insert users user with
   | id -> Some id
-  | exception Refused.Refused (11000, _) -> None
+  | exception Query.Refused.Refused (11000, _) -> None
 ]}

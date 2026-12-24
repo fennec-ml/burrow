@@ -33,6 +33,7 @@ let bool b = Bool b
 let array xs = Array xs
 let null = Null
 let date ms = Date ms
+let time seconds = Date (Int64.of_float (Float.round (seconds *. 1000.)))
 let oid s = Object_id (String.lowercase_ascii s)
 
 let is_hex_char c =
@@ -58,6 +59,7 @@ let rec field key = function
 let get t key = match t with Document kvs -> field key kvs | _ -> None
 let get_string t key = match get t key with Some (String s) -> Some s | _ -> None
 let get_bool t key = match get t key with Some (Bool b) -> Some b | _ -> None
+let get_time t key = match get t key with Some (Date ms) -> Some (Int64.to_float ms /. 1000.) | _ -> None
 let get_list t key = match get t key with Some (Array xs) -> Some xs | _ -> None
 
 let get_int t key =

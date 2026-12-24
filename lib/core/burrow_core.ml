@@ -22,6 +22,7 @@ module Url = Url
 
 module Query = Query
 module Refused = Query.Refused
+(** The same as {!Query.Refused}, for short. *)
 
 (** {1 Under live queries}
 

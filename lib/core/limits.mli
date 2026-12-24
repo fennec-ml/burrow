@@ -2,7 +2,7 @@
 
     {[
       let picture = Bson.doc [ ("data", Bson.str (String.make 20_000_000 'x')) ] in
-      match Limits.check Insert picture with () -> assert false | exception Refused.Refused (10334, _) -> ()
+      match Limits.check Insert picture with () -> assert false | exception Query.Refused.Refused (10334, _) -> ()
     ]} *)
 
 type way = Insert | Update | Upsert  (** how it comes to be there, for what is said about one that is too large *)

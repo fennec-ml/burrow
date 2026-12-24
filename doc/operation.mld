@@ -61,6 +61,8 @@ Do not copy the files while the database is open. {!Burrow.Engine.backup} makes 
   Engine.backup db ~compact:true "/backup/2026-12-23"
 ]}
 
+It is opened by its own address, [burrow:///backup/2026-12-23], and [burrow --dbpath /backup] shows all that are there to [mongosh].
+
 A snapshot of the volume, taken of all three files at one moment, is what a power failure at that moment would have left. So it is good, unless it is one of a
 database with [sync=none].
 

@@ -1,17 +1,28 @@
 (** Lets mongosh, Compass and MongoDB drivers in, over MongoDB's own protocol.
 
     For one user an address says it all, as [burrow://ops:secret@127.0.0.1:27017/var/lib/app/main] does to {!Burrow_db.connect}, see {!Burrow_core.Url}. For
-    more than that a program opens the directory with its databases, and uses them itself as well:
+    more than that a program opens the directory with its databases, and uses them itself as well. This one links [burrow.db], [burrow.server] and [eio_main]:
 
     {[
-      let dbs = Burrow.Databases.at ~sw "/var/lib/app" in
-      let db = Burrow_db.embedded (Burrow.Databases.get dbs "main") in
-      let users = Burrow_server.[ user "ops" ~password; user "reports" ~password:secret ~roles:[ Role.read "main" ] ] in
-      Burrow_server.serve ~sw ~net ~users dbs;
-      ignore (Burrow_db.insert (Burrow_db.collection db "orders") (Bson.doc [ ("paid", Bson.bool false) ]))
+      open Burrow_core
+
+      let users =
+        Burrow_server.
+          [ user "ops" ~password:(Sys.getenv "OPS_PASSWORD");
+            user "reports" ~password:(Sys.getenv "REPORTS_PASSWORD") ~roles:[ Role.read "main" ] ]
+
+      let () =
+        Eio_main.run @@ fun env ->
+        Eio.Switch.run @@ fun sw ->
+        let dbs = Burrow.Databases.at ~sw "/var/lib/app" in
+        Burrow_server.serve ~sw ~net:(Eio.Stdenv.net env) ~users dbs;
+        (* the same as burrow:///var/lib/app/main *)
+        let db = Burrow_db.embedded (Burrow.Databases.get dbs "main") in
+        ignore (Burrow_db.insert (Burrow_db.collection db "orders") (Bson.doc [ ("paid", Bson.bool false) ]));
+        Eio.Fiber.await_cancel ()
     ]}
 
-    {v mongosh mongodb://ops:…@localhost:27017/main v}
+    {v mongosh mongodb://ops@localhost:27017/main v}
 
     What a client writes goes through the same engine as what the program writes, so live queries see it. To a client this is a
     MongoDB 8 that is alone, and has transactions and change streams all the same. Some libraries want to see a {!type-replica_set}
@@ -57,7 +68,8 @@ val serve :
 
     With [users] a client has to log in; without, whoever reaches the port may do everything. One that may can make others with
     [createUser], which stay.
-    @param addr for clients on other machines [`Tcp (Eio.Net.Ipaddr.V4.any, 27017)]. They need [users] and [tls] then
+    @param addr another port is [`Tcp (Eio.Net.Ipaddr.V4.loopback, 27018)], and [`Tcp (Eio.Net.Ipaddr.V4.any, 27017)] is for clients on other machines.
+    They need [users] and [tls] then
     @param tls encrypts every connection, see {!val-tls}. Clients have to connect by a host name: some drivers send an address as the name they
     expect, which is not allowed in TLS and refused, and so is a name with an underscore.
     @param replica_set for libraries that want one before they use transactions and change streams

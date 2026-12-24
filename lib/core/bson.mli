@@ -1,7 +1,7 @@
 (** The values of MongoDB. Everything else here is made of them, on a server as in the browser.
 
     {[
-      let ada = Bson.(doc [ ("name", str "ada"); ("scores", array [ int 4; int 5 ]) ]) in
+      let ada = Bson.(doc [ ("name", str "ada"); ("scores", array [ int 4; int 5 ]); ("since", time (Unix.gettimeofday ())) ]) in
       Bson.get_string ada "name" = Some "ada"
     ]} *)
 
@@ -36,7 +36,12 @@ val float : float -> t
 val bool : bool -> t
 val array : t list -> t
 val null : t
+
+val time : float -> t
+(** A [Date] from the seconds since 1970, as [Unix.gettimeofday ()], [Eio.Time.now clock] and [Ptime.to_float_s] have them. *)
+
 val date : int64 -> t
+(** The same from milliseconds. *)
 
 val oid : string -> t
 (** An ObjectId from its digits. They are not checked, unlike by {!object_id_of_string}. *)
@@ -65,6 +70,10 @@ val get_float : t -> string -> float option
 (** Any number. *)
 
 val get_bool : t -> string -> bool option
+
+val get_time : t -> string -> float option
+(** A [Date], in seconds since 1970. *)
+
 val get_list : t -> string -> t list option
 
 val as_float : t -> float option

@@ -16,6 +16,11 @@ let%test "typed accessors" =
   && Bson.get_float r "f" = Some 1.5
   && Bson.get_bool r "b" = Some true
   && Bson.get_list r "l" = Some [ Bson.Int 1 ]
+let%test "a time is kept to the millisecond" =
+  let at seconds = Bson.get_time (d [ ("at", Bson.time seconds) ]) "at" in
+  Bson.time 1766548800.1239 = Date 1766548800124L
+  && List.for_all (fun ms -> let s = Int64.to_float ms /. 1000. in Bson.time s = Date ms && at s = Some s) [ 0L; -1L; 1766548800123L; 253402300799999L ]
+  && Bson.get_time (d [ ("at", i 5) ]) "at" = None
 let%test "object_id_of_string validates 24 hex" =
   Bson.object_id_of_string (String.make 24 'a') = Some (Bson.Object_id (String.make 24 'a'))
   && Bson.object_id_of_string "too-short" = None

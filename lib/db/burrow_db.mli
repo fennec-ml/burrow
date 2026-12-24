@@ -29,7 +29,7 @@ val from_env : sw:Eio.Switch.t -> ?net:_ Eio.Net.t -> unit -> t
     start on an empty database. *)
 
 val in_memory : unit -> t
-(** A new, empty one. *)
+(** A new, empty one. It needs neither a switch nor [Eio_main.run]. *)
 
 val embedded : Burrow.Engine.t -> t
 (** An engine the program already opened. *)
