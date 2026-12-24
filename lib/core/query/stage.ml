@@ -53,7 +53,7 @@ let names =
 
 let of_spec : Bson.t -> string * Bson.t = function
   | Document [ ("$setMetadata", _) ] -> refuse 5491300 "$setMetadata' is not allowed in user requests"
-  | Document [ ((name, _) as stage) ] -> if List.mem name names then stage else refuse 40324 "Unrecognized pipeline stage name: '%s'" name
+  | Document [ ((name, _) as stage) ] -> if List.exists (String.equal name) names then stage else refuse 40324 "Unrecognized pipeline stage name: '%s'" name
   | Document _ -> refuse 40323 "A pipeline stage specification object must contain exactly one field."
   | _ -> refuse 14 "Each element of the 'pipeline' array must be an object"
 
@@ -134,7 +134,7 @@ let first ?(prefix = Fun.const 0) compare worth most : Flow.stage =
       { add = (fun doc -> Best.add best (worth doc, doc)); result = (fun () -> Seq.map snd (List.to_seq (Best.list best))) })
 
 let sort ?vars spec =
-  if spec = Bson.Document [] then refuse 15976 "$sort stage must have at least one sort key";
+  (match spec with Bson.Document [] -> refuse 15976 "$sort stage must have at least one sort key" | _ -> ());
   let order = Sorter.compile ?vars spec in
   (List.map fst (Sorter.fields order), first ~prefix:(Sorter.prefix order) (Sorter.compare_keys order) (Sorter.key order))
 

@@ -104,7 +104,7 @@ let first_pipeline spec =
 
 let has_details spec = Bson.get spec "scoreDetails" = Some (Bool true)
 let is_scaled spec = Bson.get spec "normalization" = Some (String "minMaxScaler")
-let makes_others name = List.mem name [ "$group"; "$sortByCount"; "$count"; "$bucket"; "$bucketAuto"; "$facet"; "$rankFusion"; "$scoreFusion" ]
+let makes_others = function "$group" | "$sortByCount" | "$count" | "$bucket" | "$bucketAuto" | "$facet" | "$rankFusion" | "$scoreFusion" -> true | _ -> false
 
 (* Nobody asks anything of these documents behind a stage that makes others of them. A $redact wants all of a document, and MongoDB forgets that this is not
    all that a stage can ask for: neither what it asks itself counts, nor what comes behind it. *)

@@ -6,7 +6,7 @@ type 'a reader = t -> string -> 'a option
 let read ?(wrong = 14) ?(unknown = 40415) stage known (spec : Bson.t) =
   match spec with
   | Document fields ->
-    List.iter (fun (name, _) -> if not (List.mem name known) then refuse unknown "%s has no option '%s'" stage name) fields;
+    List.iter (fun (name, _) -> if not (List.exists (String.equal name) known) then refuse unknown "%s has no option '%s'" stage name) fields;
     { stage; fields; null_is_none = unknown = 40415 }
   | _ -> refuse wrong "%s must be given an object, not %s" stage (Schema.type_name spec)
 
@@ -42,7 +42,7 @@ let selector ?vars spec =
 
 let constant ?vars code e =
   let compiled = Expr.compile ?vars e in
-  if Expr.fields e <> Some [] then refuse code "%s must be a constant" (Bson.to_string e);
+  (match Expr.fields e with Some [] -> () | _ -> refuse code "%s must be a constant" (Bson.to_string e));
   Expr.run compiled (Document [])
 
 let check_collection stage name =
