@@ -42,6 +42,3 @@ val floats : unit -> floats
 val add_float : floats -> float -> unit
 val float : floats -> float
 val clear : floats -> unit
-
-val given : floats -> ints:int -> longs:int -> doubles:int -> decimals:int -> exact:Decimal.t -> t
-(** Of so many numbers of each kind that were added elsewhere in the same way, the decimals to one that is [exact]. *)

@@ -71,5 +71,9 @@ let trial txn index ?(backwards = false) ~steps range values =
   Scan.close scan;
   found
 
+(* what comes of a calculation, and of one of single values: they are gone when the next ones come *)
+let documents_of t = List.of_seq (Seq.concat_map (fun raws -> List.to_seq (List.map Raw.decode raws)) (Calculate.documents t))
+let ids = List.map (function Bson.Document [ ("_id", v) ] -> v | doc -> fail ("not an _id alone: " ^ Bson.to_string doc))
+
 let show = Bson.to_string
 let same = check_eq ~show ~equal:Bson.same

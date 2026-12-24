@@ -87,15 +87,16 @@ val indexes : _ Catalog.work -> Catalog.collection -> Query.Key.spec list
 (** Those that can be asked, without the one of [_id]. *)
 
 val aggregate :
-  ?most:int -> ?is_part:bool -> vars:Query.Vars.t -> ?conditions:Bson.t list -> ?sort:Bson.t -> ?into:Query.Output.writing -> _ Catalog.work ->
-  Catalog.collection -> Query.Aggregate.t -> Bson.t list
+  ?most:int -> ?is_part:bool -> vars:Query.Vars.t -> ?conditions:Bson.t list -> ?sort:Bson.t -> ?into:Query.Output.writing -> ?written:(Raw.t list -> unit) ->
+  _ Catalog.work -> Catalog.collection -> Query.Aggregate.t -> Bson.t list
 (** [$lookup] and its like read the other collections, and views, in the same transaction, and with their indexes.
     @param is_part it belongs to a stage of another one, whose own stages are those that an {!Effort} counts
     @param vars those that the pipeline was compiled with, see {!Views.vars}
     @param conditions what the documents have to meet before anything else
     @param sort the order in which the documents come if the pipeline begins with none, [{$natural: -1}]
     @param into takes what comes out while there is still more to be read, so that nothing is in the list. In this transaction it must not
-    write into what is read, nor may that have been written before: the documents are read where they lie *)
+    write into what is read, nor may that have been written before: the documents are read where they lie
+    @param written takes them in batches, if they come out of C as bytes. Then nothing is in the list, and the next batch is where the last one was *)
 
 val first : vars:Query.Vars.t -> ?sort:Bson.t -> Query.Aggregate.find -> Observer.query
 (** What {!aggregate} begins with. *)

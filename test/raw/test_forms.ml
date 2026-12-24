@@ -8,10 +8,10 @@ let names = [| "one for all"; "slots"; "codes"; "doubles"; "whole numbers" |]
 let given = Array.make 5 0
 
 (* What comes of these documents, and how many of them count. [flags] says of each whether it does at all, and whether it is known that it passes the test. *)
-let recoded ?collation ~matches (compiled : Query.Calculation.t) raws flags seed result =
+let recoded ?collation ~matches (compiled : Query.Calculation.t) raws flags seed =
   let source = recode compiled.fields compiled.deciding raws flags (Random.bool ()) seed in
   let t = Calculate.begin_ ?collation ~matches compiled in
-  Fun.protect (fun () -> Calculate.read t source; (result t, Calculate.arrived t, Calculate.odd t))
+  Fun.protect (fun () -> Calculate.read t source; (documents_of t, Calculate.arrived t, Calculate.odd t))
     ~finally:(fun () -> Calculate.close t; Array.iteri (fun form n -> given.(form) <- given.(form) + n) (close source))
 
 (* Often the documents came in the order of one field, so that many of a group follow each other. *)
@@ -27,7 +27,7 @@ let%test_unit "documents that are large" =
   let encoded = List.init 24 (fun k -> By_hand.(document [ array ([ y (text k); y (Bson.int k) ] @ if k mod 2 = 0 then [ pointer "a" ] else []) "x" ])) in
   let pipeline = Query.Aggregate.compile [ d [ ("$group", d [ ("_id", Bson.str "$x.y"); ("last", d [ ("$last", Bson.str "$x.y") ]) ]) ] ] in
   let by = fst (Option.get (Query.Aggregate.grouping pipeline)) in
-  let compiled, outputs = Query.Calculation.of_grouping by in
+  let compiled = Query.Calculation.of_grouping by in
   let expected = Query.Aggregate.run pipeline (List.to_seq (List.map Codec.decode encoded)) in
   with_table (fun txn table ->
       List.iteri (fun n doc -> L.put txn table (key n) doc) encoded;
@@ -35,7 +35,7 @@ let%test_unit "documents that are large" =
         let source = recode compiled.fields 0 (all txn table ()) (List.map (fun _ -> 1) encoded) (seed mod 2 = 0) seed in
         let t = Calculate.begin_ ~matches:(fun _ -> true) compiled in
         Calculate.read t source;
-        check "the same groups" (List.equal Bson.same expected (List.of_seq (Calculate.groups t by outputs)));
+        check "the same groups" (List.equal Bson.same expected (documents_of t));
         Calculate.close t;
         ignore (close source)
       done)
@@ -60,19 +60,19 @@ let%test_unit "every form of every field, for conditions and groups" =
           let flags = List.map (fun doc -> if Random.int 9 = 0 then 0 else if Random.int 3 = 0 && Query.Matcher.matches m doc then 3 else 1) docs in
           let matching = List.concat (List.map2 (fun doc flags -> if flags land 1 = 1 && Query.Matcher.matches m doc then [ doc ] else []) docs flags) in
           let ask what compiled ~expected result =
-            let got, arrived, unknown = recoded ?collation ~matches:(fun raw -> Query.Matcher.matches m (Raw.decode raw)) compiled raws flags round result in
+            let got, arrived, unknown = recoded ?collation ~matches:(fun raw -> Query.Matcher.matches m (Raw.decode raw)) compiled raws flags round in
             incr asked;
             passed := !passed + arrived;
             odd := !odd + unknown;
             check_eq "they counted" ~show:string_of_int ~equal:( = ) ~expected:(List.length matching) ~got:arrived;
-            same (show selector ^ " " ^ what) ~expected:(Array expected) ~got:(Array got)
+            same (show selector ^ " " ^ what) ~expected:(Array expected) ~got:(Array (result got))
           in
-          let compiled, outputs = Query.Calculation.of_grouping ?collation ~test:(Raw.test m) by in
-          ask (show stage) compiled ~expected:(Query.Aggregate.run pipeline (List.to_seq matching)) (fun t -> List.of_seq (Calculate.groups t by outputs));
+          let compiled = Query.Calculation.of_grouping ?collation ~test:(Raw.test m) by in
+          ask (show stage) compiled ~expected:(Query.Aggregate.run pipeline (List.to_seq matching)) Fun.id;
           let name = Random_bson.pick Random_rows.fields in
           let path = Query.Path.parse name and in_order = List.sort (Query.Collation.compare collation) in
           let of_values = Option.get (Query.Calculation.of_values ?collation ~test:(Raw.test m) path) in
-          ask name of_values ~expected:(in_order (Query.Distinct.values ?collation path (List.to_seq matching))) (fun t -> in_order (List.of_seq (Calculate.values t)))
+          ask name of_values ~expected:(in_order (Query.Distinct.values ?collation path (List.to_seq matching))) (fun docs -> in_order (ids docs))
         done
       done);
   let how_often = String.concat ", " (List.mapi (fun form name -> Printf.sprintf "%s %d" name given.(form)) (Array.to_list names)) in
@@ -95,9 +95,7 @@ let%test_unit "every form of every field, for what is computed" =
           List.iteri (fun n doc -> L.put txn table (key n) (Codec.encode doc)) docs;
           let flags = List.map (fun _ -> if Random.int 9 = 0 then 0 else 1) docs in
           let by = fst (Option.get (Query.Aggregate.grouping pipeline)) in
-          let compiled, outputs = Query.Calculation.of_grouping by in
-          let result t = List.of_seq (Calculate.groups t by outputs) in
-          let got, _, unknown = recoded ~matches:(fun _ -> true) compiled (all txn table ()) flags round result in
+          let got, _, unknown = recoded ~matches:(fun _ -> true) (Query.Calculation.of_grouping by) (all txn table ()) flags round in
           groups := !groups + List.length got;
           odd := !odd + unknown;
           same (show stage) ~expected:(Array (run (List.concat (List.map2 (fun doc counts -> if counts = 1 then [ doc ] else []) docs flags)))) ~got:(Array got)

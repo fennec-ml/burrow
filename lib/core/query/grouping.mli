@@ -18,11 +18,18 @@ type fold = Accumulator.what =
   | Last of Expr.t
   | Other  (** none of these *)
 
+(** What the values of [by] make of the [_id]. If it is one, null and a missing value are the same, and it is null.
+    @canonical Burrow_core.Query.Grouping.id *)
+type id =
+  | Constant of Bson.t  (** there are none *)
+  | Itself  (** the only one *)
+  | Fields of string list  (** a document with these fields. Of several, what is missing is left out. *)
+
 type t = private {
-  by : Expr.t list;  (** Those whose values make a group. If it is one, null and a missing value are the same. *)
+  by : Expr.t list;  (** those whose values make a group *)
   folds : fold list;  (** and none is [Other] *)
-  id : Bson.t option list -> Bson.t;  (** from those values *)
-  names : string list;
+  id : id;
+  names : string list;  (** of the folds *)
 }
 (** @canonical Burrow_core.Query.Grouping.t *)
 
@@ -31,9 +38,6 @@ val of_group : Group.t -> t option
 
 val count : fold -> int option
 (** That much for each document. *)
-
-val document : t -> by:Bson.t option list -> Bson.t list -> Bson.t
-(** What a group becomes, from the values of [by] and of [folds]. *)
 
 (** {2 One document of each group}
 

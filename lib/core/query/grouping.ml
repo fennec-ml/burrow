@@ -1,5 +1,6 @@
 type fold = Accumulator.what = Sum of Expr.t | Average of Expr.t | Min of Expr.t | Max of Expr.t | First of Expr.t | Last of Expr.t | Other
-type t = { by : Expr.t list; folds : fold list; id : Bson.t option list -> Bson.t; names : string list }
+type id = Constant of Bson.t | Itself | Fields of string list
+type t = { by : Expr.t list; folds : fold list; id : id; names : string list }
 
 let count = function
   | Sum e -> ( match Expr.constant e with Some (Int n) when Bson.is_int32 n -> Some n | _ -> None)
@@ -7,14 +8,8 @@ let count = function
 
 (* the values to group by, and the [_id] that they make *)
 let by (group : Group.t) =
-  let one e make = ([ e ], fun values -> make (Option.value ~default:Bson.Null (List.hd values))) in
-  match Expr.parts group.id with
-  | _ when Option.is_some (Expr.constant group.id) -> ([], fun _ -> group.key (Document []))
-  | None -> one group.id Fun.id
-  | Some [ (name, e) ] -> one e (fun v -> Bson.Document [ (name, v) ])
-  | Some parts ->
-    let part (name, _) v = Option.map (fun v -> (name, v)) v in
-    (List.map snd parts, fun values -> Bson.Document (List.filter_map Fun.id (List.map2 part parts values)))
+  if Option.is_some (Expr.constant group.id) then ([], Constant (group.key (Document [])))
+  else match Expr.parts group.id with None -> ([ group.id ], Itself) | Some parts -> (List.map snd parts, Fields (List.map fst parts))
 
 (* One with very many fields is made where others can go on in between, for a whole document is done at a time. *)
 let few l = List.compare_length_with l 200 <= 0
@@ -70,5 +65,3 @@ let single ~sort (group : Group.t) : (single * [ `First | `Last ]) option =
         if List.exists (fun (other, _) -> other <> order) more || (last && first_of) then None
         else Some ({ by; order; apart = apart @ List.concat_map nulls (first :: more); elements = false; counted }, if last then `Last else `First))
     | _ -> None
-
-let document t ~by results : Bson.t = Document (("_id", t.id by) :: List.combine t.names results)

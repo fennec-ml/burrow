@@ -312,6 +312,10 @@ What a pipeline or a `distinct` asks of very many documents is such data as well
 after the other is tested and calculated with (`condition.c`, `group.c`). Between the two there are only columns of values (`batch.h`), so whoever calculates
 does not know where they come from.
 
+What becomes of the documents that count is said there too: groups, an order and the first of it (`ordered.c`), or only how many they are. And groups are such
+a source again (`grouped.c`). So the stages behind a `$group` go on with the groups as others do with documents (`Chain`), and none of them is made into a
+document but for a stage that is OCaml's, or in the end. For a client these are written once, by C.
+
 If they are very many, threads of C help (`many.c`). The documents are cut into pieces, and the groups are in 16 parts, by the hash of their key. Whoever reads
 a piece leaves its rows bound together by parts, and each part takes what is bound for it from one piece after the other. So every group gets its rows in the
 order in which one thread alone would have given them to it, and what comes of it is the same to the last digit with any number of threads. They are no

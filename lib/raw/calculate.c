@@ -1,5 +1,5 @@
-/* A Calculation.t: batch after batch from its source, the rows that count, and the groups that they come to. What it asks is copied out of the heap when it
-   begins, so that several threads can go by it. */
+/* A Calculation.t: batch after batch from its source, the rows that count, and the groups that they come to, or their order. What it asks is copied out
+   of the heap when it begins, so that several threads can go by it. */
 
 #include <caml/alloc.h>
 #include <caml/fail.h>
@@ -10,10 +10,13 @@
 #include "collate.h"
 #include "disk.h"
 #include "many.h"
+#include "ordered.h"
 #include "outside.h"
 
-/* the parts of a Calculation.t, and of a Collation.t */
-enum { FIELDS, DECIDING, TEST, BY, FOLDS, ELEMENTS, COMPUTED };
+/* the parts of a Calculation.t, of its result, and of a Collation.t */
+enum { FIELDS, DECIDING, TEST, COMPUTED, RESULT };
+enum { GROUPS, SOME_ROWS };
+enum { BY, FOLDS, ELEMENTS, OUTPUTS };
 enum { LETTERS = 2, COLLATION = 3 };
 
 /* so many nanoseconds say what most of the work is */
@@ -32,49 +35,39 @@ typedef struct {
   size_t steps;         /* what was done alone, */
   uint64_t asked_at, here, there; /* and how long it took here lately, and OCaml to say what only it knows */
   portion portion;
-  groups *groups;
+  groups *groups;       /* one of these, */
+  ordered *ordered;     /* whose rows are the groups of another one, */
+  grouped *from;        /* and this has them; or neither */
   many *many;           /* these have done it instead, or NULL */
   unwritten *unwritten; /* what OCaml was asked for last */
-  int is_at_end;        /* there is nothing left but what groups begin with, if only OCaml knows it */
+  int is_at_end;
+  tour tour;            /* through the groups, first for those that wait because only OCaml knows what they begin with */
+  uint32_t n_by;        /* so many keys has each group that comes of it, */
+  value outputs;        /* this is what it becomes, */
+  grouped *found;       /* once somebody asks */
 } calculation;
 
 #define Calculation_val(v) ((calculation *)Nativeint_val(v))
 
 static void forget_calculation(calculation *c) {
+  forget_grouped(c->found);
   forget_many(c->many);
   forget_portion(&c->portion);
   forget_groups(c->groups);
+  forget_ordered(c->ordered);
   forget(c->all);
   free(c);
 }
 
-static int begin(calculation *c, value asked, value collation) {
+static int begin_groups(calculation *c, value of) {
   inquiry *q = &c->asked;
-  /* the letters are looked at where OCaml has them, for it finds out about more of them meanwhile */
-  value *known = NULL, *by = NULL;
-  if (Is_some(collation)) {
-    if (!(known = allot(&c->all, (COLLATION + 1) * sizeof(value)))) return 0;
-    known[0] = (value)Caml_out_of_heap_header(COLLATION, 0);
-    by = known + 1;
-    for (int i = 0; i < COLLATION; i++) by[i] = Val_unit;
-    c->letters = &by[LETTERS];
-  }
-  asked = outside(asked, Is_some(collation) ? Some_val(collation) : 0, (value)by, &c->all);
-  if (!asked) return 0;
-  const value keys = Field(asked, BY), folds = Field(asked, FOLDS), elements = Field(asked, ELEMENTS), test = Field(asked, TEST), made = Field(asked, COMPUTED);
+  const value keys = Field(of, BY), folds = Field(of, FOLDS), elements = Field(of, ELEMENTS);
   const uint32_t n_folds = c->n_folds = (uint32_t)Wosize_val(folds);
-  fold *all = c->folds = allot(&c->all, n_folds * sizeof(fold) + 1);
-  q->fields = Field(asked, FIELDS);
-  q->n_fields = (uint32_t)Wosize_val(q->fields);
-  q->deciding = (uint32_t)Int_val(Field(asked, DECIDING));
-  if (Is_some(made) && !(q->formula = formula_of(Field(Some_val(made), 0), q->fields, &c->all))) return 0;
-  q->n_columns = q->n_fields + (q->formula ? count_results(q->formula) : 0);
-  q->whole = q->formula && needs_documents(q->formula);
-  q->n_by = (uint32_t)Wosize_val(keys);
-  q->by = allot(&c->all, q->n_by * sizeof(int) + 1);
-  q->needs = allot(&c->all, q->n_columns + 1);
-  if (!all || !q->by || !q->needs) return 0;
-  memset(q->needs, 0, q->n_columns);
+  fold *all = c->folds = allot(&c->all, n_folds * sizeof(fold));
+  c->outputs = Field(of, OUTPUTS);
+  c->n_by = q->n_by = (uint32_t)Wosize_val(keys);
+  q->by = allot(&c->all, q->n_by * sizeof(int));
+  if (!all || !q->by) return 0;
   for (uint32_t i = 0; i < q->n_by; i++) {
     q->by[i] = Int_val(Field(keys, i));
     q->needs[q->by[i]] = VALUES | OF_ARRAYS;
@@ -92,9 +85,35 @@ static int begin(calculation *c, value asked, value collation) {
     q->needs[q->element] = VALUES;
     q->by[0] = 0;
   }
+  return (c->groups = groups_of(q->by, q->n_by, all, n_folds, 0)) != NULL;
+}
+
+static int begin(calculation *c, value asked, value collation) {
+  inquiry *q = &c->asked;
+  /* the letters are looked at where OCaml has them, for it finds out about more of them meanwhile */
+  value *known = NULL, *by = NULL;
+  if (Is_some(collation)) {
+    if (!(known = allot(&c->all, (COLLATION + 1) * sizeof(value)))) return 0;
+    known[0] = (value)Caml_out_of_heap_header(COLLATION, 0);
+    by = known + 1;
+    for (int i = 0; i < COLLATION; i++) by[i] = Val_unit;
+    c->letters = &by[LETTERS];
+  }
+  asked = outside(asked, Is_some(collation) ? Some_val(collation) : 0, (value)by, &c->all);
+  if (!asked) return 0;
+  const value test = Field(asked, TEST), made = Field(asked, COMPUTED), result = Field(asked, RESULT);
+  q->fields = Field(asked, FIELDS);
+  q->n_fields = (uint32_t)Wosize_val(q->fields);
+  q->deciding = (uint32_t)Int_val(Field(asked, DECIDING));
+  if (Is_some(made) && !(q->formula = formula_of(Field(Some_val(made), 0), q->fields, &c->all))) return 0;
+  q->n_columns = q->n_fields + (q->formula ? count_results(q->formula) : 0);
+  q->whole = q->formula && needs_documents(q->formula);
+  if (!(q->needs = allot(&c->all, q->n_columns))) return 0;
+  memset(q->needs, 0, q->n_columns);
   if (Is_some(test) && !(q->condition = condition_of(Some_val(test), &c->all))) return 0;
-  c->groups = groups_of(q->by, q->n_by, all, n_folds, 0);
-  return c->groups && begin_portion(&c->portion, q, &c->all);
+  if (Is_long(result)) q->is_number = 1;
+  else if (Tag_val(result) == GROUPS ? !begin_groups(c, result) : !(c->ordered = ordered_of(result, &c->all))) return 0;
+  return begin_portion(&c->portion, q, &c->all);
 }
 
 value burrow_calculate_begin(value asked, value collation) {
@@ -115,7 +134,7 @@ static value begin_with(calculation *c, source *from, int64_t times) {
   return Val_unit;
 }
 
-/* What comes next: all documents that a scan leads to, or the rows of somebody else, or the documents of a list. */
+/* What comes next: all documents that a scan leads to, or the rows of somebody else, or the documents of a list, or what the groups of another one become. */
 value burrow_calculate_follow(value v, value scan, value helpers, value always) {
   calculation *c = Calculation_val(v);
   documents *d = &c->portion.own;
@@ -147,12 +166,47 @@ value burrow_calculate_give(value v, value times, value passing, value raws) {
   return begin_with(Calculation_val(v), &d->source, Long_val(times));
 }
 
+static groups *const *groups_of_all(const calculation *c, uint32_t *n) {
+  if (c->many) return groups_in(c->many, n);
+  *n = c->groups ? 1 : 0;
+  return &c->groups;
+}
+
+/* At the end, and once: its groups as documents, of which these fields are asked for. */
+static grouped *found_by(calculation *c, value paths, uint32_t deciding) {
+  uint32_t n;
+  groups *const *all = groups_of_all(c, &n);
+  if (!c->ordered && !begin_tour(&c->tour, all, n, 0, &c->all)) caml_raise_out_of_memory();
+  sequence *way = c->ordered ? in_order(c->ordered) : &c->tour.groups;
+  if (!(c->found = grouped_of(way, c->n_by, c->outputs, paths, deciding, &c->all))) caml_raise_out_of_memory();
+  return c->found;
+}
+
+value burrow_calculate_take(value v, value of) {
+  calculation *c = Calculation_val(v), *before = Calculation_val(of);
+  c->from = found_by(before, c->asked.fields, c->asked.deciding);
+  if (c->ordered) {
+    c->n_by = before->n_by;
+    c->outputs = before->outputs;
+  }
+  return begin_with(c, source_of(c->from), 1);
+}
+
 static enum next take_and_go_on(calculation *c, value letters, size_t *steps, int *rc) {
   portion *p = &c->portion;
   for (;;) {
     const enum next todo = bring_on(p, letters, steps, rc);
     c->unwritten = &p->keys.unwritten;
     if (todo != TO_GROUP) return todo;
+    if (c->ordered) switch (order_rows(c->ordered, p->ready, p->rows, c->from, letters, rc)) {
+      case ASKS: return UNSORTED;
+      case DONE:
+        rows_are_grouped(p);
+        if (has_enough(c->ordered)) leave_others(p);
+        *steps += p->ready->rows / 4;
+        continue;
+      default: return MORE;
+    }
     switch (group_rows(c->groups, p->ready, &p->keys, p->rows, c->times, letters)) {
       case ASKS: c->unwritten = unwritten_in(c->groups); return UNWRITTEN;
       case NO_MEMORY: *rc = ENOMEM; return MORE;
@@ -173,7 +227,7 @@ static void share(calculation *c) {
 }
 
 static int is_time_to_share(const calculation *c) {
-  return c->helpers > 0 && !c->is_at_end && (c->many ? c->here + c->there >= A_MOMENT : c->steps >= STEPS);
+  return c->helpers > 0 && (c->many ? c->here + c->there >= A_MOMENT : c->steps >= STEPS);
 }
 
 /* Until they are called a clock runs, but not where there is little to do: that says 0. */
@@ -188,16 +242,9 @@ value burrow_calculate_rest(value v) {
 
 value burrow_calculate_was_shared(value v) { return Val_bool(Calculation_val(v)->many != NULL); }
 
-static groups *const *groups_of_all(const calculation *c, uint32_t *n) {
-  if (c->many) return groups_in(c->many, n);
-  *n = 1;
-  return &c->groups;
-}
-
 static enum next go_on(calculation *c, value collation, int *rc) {
   const value letters = letters_of(collation);
   enum next todo;
-  if (c->is_at_end) return AT_END;
   if (c->letters) *c->letters = letters;
   if (!c->many) {
     size_t steps = 0;
@@ -212,19 +259,29 @@ static enum next go_on(calculation *c, value collation, int *rc) {
   return todo;
 }
 
+static void raise_if(int rc) {
+  if (rc == ENOMEM) caml_raise_out_of_memory();
+  check(rc);
+}
+
 value burrow_calculate_go_on(value v, value collation) {
   calculation *c = Calculation_val(v);
   int rc = MDB_SUCCESS;
-  uint32_t n;
-  if (is_time_to_share(c)) share(c);
-  const uint64_t came = now(c);
-  enum next todo = go_on(c, collation, &rc);
-  c->asked_at = came ? now(c) : 0;
-  c->here += c->asked_at - came;
-  if (rc == ENOMEM) caml_raise_out_of_memory();
-  check(rc);
-  if ((c->is_at_end = todo == AT_END)) { groups *const *all = groups_of_all(c, &n); if (are_waiting(all, n)) todo = ODD_VALUES; }
-  return Val_int(todo);
+  if (!c->is_at_end) {
+    if (is_time_to_share(c)) share(c);
+    const uint64_t came = now(c);
+    const enum next todo = go_on(c, collation, &rc);
+    c->asked_at = came ? now(c) : 0;
+    c->here += c->asked_at - came;
+    raise_if(rc);
+    if (todo != AT_END) return Val_int(todo);
+    uint32_t n;
+    groups *const *all = groups_of_all(c, &n);
+    c->is_at_end = 1;
+    if (!begin_tour(&c->tour, all, n, 1, &c->all)) caml_raise_out_of_memory();
+  }
+  if (c->ordered && !pass_over(c->ordered)) return Val_int(MORE);
+  return Val_int(c->tour.left > 0 ? ODD_VALUES : AT_END);
 }
 
 /* of which something is asked */
@@ -243,11 +300,9 @@ value burrow_calculate_let_in(value v, value counts) {
 }
 
 value burrow_calculate_odd(value v) {
-  const calculation *c = Calculation_val(v);
+  calculation *c = Calculation_val(v);
   uint32_t n;
-  if (!c->is_at_end) return list_odd(portion_of(v));
-  groups *const *all = groups_of_all(c, &n);
-  return list_waiting(all, n, c->folds);
+  return c->is_at_end ? list_waiting(&c->tour, groups_of_all(c, &n)[0], c->folds) : list_odd(portion_of(v));
 }
 
 value burrow_calculate_known(value v, value written) {
@@ -267,6 +322,18 @@ value burrow_calculate_write(value v, value keys) {
   return Val_unit;
 }
 
+/* The rows whose place in the order only OCaml knows. */
+value burrow_calculate_unsorted(value v) {
+  calculation *c = Calculation_val(v);
+  return list_documents(&c->portion, rows_in_question(c->ordered));
+}
+
+value burrow_calculate_sort(value v, value texts) {
+  calculation *c = Calculation_val(v);
+  if (!take_texts(c->ordered, c->portion.ready, c->from, texts)) caml_raise_out_of_memory();
+  return Val_unit;
+}
+
 /* OCaml keeps a mistake if this says so, until it is told WRONG. */
 value burrow_calculate_comes_later(value v) {
   const calculation *c = Calculation_val(v);
@@ -278,8 +345,20 @@ value burrow_calculate_arrived(value v) {
   return Val_long(c->many ? arrived_in(c->many) : c->portion.arrived);
 }
 
-value burrow_calculate_next(value v) {
+value burrow_calculate_count(value v) {
+  const calculation *c = Calculation_val(v);
   uint32_t n;
-  groups *const *all = groups_of_all(Calculation_val(v), &n);
-  return next_groups(all, n);
+  size_t count = c->ordered ? so_many_rows(c->ordered) : 0;
+  groups *const *all = groups_of_all(c, &n);
+  while (n > 0) count += so_many_groups(all[--n]);
+  return Val_long(count);
+}
+
+/* The next ones that the groups become; none at the end. */
+value burrow_calculate_documents(value v) {
+  calculation *c = Calculation_val(v);
+  item found[GIVEN];
+  uint32_t n;
+  raise_if(next_written(c->found ? c->found : found_by(c, 0, 0), found, &n));
+  return raw_list(found, n);
 }

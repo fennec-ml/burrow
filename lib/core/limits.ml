@@ -29,9 +29,11 @@ let encode way doc =
   | s -> check_size way s; s
   | exception Refused.Refused (((15 | 10334) as code), _) -> refuse way code
 
+let made_too_large size = Refused.refuse 10334 "Serializing Document failed :: caused by :: Size %d exceeds maximum %d" size largest_made
+let check_made size = if size > largest_made then made_too_large size
+
 let encode_made doc =
-  let too_large n = Refused.refuse 10334 "Serializing Document failed :: caused by :: Size %d exceeds maximum %d" n largest_made in
   match Codec.encode doc with
-  | s -> if String.length s > largest_made then too_large (String.length s) else s
+  | s -> check_made (String.length s); s
   | exception Refused.Refused (15, _) -> Refused.refuse 15 "cannot convert document to BSON because it exceeds the limit of %d levels of nesting" Codec.deepest
-  | exception Refused.Refused (10334, _) -> too_large Codec.most_bytes
+  | exception Refused.Refused (10334, _) -> made_too_large Codec.most_bytes

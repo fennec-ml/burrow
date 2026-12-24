@@ -79,7 +79,7 @@ let%test_unit "orders, groups and entries of too many levels are left to OCaml" 
         let compare_all asked expected got =
           let calculated raw =
             let t = Calculate.begin_ ~matches:(fun _ -> true) asked in
-            Fun.protect ~finally:(fun () -> Calculate.close t) (fun () -> Calculate.give t [ raw ]; List.of_seq (got t))
+            Fun.protect ~finally:(fun () -> Calculate.close t) (fun () -> Calculate.give t [ raw ]; got (documents_of t))
           in
           let one (raw, doc) =
             match (doc, answer (fun () -> calculated raw)) with
@@ -90,9 +90,8 @@ let%test_unit "orders, groups and entries of too many levels are left to OCaml" 
           in
           List.iter one docs
         in
-        let asked, outputs = Query.Calculation.of_grouping grouping in
-        compare_all asked (fun doc -> Query.Aggregate.run pipeline (Seq.return doc)) (fun t -> Calculate.groups t grouping outputs);
+        compare_all (Query.Calculation.of_grouping grouping) (fun doc -> Query.Aggregate.run pipeline (Seq.return doc)) Fun.id;
         let path = Query.Path.parse field in
-        Option.iter (fun asked -> compare_all asked (fun doc -> Query.Distinct.values path (Seq.return doc)) Calculate.values) (Query.Calculation.of_values path)
+        Option.iter (fun asked -> compare_all asked (fun doc -> Query.Distinct.values path (Seq.return doc)) ids) (Query.Calculation.of_values path)
       in
       List.iter by [ "a"; path "a" 100; path "a" 199; path "0" 60 ])

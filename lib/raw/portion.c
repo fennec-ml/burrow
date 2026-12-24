@@ -56,7 +56,7 @@ static int find_documents(portion *p) {
   return MDB_SUCCESS;
 }
 
-/* Those of these rows, one after the other. Once they have [most] bytes the others leave the rows. */
+/* once they have [most] bytes */
 static value list_of_documents(portion *p, uint64_t *rows, size_t most) {
   uint32_t n = 0;
   size_t size = 0;
@@ -331,6 +331,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
     case FILL:
       p->now.chosen = p->chosen;
       p->arrived += count_bits(p->chosen, p->now.rows);
+      if (p->asked->is_number) { p->stage = READ; break; }
       if (from->fill && (*rc = from->fill(from, &p->now)) != MDB_SUCCESS) return MORE;
       p->is_known = p->now.plain;
       if (p->together < ROWS) p->together += p->together / 4 + 1;
@@ -431,6 +432,7 @@ void read_from(portion *p, source *from) {
 
 /* ---- what only OCaml says ---------------------------------------------------------------------------------------------- */
 
+value list_documents(portion *p, uint64_t *rows) { return list_of_documents(p, rows, BYTES); }
 value list_doubted(portion *p) { return list_of_documents(p, p->doubted, SIZE_MAX); }
 
 void let_in(portion *p, value counts) {
@@ -446,7 +448,7 @@ value list_odd(portion *p) {
   uint32_t rows[ROWS], n = 0;
   heap h;
   const uint32_t all = count_bits(p->asking, p->now.rows);
-  documents = list_of_documents(p, p->asking, BYTES);
+  documents = list_documents(p, p->asking);
   fields = of_one = Val_emptylist;
   for_each_row(row, p->asking, p->now.rows) rows[n++] = row;
   p->is_known = n == all;

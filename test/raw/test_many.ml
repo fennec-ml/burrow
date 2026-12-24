@@ -27,13 +27,13 @@ type outcome = Groups of string | Raised of exn
 
 (* what comes of it, whether others helped, and how many documents were let through *)
 let calculated ?test ?matches ?pace ?(once = how Never) txn records parts by ~helpers =
-  let asked, outputs = Query.Calculation.of_grouping ?test by and helpers = if helpers = if_worth_it then None else Some helpers in
-  let t = Calculate.begin_ ?pace ~matches:(Option.value matches ~default:(fun _ -> true)) asked in
+  let helpers = if helpers = if_worth_it then None else Some helpers in
+  let t = Calculate.begin_ ?pace ~matches:(Option.value matches ~default:(fun _ -> true)) (Query.Calculation.of_grouping ?test by) in
   Fun.protect ~finally:(fun () -> Calculate.close t) (fun () ->
       let scan = Scan.open_ txn ~records once ~at_once:256 parts in
       let found =
         match Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> Calculate.follow ?helpers t scan; Scan.documents scan) with
-        | read -> Groups (Codec.encode (d [ ("all", Array (List.of_seq (Calculate.groups t by outputs))); ("arrived", Bson.int (Calculate.arrived t)); ("read", Bson.int read) ]))
+        | read -> Groups (Codec.encode (d [ ("all", Array (documents_of t)); ("arrived", Bson.int (Calculate.arrived t)); ("read", Bson.int read) ]))
         | exception ((Codec.Malformed _ | Query.Refused.Refused _ | L.Error _ | Exit) as e) -> Raised e
       in
       (found, Calculate.was_shared t))

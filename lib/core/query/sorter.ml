@@ -1,6 +1,6 @@
 open Refused
 
-(* lib/raw/sort.c reads these *)
+(* lib/raw/{sort,ordered}.c read these *)
 type field = { name : string; path : Path.t; dir : int }
 type t = { fields : field list; paths : Path.t list; backwards : bool; natural : bool; whole : bool; collation : Collation.t option }
 
@@ -55,6 +55,7 @@ let of_find ?vars (spec : Bson.t) =
   | _ -> refuse 14 "Expected field sort to be of type object"
 
 let fields t = List.map (fun f -> (f.name, f.dir)) t.fields
+let paths t = t.paths
 let takes_all t = match t.paths with [] -> true | [ path ] -> not (Path.has_number path) | _ -> false
 let backwards t = t.backwards
 let natural t = t.natural

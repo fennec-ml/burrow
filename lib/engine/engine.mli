@@ -367,6 +367,13 @@ val aggregate :
     them have to, unless the pipeline reads what it writes.
     @param sort [{$natural: -1}], for documents that the pipeline does not begin to sort *)
 
+val aggregate_encoded :
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?vars:Query.Vars.t -> ?sort:Bson.t -> collection ->
+  Bson.t list ->
+  string list
+(** The same for who only hands them on, as {!Burrow_core.Codec.encode} makes them: groups were never anything else then.
+    @raise Query.Refused.Refused (10334) if one is larger than a client takes, see {!Burrow_core.Limits.encode_made} *)
+
 val below : t -> ?tx:session -> collection -> collection * Bson.t list
 (** What a view shows: the collection at the bottom, and the stages over it. All that reads does this by itself. A collection that is
     no view is its own bottom.

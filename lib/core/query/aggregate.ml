@@ -235,11 +235,12 @@ let counting t =
   let from make rest = Some ((fun n -> if n = 0 then [] else [ make n ]), { t with stages = rest }) in
   match t.stages with
   | { name = "$count"; spec = String name; _ } :: rest -> from (fun n -> Bson.doc [ (name, Bson.int n) ]) rest
-  | { kind = Group group; _ } :: rest ->
-    Option.bind (Grouping.of_group group) (fun (g : Grouping.t) ->
-        let each = List.filter_map Grouping.count g.folds in
-        if not (List.is_empty g.by) || List.compare_lengths each g.folds <> 0 then None
-        else from (fun n -> Grouping.document g ~by:[] (List.map (fun k -> Bson.int (k * n)) each)) rest)
+  | { kind = Group group; _ } :: rest -> (
+    match Grouping.of_group group with
+    | Some { id = Constant id; folds; names; _ } when List.for_all (fun fold -> Option.is_some (Grouping.count fold)) folds ->
+      let each = List.combine names (List.filter_map Grouping.count folds) in
+      from (fun n -> Bson.Document (("_id", id) :: List.map (fun (name, k) -> (name, Num.times (Bson.int n) (Bson.int k))) each)) rest
+    | _ -> None)
   | _ -> None
 
 let documents ?vars e = Join.documents ?vars e ()

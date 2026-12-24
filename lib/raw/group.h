@@ -3,7 +3,9 @@
 #ifndef BURROW_GROUP_H
 #define BURROW_GROUP_H
 
+#include "arena.h"
 #include "keys.h"
+#include "total.h"
 
 typedef struct groups groups;
 
@@ -23,13 +25,29 @@ void forget_groups(groups *g);
 enum outcome group_rows(groups *g, const batch *b, const keys *made, const uint64_t *rows, int64_t times, value letters);
 unwritten *unwritten_in(groups *g);
 
-/* When all rows are there: whether some groups wait for what they begin with. Then these are the next ones of them in the order of their first rows, wherever they
-   are: their documents, and of each the fields as these [folds] have them, see list_odd. What is there comes back in the same way. */
-int are_waiting(groups *const *all, uint32_t n);
-value list_waiting(groups *const *all, uint32_t n, const fold *folds);
-int take_firsts(groups *first, value written);
+/* ---- when all rows are there ----------------------------------------------------------------------------------- */
 
-/* The next groups for OCaml, in the same order: a list of Calculate.group, which is empty at the end. None waits any more. */
-value next_groups(groups *const *all, uint32_t n);
+/* A group: how many documents it has, its keys, and behind them the states of its folds. All of it stays where it is. */
+typedef struct { int64_t documents; uint32_t size, unused; slot keys[]; } record;
+typedef union { total total; struct { slot value; uint8_t *own; uint32_t room; }; } fold_state; /* a value whose type is ABSENT is none yet */
+static inline fold_state *states_of(const record *r, uint32_t n_by) { return (fold_state *)&r->keys[n_by]; }
+
+/* The value that this key was made of. */
+slot value_of_key(const record *r, uint32_t k);
+
+uint32_t so_many_groups(const groups *g);
+
+/* From group to group, in some order. NULL at the end. */
+typedef struct sequence { const record *(*next)(struct sequence *); } sequence;
+
+/* In the order of their first rows, wherever they are; or, [for_firsts], through all that can have come since that was done the last time, if some of them
+   wait for what they begin with. */
+typedef struct { groups *of; uint32_t passed, chunk; size_t at; } stand;
+typedef struct { sequence groups; stand *all; uint32_t left; } tour;
+int begin_tour(tour *t, groups *const *all, uint32_t n, int for_firsts, arena **to); /* 0 without memory */
+
+/* The documents that the next ones wait for, and of each the fields as these [folds] have them, see list_odd. What is there comes back in the same way. */
+value list_waiting(tour *t, groups *first, const fold *folds);
+int take_firsts(groups *first, value written);
 
 #endif

@@ -5,16 +5,12 @@ open By_hand
 (* so many values only OCaml knew *)
 let odd = ref 0
 
-let calculated ?collation ?(matches = fun _ -> true) source asked result =
+let calculated ?collation ?(matches = fun _ -> true) source asked =
   let t = Calculate.begin_ ?collation ~matches asked in
-  Fun.protect ~finally:(fun () -> odd := !odd + Calculate.odd t; Calculate.close t) (fun () -> source t; List.of_seq (result t))
+  Fun.protect ~finally:(fun () -> odd := !odd + Calculate.odd t; Calculate.close t) (fun () -> source t; documents_of t)
 
-let grouped ?collation ?test ?matches source grouping =
-  let asked, outputs = Query.Calculation.of_grouping ?collation ?test grouping in
-  calculated ?collation ?matches source asked (fun t -> Calculate.groups t grouping outputs)
-
-let values ?collation ?test ?matches source path =
-  calculated ?collation ?matches source (Option.get (Query.Calculation.of_values ?collation ?test path)) Calculate.values
+let grouped ?collation ?test ?matches source grouping = calculated ?collation ?matches source (Query.Calculation.of_grouping ?collation ?test grouping)
+let values ?collation ?test ?matches source path = ids (calculated ?collation ?matches source (Option.get (Query.Calculation.of_values ?collation ?test path)))
 
 (* nobody has asked yet whether they pass *)
 let unasked = List.map (fun (raw : Raw.t) -> { raw with sure = false })
@@ -344,23 +340,25 @@ let%test_unit "groups that take a megabyte each" =
   let keys f = List.init 40 (fun k -> (name k, f k)) in
   let folds = List.map (fun kind -> (kind, d [ ("$" ^ kind, Bson.str "$v") ])) [ "sum"; "min"; "max"; "first"; "last" ] in
   let pipeline, by = surely (compiled [ d [ ("$group", d (("_id", d (keys (fun k -> Bson.str ("$" ^ name k)))) :: folds)) ] ]) in
-  let asked, outputs = Query.Calculation.of_grouping by in
-  let each = Array.length asked.folds and times = 6496 in
-  let asked = { asked with folds = Array.concat (List.init times (fun _ -> asked.folds)) } in
-  let last : Query.Calculation.output -> Query.Calculation.output = function
-    | Sum n -> Sum (n + (each * (times - 1)))
-    | Value n -> Value (n + (each * (times - 1)))
-    | output -> output
+  let asked = Query.Calculation.of_grouping by and times = 6496 in
+  (* the folds so many times, and their values from the first time or from the last one *)
+  let many ~from_last (result : Query.Calculation.result) : Query.Calculation.result =
+    match result with
+    | Groups g ->
+      let later = if from_last then Array.length g.folds * (times - 1) else 0 in
+      let output : Query.Calculation.output -> Query.Calculation.output = function Sum n -> Sum (n + later) | Value n -> Value (n + later) | output -> output in
+      Groups { g with folds = Array.concat (List.init times (fun _ -> g.folds)); outputs = Array.map (fun (name, of_) -> (name, output of_)) g.outputs }
+    | Rows _ | Number -> fail "it makes groups"
   in
   let docs = List.map (fun size -> d (("v", Bson.int size) :: keys (fun _ -> Bson.str (String.make size 'k')))) [ 240; 1; 2; 1; 240; 3 ] in
   let expected = Query.Aggregate.run pipeline (List.to_seq docs) in
   with_table (fun txn table ->
       fill txn table docs;
       List.iter
-        (fun outputs ->
-          let got = calculated (given (all txn table ())) asked (fun t -> Calculate.groups t by outputs) in
+        (fun from_last ->
+          let got = calculated (given (all txn table ())) { asked with result = many ~from_last asked.result } in
           check "the same" (List.equal Bson.same expected got))
-        [ outputs; List.map last outputs ])
+        [ false; true ])
 
 (* One call does not take all of them. *)
 let%test_unit "very many values in a document" =

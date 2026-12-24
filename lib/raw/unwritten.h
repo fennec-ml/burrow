@@ -26,7 +26,7 @@ static inline void forget_unwritten(unwritten *u) { free(u->asked.at); free(u->a
 /* The answer for this value; or NULL, and it is asked for. They come in the order in which they were asked for, but for some that C knows by now. */
 const wanted_key *answer_to(unwritten *u, const slot *v);
 
-/* For OCaml, those that have no answer yet: a list of Calculate.state. */
+/* For OCaml, those that have no answer yet: a list of Calculate.place. */
 value list_unwritten(const unwritten *u);
 
 /* The answers: a list of texts, see Key_codec.encode. False without memory. */

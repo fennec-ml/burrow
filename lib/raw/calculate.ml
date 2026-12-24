@@ -5,29 +5,26 @@ type t = {
   collation : Collation.t option;
   pace : unit -> unit;
   matches : Raw.t -> bool;
+  key : Raw.t -> string;
   columns : Calculation.column Lazy.t array;
   mutable odd : int;
   mutable wrong : (exn * Printexc.raw_backtrace) option;
 }
 
-(* which only C makes: a value, and a sum *)
-type state =
-  | Place of { at : int; size : int; kind : int }
-  | Total of { floats : Total.floats; ints : int; longs : int; doubles : int; decimals : int; exact : int  (** where their sum is *) }
-[@@warning "-unused-constructor"]
-
-type group = { documents : int; by : state list; states : state list }
+(* which only C makes *)
+type place = { at : int; size : int; kind : int }
 
 (* What only OCaml knows, as C takes it at once: a number, a text and the like as they are, and all others as the only field of a document. *)
 type told = Nothing | Simple of Bson.t | Written of string
 
-type stage = At_end | More | In_doubt | Odd_values | Unwritten | Too_much_for_one | Wrong [@@warning "-unused-constructor"]
+type stage = At_end | More | In_doubt | Odd_values | Unwritten | Unsorted | Too_much_for_one | Wrong [@@warning "-unused-constructor"]
 
 external begin_ : Calculation.t -> Collation.t option -> nativeint = "burrow_calculate_begin"
 external close : nativeint -> unit = "burrow_calculate_close" [@@noalloc]
 external follow : nativeint -> Scan.t -> int -> bool -> unit = "burrow_calculate_follow" [@@noalloc]
 external read : nativeint -> Source.t -> unit = "burrow_calculate_read" [@@noalloc]
 external give : nativeint -> int -> bool -> Raw.t list -> unit = "burrow_calculate_give"
+external take : nativeint -> nativeint -> unit = "burrow_calculate_take"
 external rest : nativeint -> unit = "burrow_calculate_rest"
 external was_shared : nativeint -> bool = "burrow_calculate_was_shared" [@@noalloc]
 external go_on : nativeint -> Collation.t option -> stage = "burrow_calculate_go_on"
@@ -35,24 +32,30 @@ external doubted : nativeint -> Raw.t list = "burrow_calculate_doubted"
 external let_in : nativeint -> bool list -> unit = "burrow_calculate_let_in" [@@noalloc]
 external odd : nativeint -> Raw.t list * int list list = "burrow_calculate_odd"
 external known : nativeint -> told list -> unit = "burrow_calculate_known"
-external unwritten : nativeint -> state list = "burrow_calculate_unwritten"
+external unwritten : nativeint -> place list = "burrow_calculate_unwritten"
 external write : nativeint -> string list -> unit = "burrow_calculate_write"
+external unsorted : nativeint -> Raw.t list = "burrow_calculate_unsorted"
+external sort : nativeint -> string list -> unit = "burrow_calculate_sort"
 external comes_later : nativeint -> bool = "burrow_calculate_comes_later" [@@noalloc]
 external arrived : nativeint -> int = "burrow_calculate_arrived" [@@noalloc]
-external next : nativeint -> group list = "burrow_calculate_next"
+external count : nativeint -> int = "burrow_calculate_count" [@@noalloc]
+external documents_of : nativeint -> Raw.t list = "burrow_calculate_documents"
 
 let begin_ ?collation ?(pace = Pace.now) ~matches (asked : Calculation.t) =
   let computed = Option.fold ~none:0 ~some:(fun ((f : Formula.t), _) -> Array.length f.results) asked.computed in
   let columns = Array.init (Array.length asked.fields + computed) (fun n -> lazy (Calculation.column asked n)) in
-  { handle = begin_ asked collation; collation; pace; matches; columns; odd = 0; wrong = None }
+  let key =
+    match asked.result with
+    | Rows { order; _ } -> let decode = Raw.decode ~only:(List.map fst (Sorter.fields order)) in fun raw -> Sort_key.of_document order (decode raw)
+    | Groups _ | Number -> Fun.const ""
+  in
+  { handle = begin_ asked collation; collation; pace; matches; key; columns; odd = 0; wrong = None }
 
 let close t = close t.handle
 let arrived t = arrived t.handle
 let odd_values = odd
 let odd t = t.odd
 let was_shared t = was_shared t.handle
-let missing = function Place { kind = 0; _ } -> true | _ -> false
-let value = function Place { at; size; kind } -> Raw.value ~at ~size ~kind | Total _ -> Null
 
 (* All that they read together, or everything. *)
 let read_by columns =
@@ -89,7 +92,11 @@ let answer t = function
   | Unwritten ->
     let all = unwritten t.handle in
     t.odd <- t.odd + List.length all;
-    write t.handle (List.map (fun v -> Key_codec.encode (Collation.value t.collation (value v))) all)
+    write t.handle (List.map (fun { at; size; kind } -> Key_codec.encode (Collation.value t.collation (Raw.value ~at ~size ~kind))) all)
+  | Unsorted ->
+    let all = unsorted t.handle in
+    t.odd <- t.odd + List.length all;
+    sort t.handle (List.map t.key all)
   | Too_much_for_one -> Refused.refuse 13548 "a document has more than 125 MB in the fields that it is grouped by"
 
 (* Where several help, the documents that OCaml is asked about do not come in their order. The first mistake is that which one alone would have come to. *)
@@ -108,24 +115,9 @@ let follow ?helpers t scan =
 
 let read t source = read t.handle source; go t
 let give ?(times = 1) ?(passing = false) t raws = give t.handle times passing raws; go t
+let take t before = take t.handle before.handle; go t
 
 (* ---- what comes of it ----------------------------------------------------------------------------------- *)
 
-let decimal at = Bson.decimal (Raw.value ~at ~size:16 ~kind:0x13)
-
-let total = function
-  | Total { floats; ints; longs; doubles; decimals; exact } ->
-    Total.given floats ~ints ~longs ~doubles ~decimals ~exact:(if decimals = 0 then Decimal.zero else decimal exact)
-  | Place _ -> Total.make ()
-
-let rec all t () = match next t.handle with [] -> Seq.Nil | groups -> Seq.append (List.to_seq groups) (all t) ()
-
-let groups t grouping outputs =
-  let of_group { documents; by; states } =
-    let by = List.map (fun v -> if missing v then None else Some (value v)) by and states = Array.of_list states in
-    let result = Calculation.result ~documents ~total:(fun n -> total states.(n)) ~value:(fun n -> value states.(n)) in
-    Grouping.document grouping ~by (List.map result outputs)
-  in
-  Seq.map of_group (all t)
-
-let values t = Seq.map (fun group -> value (List.hd group.by)) (all t)
+let count t = count t.handle
+let rec documents t () = match documents_of t.handle with [] -> Seq.Nil | raws -> Seq.Cons (raws, documents t)

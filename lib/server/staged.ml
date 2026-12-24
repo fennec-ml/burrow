@@ -29,12 +29,19 @@ let through (ask : Ask.t) from stages =
 
 let buckets e t = Engine.raw_buckets e ?sort:t.sort t.base
 
-let all (ask : Ask.t) e t =
-  let tx = Ask.tx ask and pace = Ask.pace ask and effort = Ask.effort ask in
-  if t.raw then Engine.aggregate_over e ?tx ~pace ~effort ~vars:t.vars (through ask (buckets e t) Fun.id) t.stages
-  else Engine.aggregate e ?tx ~pace ~effort ?hint:t.hint ~vars:t.vars ?sort:t.sort t.base t.stages
+let over_buckets (ask : Ask.t) e t =
+  Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ~vars:t.vars (through ask (buckets e t) Fun.id) t.stages
 
-let results ask e t = Batches.during (Batches.command "aggregate" t.ns) ~understood:(fun () -> ignore (compile ask t)) (fun () -> all ask e t)
+let all (ask : Ask.t) e t =
+  if t.raw then over_buckets ask e t
+  else Engine.aggregate e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:t.hint ~vars:t.vars ?sort:t.sort t.base t.stages
+
+let all_encoded (ask : Ask.t) e t =
+  if t.raw then List.map Limits.encode_made (over_buckets ask e t)
+  else Engine.aggregate_encoded e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:t.hint ~vars:t.vars ?sort:t.sort t.base t.stages
+
+let during ask t all = Batches.during (Batches.command "aggregate" t.ns) ~understood:(fun () -> ignore (compile ask t)) all
+let results ask e t = during ask t (fun () -> all ask e t)
 
 let needed rest : Bson.t =
   match (Aggregate.copied rest, Aggregate.fields rest) with
@@ -61,7 +68,7 @@ let cursor ask e t : Cursors.source =
   match in_parts ask e t with
   | Some (Some first, from, rest) when Aggregate.(is_empty rest || copied rest <> None) -> Cursors.found from ~limit:first.limit first.selector
   | Some (_, from, rest) -> Piped { from; through = rest; over = [] }
-  | None -> Ready { rest = List.map Limits.encode_made (results ask e t) }
+  | None -> Ready { rest = during ask t (fun () -> all_encoded ask e t) }
 
 let read ask e t () =
   match in_parts ask e t with

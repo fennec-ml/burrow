@@ -6,8 +6,8 @@
 #include "decimal.h"
 #include "order.h"
 
-/* Decimals have a sum of their own, which is there once one has come. [shown]: the same for OCaml. */
-typedef struct { decimal sum; uint64_t numbers; uint8_t shown[16]; } decimals;
+/* Decimals have a sum of their own, which is there once one has come. */
+typedef struct { decimal sum; uint64_t numbers; } decimals;
 
 /* A sum, what rounding took from it, and the same without that care, which knows infinities. How many numbers there were but for decimals, and of which
    kinds. */
@@ -65,6 +65,17 @@ static inline decimal decimal_sum_in(const total *t) {
     others = (decimal){ .digits = (wide)(whole < 0 ? -whole : whole), .is_negative = whole < 0 };
   } else others = sum - sum == 0 ? add_decimals(decimal_nearest_to(sum), decimal_nearest_to(t->lost)) : decimal_of_double(sum);
   return add_decimals(t->decimals->sum, others);
+}
+
+/* What becomes of it: its sum, or the average, which is null if there are no numbers. If it is a decimal it is [d], and has no bytes yet. */
+static inline slot total_in(const total *t, int is_mean, decimal *d) {
+  if (t->decimals) {
+    *d = decimal_sum_in(t);
+    if (is_mean) *d = divide_decimals(*d, decimal_of_long((int64_t)(t->numbers + t->decimals->numbers)));
+    return (slot){ .type = DECIMAL, .size = 16 };
+  }
+  if (!is_mean) return sum_in(t);
+  return t->numbers ? (slot){ .type = DOUBLE, .size = 8, .real = double_in(t) / (double)t->numbers } : (slot){ .type = NOTHING, .at = (bytes) "" };
 }
 
 /* Many doubles for one total, without counting them. The first one does nothing and is 0 if they have to be added one after the other. */

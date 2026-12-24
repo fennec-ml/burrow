@@ -699,11 +699,11 @@ let unfolded w ~vars c stages =
   let c, below = Views.below w c in
   (c, Query.Aggregate.compile ~vars ~indexes:(Reader.indexes w c) (below @ stages))
 
-let from_view t w ~vars ?sort ?into c stages =
+let from_view t w ~vars ?sort ?into ?written c stages =
   let c, pipeline = unfolded w ~vars c stages in
   (* an index that was named is one of the collection below *)
   w.hint <- Option.map (fun hint -> { hint with Catalog.on = c.name }) w.hint;
-  Reader.aggregate ?most:t.most ~vars ?sort ?into w c pipeline
+  Reader.aggregate ?most:t.most ~vars ?sort ?into ?written w c pipeline
 
 let find t ?tx ?pace ?effort ?hint ?vars ?sort ?skip ?limit ?fields c selector =
   reading t ?tx ?pace ?effort ?hint:(index_of c hint) c (fun w c ->
@@ -757,16 +757,24 @@ let write_out t ?tx ?pace ?effort ?hint (o : Query.Output.t) ~reads (run : ?into
    | Anew series -> change t ?tx (fun w -> accompanied w ?pace ?effort ?hint (fun w -> Catalog.settle w; through w (Collections.fill t.write w ?series c))));
   []
 
-let aggregate t ?tx ?pace ?effort ?hint ?vars ?sort c stages =
+let through_stages ?written t ?tx ?pace ?effort ?hint ?vars ?sort c stages =
   let vars = vars_of t ?tx c vars in
   let pipeline = Query.Aggregate.compile ~vars ~indexes:(indexes ?tx c) stages and hint = index_of c hint in
   let run ?into w c =
     Views.check_others w vars stages;
-    if Views.is_one w c then from_view t w ~vars ?sort ?into c stages else Reader.aggregate ?most:t.most ~vars ?sort ?into w c pipeline
+    if Views.is_one w c then from_view t w ~vars ?sort ?into ?written c stages else Reader.aggregate ?most:t.most ~vars ?sort ?into ?written w c pipeline
   in
   match Query.Aggregate.output pipeline with
   | None -> reading t ?tx ?pace ?effort ?hint c (fun w c -> run w c)
   | Some o -> write_out t ?tx ?pace ?effort ?hint o ~reads:(c.name :: Query.Aggregate.others stages) (fun ?into w -> run ?into w c)
+
+let aggregate t = through_stages t
+
+let aggregate_encoded t ?tx ?pace ?effort ?hint ?vars ?sort c stages =
+  let all = ref [] in
+  let one all (raw : Raw.t) = Limits.check_made raw.size; Raw.document raw :: all in
+  let made = through_stages t ?tx ?pace ?effort ?hint ?vars ?sort c stages ~written:(fun batch -> all := List.fold_left one !all batch) in
+  List.rev_append !all (List.map Limits.encode_made made)
 
 let aggregate_over t ?tx ?pace ?effort ?(vars = Query.Vars.none) docs stages =
   let vars = { vars with said = true } in

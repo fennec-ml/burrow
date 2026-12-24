@@ -28,35 +28,51 @@ type kind =
 
 type fold = { kind : kind; field : int  (** -1 is the whole document *) }
 
+(** What a field of a group has, once all documents are there.
+    @canonical Burrow_core.Query.Calculation.output *)
+type output =
+  | Documents of int  (** their number, so many times: an int, a long or a double, whatever it takes *)
+  | Sum of int  (** of the fold with this number, a [Total] *)
+  | Average of int
+  | Value of int  (** null, if no document had one *)
+  | Key of int  (** what they have in the field with this place in [by], or null *)
+  | Keys of (string * int) list  (** a document of those. If it is one it can be null, and of several, what is missing is left out. *)
+  | Constant of string  (** the only field of this encoded document *)
+
+(** What becomes of the documents that count.
+    @canonical Burrow_core.Query.Calculation.result *)
+type result =
+  | Groups of {
+      by : int array;  (** the fields whose values make a group. If it is one, null and a missing value are the same. *)
+      folds : fold array;
+      elements : Path.t option;  (** each value at this path is a group: that of the only field, or each element if there are arrays *)
+      outputs : (string * output) array;  (** the fields of the document that a group becomes *)
+    }
+  | Rows of { order : Sorter.t; places : int array;  (** its fields, one after the other *) skip : int; most : int }
+      (** they stay as they are, in this order and no more than so many of them *)
+  | Number  (** nobody asks for more than how many they are *)
+
 type t = {
   fields : Path.t array;  (** through documents only: a number in a path is the name of a field *)
   deciding : int;  (** so many of the fields, the first ones, are those of the test *)
   test : test option;  (** which documents count *)
-  by : int array;  (** the fields whose values make a group. If it is one, null and a missing value are the same. *)
-  folds : fold array;
-  elements : Path.t option;  (** each value at this path is a group: that of the only field, or each element if there are arrays *)
   computed : (Formula.t * (int -> Expr.t)) option;
       (** What is computed of the fields. The results of the formula are more fields, with the numbers behind those of the others, and each is also there as it is
           for one document. *)
+  result : result;
 }
 (** @canonical Burrow_core.Query.Calculation.t *)
 
 (** {2 A group} *)
 
-(** What becomes of the folds, which several can share.
-    @canonical Burrow_core.Query.Calculation.output *)
-type output =
-  | Documents of int  (** this number for each document *)
-  | Sum of int  (** of the fold with this number, a [Total] *)
-  | Average of int
-  | Value of int
+val of_grouping : ?collation:Collation.t -> ?test:Selector.test -> Grouping.t -> t
+(** @param collation the one by which the test was compiled *)
 
-val of_grouping : ?collation:Collation.t -> ?test:Selector.test -> Grouping.t -> t * output list
-(** With an output for each of its folds.
-    @param collation the one by which the test was compiled *)
+val of_order : ?collation:Collation.t -> ?test:Selector.test -> Sorter.t -> skip:int -> most:int -> t option
+(** [None] if one of its paths is so long that it is better followed elsewhere. *)
 
-val result : documents:int -> total:(int -> Total.t) -> value:(int -> Bson.t) -> output -> Bson.t
-(** For a group of so many documents. *)
+val of_test : ?collation:Collation.t -> Selector.test -> t
+(** How many documents pass. *)
 
 type column = { reads : string list option;  (** of a document, as {!Expr.paths} has it *) value : Bson.t -> Bson.t }
 
@@ -67,4 +83,4 @@ val column : t -> int -> column
 (** {2 A distinct} *)
 
 val of_values : ?collation:Collation.t -> ?test:Selector.test -> Path.t -> t option
-(** [None] if the path is so long that it is better followed elsewhere. *)
+(** Each of them is the [_id] of a group. [None] if the path is so long that it is better followed elsewhere. *)

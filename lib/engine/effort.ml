@@ -23,6 +23,7 @@ type t = {
 
 let make ?(stages = false) () = { counts_stages = stages; looks = []; in_vain = []; fetched = 0; stages = []; written = 0; entered = 0; left = 0 }
 let looks t = List.rev t.looks
+let counts_stages t = t.counts_stages
 let sum of_ t = List.fold_left (fun n look -> n + of_ look) 0 (t.looks @ t.in_vain)
 
 (* reading all records of a collection reads no index *)

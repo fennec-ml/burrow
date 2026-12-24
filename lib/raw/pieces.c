@@ -2,34 +2,14 @@
 
 #include "desk.h"
 #include "moments.h"
+#include "write.h"
 
 /* ---- what is made ------------------------------------------------------------------------------------------ */
 
-/* What stands in a document in place of nothing. */
-static inline int written_type(int type) { return type == ABSENT || type == UNDEFINED ? NOTHING : type; }
-
-static uint8_t *write_field(uint8_t *to, const void *name, size_t size, const slot *v) {
-  uint8_t room[8];
-  const raw r = as_raw(v, room);
-  *to++ = (uint8_t)written_type(r.type);
-  memcpy(to, name, size);
-  to[size] = 0;
-  to += size + 1;
-  if (r.size) memcpy(to, r.at, r.size);
-  return to + r.size;
-}
-
-static slot written(uint8_t *at, uint8_t *end, int type) {
-  *end++ = 0;
-  const uint32_t size = (uint32_t)(end - at), first = little32(size);
-  memcpy(at, &first, 4);
-  return (slot){ .type = (uint8_t)type, .size = size, .at = at };
-}
-
 /* a document without what is missing */
 static slot object_of(desk *f, const node *n, uint64_t i) {
-  size_t size = 5;
-  for (uint32_t k = 0; k < n->n_parts; k++) size += known_at(f, n->parts[k])[i].size + n->names[k].size + 2;
+  size_t size = NO_FIELDS;
+  for (uint32_t k = 0; k < n->n_parts; k++) size += size_with_name(n->names[k].size, &known_at(f, n->parts[k])[i]);
   uint8_t *at = make_room_at(f, n->level, size), *to = at + 4;
   if (!at) return odd_value;
   for (uint32_t k = 0; k < n->n_parts; k++) {
@@ -48,8 +28,8 @@ static uint32_t write_number(char name[10], uint32_t n) {
 
 /* an array, in which what is missing is null */
 static slot array_of(desk *f, const node *n, uint64_t i) {
-  size_t size = 5;
-  for (uint32_t k = 0; k < n->n_parts; k++) size += known_at(f, n->parts[k])[i].size + 12;
+  size_t size = NO_FIELDS;
+  for (uint32_t k = 0; k < n->n_parts; k++) size += size_with_name(10, &known_at(f, n->parts[k])[i]);
   uint8_t *at = make_room_at(f, n->level, size), *to = at + 4;
   if (!at) return odd_value;
   for (uint32_t k = 0; k < n->n_parts; k++) {

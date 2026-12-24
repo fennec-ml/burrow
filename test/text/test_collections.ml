@@ -147,6 +147,18 @@ let%test_unit "pipelines" =
         (run [ {|{"$match": {"$text": {"$search": "tea"}}}|}; {|{"$sort": {"s": {"$meta": "textScore"}}}|}; {|{"$project": {"s": 1, "t": {"$meta": "textScore"}}}|};
                {|{"$project": {"s": "$t"}}|} ]))
 
+let%test_unit "no group has a score, but one can be asked for" =
+  everywhere (fun db ->
+      let c = collection db "words" in
+      let words k = if k mod 4 = 0 then "tea tea" else "tea" in
+      for k = 0 to 59 do ignore (insert c (of_json (Printf.sprintf {|{"a": %d, "w": "%s"}|} (k mod 30) (words k)))) done;
+      index c {|{"w": "text"}|};
+      let first = [ {|{"$match": {"$text": {"$search": "tea"}}}|}; {|{"$group": {"_id": "$a", "n": {"$sum": 1}}}|} ] in
+      let groups behind = aggregate c (List.map of_json (first @ behind)) in
+      let expected = "[" ^ String.concat ", " (List.init 30 (Printf.sprintf {|{"_id": %d, "n": 2}|})) ^ "]" in
+      gives "none comes before another" expected (groups [ {|{"$sort": {"s": {"$meta": "textScore"}, "_id": 1}}|} ]);
+      gives "nor has one" expected (groups [ {|{"$sort": {"_id": 1}}|}; {|{"$set": {"s": {"$meta": "textScore"}}}|} ]))
+
 (* ---- live queries ---------------------------------------------------------------------------------------------------- *)
 
 let%test_unit "a live query shows what is found, whatever is written" =

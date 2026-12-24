@@ -32,8 +32,8 @@ let with_table ?(n = few) f =
 
 (* [then_] is called now and then, once others help *)
 let sums ?(then_ = ignore) (txn, table) =
-  let asked, outputs = Query.Calculation.of_grouping by and pace = ref ignore in
-  let t = Calculate.begin_ ~pace:(fun () -> !pace ()) ~matches:(Fun.const true) asked in
+  let pace = ref ignore in
+  let t = Calculate.begin_ ~pace:(fun () -> !pace ()) ~matches:(Fun.const true) (Query.Calculation.of_grouping by) in
   pace := (fun () -> if Calculate.was_shared t then then_ ());
   Fun.protect ~finally:(fun () -> Calculate.close t) @@ fun () ->
   let everything : Scan.run = { table; index = false; prefix = 0; ranges = [ ({ lo = ""; hi = None }, false) ]; values = []; inside = [] } in
@@ -41,7 +41,7 @@ let sums ?(then_ = ignore) (txn, table) =
   let scan = Scan.open_ txn ~records:table { once = Never; each = 0; nulls = 0; whole = max_int } ~at_once:256 [ all ] in
   Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> Calculate.follow ~helpers:3 t scan);
   check "others have helped" (Calculate.was_shared t);
-  List.of_seq (Calculate.groups t by outputs)
+  List.of_seq (Seq.concat_map (fun raws -> Seq.map Raw.decode (List.to_seq raws)) (Calculate.documents t))
 
 let are_right what table = check what (sums table = expected few)
 

@@ -70,6 +70,8 @@ val fetched : t -> int -> unit
 val matched : look -> int -> unit
 (** So many documents were what is looked for. *)
 
+val counts_stages : t -> bool
+
 val through : t -> Query.Aggregate.t -> Query.Aggregate.t
 (** The pipeline that is to be run in the place of this one. *)
 

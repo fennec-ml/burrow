@@ -15,8 +15,7 @@ type t = {
 }
 
 let floats () = { sum = 0.; lost = 0.; plain = 0. }
-let given floats ~ints ~longs ~doubles ~decimals ~exact = { floats; exact; ints; longs; doubles; decimals; infinite = 0; negative = 0; nan = 0 }
-let make () = given (floats ()) ~ints:0 ~longs:0 ~doubles:0 ~decimals:0 ~exact:Decimal.zero
+let make () = { floats = floats (); exact = Decimal.zero; ints = 0; longs = 0; doubles = 0; decimals = 0; infinite = 0; negative = 0; nan = 0 }
 let count t = t.ints + t.longs + t.doubles + t.decimals
 let is_whole t = t.doubles + t.decimals = 0
 

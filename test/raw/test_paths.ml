@@ -224,7 +224,7 @@ let%test_unit "for what C does not know of a group" =
       let e () = if Random.bool () then field () else e () in
       let id = pick [ e (); d [ ("x", e ()); ("y", e ()) ] ] and fold () = d [ (pick [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], e ()) ] in
       let stage = d [ ("$group", d [ ("_id", id); ("a", fold ()); ("b", fold ()) ]) ] in
-      let asked, _ = Calculation.of_grouping (fst (Option.get (Aggregate.grouping (Aggregate.compile [ stage ])))) in
+      let asked = Calculation.of_grouping (fst (Option.get (Aggregate.grouping (Aggregate.compile [ stage ])))) in
       let count = Array.length asked.fields + Option.fold ~none:0 ~some:(fun ((f : Formula.t), _) -> Array.length f.results) asked.computed in
       let n = Random.int count in
       let column = Calculation.column asked n in

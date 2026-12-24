@@ -2,24 +2,21 @@
 
 #include <caml/fail.h>
 
-#include "arena.h"
+#include "heap.h"
 #include "order.h"
-#include "state.h"
+#include "queue.h"
 #include "told.h"
-#include "total.h"
 
-/* A group is a record: how many documents it has, its keys, the states of its folds, and behind them the bytes of its keys if they are few. So there is
-   one place in memory to go to for each row, and it is on its way while others are looked for. The records lie in chunks, in the order in which they
-   were made, and a table says where that with a hash is: so many eight bytes from the beginning of a chunk. */
+/* A group is a record, and behind its states are the bytes of its keys if they are few. So there is one place in memory to go to for each row, and it is
+   on its way while others are looked for. The records lie in chunks, in the order in which they were made, and a table says where that with a hash is: so
+   many eight bytes from the beginning of a chunk. */
 
-typedef struct { int64_t documents; uint32_t size, unused; slot keys[]; } record;
-typedef union { total total; struct { slot value; uint8_t *own; uint32_t room; }; } state; /* a value whose type is ABSENT is none yet */
 typedef struct { uint32_t hash, place; } entry_of;
 typedef struct { uint8_t *at; size_t used, room; } chunk;
-typedef struct { uint32_t groups, chunk; size_t at; } stand; /* how far somebody is who goes from group to group */
-typedef struct { state *of; uint32_t fold, document; } waits;  /* for what this fold makes of a document, one of those that OCaml has got */
+typedef struct { fold_state *of; uint32_t fold, document; } waits; /* for what this fold makes of a document, one of those that OCaml has got */
 
 enum { IN_CHUNK = 17 /* bits of a place */, LARGEST_CHUNK = 1 << 20, MOST_CHUNKS = 1 << (32 - IN_CHUNK), FEW_BYTES = 256 /* of a key that lies in its record */ };
+enum { BEFORE_RECORDS = 8 }; /* a place of 0 is none */
 enum { FEW_ROWS = 32 /* a small question has no more in a batch */ };
 
 struct groups {
@@ -40,15 +37,14 @@ struct groups {
   unwritten unwritten; /* values to be compared */
   int others;        /* have some of the groups, */
   buffer firsts;     /* and then this is where the first row of each of them was */
-  int is_waiting;    /* one of them at least, for its first value */
-  stand asked, given; /* so many are asked for those, and OCaml has got so many */
+  int is_waiting;    /* one of them at least, for its first value: none of those before the place up to which it was [asked] */
+  stand asked;
   buffer waiting;    /* the waits that OCaml has not ended yet, of all parts in the first one */
 };
 
 static inline record *record_at(const groups *g, uint32_t place) {
   return (record *)(g->chunks[place >> IN_CHUNK].at + 8 * (size_t)(place & ((1u << IN_CHUNK) - 1)));
 }
-static inline state *states_of(const groups *g, record *r) { return (state *)((uint8_t *)r + g->states); }
 
 groups *groups_of(const int *by, uint32_t n_by, const fold *folds, uint32_t n_folds, int others) {
   groups *g = calloc(1, sizeof(groups));
@@ -59,7 +55,7 @@ groups *groups_of(const int *by, uint32_t n_by, const fold *folds, uint32_t n_fo
   g->n_folds = n_folds;
   g->others = others;
   g->states = sizeof(record) + n_by * sizeof(slot);
-  g->size = g->states + n_folds * sizeof(state);
+  g->size = g->states + n_folds * sizeof(fold_state);
   g->of = g->few;
   g->rows = FEW_ROWS;
   return g;
@@ -124,10 +120,9 @@ static record *new_record(groups *g, size_t bytes, uint32_t *place) {
       g->chunks = more;
     }
     size_t room = g->n_chunks == 0 ? 1 << 12 : g->n_chunks == 1 ? 1 << 16 : LARGEST_CHUNK;
-    while (room < size + 8) room *= 2;
+    while (room < size + BEFORE_RECORDS) room *= 2;
     c = &g->chunks[g->n_chunks];
-    /* a place of 0 is none */
-    *c = (chunk){ malloc(room), 8, room };
+    *c = (chunk){ malloc(room), BEFORE_RECORDS, room };
     if (!c->at) return NULL;
     g->n_chunks++;
   }
@@ -346,7 +341,7 @@ static int add_to_one(groups *g, const vector *v, const uint64_t *rows, uint32_t
 }
 
 /* Of a value that passes by only a copy can be kept, and the next one takes its place. */
-static int keep_value(groups *g, state *s, slot v, int passing) {
+static int keep_value(groups *g, fold_state *s, slot v, int passing) {
   if (passing && !is_here(v.type) && v.size > 0) {
     if (v.size > s->room) {
       const uint32_t room = v.size < 16 ? 16 : v.size < UINT32_MAX / 2 ? 2 * v.size : v.size;
@@ -382,7 +377,7 @@ static enum outcome take(groups *g, const batch *b, const uint64_t *rows, const 
   left[g->row / 64] &= ~0ull << g->row % 64;
   for_each_row(row, left, b->rows) {
     if (looked_at > BYTES) { g->row = row; return PAUSE; }
-    state *s = (state *)(one ? one : (uint8_t *)g->of[row] + at);
+    fold_state *s = (fold_state *)(one ? one : (uint8_t *)g->of[row] + at);
     if (f->kind == FIRST && s->value.type != ABSENT) continue;
     slot x = v ? slot_at(v, row) : whole_document(b, row);
     if (x.type == ABSENT) x.type = NOTHING;
@@ -427,7 +422,7 @@ enum outcome group_rows(groups *g, const batch *b, const keys *made, const uint6
   }
   for (; g->fold < g->n_folds; g->fold++) {
     const fold *f = &g->folds[g->fold];
-    const size_t at = g->states + g->fold * sizeof(state);
+    const size_t at = g->states + g->fold * sizeof(fold_state);
     if (f->kind != TOTAL) {
       const enum outcome o = take(g, b, rows, f, at, letters);
       if (o != DONE) return o;
@@ -437,80 +432,73 @@ enum outcome group_rows(groups *g, const batch *b, const keys *made, const uint6
   return DONE;
 }
 
-/* ---- for OCaml ------------------------------------------------------------------------------------------------------------ */
-
-/* Calculate.state and Calculate.group */
-enum { SUM = 6, FLOATS = 3, GROUP = 3 };
-enum { OF_STATE = LINK + SUM + 1 + FLOATS + 1, OF_GROUP = LINK + GROUP + 1 };
-
-static value sum_of(heap *h, const total *t) {
-  value floats = block(h, FLOATS, Double_array_tag), v = block(h, SUM, 1);
-  Store_double_flat_field(floats, 0, t->sum);
-  Store_double_flat_field(floats, 1, t->lost);
-  Store_double_flat_field(floats, 2, t->plain);
-  /* of the kinds it matters only whether there are any */
-  Field(v, 0) = floats;
-  Field(v, 1) = Val_long(t->numbers - t->longs - t->doubles);
-  Field(v, 2) = Val_long(t->longs);
-  Field(v, 3) = Val_long(t->doubles);
-  Field(v, 4) = Val_long(t->decimals ? t->decimals->numbers : 0);
-  if (t->decimals) put_decimal(t->decimals->shown, &t->decimals->sum);
-  Field(v, 5) = t->decimals ? Val_long((intnat)t->decimals->shown) : Val_long(0);
-  return v;
-}
-
-static raw shown_key(record *r, slot *key) {
-  if (key->type == WRITTEN) memcpy(key, key->at - sizeof(slot), sizeof(slot));
-  else if (is_short(key->type) && key->names == DECIMAL) return (raw){ (bytes)r + key->size, ITS_BYTES, DECIMAL };
-  else return shown(key);
-  return in_place(key);
-}
+/* ---- when all rows are there ------------------------------------------------------------------------------------------------ */
 
 unwritten *unwritten_in(groups *g) { return &g->unwritten; }
 
-static record *next_group(const groups *g, stand *s) {
-  for (;; s->chunk++, s->at = 0) {
-    const chunk *c = &g->chunks[s->chunk];
-    if (s->at == 0) s->at = 8;
-    if (s->at >= c->used) continue;
-    record *r = (record *)(c->at + s->at);
-    s->at += r->size;
-    s->groups++;
-    return r;
-  }
+slot value_of_key(const record *r, uint32_t k) {
+  const slot *key = &r->keys[k];
+  slot s;
+  if (key->type == WRITTEN) memcpy(&s, key->at - sizeof(slot), sizeof(slot));
+  else if (is_short(key->type) && key->names == DECIMAL) s = (slot){ .type = DECIMAL, .size = ITS_BYTES, .at = (bytes)r + key->size };
+  else s = shown(key);
+  return s;
 }
 
-/* Of all that have one left, those whose next group came before the others; or NULL. It is one that OCaml has not got, or if [that_wait] one that it was not asked
-   for, where there are any that wait. */
-static groups *earliest(groups *const *all, uint32_t n, int that_wait) {
-  groups *found = NULL;
-  uint64_t first = 0;
+uint32_t so_many_groups(const groups *g) { return g->count; }
+
+/* Only one of several knows. */
+static uint64_t first_row(const stand *s) { return ((const uint64_t *)s->of->firsts.at)[s->passed]; }
+static int is_earlier(const void *a, const void *b) { return first_row(a) < first_row(b); }
+
+static const record *next_group(sequence *of) {
+  tour *t = (tour *)of;
+  if (t->left == 0) return NULL;
+  stand s = t->all[0];
+  const chunk *c = &s.of->chunks[s.chunk];
+  if (s.at == c->used) { c = &s.of->chunks[++s.chunk]; s.at = 0; }
+  if (s.at == 0) s.at = BEFORE_RECORDS;
+  const record *r = (const record *)(c->at + s.at);
+  s.at += r->size;
+  s.passed++;
+  if (s.passed == s.of->count) s = t->all[--t->left];
+  if (t->left > 1) sink(t->all, t->left, sizeof s, &s, is_earlier);
+  else t->all[0] = s;
+  return r;
+}
+
+int begin_tour(tour *t, groups *const *all, uint32_t n, int for_firsts, arena **to) {
+  *t = (tour){ .groups = { next_group } };
+  if (!(t->all = allot(to, n * sizeof(stand)))) return 0;
   for (uint32_t i = 0; i < n; i++) {
     groups *g = all[i];
-    const uint32_t before = that_wait ? g->asked.groups : g->given.groups;
-    if (before == g->count || (that_wait && !g->is_waiting)) continue;
-    const uint64_t at = g->others ? ((const uint64_t *)g->firsts.at)[before] : 0;
-    if (!found || at < first) { found = g; first = at; }
+    stand s = { .of = g };
+    if (for_firsts) {
+      s = g->asked;
+      if (g->n_chunks > 0) g->asked = (stand){ g, g->count, g->n_chunks - 1, g->chunks[g->n_chunks - 1].used };
+      if (!g->is_waiting) continue;
+      s.of = g;
+      g->is_waiting = 0;
+    }
+    if (g->count > s.passed) rise(t->all, t->left++, sizeof s, &s, is_earlier);
   }
-  return found;
+  return 1;
 }
 
-int are_waiting(groups *const *all, uint32_t n) { return earliest(all, n, 1) != NULL; }
-
-/* None at all if many come one after the other that do not wait: then the next call goes on. */
-value list_waiting(groups *const *all, uint32_t n_all, const fold *folds) {
+/* It can be none, and there are more nevertheless: then the next call goes on. */
+value list_waiting(tour *t, groups *first, const fold *folds) {
   CAMLparam0();
   CAMLlocal3(documents, fields, of_one);
-  buffer *asked = &all[0]->waiting;
+  buffer *asked = &first->waiting;
   item found[GIVEN];
   uint32_t n = 0, steps = 0;
   size_t size = 0;
   asked->size = 0;
-  for (groups *g; n < GIVEN && size < BYTES && steps < STEPS && (g = earliest(all, n_all, 1)); steps++) {
+  for (const record *r; n < GIVEN && size < BYTES && steps < STEPS && (r = next_group(&t->groups)); steps++) {
     const size_t before = asked->size;
-    state *s = states_of(g, next_group(g, &g->asked));
-    for (uint32_t f = 0; f < g->n_folds; f++) {
-      if (g->folds[f].kind != FIRST || s[f].value.type != ODD) continue;
+    fold_state *s = states_of(r, first->n_by);
+    for (uint32_t f = 0; f < first->n_folds; f++) {
+      if (first->folds[f].kind != FIRST || s[f].value.type != ODD) continue;
       const waits w = { &s[f], f, n };
       if (!put(asked, &w, sizeof w)) caml_raise_out_of_memory();
       found[n] = (item){ .document = { s[f].value.size, (void *)s[f].value.at } };
@@ -538,37 +526,4 @@ int take_firsts(groups *first, value written) {
     if (w->of->value.type == ABSENT) w->of->value.type = NOTHING;
   }
   return 1;
-}
-
-/* One can be larger than a piece of the heap, so there is room for one part after the other. */
-value next_groups(groups *const *all, uint32_t n_all) {
-  CAMLparam0();
-  CAMLlocal3(list, keys, states);
-  const groups *g = all[0]; /* in all of them a record is made alike */
-  record *next[GIVEN];
-  uint32_t n = 0;
-  for (groups *from; n < GIVEN && (from = earliest(all, n_all, 0)); n++) next[n] = next_group(from, &from->given);
-  size_t left = n * (OF_GROUP + (size_t)g->n_by * OF_VALUE + (size_t)g->n_folds * OF_STATE);
-  heap h = { NULL, NULL, NULL };
-  list = Val_emptylist;
-  for (; n > 0; left -= OF_GROUP) {
-    record *r = next[--n];
-    state *s = states_of(g, r);
-    keys = states = Val_emptylist;
-    for (uint32_t f = g->n_folds; f-- > 0; left -= OF_STATE) {
-      room(&h, OF_STATE, left);
-      states = block2(&h, 0, g->folds[f].kind == TOTAL ? sum_of(&h, &s[f].total) : place_of(&h, in_place(&s[f].value)), states);
-    }
-    for (uint32_t k = g->n_by; k-- > 0; left -= OF_VALUE) {
-      room(&h, OF_VALUE, left);
-      keys = block2(&h, 0, place_of(&h, shown_key(r, &r->keys[k])), keys);
-    }
-    room(&h, OF_GROUP, left);
-    value one = block(&h, GROUP, 0);
-    Field(one, 0) = Val_long(r->documents);
-    Field(one, 1) = keys;
-    Field(one, 2) = states;
-    list = block2(&h, 0, one, list);
-  }
-  CAMLreturn(list);
 }

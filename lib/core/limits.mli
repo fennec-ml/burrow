@@ -27,3 +27,6 @@ val encode : way -> Bson.t -> string
 
 val encode_made : Bson.t -> string
 (** The bytes of one that is not kept, but was made by a stage or a projection. That can have 16 KB and 20 levels more. *)
+
+val check_made : int -> unit
+(** The same for one that has so many bytes already. *)

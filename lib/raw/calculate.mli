@@ -30,6 +30,10 @@ val give : ?times:int -> ?passing:bool -> t -> Raw.t list -> unit
     @param times for how many documents each of them stands, whose number is all that an output wants of them
     @param passing they are gone when the next ones come, as {!Columns.documents} are *)
 
+val take : t -> t -> unit
+(** [take t before] is the same with the documents that the groups of [before] become, without making more of them than somebody asks for. If [t] makes
+    groups these have all that is theirs then, and [before] can be closed; but [Rows], which can come from nowhere else, are where [before] has them. *)
+
 val arrived : t -> int
 (** How many documents have counted. *)
 
@@ -38,7 +42,11 @@ val odd : t -> int
 
 (** {2 What comes of it}
 
-    In the order in which the groups were found. Once, and before the transaction is over. *)
+    Once, whether it is {!take} or {!documents}, and before the transaction is over. *)
 
-val groups : t -> Query.Grouping.t -> Query.Calculation.output list -> Bson.t Seq.t
-val values : t -> Bson.t Seq.t
+val count : t -> int
+(** How many they are. *)
+
+val documents : t -> Raw.t list Seq.t
+(** Those that the groups become, in the order in which these were found, or that of the [Rows]: so many of them as can be read at once, which are gone when the
+    next ones come. *)

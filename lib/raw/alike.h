@@ -48,7 +48,7 @@ static inline int as_key(slot *s, value letters) {
     }
     case DECIMAL: decimal_as_key(s); return 1;
     case BOOL: s->whole = s->whole != 0; return 1;
-    case TIMESTAMP: s->whole = (int64_t)load64(s->at); return 1;
+    case TIMESTAMP: memcpy(&s->whole, s->at, 8); return 1;
     case UNDEFINED: s->type = NOTHING; s->whole = 0; return 1;
     case ABSENT: case NOTHING: case MIN_KEY: case MAX_KEY: s->whole = 0; return 1;
     case SYMBOL: s->type = STRING; return !letters;
@@ -65,17 +65,17 @@ static inline raw in_place(slot *s) {
   return (raw){ (bytes)&s->whole, s->size, s->type };
 }
 
-/* the value that such a key was made of, and it is none any more */
-static inline raw shown(slot *s) {
-  const uint8_t was = s->names;
-  switch (was) {
-    case MINUS_ZERO: *s = (slot){ .type = DOUBLE, .size = 8, .real = -0. }; break;
-    case NO_NUMBER: *s = (slot){ .type = DOUBLE, .size = 8, .whole = (int64_t)((uint64_t)s->size << 32) }; break;
-    case INT32: case INT64: if (s->type == DOUBLE) s->whole = (int64_t)s->real; s->type = was; break;
-    case TIMESTAMP: s->whole = (int64_t)little64((uint64_t)s->whole); return (raw){ (bytes)&s->whole, s->size, was };
-    default: s->type = was;
+/* The value that such a key was made of, for as long as the key stays where it is. */
+static inline slot shown(const slot *key) {
+  slot s = *key;
+  switch (key->names) {
+    case MINUS_ZERO: return (slot){ .type = DOUBLE, .size = 8, .real = -0. };
+    case NO_NUMBER: return (slot){ .type = DOUBLE, .size = 8, .whole = (int64_t)((uint64_t)key->size << 32) };
+    case INT32: case INT64: if (key->type == DOUBLE) s.whole = (int64_t)key->real; break;
+    case TIMESTAMP: s.at = (bytes)&key->whole;
   }
-  return in_place(s);
+  s.type = key->names;
+  return s;
 }
 
 /* Whether all of a key is in its slot, but for its type. What a decimal was that is one of these is still where that was. */

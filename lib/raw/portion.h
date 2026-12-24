@@ -24,6 +24,7 @@ typedef struct {
   uint8_t *needs; /* of each of these */
   const condition *condition; /* or NULL: every row counts */
   int whole;      /* somebody asks for the documents themselves */
+  int is_number;  /* nobody asks for more than how many rows count */
   int *by;        /* the rows that are grouped have their keys in these columns */
   uint32_t n_by;
   value elements; /* for a distinct, or 0: each value at this path is a row, with this one field, */
@@ -94,16 +95,20 @@ void forget_portion(portion *p);
 /* From now on it has the batches of this source; or documents, all of a scan or those that are given. */
 void read_from(portion *p, source *from);
 
-/* For whoever drives it: all is done, there is more to do, or OCaml is to say which of the doubted documents count, what the odd rows have, or what the keys of some
-   values are. The keys of one row can be larger than any document. A mistake that OCaml has come to before counts now, see many.h. Or it is to be grouped, and
-   then go on. */
-enum next { AT_END, MORE, IN_DOUBT, ODD_VALUES, UNWRITTEN, TOO_MUCH_FOR_ONE, WRONG, TO_GROUP };
+/* For whoever drives it: all is done, there is more to do, or OCaml is to say which of the doubted documents count, what the odd rows have, what the keys
+   of some values are, or what rows go by in an order. The keys of one row can be larger than any document. A mistake that OCaml has come to before counts
+   now, see many.h. Or it is to be grouped, and then go on. */
+enum next { AT_END, MORE, IN_DOUBT, ODD_VALUES, UNWRITTEN, UNSORTED, TOO_MUCH_FOR_ONE, WRONG, TO_GROUP };
 
 /* It goes on until somebody has to do something, or [*steps] are STEPS. What went wrong is in [rc]. */
 enum next bring_on(portion *p, value letters, size_t *steps, int *rc);
 void rows_are_grouped(portion *p);
+static inline void leave_others(portion *p) { p->stage = OVER; } /* nobody wants any more */
 
 /* ---- what only OCaml says ------------------------------------------------------------------------------------- */
+
+/* The documents of these rows, one after the other. Once they are so many that they are not to be read at once the others leave the rows. */
+value list_documents(portion *p, uint64_t *rows);
 
 /* the documents that are in doubt, and whether each of them counts */
 value list_doubted(portion *p);

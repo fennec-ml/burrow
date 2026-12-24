@@ -46,7 +46,7 @@ let near docs name =
   | Some (Array _ | Regex _) | None -> value (Random.int kinds)
   | Some v -> if Random.int 3 = 0 then value (Random.int kinds) else v
 
-let selector docs =
+let selector ?(fields = fields) docs =
   let condition name =
     let some () = near docs name in
     match Random.int 9 with
@@ -65,7 +65,7 @@ let selector docs =
   | 2 -> let name = pick fields in d [ ("$expr", d [ (pick [ "$gt"; "$eq"; "$lte"; "$ne" ], Bson.array [ Bson.str ("$" ^ name); d [ ("$literal", near docs name) ] ]) ]) ]
   | _ -> one ()
 
-let group () =
+let group ?(fields = fields) () =
   let field () = Bson.str ("$" ^ pick fields) in
   let id = match Random.int 6 with 0 -> Bson.Null | 1 | 2 -> d [ ("p", field ()); ("q", field ()) ] | _ -> field () in
   let of_what kind = if List.mem kind [ "$sum"; "$avg" ] || Random.int 6 > 0 then field () else Bson.str "$$ROOT" in

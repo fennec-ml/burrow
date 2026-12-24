@@ -72,13 +72,13 @@ let%test_unit "with decimals among them they come to the same digits" =
     let name, _, number = kinds.(Random.int (Array.length kinds)) in
     let numbers = Array.init (1 + Random.int 6) (fun _ -> number ()) and exact = Random_numbers.any_decimal () in
     let are_whole = Array.for_all (fun x -> Float.is_integer x && Float.abs x < 9e18) numbers in
-    let there = Query.Total.floats () and n = Array.length numbers in
-    Array.iter (Query.Total.add_float there) numbers;
-    let expected ~doubles = Query.Total.(sum (given there ~ints:(n - doubles) ~longs:0 ~doubles ~decimals:1 ~exact)) in
     let is are_doubles =
-      let expected = expected ~doubles:(if are_doubles then n else 0) in
+      let there = Query.Total.make () in
+      Array.iter (fun x -> Query.Total.add there (if are_doubles then Float x else Int64 (Int64.of_float x))) numbers;
+      Query.Total.add there (Decimal128 (Decimal.to_string exact));
+      let expected = Query.Total.sum there in
       if decimal_sum numbers are_doubles (bytes exact) <> bytes (Bson.decimal expected) then
-        fail (Printf.sprintf "%s, %d of them and %s: not %s" name n (Decimal.to_string exact) (Bson.to_string expected))
+        fail (Printf.sprintf "%s, %d of them and %s: not %s" name (Array.length numbers) (Decimal.to_string exact) (Bson.to_string expected))
     in
     is true;
     if are_whole then is false

@@ -29,6 +29,9 @@ val of_top : ?vars:Vars.t -> Bson.t -> t
 val fields : t -> (string * int) list
 (** Each field with 1 or -1. *)
 
+val paths : t -> Path.t list
+(** Those of the fields. *)
+
 val takes_all : t -> bool
 (** Whether there is no document that it refuses. One with two arrays can only be refused by two fields, and an ambiguous one by a
     number in a path. *)
