@@ -339,6 +339,21 @@ let%test_unit "a document comes once, also if some of its keys were cut" =
   beside_paths "a long value at another path" [ cut_behind; doc 3 [ ("a", i 1); ("b", d [ ("k", i 4) ]) ] ] [ "1"; "3" ];
   beside_paths "a long value before the path" [ cut_behind; cut_before ] [ "1"; "2" ]
 
+(* An answer for one key holds for those behind it that begin alike, but not for a key that was cut before the end of what is asked. All that are short
+   lie in one page with the first of those that were. *)
+let%test_unit "what is known of a short value is not said of a long one" =
+  let long k = s (String.make 1500 'm' ^ string_of_int k) in
+  let beside few =
+    let value k = if k < few then s "k" else if k < few + 5 then s "m" else long k in
+    with_docs (List.init 50 (fun k -> doc k [ ("a", i 1); ("b", value k) ])) (fun db c ->
+        index db c [ ("a", up); ("b", up) ];
+        for k = few + 5 to 49 do
+          let q = d [ ("a", d [ ("$gte", i 0) ]); ("b", d [ ("$in", l [ s "k"; long k ]) ]) ] in
+          check_eq (Printf.sprintf "%d, and the first %d" k few) ~show:string_of_int ~expected:(few + 1) ~got:(List.length (Engine.find db ~hint:"a_1_b_1" c q))
+        done)
+  in
+  List.iter beside [ 5; 10; 15; 20; 25 ]
+
 (* behind the back of the engine *)
 let damage dir f =
   let store = Store.open_ ~durability:No_sync dir in

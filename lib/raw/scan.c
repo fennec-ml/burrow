@@ -108,15 +108,26 @@ static uint32_t next_stride(const run *r, int far) { return far ? 1 : r->stride 
 
 /* Of the entries that were read, those that fit. If the last one does not, the next that does can be far, and is looked for. */
 static int fitting(scan *s, run *r, entry *read, uint32_t *n) {
-  uint32_t all = *n, kept = 0;
+  const uint32_t all = *n;
+  uint32_t kept = 0;
   int far = 0, rc = MDB_SUCCESS;
   enum answer fit = YES;
   border to;
-  MDB_val last = read[all - 1].key;
-  for (uint32_t i = 0; i < all; i++) {
-    if ((fit = fits_in(s, r, &read[i], &to)) == NO) continue;
-    if (fit == MAYBE) read[i].sure = 0;
-    read[kept++] = read[i];
+  const MDB_val last = read[all - 1].key;
+  for (uint32_t i = 0; i < all;) {
+    const MDB_val key = read[i].key;
+    fit = fits_in(s, r, &read[i], &to);
+    /* they are in their order, and so what holds for the last one does for those before it */
+    uint32_t same = i + 1;
+    if (same < all && holds(&s->asked, &to, &key, &read[same].key, r->backwards)) {
+      if (holds(&s->asked, &to, &key, &last, r->backwards)) same = all;
+      else while (holds(&s->asked, &to, &key, &read[++same].key, r->backwards));
+    }
+    if (fit == NO) i = same;
+    for (; i < same; i++) {
+      if (fit == MAYBE) read[i].sure = 0;
+      read[kept++] = read[i];
+    }
   }
   *n = kept;
   if (fit == NO && !to.unknown) rc = go_to(s, r, &last, to.shared, to.bound, &far);
