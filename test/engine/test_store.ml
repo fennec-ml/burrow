@@ -105,6 +105,25 @@ let%test_unit "a scan that is left early, or by an exception, leaves nothing ope
         try Store.read store (fun txn -> Seq.iter (fun _ -> raise Exit) (Store.entries_of txn t Store.everything)) with Exit -> ()
       done)
 
+(* Tables have numbers in the order in which they are opened. One that does not know the last of them would give its number to another. *)
+let%test_unit "who does not know all tables opens none" =
+  let dir = directory () in
+  let within f = let store = Store.open_ ~durability:No_sync dir in Fun.protect ~finally:(fun () -> Store.close store) (fun () -> f store) in
+  within (fun store -> write store (fun txn -> List.iter (fun name -> Store.put txn (Store.db txn name) "name" name) [ "a"; "b" ]));
+  within (fun store ->
+      let find name txn = Option.get (Store.existing txn name) in
+      let early = Store.begin_read store in
+      let a = write store (find "a") in
+      let refused what f = check_raises what (function Burrow_lmdb.Error _ -> true | _ -> false) f in
+      check "it does not" (not (Store.knows_tables early));
+      refused "and opens none" (fun () -> find "b" early);
+      Store.end_read store early;
+      let alone = Store.read store (find "b") in
+      refused "it was good for that one" (fun () -> Store.read store (fun txn -> Store.get txn alone "name"));
+      let b = Store.read store (fun txn -> let b = find "b" txn in Store.share_tables txn; b) in
+      let its table = Store.read store (fun txn -> Store.get txn table "name") in
+      check "each has its own" (its a = Some "a" && its b = Some "b"))
+
 let%test_unit "readers in several domains" =
   with_store (fun store ->
       let t = filled store in

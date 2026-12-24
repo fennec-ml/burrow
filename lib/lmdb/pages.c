@@ -316,6 +316,14 @@ int burrow_commit_child(MDB_txn *txn) {
   return rc;
 }
 
+int burrow_knows_tables(const MDB_txn *txn) { return txn->mt_numdbs >= txn->mt_env->me_numdbs; }
+
+int burrow_open_table(MDB_txn *txn, const char *name, int create, MDB_dbi *table) {
+  return burrow_knows_tables(txn) ? BURROW_WATCHED(txn, mdb_dbi_open(txn, name, create ? MDB_CREATE : 0, table)) : MDB_BAD_TXN;
+}
+
+void burrow_share_tables(MDB_txn *txn) { mdb_dbis_update(txn, 1); }
+
 int burrow_commit(MDB_txn *txn, uint64_t *id) {
   burrow_env *b = txn->mt_env->me_userctx;
   if (b->is_draft) { *id = 0; end_draft(txn); return EINVAL; }

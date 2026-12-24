@@ -150,23 +150,18 @@ let confirm t id =
 
 let needs_base t = t.observers > 0 && Option.is_none t.base
 
-let rec catch_up ?wait t ~refresh =
+let rec catch_up t ~newest =
   if Store.newest t.store <= t.last.id && not (needs_base t) then []
   else begin
-    let now = Snapshot.take ?wait t.store in
+    let now = newest () in
     let news =
       Fun.protect ~finally:(fun () -> Snapshot.release now) (fun () ->
-          if Snapshot.read now (Catalog.fresh t.catalog) then begin
-            locked t (fun () ->
-                if Snapshot.id now > t.last.id then Snapshot.read now (look_at t now) ()
-                else if Snapshot.id now = t.last.id && needs_base t then t.base <- Some (Snapshot.share now));
-            Some (confirm t (Snapshot.id now))
-          end
-          else None)
+          locked t (fun () ->
+              if Snapshot.id now > t.last.id then Snapshot.read now (look_at t now) ()
+              else if Snapshot.id now = t.last.id && needs_base t then t.base <- Some (Snapshot.share now));
+          confirm t (Snapshot.id now))
     in
-    match news with
-    | Some news -> if needs_base t then news @ catch_up ?wait t ~refresh else news
-    | None -> refresh (); catch_up ?wait t ~refresh
+    if needs_base t then news @ catch_up t ~newest else news
   end
 
 (* ---- the disk --------------------------------------------------------------------------------------------------- *)
@@ -190,7 +185,7 @@ let wait_for_disk t (place : Oplog.place) =
 
 (* ---- observing ------------------------------------------------------------------------------------------------ *)
 
-let observe t ~refresh = locked t (fun () -> t.observers <- t.observers + 1); catch_up t ~refresh
+let observe t ~newest = locked t (fun () -> t.observers <- t.observers + 1); catch_up t ~newest
 
 let read t f =
   let state = locked t (fun () -> Snapshot.share (Option.get t.base)) in

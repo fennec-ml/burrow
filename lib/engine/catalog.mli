@@ -169,8 +169,8 @@ val to_write : index -> Store.db
 val fresh : t -> _ Store.txn -> bool
 (** Whether the catalog is still as this one, or another process has changed it. *)
 
-val reload : t -> [ `W ] Store.txn -> unit
-(** The transaction has to be committed: the tables are opened in it. *)
+val reload : t -> _ Store.txn -> unit
+(** The tables are opened in this transaction, which has to {!Store.share_tables} then. *)
 
 val announce : t -> [ `W ] work -> unit
 (** Has the other processes do that. All here that changes the catalog does it. *)

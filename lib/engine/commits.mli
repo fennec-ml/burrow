@@ -9,7 +9,7 @@
       (* with the lock of whoever writes *)
       let known = Commits.add commits { id; place } touched in
       (* without it *)
-      let news = if known then Commits.confirm commits id else Commits.catch_up commits ~refresh in
+      let news = if known then Commits.confirm commits id else Commits.catch_up commits ~newest:(fun () -> Snapshot.take store) in
       List.iter Fanout.pump news
     ]} *)
 
@@ -30,10 +30,9 @@ val add : t -> state -> (Catalog.collection * Live.written list option) list -> 
 val confirm : t -> int -> news
 (** Waits until the transaction with this number is on the disk, and wakes those that wait for something in it. *)
 
-val catch_up : ?wait:bool -> t -> refresh:(unit -> unit) -> news
+val catch_up : t -> newest:(unit -> Snapshot.t) -> news
 (** Looks whether there is something that is not known here, and does the same for that.
-    @param wait see {!Store.begin_read}
-    @param refresh has the catalog read again, which another process has changed *)
+    @param newest the newest state, with the catalog in memory being the one that it has *)
 
 val sure : t -> state
 (** The last state that is on the disk and known here. *)
@@ -57,7 +56,7 @@ val wait_for_disk : t -> Oplog.place -> unit
 
 (** {2 Observing} *)
 
-val observe : t -> refresh:(unit -> unit) -> news
+val observe : t -> newest:(unit -> Snapshot.t) -> news
 (** Somebody does, from now on. *)
 
 val read : t -> ([ `R ] Store.txn -> 'a) -> 'a

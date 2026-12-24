@@ -10,11 +10,13 @@ let rec open_ ?log:new_with ~bell store =
   let all txn =
     let catalog = Catalog.open_ ~bell store txn in
     let log = Oplog.open_ ?new_with store txn in
-    match (catalog, log, Store.existing txn "_notes") with
+    let notes = Store.existing txn "_notes" in
+    Store.share_tables txn;
+    match (catalog, log, notes) with
     | Some catalog, Some log, Some notes -> Some { store; catalog; log; notes = Lazy.from_val notes }
     | _ -> None
   in
-  match Store.open_tables store all with
+  match Store.read store all with
   | Some t -> t
   | None ->
     Store.write store (fun txn -> Catalog.make txn; Oplog.make ?new_with store txn; ignore (Store.db txn "_notes"));

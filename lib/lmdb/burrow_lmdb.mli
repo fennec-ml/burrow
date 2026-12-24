@@ -98,7 +98,6 @@ external commit : txn -> int = "burrow_txn_commit"
 (** Its number, or 0 if it wrote nothing: then the next one has that number. The disk is not waited for. *)
 
 external commit_child : txn -> unit = "burrow_txn_commit_child"
-(** Or one that reads: the tables that it has opened are good for every transaction then. *)
 
 external abort : txn -> unit = "burrow_txn_abort"
 
@@ -106,7 +105,14 @@ external id : txn -> int = "burrow_txn_id"
 (** Of a write transaction its own number, one more than the last; of a read transaction that of the last it sees. *)
 
 external dbi_open : txn -> string -> create:bool -> dbi option = "burrow_dbi_open"
-(** Good for every transaction once this one is committed, and for none if it is not. *)
+(** Good for every transaction that begins once this one is committed, or has {!share}d it, and for none otherwise. One that does not {!knows_all} can open
+    none. *)
+
+external share : txn -> unit = "burrow_share" [@@noalloc]
+(** The tables that it has opened, which are on the disk already. *)
+
+external knows_all : txn -> bool = "burrow_knows_all" [@@noalloc]
+(** Whether no table was opened by another one since it began. *)
 
 external clear : txn -> dbi -> unit = "burrow_clear"
 external entries : txn -> dbi -> int = "burrow_entries"

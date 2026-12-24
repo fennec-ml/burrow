@@ -238,13 +238,19 @@ value burrow_txn_id(value txn) { return Val_long((intnat)mdb_txn_id(Txn_val(txn)
 /* ---- databases -------------------------------------------------------------- */
 
 value burrow_dbi_open(value v, value name, value create) {
-  MDB_txn *txn = Txn_val(v);
   MDB_dbi dbi;
-  int rc = BURROW_WATCHED(txn, mdb_dbi_open(txn, String_val(name), Bool_val(create) ? MDB_CREATE : 0, &dbi));
+  const int rc = burrow_open_table(Txn_val(v), String_val(name), Bool_val(create), &dbi);
   if (rc == MDB_NOTFOUND) return Val_none;
   check(rc);
   return caml_alloc_some(Val_int(dbi));
 }
+
+value burrow_share(value txn) {
+  burrow_share_tables(Txn_val(txn));
+  return Val_unit;
+}
+
+value burrow_knows_all(value txn) { return Val_bool(burrow_knows_tables(Txn_val(txn))); }
 
 value burrow_clear(value v, value dbi) {
   MDB_txn *txn = Txn_val(v);

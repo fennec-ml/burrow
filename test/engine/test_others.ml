@@ -50,11 +50,26 @@ let write dir what =
            if n mod 100 = 0 then ignore (Engine.insert_many db c (List.init 2000 (fun k -> d [ ("n", i (k mod 3)) ])))
          done
        | "holds it" ->
+         let fresh = Engine.collection db "new" in
+         index db fresh [ ("n", up) ];
+         ignore (Engine.insert db fresh (doc 1 [ ("n", i 1) ]));
          let tx = Engine.begin_txn db in
          ignore (Engine.insert db ~tx c (doc 2 []));
          make_file dir "held";
          wait_for_file ~patience:20. dir "enough";
          Engine.commit_txn db tx
+       | "never the same" ->
+         make_file dir "begun";
+         let rec go n =
+           if n < 100_000 && not (Sys.file_exists (Filename.concat dir "enough")) then begin
+             let c = Engine.collection db (Printf.sprintf "c%d" (n mod 5)) in
+             if n mod 2 = 0 then index db c [ ("n", up) ];
+             ignore (Engine.insert db c (doc n [ ("n", i (n mod 5)) ]));
+             if n mod 3 = 0 then Engine.drop_collection db (Printf.sprintf "c%d" ((n + 2) mod 5));
+             go (n + 1)
+           end
+         in
+         go 0
        | _ -> ());
       Engine.close db)
 
@@ -78,10 +93,14 @@ let spawn = again "other" child
 
 let with_other dir what f =
   let pid = spawn dir what in
-  f ();
+  (try f () with e -> Unix.kill pid Sys.sigkill; ignore (ended pid); raise e);
   check "it ended well" (Eio_unix.run_in_systhread (fun () -> ended pid) = WEXITED 0)
 
-(* ---- opening ------------------------------------------------------------------------------------------------------ *)
+let wait_until what f =
+  let limit = Unix.gettimeofday () +. patience in
+  while not (f ()) do if Unix.gettimeofday () > limit then fail ("it takes too long: " ^ what); Eio_unix.sleep 0.001 done
+
+(* ---- who waits for it --------------------------------------------------------------------------------------------- *)
 
 let%test_unit "whoever opens it does not wait for who is writing" =
   let dir = directory () in
@@ -93,6 +112,60 @@ let%test_unit "whoever opens it does not wait for who is writing" =
           using ~dir ~sw (fun db -> check_ids "what was there before" [ "1" ] (there db));
           make_file dir "enough"));
   with_db ~dir (fun db -> check_ids "and then all" [ "1"; "2" ] (there db))
+
+let%test_unit "nor does who reads what it has made before" =
+  let dir = directory () in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" and heard = ref 0 in
+      ignore (Engine.insert db c (doc 1 []));
+      Eio.Switch.run (fun sw ->
+          with_other dir "holds it" (fun () ->
+              wait_for_file dir "held";
+              let fresh = Engine.collection db "new" in
+              (* it began to wait before that was known here *)
+              let written = Eio.Fiber.fork_promise ~sw (fun () -> Engine.insert db fresh (doc 2 [ ("n", i 2) ])) in
+              check_ids "in a collection that is new here" [ "1" ] (Engine.find db fresh (d [ ("n", i 1) ]));
+              check "and its index" (Engine.index_names fresh = [ "n_1" ]);
+              let snapshot = Engine.begin_txn ~snapshot:true db in
+              check_ids "in a snapshot" [ "1" ] (Engine.find db ~tx:snapshot fresh all);
+              Engine.abort_txn db snapshot;
+              let added _ _ = incr heard and nothing _ = () in
+              let stop = Engine.observe db fresh (Backend.query ()) (Observer.by_fields ~added ~changed:(fun _ _ _ -> ()) ~removed:nothing) in
+              check_eq "an observer" ~show:string_of_int ~expected:1 ~got:!heard;
+              check_ids "that one is still at it" [ "1" ] (Engine.find db c all);
+              check "and who writes waits" (not (Eio.Promise.is_resolved written));
+              make_file dir "enough";
+              ignore (Eio.Promise.await_exn written);
+              check_ids "then it is written where that was made" [ "2" ] (Engine.find db fresh (d [ ("n", i 2) ]));
+              wait_until "to hear of it" (fun () -> !heard = 2);
+              stop ()));
+      check_ids "and all of the other one is there" [ "1"; "2" ] (Engine.find db c all))
+
+(* Until the next transaction begins the catalog is another one again. *)
+let%test_unit "whoever reads or writes comes to an end though the catalog never stands still" =
+  let dir = directory () in
+  with_db ~dir (fun db ->
+      let its = Array.init 5 (fun k -> Engine.collection db (Printf.sprintf "c%d" k)) and mine = Engine.collection db "mine" in
+      let rec look ?(turn = 0) () =
+        if turn < 400 then begin
+          let k = turn mod 5 in
+          let there = Engine.find db its.(k) (if turn mod 2 = 0 then all else d [ ("n", i k) ]) in
+          check "each document is in its own collection" (List.for_all (fun doc -> Bson.get_int doc "n" = Some k) there);
+          look ~turn:(turn + 1) ()
+        end
+      in
+      with_other dir "never the same" (fun () ->
+          wait_for_file dir "begun";
+          let others = List.init 2 (fun _ -> Domain.spawn (fun () -> look ())) in
+          for n = 1 to 100 do
+            ignore (Engine.insert db mine (doc n []));
+            if n mod 10 = 0 then ignore (Engine.insert db (Engine.collection db (Printf.sprintf "mine%d" n)) (doc n []))
+          done;
+          look ();
+          Eio_unix.run_in_systhread (fun () -> List.iter Domain.join others);
+          make_file dir "enough");
+      check_eq "all of it is there" ~show:string_of_int ~expected:100 ~got:(Engine.count db mine all);
+      for n = 1 to 10 do check_ids "and there" [ string_of_int (10 * n) ] (Engine.find db (Engine.collection db (Printf.sprintf "mine%d" (10 * n))) all) done)
 
 let%test_unit "two who are about to make it at the same moment have one in common" =
   let dir = directory () in
@@ -110,10 +183,6 @@ let%test_unit "two who are about to make it at the same moment have one in commo
       check_eq "that is in the log, and the collection" ~show:string_of_int ~expected:3 ~got:(List.length (tail db)))
 
 (* ---- what is heard here ---------------------------------------------------------------------------------------- *)
-
-let wait_until what f =
-  let limit = Unix.gettimeofday () +. patience in
-  while not (f ()) do if Unix.gettimeofday () > limit then fail ("it takes too long: " ^ what); Eio_unix.sleep 0.001 done
 
 let%test_unit "observers hear of each step" =
   let dir = directory () in

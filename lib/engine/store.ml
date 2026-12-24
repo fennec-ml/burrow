@@ -194,12 +194,6 @@ let read t f =
   let txn = fresh (with_a_place reading t) in
   match f txn with x -> recycle t txn; x | exception e -> recycle t txn; raise e
 
-let open_tables t f =
-  let txn = fresh (with_a_place reading t) in
-  match f txn with
-  | x -> end_ txn; L.commit_child txn.raw; leave t; x
-  | exception e -> recycle t txn; raise e
-
 let held = Raw.held
 
 type usage = { used_bytes : int64; free_bytes : int64; map_bytes : int64; disk_bytes : int64; disk_free_bytes : int64 }
@@ -274,6 +268,8 @@ let table txn name ~create =
   with L.Error (n, _) when n = L.tables_full -> Query.Refused.refuse 264 "there is no room for another collection or index in this database (max_dbs)"
 
 let existing txn name = table txn name ~create:false
+let share_tables txn = L.share txn.raw
+let knows_tables txn = L.knows_all txn.raw
 let db txn name = Option.get (table txn name ~create:true)
 let entries txn db = L.entries txn.raw db
 let bytes txn db = L.bytes txn.raw db

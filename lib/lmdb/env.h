@@ -153,6 +153,12 @@ int burrow_commit_child(MDB_txn *);
 /* any transaction, also one that reads, or a child */
 void burrow_abort(MDB_txn *);
 
+/* Here they are open for this transaction alone until it is committed, or it shares them. If others were opened since it began it does not know all of
+   them, and opens none (MDB_BAD_TXN): it would give the number of one of those to another. */
+int burrow_open_table(MDB_txn *, const char *name, int create, MDB_dbi *);
+void burrow_share_tables(MDB_txn *);
+int burrow_knows_tables(const MDB_txn *);
+
 /* A transaction that reads, new or used again. */
 int burrow_begin_read(burrow_env *, MDB_txn **);
 

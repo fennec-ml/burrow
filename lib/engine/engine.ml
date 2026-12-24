@@ -29,6 +29,7 @@ type t = {
   mutable seen : int; (* the last transaction whose catalog is known to be this one *)
   mutable elsewhere : int; (* and the last that another process has written *)
   turn : int Atomic.t; (* odd while the catalog in memory changes, see [reading] *)
+  keeper : [ `Nobody | `Writer | `Reader ] Atomic.t; (* who may change that, and open tables, see [known_since] *)
   commits : Commits.t;
   others : Others.t;
   bell : Bell.t; (* when anything was written *)
@@ -58,16 +59,52 @@ let changing t f =
   Atomic.incr t.turn;
   Fun.protect f ~finally:(fun () -> Atomic.incr t.turn)
 
+let is_still t turn = turn land 1 = 0 && Atomic.get t.turn = turn
+
+(* Another process has changed the catalog. It is read by the transaction that meets this first, and not by one of its own: when that is over, it may have
+   changed again. *)
+let read_anew t txn = changing t (fun () -> Catalog.reload t.catalog txn; Oplog.reload t.log txn; Store.share_tables txn)
+
+(* The turn from which on the catalog in memory is the one of this transaction, which has begun after [turn]. -1 if somebody else is just changing it, or has
+   done so since: this transaction does not know the tables then that were opened for that. Another one has to look, in a moment. *)
+let known_since t turn txn =
+  if Store.id txn = t.seen || Catalog.fresh t.catalog txn then turn
+  else if not (Atomic.compare_and_set t.keeper `Nobody `Reader) then -1
+  else
+    Fun.protect ~finally:(fun () -> Atomic.set t.keeper `Nobody) (fun () -> if is_still t turn then begin read_anew t txn; turn + 2 end else -1)
+
+let let_go t = if Atomic.get t.keeper = `Writer then Atomic.set t.keeper `Nobody
+let unlock t = let_go t; Eio.Mutex.unlock t.lock
+
+(* With the lock, and until that is given back nobody else changes what is in memory. A reader still may as long as another process is waited for. *)
 let rec begin_ t =
+  let_go t;
   let txn = Store.begin_write t.store in
-  if Store.id txn > t.seen + 1 then t.elsewhere <- Store.id txn - 1;
   match
-    if Store.id txn = t.seen + 1 || Catalog.fresh t.catalog txn then Some (Catalog.work ~log:(Oplog.added t.log txn) txn)
-    else begin changing t (fun () -> Catalog.reload t.catalog txn; Oplog.reload t.log txn); None end
+    (* that is a reader, and soon done *)
+    while not (Atomic.compare_and_set t.keeper `Nobody `Writer) do Waiting.a_moment () done;
+    if Store.id txn > t.seen + 1 then t.elsewhere <- Store.id txn - 1;
+    if Store.knows_tables txn then begin
+      if not (Store.id txn = t.seen + 1 || Catalog.fresh t.catalog txn) then read_anew t txn;
+      Some (Catalog.work ~log:(Oplog.added t.log txn) txn)
+    end
+    else None
   with
   | Some work -> work
-  | None -> ignore (Store.commit txn); begin_ t
+  | None -> Store.abort txn; begin_ t
   | exception e -> Store.abort txn; raise e
+
+(* the newest state, and from which turn on the catalog in memory is the one that it has *)
+let rec begin_reading t begin_ ~read ~end_ =
+  let turn = Atomic.get t.turn in
+  let it = begin_ () in
+  match read it (known_since t turn) with
+  | turn when is_still t turn -> (it, turn)
+  | exception e -> end_ it; raise e
+  | _ -> end_ it; Waiting.a_moment (); begin_reading t begin_ ~read ~end_
+
+let begin_state t take = fst (begin_reading t take ~read:Snapshot.read ~end_:Snapshot.release)
+let newest ?wait t () = begin_state t (fun () -> Snapshot.take ?wait t.store)
 
 let give_up (w : Write.work) =
   List.iter (fun undo -> undo ()) w.undo;
@@ -123,8 +160,7 @@ let tell t news = if news <> [] then beside t (fun () -> List.iter Fanout.pump n
    cannot be looked at what it has changed, for want of memory or of a place among the readers, is not told to whoever wrote it. *)
 let after t { id; known; _ } =
   if id > 0 then begin
-    let refresh () = lock t; Fun.protect (fun () -> give_up (begin_ t)) ~finally:(fun () -> Eio.Mutex.unlock t.lock) in
-    let look ?wait () = tell t (Commits.catch_up t.commits ?wait ~refresh) in
+    let look ?wait () = tell t (Commits.catch_up t.commits ~newest:(newest ?wait t)) in
     if not known then (try look ~wait:false () with _ -> beside t look);
     tell t (Commits.confirm t.commits id);
     Store.ring t.store
@@ -190,8 +226,7 @@ let run_alone t (Job { body; reply; _ }) =
 let rec run t jobs =
   match
     let ((committed, _, _) as result) =
-      Fun.protect ~finally:(fun () -> Eio.Mutex.unlock t.lock) (fun () ->
-          match jobs with [ job ] -> run_alone t job | _ -> run_together t ~how:beside jobs)
+      Fun.protect ~finally:(fun () -> unlock t) (fun () -> match jobs with [ job ] -> run_alone t job | _ -> run_together t ~how:beside jobs)
     in
     Option.iter (after t) committed;
     result
@@ -342,23 +377,12 @@ let begin_writing t ~awaited =
     let it = { work; within = t; awaited; uses = 0 } in
     t.held <- Some { it; since = Unix.gettimeofday (); by = this_thread () };
     Writing it
-  | exception e -> Eio.Mutex.unlock t.lock; raise e
+  | exception e -> unlock t; raise e
 
-(* The catalog in memory has to be the one on disk, as in [reading]. *)
-let rec begin_reading t begin_ ~read ~end_ =
-  if Atomic.get t.closed then raise Closed;
-  let turn = Atomic.get t.turn in
-  let it = begin_ t.store in
-  match turn land 1 = 0 && read it (fun txn -> Store.id txn = t.seen || Catalog.fresh t.catalog txn) with
-  | true when Atomic.get t.turn = turn -> (it, turn)
-  | exception e -> end_ it; raise e
-  | _ ->
-    end_ it;
-    if Atomic.get t.turn = turn then submit t ~alone:true ignore else Domain.cpu_relax ();
-    begin_reading t begin_ ~read ~end_
+let store t = if Atomic.get t.closed then raise Closed else t.store
 
 let begin_snapshot t =
-  let at, turn = begin_reading t (fun store -> Store.begin_read store) ~read:(fun txn look -> look txn) ~end_:(Store.end_read t.store) in
+  let at, turn = begin_reading t (fun () -> Store.begin_read (store t)) ~read:( |> ) ~end_:(Store.end_read t.store) in
   Reading { at; turn }
 
 let begin_txn ?(snapshot = false) ?(awaited = false) t = if snapshot then begin_snapshot t else begin_writing t ~awaited
@@ -366,7 +390,7 @@ let begin_txn ?(snapshot = false) ?(awaited = false) t = if snapshot then begin_
 (* a large one waits while it is written, and is not given up any more *)
 let end_txn t f =
   t.held <- None;
-  Fun.protect f ~finally:(fun () -> Eio.Mutex.unlock t.lock)
+  Fun.protect f ~finally:(fun () -> unlock t)
 
 let commit_txn t ?by = function
   | Writing it ->
@@ -432,7 +456,7 @@ let commit_all ?by works =
 let in_order ts = List.sort_uniq (fun a b -> String.compare (Store.dir a.store) (Store.dir b.store)) ts
 
 let write_into ts ?by ?(pace = ignore) ?(seen = ignore) f =
-  let rec locking f = function [] -> f () | t :: rest -> lock t; Fun.protect ~finally:(fun () -> Eio.Mutex.unlock t.lock) (fun () -> locking f rest) in
+  let rec locking f = function [] -> f () | t :: rest -> lock t; Fun.protect ~finally:(fun () -> unlock t) (fun () -> locking f rest) in
   let each = in_order ts and works = ref [] in
   let body () =
     pace ();
@@ -459,8 +483,8 @@ let newest_state t =
   match Option.bind (Atomic.get t.latest) (fun state -> if is_newest state then Snapshot.share_if_used state else None) with
   | Some state -> state
   | None ->
-    let take store = let state = Snapshot.take store ~over:(fun () -> Atomic.decr t.states) in Atomic.incr t.states; state in
-    let state, _ = begin_reading t take ~read:Snapshot.read ~end_:Snapshot.release in
+    let take () = let state = Snapshot.take (store t) ~over:(fun () -> Atomic.decr t.states) in Atomic.incr t.states; state in
+    let state = begin_state t take in
     Atomic.set t.latest (Some state);
     state
 
@@ -521,22 +545,20 @@ let holders t names =
 let rec within t ~using f =
   if Atomic.get t.closed then raise Closed;
   let turn = Atomic.get t.turn in
-  let undisturbed () = turn land 1 = 0 && Atomic.get t.turn = turn in
-  let once txn = if Store.id txn = t.seen || Catalog.fresh t.catalog txn then Some (f (Catalog.work (txn : [ `R ] Store.txn :> [ `R | `W ] Store.txn))) else None in
-  match if undisturbed () then using once else None with
-  | Some x when undisturbed () -> x
-  | exception e when undisturbed () -> raise e
-  | _ when not (undisturbed ()) -> Domain.cpu_relax (); within t ~using f
-  | exception _ | Some _ -> within t ~using f
-  | None ->
-    (* another process changed the catalog, which the next write transaction reads again *)
-    submit t ~alone:true ignore;
-    within t ~using f
+  let once txn =
+    let turn = known_since t turn txn in
+    if not (is_still t turn) then None
+    else
+      match f (Catalog.work (txn : [ `R ] Store.txn :> [ `R | `W ] Store.txn)) with
+      | x -> if is_still t turn then Some x else None
+      | exception e -> if is_still t turn then raise e else None
+  in
+  match using once with Some x -> x | None -> Waiting.a_moment (); within t ~using f
 
 (* What the catalog says alone needs no transaction if nobody has written since the last one that is known here, as is nearly always so. *)
 let at_hand t look =
   let turn = Atomic.get t.turn and is_own = Option.is_some t.draft in
-  let undisturbed () = is_own || (turn land 1 = 0 && Atomic.get t.turn = turn) in
+  let undisturbed () = is_own || is_still t turn in
   match if undisturbed () && (is_own || Store.newest t.store = t.seen) then Some (look ()) else None with
   | found -> if undisturbed () then found else None
   | exception e -> if undisturbed () then raise e else None
@@ -847,8 +869,7 @@ let on_scan = Way.on_scan
 
 (* ---- waiting for more ----------------------------------------------------------------------------------------- *)
 
-let store t = if Atomic.get t.closed then raise Closed else t.store
-let catch_up t = ignore (store t); tell t (Commits.catch_up t.commits ~refresh:(fun () -> submit t ~alone:true ignore))
+let catch_up t = ignore (store t); tell t (Commits.catch_up t.commits ~newest:(newest t))
 
 let listening t f = ignore (store t); Others.waiting t.others (fun () -> catch_up t; f ())
 
@@ -864,7 +885,7 @@ let while_observed t (c : collection) begin_ =
   let leave () = if not (Atomic.exchange over true) then begin Commits.leave t.commits c; Others.leave t.others end in
   ignore (store t);
   Others.listen t.others;
-  tell t (Commits.observe t.commits ~refresh:(fun () -> submit t ~alone:true ignore));
+  tell t (Commits.observe t.commits ~newest:(newest t));
   match begin_ () with
   | stop -> fun () -> stop (); leave ()
   | exception e -> leave (); raise e
@@ -1324,7 +1345,8 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
     let t =
       { name = Option.value ~default:(Filename.basename dir) name; store; catalog; log; write;
         most = query_limit; sw; domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0; queue = Eio.Stream.create 4096;
-        closed = Atomic.make false; ended; at_the_end = Eio.Switch.null_hook; crowded = false; at_once = 0; seen; elsewhere = 0; turn = Atomic.make 0; commits;
+        closed = Atomic.make false; ended; at_the_end = Eio.Switch.null_hook; crowded = false; at_once = 0; seen; elsewhere = 0; turn = Atomic.make 0;
+        keeper = Atomic.make `Nobody; commits;
         others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; builds = Atomic.make []; expiring = false; passes = 0; expired = 0;
         claims = Claims.none (); drafts = Atomic.make []; latest = Atomic.make None; states = Atomic.make 0; draft = None }
     in
