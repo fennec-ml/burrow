@@ -186,8 +186,9 @@ int burrow_state_look(int data, size_t most);
 /* What these transactions of several databases have written is there from now on, in all of them, or it is in none. Each only has to be committed, and if
    this process cannot do that any more, another one does. After a power failure it is in all of them or in none, too. No other commit has this name. If
    something comes back, all of them are over, and nothing has happened. If nobody can say whether the disk has it, nothing comes back, but those that are to
-   be safe have failed then: see [burrow_syncer_wait]. The list may have another order afterwards. */
-int burrow_prepare(MDB_txn **, int n, const char *name);
+   be safe have failed then: see [burrow_syncer_wait]. The list may have another order afterwards. They are [apart] if they are on several disks: until each of
+   those that are to be safe has saved this by itself, it needs the disk of another one when it is opened. */
+int burrow_prepare(MDB_txn **, int n, const char *name, int *apart);
 
 /* Before somebody reads: what a process that was killed has left to do is done. */
 void burrow_put_in_place(burrow_env *);

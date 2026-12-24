@@ -99,8 +99,8 @@ For that all of it goes to the disk in this order: the pages and the notes, then
 that is needed, and nobody waits until any of it is there. If the power fails before the disk has the decision, all of them are as they were, and that is
 what `Relaxed` allows. If one of them has saved this state, the disk has the decision, and the others have it by that. So with `Full` the commit waits until
 one of them is saved, and has to do so for no other that it has written to. One that it has only read is waited for as well: what it has read there can be from
-somebody who is still waiting for the disk. Two disks know nothing of the order of each other, so there it is waited for. And that is how Linux keeps any
-order: it waits.
+somebody who is still waiting for the disk. Two disks know nothing of the order of each other, so there it is waited for, and each database until it has this
+state on its own disk: it may be opened one day while the other disk is not there. And that is how Linux keeps any order: it waits.
 
 A disk can fail instead. If it refuses the pages or the notes, the commit is refused as well and has not happened. If it refuses the decision, that cannot
 be taken back, for the disk may have it after all: it holds as soon as it can be read, whatever the system has said when it was written. So the commit goes

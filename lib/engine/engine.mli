@@ -138,6 +138,7 @@ val verbatim : session -> (session -> 'a) -> 'a
 val in_all : t list -> ?by:Bson.t -> ((t -> session) -> 'a) -> 'a
 (** What the function writes is there in all of these databases from one moment on or, if it raises, in none, and neither the end of this process nor a
     power failure can part them. Meanwhile nobody else writes there. With [Full] all of it is on the disk when this returns, and what was read as well.
+    After a power failure each may ask another one about the last tenth of a second. So all of them have to be where they were when one is opened again.
     @param by as in {!commit_txn}. Then it has one time in all of their logs, and otherwise they come one after the other there, as they are given. *)
 
 val in_order : t list -> t list

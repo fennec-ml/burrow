@@ -89,10 +89,10 @@ external draft : env -> txn -> txn = "burrow_txn_draft"
 external drafted : txn -> int = "burrow_txn_drafted" [@@noalloc]
 (** The bytes of memory that it has for what it has written. *)
 
-external prepare : txn array -> string -> unit = "burrow_txn_prepare"
+external prepare : txn array -> string -> bool = "burrow_txn_prepare"
 (** What these have written, each into another database, is there from now on in all of them, or in none if this raises: then all are over. What is left is
     to {!commit} them one after the other, and if this process is killed before it could, another one does. A power failure leaves it in all of those that
-    are to be safe from that, or in none. The name must not be that of any other commit, ever. *)
+    are to be safe from that, or in none. The name must not be that of any other commit, ever. Says whether they are on several disks. *)
 
 external commit : txn -> int = "burrow_txn_commit"
 (** Its number, or 0 if it wrote nothing: then the next one has that number. The disk is not waited for. *)

@@ -294,13 +294,13 @@ static int safe_first(MDB_txn **txns, int n) {
   return safe;
 }
 
-/* What was made ready comes to the disk before the decision. What is on [another] disk has to be there by now. */
-static int send_first(MDB_txn **txns, int safe, int *another) {
+/* What was made ready comes to the disk before the decision. What is on another disk has to be there by now. */
+static int send_first(MDB_txn **txns, int safe, int *apart) {
   burrow_env *last = NULL;
   int rc = 0;
   for (int k = 0; k < safe && !rc; k++) {
     burrow_env *b = env_of(txns[k]);
-    if (are_apart(b->lmdb->me_fd, env_of(txns[0])->dir)) { rc = burrow_to_disk(b, b->lmdb->me_fd, burrow_disk_sync); *another = 1; continue; }
+    if (are_apart(b->lmdb->me_fd, env_of(txns[0])->dir)) { rc = burrow_to_disk(b, b->lmdb->me_fd, burrow_disk_sync); *apart = 1; continue; }
     if (last) rc = burrow_to_disk(last, last->lmdb->me_fd, burrow_disk_send);
     last = b;
   }
@@ -321,12 +321,13 @@ static void send_older(burrow_env *b) {
   if (read_note(data, next_place(b, 2), &n) && read_note(data, next_place(b, 0), &latest)) send_mark(b, &n, &latest);
 }
 
-int burrow_prepare(MDB_txn **txns, int n, const char *name) {
+int burrow_prepare(MDB_txn **txns, int n, const char *name, int *apart) {
   const int safe = safe_first(txns, n);
   const char *first = env_of(txns[0])->dir;
   const size_t parent = (size_t)(strrchr(first, '/') + 1 - first);
   char path[PATH_MAX], beside[PATH_MAX + 3];
-  int rc = 0, over = 0, last = 0, file = -1, names = -1, another = 0, lost = 0;
+  int rc = 0, over = 0, last = 0, file = -1, names = -1, lost = 0;
+  *apart = 0;
   if (snprintf(path, sizeof path, "%s/commit-%s", first, name) >= (int)sizeof path) rc = ENAMETOOLONG;
   snprintf(beside, sizeof beside, "../%s", path + parent);
   for (int k = 0; k < n && !rc; k++) {
@@ -335,7 +336,7 @@ int burrow_prepare(MDB_txn **txns, int n, const char *name) {
     const int is_beside = strncmp(dir, first, parent) == 0 && !strchr(dir + parent, '/');
     rc = make_ready(txns[last = k], k == 0 ? path + strlen(first) + 1 : is_beside ? beside : path, (uint64_t)k, &over);
   }
-  if (!rc) rc = send_first(txns, safe, &another);
+  if (!rc) rc = send_first(txns, safe, apart);
   for (int k = 0; k < n && !rc; k++) rc = leave_older(env_of(txns[k]));
   for (int k = 0; k < safe && !rc; k++) send_older(env_of(txns[k]));
   if (!rc && safe) rc = open_names(path, &names);
@@ -355,7 +356,7 @@ int burrow_prepare(MDB_txn **txns, int n, const char *name) {
     return rc;
   }
   /* from here on there is no way back */
-  if (safe) rc = send(file, names, another);
+  if (safe) rc = send(file, names, *apart);
   if (rc) lost = rc;
   close(file);
   for (int k = 0; lost && k < safe; k++) burrow_syncer_fail(env_of(txns[k]), lost);

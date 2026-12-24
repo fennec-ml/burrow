@@ -203,14 +203,15 @@ value burrow_txn_prepare(value v, value of) {
   const int n = (int)Wosize_val(v);
   MDB_txn **txns = caml_stat_alloc((size_t)n * sizeof *txns);
   char *name = caml_stat_strdup(String_val(of));
+  int apart;
   for (int k = 0; k < n; k++) txns[k] = Txn_val(Field(v, k));
   caml_enter_blocking_section();
-  int rc = burrow_prepare(txns, n, name);
+  int rc = burrow_prepare(txns, n, name, &apart);
   caml_leave_blocking_section();
   caml_stat_free(name);
   caml_stat_free(txns);
   check(rc);
-  return Val_unit;
+  return Val_bool(apart);
 }
 
 value burrow_txn_commit(value v) {

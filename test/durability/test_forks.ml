@@ -251,7 +251,7 @@ let%test_unit "what its parent is in the middle of goes on" =
   let child () =
     List.iter
       (fun (what, f) -> check what (is_closed f))
-      [ ("it commits nothing", fun () -> ignore (Store.commit writing)); ("nor together with others", fun () -> Store.decide [ (store, writing) ]);
+      [ ("it commits nothing", fun () -> ignore (Store.commit writing)); ("nor together with others", fun () -> ignore (Store.decide [ (store, writing) ]));
         ("it writes nothing", fun () -> ignore (Store.begin_write store)); ("and has nothing to save", fun () -> Store.sync store) ];
     Store.abort writing;
     Store.end_read store reading;

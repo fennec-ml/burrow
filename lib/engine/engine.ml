@@ -443,7 +443,7 @@ let seal_all ?by works =
 
 (* [read]: the states of those in which nothing was written. [lost]: those that could not be put in place though it is decided. Whoever writes there next does
    that. *)
-type outcome = { there : (t * committed) list; read : (t * int) list; lost : (t * exn) list }
+type outcome = { there : (t * committed) list; read : (t * int) list; lost : (t * exn) list; apart : bool (* on several disks *) }
 
 (* All of these are over then. *)
 let commit_all works =
@@ -452,24 +452,24 @@ let commit_all works =
   let read = List.map (fun (t, (w : Write.work)) -> (t, Store.id w.txn - 1)) others in
   List.iter (fun (_, w) -> give_up w) others;
   match written with
-  | [] -> { there = []; read; lost = [] }
-  | [ (t, w) ] -> { there = [ (t, commit t w) ]; read; lost = [] }
+  | [] -> { there = []; read; lost = []; apart = false }
+  | [ (t, w) ] -> { there = [ (t, commit t w) ]; read; lost = []; apart = false }
   | _ -> (
     let decided () =
       let places = List.map (fun (t, w) -> close t w) written in
-      Store.decide (List.map (fun (t, (w : Write.work)) -> (t.store, w.txn)) written);
-      List.combine written places
+      let apart = Store.decide (List.map (fun (t, (w : Write.work)) -> (t.store, w.txn)) written) in
+      (apart, List.combine written places)
     in
     let put_in_place ((t, (w : Write.work)), place) =
       match Store.commit w.txn with id -> Either.Left (t, seen t w place id) | exception e -> give_up w; Right (t, e)
     in
     match decided () with
     | exception e -> List.iter (fun (_, w) -> give_up w) written; raise e
-    | all ->
+    | apart, all ->
       let one_passes, passing = passing () in
       let put_all () = Fun.protect (fun () -> List.partition_map put_in_place all) ~finally:(fun () -> Atomic.incr passing) in
       let there, lost = Mutex.protect one_passes (fun () -> Atomic.incr passing; put_all ()) in
-      { there; read; lost })
+      { there; read; lost; apart })
 
 let in_order ts = List.sort_uniq (fun a b -> String.compare (Store.dir a.store) (Store.dir b.store)) ts
 
@@ -489,14 +489,14 @@ let at_once ts f =
   | exception e -> List.iter (fun (_, w) -> give_up w) !works; raise e
   | v -> (v, Eio.Cancel.protect (fun () -> commit_all (its ts !works)))
 
-(* Of those that were written, one that wants to wait for the disk does it for all. What was only read can be from somebody who is still waiting for the disk,
-   and is not to be lost if what was made of it is not. If the disk fails in one of them, the news of the others are told all the same. Gives where it has
-   failed, and the latest time. *)
-let told { there; read; lost } =
+(* Of those that were written, one that wants to wait for the disk does it for all, unless they are on several. What was only read can be from somebody who is
+   still waiting for the disk, and is not to be lost if what was made of it is not. If the disk fails in one of them, the news of the others are told all the
+   same. Gives where it has failed, and the latest time. *)
+let told { there; read; lost; apart } =
   let waits, others = List.partition (fun (t, _) -> Store.durability t.store = Full) there in
   let failed = ref (List.map (fun (t, e) -> (t, Store.Disk_failed (Printexc.to_string e))) lost) in
   let or_failed f (t, it) = try f t it with e -> failed := (t, e) :: !failed in
-  let for_all others t it = after t it; List.iter (fun (t, it) -> Store.is_there t.store it.id) others in
+  let for_all others t it = after t it; if not apart then List.iter (fun (t, it) -> Store.is_there t.store it.id) others in
   Eio.Cancel.protect (fun () ->
       (match waits with first :: rest -> or_failed (for_all rest) first; List.iter (or_failed after) rest | [] -> ());
       List.iter (or_failed after) others;

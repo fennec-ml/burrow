@@ -66,10 +66,18 @@ let end_with_parent () =
   let parent = Unix.getppid () in
   ignore (Thread.create (fun () -> while Unix.getppid () = parent do Unix.sleepf 0.1 done; Unix._exit 3) ())
 
+(* one commit in both that is said to be safe, and nothing after it *)
+let commit_in_two sw dir =
+  let open_one name = Engine.open_ ~sw ~durability:Full (Filename.concat dir name) in
+  let dbs = List.map open_one [ "one/db"; "two/db" ] in
+  Engine.in_all dbs (fun session -> List.iter (fun db -> ignore (Engine.insert db ~tx:(session db) (Engine.collection db "t") (d [ ("_id", i 1) ]))) dbs);
+  Unix.kill (Unix.getpid ()) Sys.sigkill
+
 let child dir what =
   end_with_parent ();
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
+  if what = "commits in two" then commit_in_two sw dir;
   let durability = match what with "full" -> Store.Full | "none" -> No_sync | _ -> Relaxed in
   let db = Engine.open_ ~sw ~durability dir in
   Engine.keep_log db (Some Oplog.usual);
@@ -203,22 +211,36 @@ let give_the_first_pages dir =
   ignore (Unix.write file pages 0 8192);
   Unix.close file
 
+let make_disk image = call hdiutil [ "create"; "-quiet"; "-size"; "50m"; "-fs"; "APFS"; "-type"; "SPARSE"; image ]
+
+let has_first db =
+  let _, found = Whole.check db in
+  List.exists (fun doc -> Bson.get doc "_id" = Some (i 1)) (Option.value ~default:[] (List.assoc_opt "t" found))
+
 let%test_unit "a disk was pulled out, and is back" =
   if Sys.file_exists hdiutil then begin
-    let dir = directory () in
-    let at = Filename.concat dir in
+    let at = Filename.concat (directory ()) in
     let place = at "disk" and image = at "all.sparseimage" and pulled_out = at "pulled out.sparseimage" in
     let db = Filename.concat place "db" in
     Unix.mkdir place 0o700;
-    call hdiutil [ "create"; "-quiet"; "-size"; "50m"; "-fs"; "APFS"; "-type"; "SPARSE"; image ];
+    make_disk image;
     with_disk image place (fun () ->
         ignore (ended (spawn db "saves one of two"));
         give_the_first_pages db;
         call "/bin/cp" [ "-c"; image; pulled_out ]);
-    with_disk pulled_out place (fun () ->
-        let _, found = Whole.check db in
-        let ids = List.map (fun doc -> Bson.get doc "_id") (List.assoc "t" found) in
-        check "what was saved is there" (List.mem (Some (i 1)) ids))
+    with_disk pulled_out place (fun () -> check "what was saved is there" (has_first db))
+  end
+
+let%test_unit "of two disks with one commit only one is back" =
+  if Sys.file_exists hdiutil then begin
+    let dir = directory () in
+    let at = Filename.concat dir in
+    let on name f = with_disk (at (name ^ ".sparseimage")) (at name) f in
+    let make name = Unix.mkdir (at name) 0o700; make_disk (at (name ^ ".sparseimage")) in
+    List.iter make [ "one"; "two" ];
+    on "one" (fun () -> on "two" (fun () -> ignore (ended (spawn dir "commits in two"))));
+    on "two" (fun () -> check "it is there without the other one" (has_first (at "two/db")));
+    on "one" (fun () -> check "and there as well" (has_first (at "one/db")))
   end
 
 let () =

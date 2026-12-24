@@ -174,10 +174,13 @@ val writes : _ txn -> int
 val commit : [ `W ] txn -> int
 (** From now on everybody sees it, but see {!confirm}. Gives its number, or 0 if it wrote nothing and leaves it to the next. *)
 
-val decide : (t * [ `W ] txn) list -> unit
+val decide : (t * [ `W ] txn) list -> bool
 (** What these have written, each into a database of its own, is there from now on in all of them, whatever becomes of this process, or in none if it raises.
     A power failure leaves it in all of them or in none, too: so if one of them has it on the disk, it {!is_there} in all. What is left to do is to
-    {!commit} each. Who reads meanwhile sees some of them as they were. *)
+    {!commit} each. Who reads meanwhile sees some of them as they were.
+
+    If this is true they are on several disks. One of them may be opened one day while the disk of another one is not there, so then each {!is_there} only when it
+    has this on its own disk. *)
 
 val abort : [ `W ] txn -> unit
 (** As {!end_read}. *)
