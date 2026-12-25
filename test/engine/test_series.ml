@@ -348,3 +348,8 @@ let%test_unit "a bucket that is damaged says so" =
   let read ~least ~greatest = Bucket.of_document (d [ ("_id", i 1); ("control", d [ ("count", i 1); ("min", d least); ("max", d greatest) ]) ]) in
   check "one that is well" (List.length (read ~least:[ ("t", i 1); ("x", i 1) ] ~greatest:[ ("t", i 2); ("x", i 3) ]).ranges = 2);
   check_raises "one without a greatest value" (( = ) Store.Damaged) (fun () -> read ~least:[ ("t", i 1); ("x", i 1) ] ~greatest:[ ("t", i 2) ])
+
+let%test_unit "a bucket that says it has more than fit into one is damaged" =
+  let says n = Bucket.count_in (d [ ("control", d [ ("count", i n) ]) ]) in
+  number "a full one" 1000 (says 1000);
+  List.iter (fun n -> check_raises (string_of_int n) (( = ) Store.Damaged) (fun () -> says n)) [ 1001; 1 lsl 20; -1 ]

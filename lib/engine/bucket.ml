@@ -138,8 +138,8 @@ let document t =
 
 let part of_ name = Option.value ~default:Bson.Null (Bson.get of_ name)
 
-(* nobody puts very many into one *)
-let count_in doc = match Bson.get_int (part doc "control") "count" with Some n when n > 1 lsl 20 -> raise Store.Damaged | n -> Option.value ~default:0 n
+(* A few bytes can stand for a long text in very many rows. *)
+let count_in doc = match Bson.get_int (part doc "control") "count" with Some n when n < 0 || n > most -> raise Store.Damaged | n -> Option.value ~default:0 n
 
 let of_document doc =
   let bounds name = match part (part doc "control") name with Document l -> l | _ -> [] in

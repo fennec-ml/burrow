@@ -274,3 +274,47 @@ let%test_unit "others go on while a long message is read, and it takes no more m
   check (Printf.sprintf "others had only %d turns" had) (had > 3);
   let answer, _ = answered ~max_command_memory:30_000_000 1_500_000 in
   is "too large" "code" (i 146) answer
+
+(* 3,000 documents that all have the same value, so that a join of three has 27 milliards *)
+let with_alike f =
+  with_client (fun server run ->
+      let doc n = d [ ("_id", i n); ("k", i 1); ("next", i ((n + 1) mod 3000)); ("t", s (String.make 8000 't')) ] in
+      ignore (run [ ("insert", s "c"); ("documents", l (List.init 3000 doc)) ]);
+      f server run)
+
+let joined ?(more = []) as_ = d [ ("$lookup", d ([ ("from", s "c"); ("localField", s "k"); ("foreignField", s "k"); ("as", s as_) ] @ more)) ]
+let nothing_long = ("pipeline", l [ d [ ("$project", d [ ("k", i 1) ]) ] ])
+let count = d [ ("$count", s "n") ]
+let of_all stages = [ ("aggregate", s "c"); ("pipeline", l stages); ("cursor", d []) ]
+
+let%test_unit "a join that would take for ever ends when it should" =
+  with_alike (fun server run ->
+      let short = joined ~more:[ nothing_long ] in
+      let compared = d [ ("$expr", d [ ("$lt", l [ d [ ("$add", l [ s "$k"; s "$$k" ]) ]; i 5 ]) ]) ] in
+      let by_condition = d [ ("$lookup", d [ ("from", s "c"); ("let", d [ ("k", s "$k") ]); ("pipeline", l [ d [ ("$match", compared) ] ]); ("as", s "x") ]) ] in
+      let way = d [ ("from", s "c"); ("startWith", s "$_id"); ("connectFromField", s "next"); ("connectToField", s "_id"); ("as", s "x") ] in
+      let endless =
+        [ ("one in another", [ short "x"; d [ ("$unwind", s "$x") ]; short "y"; d [ ("$unwind", s "$y") ]; short "z"; d [ ("$unwind", s "$z") ]; count ]);
+          ("by a condition", [ by_condition; d [ ("$unwind", s "$x") ]; by_condition; count ]); ("a way through all, from each", [ d [ ("$graphLookup", way) ]; count ]) ]
+      in
+      List.iter
+        (fun (what, stages) ->
+          let had = turns server (fun () -> refused 50 (fun () -> run (within 300 (of_all stages)))) in
+          check (Printf.sprintf "%s: others had only %d turns" what had) (had > 3);
+          let other = server.connect () in
+          let rec kill () =
+            match get "inprog.0.opid" (Client.run other ~db:"admin" [ ("currentOp", i 1); ("command.aggregate", s "c") ]) with
+            | Null -> Eio.Fiber.yield (); kill ()
+            | id -> ignore (Client.run other ~db:"admin" [ ("killOp", i 1); ("op", id) ])
+          in
+          Eio.Fiber.both (fun () -> refused 11601 (fun () -> run (of_all stages))) kill)
+        endless)
+
+let%test_unit "a join that finds more than a document can have" =
+  with_alike (fun _ run ->
+      let long = joined "x" in
+      let one = d [ ("$limit", i 1) ] in
+      let is_n what n stages = is what "cursor.firstBatch.0.n" (i n) (run (of_all stages)) in
+      is_n "taken apart" 3000 [ one; long; d [ ("$unwind", s "$x") ]; count ];
+      is_n "counted" 3000 [ one; long; d [ ("$project", d [ ("n", d [ ("$size", s "$x") ]) ]) ] ];
+      refused 10334 (fun () -> run (of_all [ one; long ])))

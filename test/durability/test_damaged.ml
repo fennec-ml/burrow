@@ -59,6 +59,26 @@ let make dir =
 
 let whole = lazy (let dir = inside "whole" in make dir; read (Filename.concat dir "data.mdb"))
 
+(* What is calculated where it lies: a time series in its buckets, and documents with arrays. *)
+let make_series dir =
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let db = Engine.open_ ~sw ~durability:No_sync dir in
+  let series = Engine.collection db "s" and sales = Engine.collection db "t" in
+  Engine.create_collection db series ~kind:(Kind.series ~meta:"m" "at") ();
+  let measured n =
+    let v = if n mod 50 = 7 then s "none" else Bson.Float (float_of_int (n * 37 mod 1000) /. 10.) in
+    d ([ ("at", Bson.Date (Int64.of_int (n * 1000))); ("m", i (n mod 3)); ("v", v); ("n", i (n mod 11)) ] @ if n mod 5 = 0 then [ ("in", d [ ("w", i n) ]) ] else [])
+  in
+  let line n k = d [ ("of", s (Printf.sprintf "article %d" ((n + k) mod 9))); ("many", i k); ("price", Bson.Float (float_of_int (n + k) /. 4.)) ] in
+  let sale n = d [ ("_id", i n); ("a", i (n mod 7)); ("b", i (n * 7919 mod 1000)); ("lines", Bson.Array (List.init (n mod 5) (line n))); ("text", s (String.make (n mod 60) 'x')) ] in
+  ignore (Engine.insert_many db series (List.init 3000 measured));
+  ignore (Engine.insert_many db sales (List.init 600 sale));
+  Engine.ensure_index db sales ~name:"a" ~keys:(d [ ("a", i 1) ]) ~unique:false ~sparse:false;
+  Engine.close db
+
+let series = lazy (let dir = inside "series" in make_series dir; read (Filename.concat dir "data.mdb"))
+
 (* ---- all that one can ask and do -------------------------------------------------------------------------------------------- *)
 
 let may_raise = function
@@ -69,12 +89,52 @@ let may_raise = function
 (* What the child does is in a file, which tells it when the child cannot. *)
 let doing dir = dir ^ "-doing"
 
+let attempt ~may_raise dir what f =
+  write (doing dir) what;
+  match f () with _ -> () | exception e when may_raise e -> () | exception e -> fail (Printf.sprintf "%s: %s" what (Printexc.to_string e))
+
+let calculate ~may_raise dir =
+  let attempt what f = attempt ~may_raise dir what f in
+  attempt "opening" @@ fun () ->
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let db = Engine.open_ ~sw ~durability:No_sync dir in
+  let ask name what stages =
+    let stages = List.map (fun (stage, spec) -> d [ (stage, spec) ]) stages in
+    attempt (Printf.sprintf "%s: %s" name what) (fun () -> Engine.aggregate db (Engine.collection db name) stages)
+  in
+  let group ?(by = Bson.Null) outputs = ("$group", d (("_id", by) :: List.map (fun (name, how, spec) -> (name, d [ (how, spec) ])) outputs)) in
+  let percentile v = d [ ("input", v); ("p", Bson.Array [ Bson.Float 0.5; Bson.Float 0.9 ]); ("method", s "approximate") ] in
+  let ranked how v by = ("ranked", how, d [ ("n", i 3); ("sortBy", d [ (by, i (-1)) ]); ("output", s v) ]) in
+  let sums v = [ ("n", "$sum", i 1); ("sum", "$sum", s v); ("mean", "$avg", s v); ("least", "$min", s v); ("off", "$stdDevPop", s v) ] in
+  let between field lo hi = ("$match", d [ (field, d [ ("$gte", i lo); ("$lt", i hi) ]) ]) in
+  ask "s" "all" [];
+  ask "s" "sums" [ group ~by:(s "$m") (sums "$v") ];
+  ask "s" "sums of some" [ between "v" 10 60; group ~by:(s "$n") (sums "$in.w") ];
+  ask "s" "by the hour" [ group ~by:(d [ ("$dateTrunc", d [ ("date", s "$at"); ("unit", s "minute"); ("binSize", i 10) ]) ]) (sums "$v") ];
+  ask "s" "the middle" [ group ~by:(s "$m") [ ("p", "$percentile", percentile (s "$v")); ranked "$topN" "$v" "v" ] ];
+  ask "s" "the first and the last" [ group ~by:(s "$m") [ ("first", "$first", s "$v"); ("last", "$last", s "$v") ] ];
+  ask "s" "in an order" [ ("$sort", d [ ("v", i 1); ("at", i 1) ]); ("$limit", i 50) ];
+  let window output = ("$setWindowFields", d [ ("partitionBy", s "$m"); ("sortBy", d [ ("at", i 1) ]); ("output", d [ ("o", d output) ]) ]) in
+  ask "s" "a mean that moves" [ between "n" 0 8; window [ ("$expMovingAvg", d [ ("input", s "$n"); ("N", i 5) ]) ]; group (sums "$o") ];
+  ask "s" "sums so far" [ window [ ("$sum", s "$n"); ("window", d [ ("documents", Bson.Array [ i (-5); i 0 ]) ]) ]; group (sums "$o") ];
+  let unwind = ("$unwind", s "$lines") in
+  ask "t" "all" [];
+  ask "t" "each line" [ unwind; group ~by:(s "$lines.of") (sums "$lines.price") ];
+  ask "t" "each line of some" [ between "a" 1 5; unwind; between "lines.many" 1 3; group ~by:(s "$a") (sums "$lines.many") ];
+  ask "t" "what each line costs" [ unwind; group [ ("sum", "$sum", d [ ("$multiply", Bson.Array [ s "$lines.many"; s "$lines.price" ]) ]) ] ];
+  ask "t" "the middle" [ group ~by:(s "$a") [ ("m", "$median", d [ ("input", s "$b"); ("method", s "approximate") ]); ranked "$topN" "$text" "b" ] ];
+  ask "t" "in an order" [ ("$sort", d [ ("b", i (-1)) ]); ("$limit", i 30) ];
+  ask "t" "all in an order" [ ("$sort", d [ ("text", i 1); ("b", i 1) ]) ];
+  ask "t" "how many of each" [ ("$sortByCount", s "$a") ];
+  ask "t" "a few buckets" [ ("$bucketAuto", d [ ("groupBy", s "$b"); ("buckets", i 4) ]) ];
+  ask "t" "others in groups" [ ("$lookup", d [ ("from", s "t"); ("localField", s "a"); ("foreignField", s "_id"); ("as", s "o") ]); group ~by:(s "$o.b") (sums "$b") ];
+  attempt "a check of the series" (fun () -> Engine.check db (Engine.collection db "s"));
+  attempt "the end" (fun () -> Engine.close db)
+
 let use ~may_raise dir =
   Catalog.some_notes := 100;
-  let attempt what f =
-    write (doing dir) what;
-    match f () with _ -> () | exception e when may_raise e -> () | exception e -> fail (Printf.sprintf "%s: %s" what (Printexc.to_string e))
-  in
+  let attempt what f = attempt ~may_raise dir what f in
   attempt "opening" @@ fun () ->
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
@@ -319,7 +379,7 @@ let none_wrong of_one cases =
   let wrong = List.filter_map (fun (name, case) -> Option.map (fun how -> Printf.sprintf "%s: %s" name how) (of_one case)) cases in
   if wrong <> [] then fail (String.concat "\n" wrong)
 
-let check_all = none_wrong (fun data -> used (data ()))
+let check_all ?as_ = none_wrong (fun data -> used ?as_ (data ()))
 
 (* ---- the tests --------------------------------------------------------------------------------------------------------------------- *)
 
@@ -466,16 +526,20 @@ let%test_unit "who observes a damaged collection hears that it is gone" =
 
 let number name usual = Option.fold ~none:usual ~some:int_of_string (Sys.getenv_opt name)
 
-let random_damage pages =
-  let file = Lazy.force whole and seed = number "BURROW_SEED" 1 in
+let random_damage ?as_ ?(file = whole) pages =
+  let file = Lazy.force file and seed = number "BURROW_SEED" 1 in
   let first = pages file in
   let case k = let seed = seed + k in (Printf.sprintf "BURROW_SEED=%d BURROW_ROUNDS=1" seed, at_random ~first seed file) in
-  check_all (List.init (number "BURROW_ROUNDS" 50) case)
+  check_all ?as_ (List.init (number "BURROW_ROUNDS" 50) case)
 
 let%test_unit "random damage" = random_damage first_pages
 
 (* its blocks are read by C that trusts none of their numbers *)
 let%test_unit "random damage in an index of columns" = random_damage (fun file -> pages_with_entries file "entries:4")
+
+let%test_unit "random damage in what is calculated where it lies" =
+  Option.iter fail (used ~as_:"calculate_whole" (Lazy.force series));
+  random_damage ~as_:"calculate" ~file:series (fun file -> List.concat_map (pages_with_entries file) [ "documents:1"; "documents:2" ])
 
 (* longer than the slowest machine takes *)
 let patience = 120
@@ -485,6 +549,8 @@ let child what =
   match String.split_on_char ':' what with
   | [ "use"; dir ] -> use ~may_raise dir
   | [ "use_whole"; dir ] -> use ~may_raise:(fun _ -> false) dir
+  | [ "calculate"; dir ] -> calculate ~may_raise dir
+  | [ "calculate_whole"; dir ] -> calculate ~may_raise:(fun _ -> false) dir
   | [ "go_on"; documents; dir ] -> go_on dir ~documents:(int_of_string documents)
   | _ -> exit 2
 
