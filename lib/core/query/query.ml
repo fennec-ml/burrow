@@ -79,3 +79,4 @@ module Side = Side
 module Leaf = Leaf
 module Cover = Cover
 module Chance = Chance
+module Smoothing = Smoothing

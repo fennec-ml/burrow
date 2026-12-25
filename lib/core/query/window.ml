@@ -223,11 +223,9 @@ let shift ?vars arg order : output =
     let v = if from >= 0 && from < Array.length docs then Expr.run value docs.(from).doc else Fold.missing in
     if v == Fold.missing then default else v
 
-(* In decimals, whatever the numbers are: only what is given out is a double again. *)
 let moving_average ?vars arg order : output =
   let o = read "$expMovingAvg" [ "input"; "N"; "alpha" ] arg ~wrong:9 ~unknown:9 in
   let input = Expr.compile ?vars (need ~missing:9 any o "input") in
-  let one = Decimal.of_int64 1L in
   let alpha =
     match (any o "N", any o "alpha") with
     | Some v, None ->
@@ -239,26 +237,19 @@ let moving_average ?vars arg order : output =
         | _ -> refuse 9 "'N' field must be an integer, but found  N: %s. To use a non-integer, use the 'alpha' argument instead" (Bson.to_string v)
       in
       if Int64.compare n 0L <= 0 then refuse 9 "'N' must be greater than zero. Got %Ld" n;
-      Decimal.(div (of_int64 2L) (add (of_int64 n) one))
+      Decimal.(div (of_int64 2L) (add (of_int64 n) (of_int64 1L)))
     | None, Some v ->
       if not (Num.is_number v && Bson.compare v (Int 0) > 0 && Bson.compare v (Int 1) < 0) then refuse 9 "'alpha' must be between 0 and 1 (exclusive)";
       Num.to_decimal v
     | _ -> refuse 9 "$expMovingAvg sub object must have exactly two fields: An 'input' field, and either an 'N' field or an 'alpha' field"
   in
-  let rest = Decimal.(add one (neg alpha)) in
   if not order.is_given then refuse 9 "$expMovingAvg requires an explicit 'sortBy'";
   fun docs ->
-    let mean = ref None and decimals = ref false in
+    let mean = Smoothing.make ~alpha and last = ref Bson.Null in
     fun i ->
       let v = Expr.run input docs.(i).doc in
-      if Num.is_number v then begin
-        let x = Num.to_decimal v in
-        mean := Some (match !mean with None -> x | Some mean -> Decimal.(add (mul x alpha) (mul mean rest)));
-        match v with Decimal128 _ -> decimals := true | _ -> ()
-      end;
-      match !mean with
-      | None -> Null
-      | Some mean -> if !decimals then Num.of_decimal mean else Float (Decimal.to_float mean)
+      if Num.is_number v then last := Smoothing.add mean v;
+      !last
 
 let carried ?vars arg : output =
   let e = Expr.compile ?vars arg in
