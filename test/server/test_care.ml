@@ -193,6 +193,20 @@ let%test_unit "how long the commands of a collection take, once somebody has ask
   is "the delete" "latencyStats.writes.ops" (long 1L) after;
   is "whole collections were read" "queryExecStats.collectionScans" (d [ ("total", long 1L); ("nonTailable", long 1L) ]) (stats "queryExecStats")
 
+let%test_unit "a view of what is known of a collection" =
+  with_client @@ fun _ run ->
+  fill run;
+  let view name stages = ignore (run [ ("create", s name); ("viewOn", s "a"); ("pipeline", l stages) ]) in
+  let names = [ d [ ("$indexStats", d []) ]; d [ ("$project", d [ ("name", i 1) ]) ] ] in
+  view "size" [ d [ ("$collStats", d [ ("count", d []) ]) ] ];
+  view "names" names;
+  let there = List.length (batch (run [ ("listIndexes", s "a") ])) in
+  is "its size" "ns" (s "t.a") (List.hd (batch (run [ ("find", s "size") ])));
+  is "one for each index" "n" (i there) (run [ ("count", s "names") ]);
+  is "with stages of its own" "name" (s "_id_") (List.hd (batch (run [ ("aggregate", s "names"); ("pipeline", l [ d [ ("$sort", d [ ("name", i 1) ]) ] ]); ("cursor", d []) ])));
+  ignore (run [ ("aggregate", s "names"); ("pipeline", l [ d [ ("$out", s "written") ] ]); ("cursor", d []) ]);
+  is "written" "n" (i there) (run [ ("count", s "written") ])
+
 let%test_unit "what a process may have of the memory" =
   let limit files = Burrow_system__.Control_group.memory ~read:(fun name -> List.assoc_opt name files) () in
   let expect what expected files = check_eq what ~show:(Option.fold ~none:"all" ~some:string_of_int) ~expected ~got:(limit files) in

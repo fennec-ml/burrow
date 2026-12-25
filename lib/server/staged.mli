@@ -29,6 +29,9 @@ val make : Ask.t -> Engine.t * Engine.collection -> vars:Query.Vars.t -> ?hint:B
 
 val compile : Ask.t -> t -> Query.Aggregate.t
 
+val is_apart : t -> bool
+(** Whether the engine does not read this by itself: the buckets of a time series, or a view of what a server knows of a collection. *)
+
 val for_engine : t -> Engine.collection * Bson.t list
 (** What {!Burrow.Engine.val-aggregate} is given for it. *)
 

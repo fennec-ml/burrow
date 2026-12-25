@@ -319,7 +319,7 @@ let simplified t = t.simple
 
 let id ?collation t =
   match simplified t with
-  | Field ("_id", c) -> ( match of_keys collation c with Some (Eq (Null | Array _)) -> None | Some (Eq v) -> Some v | _ -> None)
+  | Field ("_id", c) -> ( match of_entries collation c with Some (Eq (Null | Array _)) -> None | Some (Eq v) -> Some v | _ -> None)
   | _ -> None
 
 (* whether there are so many conditions that others have to go on in between *)

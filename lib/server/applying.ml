@@ -53,7 +53,8 @@ let change_document (ask : Ask.t) entry =
   let ask = { ask with db } and what = match op with "i" -> "insert" | "u" -> "update" | _ -> "delete" in
   let key =
     match Bson.get (if op = "u" then part "o2" entry else o) "_id" with
-    | Some id -> Bson.doc [ ("_id", id) ]
+    (* it is this one, also if it looks like a condition *)
+    | Some id -> Bson.doc [ ("_id", Bson.doc [ ("$eq", id) ]) ]
     | None -> Refused.refuse 4 "Failed to apply %s due to missing _id: %s" what (Message.value entry)
   in
   (* It was accepted once, and is written as it was. *)

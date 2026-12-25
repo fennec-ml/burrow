@@ -117,7 +117,7 @@ let of_type code =
   | 127 -> Some (value Max_key, true)
   | _ -> None
 
-let rec of_condition ?collation ~arrays c = Option.bind (Selector.of_keys collation c) (of_keys ?collation ~arrays)
+let rec of_condition ?collation ~arrays c = Option.bind (Selector.of_entries collation c) (of_keys ?collation ~arrays)
 
 and of_keys ?collation ~arrays (c : Selector.condition) =
   let compared = compared ~arrays in

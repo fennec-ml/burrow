@@ -41,6 +41,15 @@ let%test_unit "a time series has none on the _id, and can get one as any other" 
       is "dropped by its keys" "nIndexesWas" (i 2) (drop (d [ ("_id", i 1) ]));
       listed "and gone" [ "of_1_at_1" ])
 
+let%test_unit "by its keys the first one is not dropped, and another one of the _id is" =
+  with_client (fun _ run ->
+      let drop v = run [ ("dropIndexes", s "c"); ("index", d [ ("_id", v) ]) ] in
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("_id", s "hashed") ]); ("name", s "h") ] ]) ]);
+      refused 72 (fun () -> drop (i 1));
+      is "there is none that goes down" "nIndexesWas" (i 2) (drop (i (-1)));
+      is "nor any more" "nIndexesWas" (i 2) (drop (s "hashed"));
+      check_eq "the first one is left" ~show:string_of_int ~expected:1 ~got:(List.length (batch (run [ ("listIndexes", s "c") ]))))
+
 let%test_unit "so many and no more" =
   with_client (fun _ run ->
       let some ?(on = "c") ?(each = 1) from last =

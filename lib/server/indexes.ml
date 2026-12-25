@@ -198,10 +198,10 @@ let to_drop c : Bson.t option -> string list = function
     let one i = function Bson.String name -> named c name | v -> Fields.wrong (Printf.sprintf "dropIndexes.index.%d" i) v " 'string'" in
     List.concat (List.mapi one l)
   | Some (Array _ as v) -> Fields.wrong "dropIndexes.index" v "s '[string]'"
-  | Some (Document [ ("_id", _) ]) when Engine.on_id c <> None -> not_the_first c
   | Some (Document _ as keys) ->
     let told keys n = Printf.sprintf "%d indexes found for key: %s, identify by name instead. Conflicting indexes: " n keys in
-    List.map (fun (spec : Key.spec) -> spec.name) (with_keys c keys ~told)
+    let is_the_first (spec : Key.spec) = Option.fold ~none:false ~some:(fun (first : Key.spec) -> first.name = spec.name) (Engine.on_id c) in
+    List.map (fun (spec : Key.spec) -> if is_the_first spec then not_the_first c else spec.name) (with_keys c keys ~told)
   | Some v -> Fields.wrong "dropIndexes.index" v "s '[string, object]'"
   | None -> Fields.missing "dropIndexes" "index"
 

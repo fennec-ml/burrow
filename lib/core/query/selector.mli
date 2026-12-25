@@ -119,5 +119,9 @@ val of_keys : Collation.t option -> condition -> condition option
 (** The condition for values as an index with this collation has them, which are their sort keys instead of texts. [None] if it is about
     texts and they are compared by something else. *)
 
+val of_entries : Collation.t option -> condition -> condition option
+(** The same, for whoever looks into an index.
+    @raise Refused.Refused (201) for a [Symbol] that is compared as a text, for no index with a collation has one, see {!Collation.entry} *)
+
 val values : ?collation:Collation.t -> condition -> Bson.t list option
 (** Those that it lets through and no others, if it names them, as {!of_keys} has it. *)

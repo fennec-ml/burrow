@@ -27,3 +27,14 @@ let%test_unit "in which words it refuses" =
         (insert (d [ ("name", s "ADA") ]));
       ignore (run [ ("create", s "v"); ("viewOn", s "c"); ("pipeline", l []); any_case ]);
       refused "a view in another order" 167 "Cannot override a view's default collation" (fun () -> run [ ("find", s "v"); ("collation", d [ ("locale", s "en") ]) ]))
+
+let%test_unit "an index has no symbols, and is not asked for one" =
+  with_client (fun _ run ->
+      ignore (run [ ("create", s "c"); ("collation", d [ ("locale", s "en"); ("strength", i 2) ]) ]);
+      let find what = run [ ("find", s "c"); ("filter", d [ ("a", what) ]) ] in
+      ignore (run [ ("insert", s "c"); ("documents", l [ d [ ("a", s "x") ] ]) ]);
+      let found what = check_eq "it is found" ~show:string_of_int ~expected:1 ~got:(List.length (batch (find what))) in
+      found (Symbol "x");
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("a", i 1) ]); ("name", s "a") ] ]) ]);
+      found (s "X");
+      List.iter (fun what -> refused 201 (fun () -> find what)) [ Symbol "x"; d [ ("$in", l [ s "x"; Symbol "y" ]) ]; d [ ("$gt", Symbol "a") ] ])

@@ -230,6 +230,9 @@ let%test_unit "another server can do all of it again, also what it has already" 
       ends_with 26 [ yes; no ] [ insert (i 7); insert ~ns:"t.none" (i 1); insert (i 8) ];
       check_eq "what comes after a refusal is not done" ~show:string_of_int ~expected:1 ~got:(List.length (batch (run [ ("find", s "c"); ("filter", d [ ("_id", d [ ("$gt", i 4) ]) ]) ])));
       ends_with 8 [ no; yes ] [ d [ ("op", s "u"); ("ns", s "t.c"); ("o", d [ ("$v", i 2); ("diff", d []) ]); ("o2", one 99 []) ]; insert (i 9) ];
+      let any = d [ ("$gt", i 0) ] and before = all () in
+      is "an _id that looks like a condition is none" "results" (l [ yes ]) (apply [ d [ ("op", s "d"); ("ns", s "t.c"); ("o", d [ ("_id", any) ]) ] ]);
+      check_eq "and removes nothing" ~show:Bson.to_string ~equal:Bson.same ~expected:before ~got:(all ());
       ends_with 115 [ no ] [ d [ ("op", s "c"); ("ns", s "t.$cmd"); ("o", d [ ("createIndexes", s "c") ]) ] ];
       ends_with 2 [ no ] [ d [ ("op", s "x"); ("ns", s "t.c"); ("o", d []) ] ])
 

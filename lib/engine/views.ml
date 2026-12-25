@@ -63,10 +63,12 @@ let check_stages ~shown name pipeline =
   in
   let compiled () =
     List.iteri writes pipeline;
-    (match pipeline with
-     | Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 167 "$changeStream cannot be used in a view definition"
-     | _ -> ());
-    Aggregate.compile ~vars:{ (Vars.scripted Vars.none) with meta = Scored.lost } pipeline
+    let vars = { (Vars.scripted Vars.none) with meta = Scored.lost } in
+    match pipeline with
+    | Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 167 "$changeStream cannot be used in a view definition"
+    (* what a server knows of a collection *)
+    | Document [ (("$collStats" | "$indexStats" | "$planCacheStats"), _) ] :: rest -> Aggregate.compile ~vars ~behind:true rest
+    | _ -> Aggregate.compile ~vars pipeline
   in
   ignore (Fusion.names ~first:0 pipeline);
   refuse_scores pipeline;

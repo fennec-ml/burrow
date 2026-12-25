@@ -146,7 +146,7 @@ let of_collection ask (e, c) ~vars ~ns ~docs stages =
   let whole = source stages in
   match Aggregate.output (Staged.compile ask whole) with
   | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e whole)
-  | Some output when ask.snapshot = None && (target ask).db = ask.db && not whole.raw ->
+  | Some output when ask.snapshot = None && (target ask).db = ask.db && not (Staged.is_apart whole) ->
     written ask ~ns output (fun _ tx ->
         let c, stages = Staged.for_engine whole in
         Engine.aggregate e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:whole.hint ~vars ?sort:whole.sort c stages)

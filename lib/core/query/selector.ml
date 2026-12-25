@@ -170,6 +170,15 @@ let of_keys collation c =
   | In (values, _) when Array.exists Collation.has_text values -> None
   | c -> Some c
 
+let of_entries collation c =
+  let check v = ignore (Collation.entry collation v : Bson.t) in
+  let found = of_keys collation c in
+  (match (found, c) with
+   | Some _, Collated { condition = Eq v | Lt v | Lte v | Gt v | Gte v | Beyond { bound = v; _ }; _ } -> check v
+   | Some _, Collated { condition = In (values, _); _ } -> Array.iter check values
+   | _ -> ());
+  found
+
 let values ?collation c =
   match of_keys collation c with Some (Eq v) -> Some [ v ] | Some (In (values, [])) -> Some (Array.to_list values) | _ -> None
 
