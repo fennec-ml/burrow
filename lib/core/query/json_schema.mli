@@ -7,3 +7,6 @@
 
 val compile : Bson.t -> Schema.test
 (** @raise Refused.Refused for keywords and types that MongoDB does not know *)
+
+val reads : Bson.t -> string list option
+(** The fields of a document that it asks about, or [None] if that is all of them. *)

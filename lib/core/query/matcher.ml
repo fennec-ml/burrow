@@ -193,7 +193,7 @@ and clause ~nested vars (name, (v : Bson.t)) =
   | "$expr" | "$where" | "$text" | "$sampleRate" when nested -> refuse 2 "%s can only be applied to the top-level document" name
   (* it may ask for a score, but gets none *)
   | "$expr" -> Expr_condition.read (Expr.at_one_time { vars with meta = Scored.lost }) v
-  | "$jsonSchema" -> whole (Json_schema.compile v)
+  | "$jsonSchema" -> let holds = Json_schema.compile v in whole ?reads:(Json_schema.reads v) holds
   | "$comment" -> And []
   | "$alwaysTrue" | "$alwaysFalse" ->
     if Schema.natural name v <> 1L then refuse 9 "%s must be an integer value of 1" name;

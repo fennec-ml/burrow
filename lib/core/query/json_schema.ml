@@ -203,3 +203,18 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
 and name_pattern k = try Pattern.compile k with Refused (_, why) -> refuse 2 "%s" why
 
 let compile schema = compile schema
+
+(* What asks about every field, or for how many there are, needs the whole document. *)
+let rec reads (schema : Bson.t) =
+  let each f l = List.fold_left (fun all it -> Option.bind all (fun all -> Option.map (List.rev_append all) (f it))) (Some []) l in
+  let field name = if name = "" then None else Some [ Path.top name ] in
+  let named : Bson.t -> _ = function String name -> field name | _ -> None in
+  let keyword : string * Bson.t -> _ = function
+    | "properties", Document fields -> each (fun (name, _) -> field name) fields
+    | "required", Array names -> each named names
+    | ("allOf" | "anyOf" | "oneOf"), Array schemas -> each reads schemas
+    | "not", schema -> reads schema
+    | ("title" | "description" | "type" | "bsonType"), _ -> Some []
+    | _ -> None
+  in
+  match schema with Document given -> Option.map (List.sort_uniq String.compare) (each keyword given) | _ -> None

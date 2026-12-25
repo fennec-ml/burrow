@@ -182,6 +182,35 @@ static answer place(raw v, value asked, size_t *work) {
 static answer holds_all(raw v, value conditions, size_t *work);
 static answer collated(raw v, value letters, value keys, size_t *work);
 
+/* The whole number that Selector.truncated sees, or only one that is there without a rest. 0 if there is none. */
+static int whole_in(raw v, int with_rest, int64_t *n) {
+  if (v.type == INT32) *n = (int32_t)load32(v.at);
+  else if (v.type == INT64) *n = (int64_t)load64(v.at);
+  else {
+    const double x = v.type == DOUBLE ? load_double(v.at) : NAN;
+    if (!(x >= -0x1p63 && x < 0x1p63) || (!with_rest && trunc(x) != x)) return 0;
+    *n = (int64_t)x;
+  }
+  return 1;
+}
+
+static answer has_rest(raw v, int64_t divisor, int64_t rest) {
+  int64_t n;
+  if (v.type == DECIMAL || divisor == 0) return MAYBE;
+  return yes(whole_in(v, 1, &n) && (divisor == -1 ? 0 : n % divisor) == rest);
+}
+
+static answer has_bits(raw v, int set, int all, value at) {
+  int64_t n;
+  if (v.type == DECIMAL || v.type == BINARY) return MAYBE;
+  if (!whole_in(v, 0, &n)) return NO;
+  for (; at != Val_emptylist; at = Field(at, 1)) {
+    const long p = Long_val(Field(at, 0));
+    if ((n >> (p < 63 ? p : 63) & 1) == set != all) return yes(!all);
+  }
+  return yes(all);
+}
+
 /* an element against Selector.inner; as a document, an array has numbers for names */
 static inline answer meets(raw v, value inner, size_t *work) {
   if (Tag_val(inner) == Itself) return holds_all(v, Argument(inner), work);
@@ -204,6 +233,8 @@ static answer holds(raw v, value c, size_t *work) {
     case Pattern: return matches(v, x, work);
     case Type: return has_type(v, x);
     case Size: return has_size(v, Long_val(x), work);
+    case Mod: return has_rest(v, Int64_val(x), Int64_val(Field(c, 1)));
+    case Bits: return has_bits(v, Bool_val(x), Bool_val(Field(c, 1)), Field(c, 2));
     case Not: return opposite(holds_all(v, x, work));
     case Place: return place(v, x, work);
     case Collated: return collated(v, Field(Field(c, BY), 2), Field(c, KEYS), work);

@@ -74,8 +74,24 @@ and expression depth : Bson.t =
     let operator = pick [ "$eq"; "$eq"; "$ne"; "$lt"; "$lte"; "$gt"; "$gte" ] and other = constant (value 2) in
     d [ (operator, Array (if Random.bool () then [ field; other ] else [ other; field ])) ]
 
+and schema depth : Bson.t =
+  if depth = 0 && Random.int 4 = 0 then d [] else
+  let some () = Bson.Array (List.init (1 + Random.int 2) (fun _ -> schema (depth - 1))) in
+  let keyword () : string * Bson.t =
+    match Random.int (if depth = 0 then 5 else 9) with
+    | 0 -> ("required", Array (List.sort_uniq compare (List.init (1 + Random.int 2) (fun _ -> Bson.String (path ())))))
+    | 1 -> ("bsonType", String (pick [ "number"; "string"; "object"; "array" ]))
+    | 2 -> (pick [ "minimum"; "maximum" ], Int (Random.int 3))
+    | 3 -> ("maxProperties", Int (Random.int 5))
+    | 4 | 5 -> ("properties", d (List.sort_uniq (fun (a, _) (b, _) -> compare a b) (List.init (Random.int 3) (fun _ -> (path (), schema (max 0 (depth - 1)))))))
+    | 6 | 7 -> (pick [ "allOf"; "anyOf"; "oneOf" ], some ())
+    | _ -> ("not", schema (depth - 1))
+  in
+  d (List.sort_uniq (fun (a, _) (b, _) -> compare a b) (List.init (1 + Random.int 2) (fun _ -> keyword ())))
+
 and selector depth : Bson.t =
-  match if depth = 0 then Random.int 5 else Random.int 9 with
+  match if depth = 0 then Random.int 5 else Random.int 10 with
+  | 9 when Random.int 4 = 0 -> d [ ("$jsonSchema", schema depth) ]
   | 4 -> d [ ("$expr", expression depth) ]
   | 5 -> d [ ("$or", Array (List.init (1 + Random.int 3) (fun _ -> selector (depth - 1)))) ]
   | 6 -> d [ ("$nor", Array (List.init (1 + Random.int 2) (fun _ -> selector (depth - 1)))) ]
