@@ -72,16 +72,10 @@ let both a b = function
   | [ (y, w); (x, v) ] when x = a && y = b -> Some (v, w)
   | _ -> None
 
-let of_number f =
-  if Float.is_integer f && Float.abs f < J.int_cutoff then
-    let n = Int64.of_float f in
-    if Int64.equal (Int64.of_int (Int64.to_int n)) n then Int (Int64.to_int n) else Int64 n
-  else Float f
-
 let rec of_json : J.t -> t = function
   | J.Null -> Null
   | J.Bool b -> Bool b
-  | J.Number f -> of_number f
+  | J.Number f -> J.bson_of_number f
   | J.String s -> String s
   | J.List xs -> Array (List.map of_json xs)
   | J.Obj fields -> (

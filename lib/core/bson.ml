@@ -329,4 +329,3 @@ let text ~most v =
 
 let to_string v = text ~most:max_int v
 let brief v = text ~most:10_000 v
-let pp fmt t = Format.pp_print_string fmt (to_string t)

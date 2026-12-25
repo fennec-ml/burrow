@@ -129,11 +129,11 @@ let rec needed : stage list -> string list = function
 let placed wanted ~distance ~place doc =
   set (among wanted [ ("geoNearDistance", Bson.Float distance); ("geoNearPoint", place); ("sortKey", Array [ Float distance ]) ]) doc
 
-let told_by known centre field =
+let told_by known ~nearest centre field =
   let path = Path.parse field in
   let tell wanted doc =
     if List.exists (fun name -> List.mem_assoc name (all doc)) wanted then doc
-    else let distance, place = Geo.nearest centre path doc in placed wanted ~distance ~place doc
+    else let distance, place = nearest centre path doc in placed wanted ~distance ~place doc
   in
   match among of_places (List.map (fun (name, _) -> (name, name)) known) with [] -> None | l -> Some (tell (List.map fst l))
 

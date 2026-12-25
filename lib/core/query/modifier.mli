@@ -17,6 +17,12 @@ val compile : ?vars:Vars.t -> ?filters:Bson.t list -> ?verbatim:bool -> Bson.t -
     With [verbatim] empty timestamps in a whole new document stay, and do not become the time of this moment.
     @raise Refused.Refused *)
 
+val plain : ?vars:Vars.t -> ?filters:Bson.t list -> ?verbatim:bool -> Bson.t -> t
+(** The same with as much of {!Vocabulary} as is there, and without pipelines unless somebody has asked for them. *)
+
+val whole : unit -> unit
+(** {!Vocabulary.whole}, and pipelines. *)
+
 val replace : ?verbatim:bool -> Bson.t -> t
 (** By this document, whatever its names are. {!compile} takes one that begins with a dollar for an operator. *)
 

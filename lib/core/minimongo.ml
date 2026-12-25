@@ -20,7 +20,8 @@ type t = { number : int; writing : Mutex.t; state : snapshot Atomic.t; live : Li
 let empty = { collation = None; docs = Docs.empty; ids = Entries.empty; version = 0; indexes = None; validator = None }
 let made = Atomic.make 0
 let holding state gen_id = { number = Atomic.fetch_and_add made 1; writing = Mutex.create (); state = Atomic.make state; live = Live.create (); gen_id }
-let create ?(gen_id = fun () -> Id.random_id ()) () = holding empty gen_id
+let plain ?(gen_id = fun () -> Id.random_id ()) () = holding empty gen_id
+let create ?gen_id () = Modifier.whole (); plain ?gen_id ()
 
 (* What is written goes into the queue together with the new state, and out to the observers after the lock. *)
 let become t state writes =
@@ -126,7 +127,7 @@ let matching selector (found : Indexes.found) ~skip ~limit =
 
 type cursor = { coll : t; asked : Backend.query; query : Observer.query }
 
-let prepared s asked = Observer.query ?collation:s.collation asked
+let prepared s asked = Observer.plain ?collation:s.collation asked
 let of_query coll asked = { coll; asked; query = prepared (Atomic.get coll.state) asked }
 let find t ?selector ?sort ?skip ?limit ?fields ?collation () = of_query t (Backend.query ?selector ?sort ?skip ?limit ?fields ?collation ())
 
@@ -256,7 +257,7 @@ let rewrite t ?insert (q : Observer.query) change =
 
 let modify t ?(upsert = false) ?filters query change =
   let q = prepared (Atomic.get t.state) query in
-  let change = Modifier.compile ~vars:{ (Vars.scripted Vars.none) with collation = q.collation } ?filters change in
+  let change = Modifier.plain ~vars:{ (Vars.scripted Vars.none) with collation = q.collation } ?filters change in
   if upsert then Modifier.check_upsert q.selector;
   if q.limit <> 1 then Modifier.check_many change;
   let position = if Modifier.positional change then Matcher.position q.selector else fun _ -> None in
@@ -428,7 +429,7 @@ let aggregate ?others ?collation t stages =
     let insert_all target = List.iter (fun d -> ignore (insert target d)) in
     let update target selector change =
       let change = Option.fold ~none:Fun.id ~some:(fun change before -> Modifier.apply (Lazy.force change) before) change in
-      rewrite target { (Observer.query (Backend.query ~limit:1 ())) with selector } change <> []
+      rewrite target { (Observer.plain (Backend.query ~limit:1 ())) with selector } change <> []
     in
     let write_into target =
       match o.how with

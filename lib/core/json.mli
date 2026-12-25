@@ -32,6 +32,8 @@ val parse_opt : string -> t option
 val to_string : t -> string
 (** JSON has no NaN and no infinity: they become [null]. *)
 
+val write : Buffer.t -> t -> unit
+
 val write_text : Buffer.t -> string -> unit
 (** With its quotes. It becomes UTF-8 in any case: for bytes that are no letter stands U+FFFD. *)
 
@@ -42,6 +44,9 @@ val number_to_string : float -> string
 
 val int_cutoff : float
 (** Whole numbers below it are written without a fraction or an exponent. *)
+
+val bson_of_number : float -> Bson.t
+(** JSON does not say which kind of number one is: a whole one below that is an [Int], or an [Int64] where an [int] has no room for it, as in JavaScript. *)
 
 val member : string -> t -> t option
 val to_string_opt : t -> string option

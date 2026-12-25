@@ -64,6 +64,7 @@ let rec grown t = of_nodes (List.rev_map (fun name -> (name, match Names.find na
 type reading = {
   stage : bool;  (* of $project, which has neither [$elemMatch] nor [a.$], and no [$slice] of its own *)
   compute : Bson.t -> node;
+  known : Vocabulary.expressions;
   collation : Collation.t option;
   mutable chosen : growing;
   mutable stay : bool option;  (* the other fields, once a field has told *)
@@ -124,7 +125,7 @@ let element r path (v : Bson.t) =
   r.element <- true
 
 (* with nothing to compute from, only what does not exist can be refused like this *)
-let exists op = match Expr.compile (Document [ (op, Null) ]) with exception Refused ((168 | 31325), _) -> false | _ | (exception Refused _) -> true
+let exists r op = match r.known.compile ~vars:Vars.none ~late:false (Document [ (op, Null) ]) with exception Refused ((168 | 31325), _) -> false | _ | (exception Refused _) -> true
 
 let sliced r path operand =
   let cut = slice operand in
@@ -134,7 +135,7 @@ let sliced r path operand =
 let operator r path op operand =
   let compute () = r.compute (Document [ (op, operand) ]) in
   let expression () =
-    if not (exists op) then refuse 31325 "Unknown expression %s" op;
+    if not (exists r op) then refuse 31325 "Unknown expression %s" op;
     if r.stay = Some true then refuse 31252 "Cannot use expression other than $meta in exclusion projection";
     put r path (Leaf (compute ()));
     r.stay <- Some false
@@ -170,12 +171,12 @@ let rec field r before (name, (v : Bson.t)) =
     tells r false (fun () -> refuse 31310 "Cannot use an expression %s: %s in an exclusion projection" name (Bson.to_string v))
 
 (* A mistake in a stage is told with its name. What is constant is computed when all has been read, so a mistake in that is told only if there is no other. *)
-let computing ?stage ~vars ?(late = false) read =
+let computing ?stage ~(known : Vocabulary.expressions) ~vars ?(late = false) read =
   let vars = Expr.at_one_time vars in
   let read ~late =
     let made = ref 0 in
     let compute e =
-      let expr = Expr.compile ~vars ~late e in
+      let expr = known.compile ~vars ~late e in
       let run = Expr.run expr in
       incr made;
       Pace.at !made;
@@ -201,9 +202,9 @@ let rec paths_in tree =
   in
   List.concat_map paths tree.nodes
 
-let read ~stage ?collation compute fields =
+let read ~stage ?collation ~(known : Vocabulary.expressions) compute fields =
   if stage && fields = [] then refuse 51272 "projection specification must have at least one field";
-  let r = { stage; compute; collation; chosen = seed; stay = None; cut = []; id = false; meta = false; element = false } in
+  let r = { stage; compute; known; collation; chosen = seed; stay = None; cut = []; id = false; meta = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || r.meta || (r.element && r.cut = [])) in
   let chosen = grown r.chosen in
@@ -212,28 +213,31 @@ let read ~stage ?collation compute fields =
     else if find "_id" chosen = None then of_nodes (("_id", Keep) :: chosen.nodes)
     else of_nodes (List.filter (function _, Drop -> false | _ -> true) chosen.nodes)
   in
-  let reads = if others then None else Option.map (List.append (paths_in tree)) (Expr.paths (Document fields)) in
+  let reads = if others then None else Option.map (List.append (paths_in tree)) (known.paths (Document fields)) in
   { others; tree; cuts = List.rev r.cut; reads }
 
-let read_all ?stage ?(vars = Vars.none) ?late fields =
-  computing ?stage ~vars ?late (fun compute -> read ~stage:(stage <> None) ?collation:vars.collation compute fields)
+let read_all ?stage ~known ?(vars = Vars.none) ?late fields =
+  computing ?stage ~known ~vars ?late (fun compute -> read ~stage:(stage <> None) ?collation:vars.collation ~known compute fields)
 
-let compile ?vars (spec : Bson.t) =
+let of_find ~known ?vars (spec : Bson.t) =
   match spec with
   | Document [] -> none
-  | Document fields -> Limits.check_asked spec; read_all ?vars fields
+  | Document fields -> Limits.check_asked spec; read_all ~known ?vars fields
   | _ -> refuse 14 "BSON field 'projection' is the wrong type '%s', expected type 'object'" (Schema.type_name spec)
+
+let compile ?vars spec = Vocabulary.whole (); of_find ~known:Vocabulary.all ?vars spec
+let plain ?vars spec = of_find ~known:Vocabulary.known ?vars spec
 
 let project ?vars ?late (spec : Bson.t) =
   match spec with
-  | Document fields -> read_all ~stage:"$project" ?vars ?late fields
+  | Document fields -> read_all ~stage:"$project" ~known:Vocabulary.all ?vars ?late fields
   | _ -> refuse 15969 "$project specification must be an object"
 
 let choose spec =
   let compute _ = refuse 51271 "Bad projection specification, cannot use computed fields when parsing a spec in kBanComputedFields mode" in
-  read ~stage:true compute (Bson.fields spec)
+  read ~stage:true ~known:Vocabulary.all compute (Bson.fields spec)
 
-let remove names = read_all ~stage:"$unset" (List.map (fun name -> (name, Bson.Bool false)) names)
+let remove names = read_all ~stage:"$unset" ~known:Vocabulary.all (List.map (fun name -> (name, Bson.Bool false)) names)
 
 (* ---- $addFields ------------------------------------------------------------------------------------------------ *)
 
@@ -269,7 +273,7 @@ let rec longest there rest growth =
 let add_fields ~stage ?(vars = Vars.none) ?late (spec : Bson.t) =
   match spec with
   | Document fields ->
-    computing ~stage ~vars ?late @@ fun compute ->
+    computing ~stage ~known:Vocabulary.all ~vars ?late @@ fun compute ->
     { none with tree = grown (List.fold_left (fun all (path, v) -> insert ~meets:longest all path (Leaf (compute v))) seed (leaves fields)) }
   | _ -> refuse 40272 "%s specification stage must be an object, got %s" stage (Schema.type_name spec)
 

@@ -136,7 +136,7 @@ let query ?(sort = nothing) ~(vars : Vars.t) ~multi selector : Observer.query =
     let vars = { vars with meta = (if Matcher.has_text selector then Scored.text else beside) } in
     { all with
       order = Sorter.compile ~vars sort; collation = vars.collation; scored = Option.is_some (Matcher.text selector) && Scored.is_asked sort;
-      tell = Option.bind near (fun near -> Scored.told_by beside near.centre near.field) }
+      tell = Option.bind near (fun near -> Scored.told_by beside ~nearest:Geo.nearest near.centre near.field) }
 
 (* One that is asked for by its id is found without an index. *)
 let settle (w : work) c (q : Observer.query) =

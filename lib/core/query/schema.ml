@@ -54,7 +54,7 @@ let natural ?(code = 9) name v =
   | _ -> refuse code "Expected a non-negative whole number in: %s: %s" name (Bson.to_string v)
 
 (* a null byte has a number of its own in expressions *)
-let pattern ?options p = try Pattern.compile ?options p with Refused (51109, why) -> refuse 2 "%s" why
+let pattern compile p = try compile p with Refused (51109, why) -> refuse 2 "%s" why
 
 (* Such a test is written out, [fun v -> f x v] and not [f x], and makes no functions when it runs: in JavaScript both are slow. *)
 type test = Bson.t -> bool

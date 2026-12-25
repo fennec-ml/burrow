@@ -5,7 +5,7 @@
  (names answers_js small)
  (modules answers_js small)
  (modes byte)
- (libraries answers random_numbers burrow.core unix))
+ (libraries answers random_numbers burrow.core))
 
 (rule
  (targets answers.js small.js)
@@ -23,13 +23,16 @@
   (glob_files ../conformance/*.txt)
   small.js)
  (action
-  (run node %{dep:answers.js})))
+  (progn
+   (run node %{dep:answers.js})
+   ; what every page with live data loads
+   (run node %{dep:size.mjs} small.js 477500))))
 
 ; Typed documents say the same there, where a number has 32 bits.
 
-(executable
- (name typed)
- (modules typed)
+(executables
+ (names typed page vocabulary)
+ (modules typed page vocabulary)
  (modes byte exe)
  (libraries burrow.core burrow.sift))
 
@@ -47,6 +50,27 @@
     typed.there
     (run node typed.js))
    (diff typed.here typed.there))))
+
+; A page whose queries are all typed says it too, and carries nothing of what they cannot ask. More than this is a mistake or worth a thought.
+
+(rule
+ (alias runtest)
+ (package burrow)
+ (enabled_if %{bin-available:node})
+ (action
+  (progn
+   (run js_of_ocaml --opt 3 %{dep:page.bc} -o page.js)
+   (with-stdout-to
+    page.here
+    (run %{exe:page.exe}))
+   (with-stdout-to
+    page.there
+    (run node page.js))
+   (diff page.here page.there)
+   (run node %{dep:size.mjs} page.js 285000)
+   (run js_of_ocaml --opt 3 %{dep:vocabulary.bc} -o vocabulary.js)
+   (run node vocabulary.js)
+   (run %{exe:vocabulary.exe}))))
 
 ; Then the npm package.
 

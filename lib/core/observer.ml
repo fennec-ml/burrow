@@ -27,10 +27,10 @@ let remembering score =
       found
     end
 
-let query ?vars ?collation ?text ?(unique = Fun.const true) (q : Backend.query) =
+let plain ?vars ?collation ?text ?(unique = Fun.const true) (q : Backend.query) =
   let vars = match vars with Some vars -> vars | None -> Vars.(scripted none) in
   let vars = Vars.within collation (Vars.collated q.collation vars) in
-  let selector = Matcher.compile ~vars q.selector in
+  let selector = Matcher.plain ~vars q.selector in
   let asked = Matcher.text selector in
   let can_be_scored = Matcher.has_text selector in
   let near = Matcher.near selector in
@@ -38,7 +38,7 @@ let query ?vars ?collation ?text ?(unique = Fun.const true) (q : Backend.query) 
   let asks = Scored.asks q.fields || Scored.asks q.sort in
   let known = if asks then Scored.of_find vars.meta ~is_near:(Option.is_some near) ~sort:q.sort q.fields else [] in
   let vars = if asks then { vars with meta = (if can_be_scored then Scored.text @ known else known) } else vars in
-  let projection = Projection.compile ~vars q.fields in
+  let projection = Projection.plain ~vars q.fields in
   if Projection.positional projection then Matcher.check_positional selector;
   let order = Sorter.of_find ~vars q.sort in
   if Sorter.natural order && (can_be_scored || Option.is_some near) then
@@ -52,12 +52,14 @@ let query ?vars ?collation ?text ?(unique = Fun.const true) (q : Backend.query) 
     | Some { asked; _ }, Some search, _ ->
       let score = remembering (search asked).Text_index.score in
       (Matcher.with_text selector (Selector.whole (fun doc -> Option.is_some (score doc))), if scored then Some (Scored.told_score score) else None)
-    | _, _, Some near when asks -> (selector, Scored.told_by known near.centre near.field)
+    | _, _, Some near when asks -> (selector, Scored.told_by known ~nearest:Vocabulary.nearest near.centre near.field)
     | _ -> (selector, None)
   in
   let far = if List.is_empty (Sorter.fields order) then Option.map Matcher.distance near else None in
   let beside = if asks then Scored.are_there known else [] in
   { selector; projection; order; far; skip = q.skip; limit = q.limit; collation = vars.collation; scored; beside; tell }
+
+let query ?vars ?collation ?text ?unique q = Vocabulary.whole (); plain ?vars ?collation ?text ?unique q
 
 let said collation (q : Backend.query) =
   match q.collation with None | Some (Document []) -> { q with collation = Option.map Collation.to_bson collation } | Some _ -> q

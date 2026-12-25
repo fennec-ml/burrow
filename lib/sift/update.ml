@@ -44,6 +44,7 @@ let between codec before after =
 
 let raw (b : Bson.t) =
   let refuse what = invalid_arg ("Update.raw takes operators with their fields, as {$set: {name: \"Den\"}}, which " ^ what ^ " is not") in
+  Query.Vocabulary.whole ();
   match b with
   | Bson.Document operators ->
       let operator = function op, Bson.Document fields when String.starts_with ~prefix:"$" op -> (op, fields) | name, _ -> refuse name in

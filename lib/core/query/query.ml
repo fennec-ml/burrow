@@ -14,6 +14,7 @@ module Refused = Refused
 
 (** {1 What they are made of} *)
 
+module Vocabulary = Vocabulary
 module Expr = Expr
 module Vars = Vars
 module Path = Path

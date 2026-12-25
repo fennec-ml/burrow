@@ -202,11 +202,20 @@ let apart name tree parts =
   | Free edit :: parts -> Free (Names.add name tree edit) :: parts
   | _ -> Free (Names.singleton name tree) :: parts
 
-let compile ?(vars = Vars.none) ?filters:(specs = []) ?verbatim (update : Bson.t) =
+(* as with {!Vocabulary}, most pages have none *)
+let by_pipelines : (vars:Vars.t -> Bson.t list -> Bson.t -> Bson.t) option ref = ref None
+
+let whole () =
+  Vocabulary.whole ();
+  if Option.is_none !by_pipelines then by_pipelines := Some (fun ~vars stages -> Stage.update ~vars stages)
+
+let plain ?(vars = Vars.none) ?filters:(specs = []) ?verbatim (update : Bson.t) =
   match update with
   | Array stages ->
     if specs <> [] then refuse 9 "arrayFilters may not be specified for pipeline-style updates";
-    Pipeline (Stage.update ~vars stages)
+    (match !by_pipelines with
+     | Some update -> Pipeline (update ~vars stages)
+     | None -> refuse Vocabulary.missing "this program has left out updates by a pipeline, which Query.Modifier.whole () brings back")
   | Document fields -> (
     let collation = vars.collation in
     let filters = filters ?collation specs in
@@ -221,6 +230,8 @@ let compile ?(vars = Vars.none) ?filters:(specs = []) ?verbatim (update : Bson.t
       Operators { edit; parts = (if Names.exists is_guarded edit then List.rev (Names.fold apart edit []) else [ Free edit ]) }
     | _ -> replace ?verbatim update)
   | _ -> refuse 9 "Update argument must be either an object or an array"
+
+let compile ?vars ?filters ?verbatim update = whole (); plain ?vars ?filters ?verbatim update
 
 (* ---- a new document ------------------------------------------------------------------------------------------ *)
 

@@ -18,6 +18,9 @@ val compile : ?vars:Vars.t -> Bson.t -> t
 (** Variables are for [$expr], and the collation is for everything.
     @raise Refused.Refused for an operator that does not exist or an operand it cannot take. *)
 
+val plain : ?vars:Vars.t -> Bson.t -> t
+(** The same with as much of {!Vocabulary} as is there. *)
+
 val matches : t -> Bson.t -> bool
 
 val passes : Selector.test -> Bson.t -> bool

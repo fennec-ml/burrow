@@ -126,7 +126,7 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
     in
     one_of (List.concat_map code (names arg))
   | "bsonType" -> one_of (aliases arg)
-  | "pattern" -> ( match arg with String s -> let p = pattern s in on_string (fun s -> Pattern.matches p s) | _ -> wrong "a string")
+  | "pattern" -> ( match arg with String s -> let p = pattern Pattern.compile s in on_string (fun s -> Pattern.matches p s) | _ -> wrong "a string")
   | "maxLength" -> let n = count () in on_string (fun s -> length s <= n)
   | "minLength" -> let n = count () in on_string (fun s -> length s >= n)
   | "multipleOf" ->

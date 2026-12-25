@@ -127,5 +127,3 @@ val float_to_string : float -> string
 
 val brief : t -> string
 (** The same, without what comes after ten thousand bytes: for a message about a value of any size. *)
-
-val pp : Format.formatter -> t -> unit [@@ocaml.toplevel_printer]

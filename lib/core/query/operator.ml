@@ -115,7 +115,7 @@ let rec uses name (selector : Bson.t) =
 
 let selector ?collation spec =
   List.iter (fun (name, code) -> if uses name spec then refuse code "%s is not allowed in this context" name) [ ("$expr", 224); ("$jsonSchema", 224); ("$text", 2) ];
-  let selector = Matcher.compile ~vars:{ Vars.none with collation } spec in
+  let selector = Matcher.plain ~vars:{ Vars.none with collation } spec in
   Matcher.check_unordered selector;
   selector
 

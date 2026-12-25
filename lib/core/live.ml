@@ -81,7 +81,7 @@ let let_go t g id =
 
 (* ---- what is asked --------------------------------------------------------------------------------------- *)
 
-let asking (name : Backend.query) (words : Query.Text_index.t option) = Observer.query ?text:(Option.map (fun (w : Query.Text_index.t) -> w.search) words) name
+let asking (name : Backend.query) (words : Query.Text_index.t option) = Observer.plain ?text:(Option.map (fun (w : Query.Text_index.t) -> w.search) words) name
 
 (* As long as there is none it goes on by the one that there was. *)
 let other_words g = match (g.text (), g.words) with (Some now as others), Some words when now != words -> others | _ -> None

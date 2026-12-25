@@ -78,6 +78,7 @@ let contains_all f = function
 let size f n = if n = 0 then eq f [] else op f "$size" (Bson.int n)
 let regex ?(opts = "") f re =
   ignore (f : string Sift.field);
+  Query.Vocabulary.patterns ();
   let body = ("$regex", Bson.str re) :: (if opts = "" then [] else [ ("$options", Bson.str opts) ]) in
   [ (Sift.field_name f, Bson.doc body) ]
 
@@ -92,5 +93,7 @@ let contains f typed =
   else regex ~opts:"i" f (String.concat "" (List.map sign (List.of_seq (String.to_seq typed))))
 
 (* nothing at all would match every document, which a [remove] would take away *)
-let raw (b : Bson.t) : t = match b with Bson.Document kvs -> kvs | _ -> invalid_arg "Filter.raw takes a document, as {name: \"Den\"}"
+let raw (b : Bson.t) : t =
+  Query.Vocabulary.whole ();
+  match b with Bson.Document kvs -> kvs | _ -> invalid_arg "Filter.raw takes a document, as {name: \"Den\"}"
 let to_bson (q : t) : Bson.t = Bson.Document q

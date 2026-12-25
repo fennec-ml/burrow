@@ -349,6 +349,7 @@ type t = {
   leads : string;  (* with which bytes it can begin *)
   numbers : int;
   memos : int;
+  matches : string -> bool;  (* which is most of this module, and comes with a pattern: a program that compiles none does not carry it *)
 }
 
 let rec once : Regex.node -> bool = function
@@ -379,15 +380,6 @@ let has_text { text; at_start; any_case; _ } s =
   let s = if any_case then String.lowercase_ascii s else s in
   if at_start then Text.is_at s text 0 else Text.index s text ~from:0 ~until:(String.length s) >= 0
 
-let compile ?(options = "") pattern =
-  String.iter (function 'i' | 'm' | 's' | 'x' | 'u' -> () | c -> Refused.refuse 51108 "invalid flag in regex options: %c" c) options;
-  if String.contains pattern '\000' then Refused.refuse 51109 "Regular expression cannot contain a null byte";
-  let regex = Regex.parse ~options pattern in
-  let b = { regex; steps = [||]; firsts = [||]; count = 0; numbers = 3 * regex.groups; memos = 0 } in
-  let matched = add b all Matched in
-  let first = build b ~free:(not regex.refers) regex.node matched in
-  { pattern; options; plain = plain_of regex.node; regex; once = once regex.node; steps = b.steps; first; leads = leads b.firsts.(first); numbers = b.numbers; memos = b.memos }
-
 let properties = Letters.properties
 let source t = (t.pattern, t.options)
 let is_text t = Option.is_some t.plain
@@ -410,9 +402,26 @@ let search t r =
 
 let is_ascii text = String.for_all (fun c -> c < '\128') text
 
-let matches t text =
-  let tried () = search t (run t ~from:0 text) >= 0 in
-  match t.plain with Some plain -> has_text plain text || (plain.only_ascii && (not (is_ascii text)) && tried ()) | None -> tried ()
+let has_match t =
+  let tried text = search t (run t ~from:0 text) >= 0 in
+  match t.plain with
+  | Some plain -> fun text -> has_text plain text || (plain.only_ascii && (not (is_ascii text)) && tried text)
+  | None -> tried
+
+let compile ?(options = "") pattern =
+  String.iter (function 'i' | 'm' | 's' | 'x' | 'u' -> () | c -> Refused.refuse 51108 "invalid flag in regex options: %c" c) options;
+  if String.contains pattern '\000' then Refused.refuse 51109 "Regular expression cannot contain a null byte";
+  let regex = Regex.parse ~options pattern in
+  let b = { regex; steps = [||]; firsts = [||]; count = 0; numbers = 3 * regex.groups; memos = 0 } in
+  let matched = add b all Matched in
+  let first = build b ~free:(not regex.refers) regex.node matched in
+  let t =
+    { pattern; options; plain = plain_of regex.node; regex; once = once regex.node; steps = b.steps; first; leads = leads b.firsts.(first); numbers = b.numbers;
+      memos = b.memos; matches = Fun.const false }
+  in
+  { t with matches = has_match t }
+
+let matches t text = t.matches text
 
 let exec t ~from text =
   let r = run t ~from text in

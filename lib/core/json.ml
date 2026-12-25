@@ -61,6 +61,12 @@ let number_to_string (f : float) : string =
   else if Float.is_integer f && Float.abs f < int_cutoff then Int64.to_string (Int64.of_float f) (* an [int] has 32 bits in JavaScript *)
   else Bson.float_to_string f
 
+let bson_of_number f : Bson.t =
+  if Float.is_integer f && Float.abs f < int_cutoff then
+    let n = Int64.of_float f in
+    if Int64.equal (Int64.of_int (Int64.to_int n)) n then Int (Int64.to_int n) else Int64 n
+  else Float f
+
 let rec write (buf : Buffer.t) (j : t) =
   match j with
   | Null -> Buffer.add_string buf "null"

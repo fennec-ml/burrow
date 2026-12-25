@@ -19,3 +19,6 @@ val doc : string -> Bson.t
 
 val docs : string -> Bson.t list
 (** An array of documents, such as a pipeline, or a single one. *)
+
+val pp : Format.formatter -> Bson.t -> unit [@@ocaml.toplevel_printer]
+(** The other way, as {!Bson.to_string}: for the toplevel, and for [%a]. *)

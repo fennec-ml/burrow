@@ -45,7 +45,7 @@ let regex all =
         | _ -> (pattern, options))
       (None, "") all
   in
-  match pattern with Some p -> Schema.pattern ~options p | None -> refuse 2 "$options needs a $regex"
+  match pattern with Some p -> Schema.pattern (Vocabulary.pattern ~options) p | None -> refuse 2 "$options needs a $regex"
 
 let in_ collation (v : Bson.t) =
   match v with
@@ -54,7 +54,7 @@ let in_ collation (v : Bson.t) =
       List.partition_map
         (fun (v : Bson.t) ->
           match v with
-          | Regex { pattern; options } -> Right (Pace.now (); Pattern.compile ~options pattern)
+          | Regex { pattern; options } -> Right (Pace.now (); Vocabulary.pattern ~options pattern)
           | v when is_operators v -> refuse 2 "cannot nest $ under $in"
           | v -> Left v)
         l
@@ -90,9 +90,9 @@ let rec condition (vars : Vars.t) (v : Bson.t) =
   | Document (((("$near" | "$nearSphere") as name), v) :: all) ->
     let known name = name = "$minDistance" || name = "$maxDistance" in
     List.iter (fun (name, _) -> if not (known name) then refuse 34413 "invalid argument in geo near query: %s" name) all;
-    [ Near (Geo.centre ~all (name, v)) ]
+    [ Near (Vocabulary.centre ~all (name, v)) ]
   | Document operators when is_operators v -> List.concat_map (operator vars operators) operators
-  | Regex { pattern; options } -> Pace.now (); [ Regex (Pattern.compile ~options pattern) ]
+  | Regex { pattern; options } -> Pace.now (); [ Regex (Vocabulary.pattern ~options pattern) ]
   | v -> [ compared vars.collation equal v ]
 
 and operator vars all (name, (v : Bson.t)) =
@@ -143,8 +143,7 @@ and operator vars all (name, (v : Bson.t)) =
   | "$bitsAllClear" -> [ Bits { set = false; all = true; at = bits name v } ]
   | "$bitsAnyClear" -> [ Bits { set = false; all = false; at = bits name v } ]
   | ("$geoWithin" | "$within" | "$geoIntersects") when List.compare_length_with all 1 > 0 -> refuse 2 "%s stands alone in the conditions of a field" name
-  | "$geoWithin" | "$within" -> [ Place (Geo.within name v) ]
-  | "$geoIntersects" -> [ Place (Geo.intersects v) ]
+  | "$geoWithin" | "$within" | "$geoIntersects" -> [ Place (Vocabulary.place name v) ]
   | "$near" | "$nearSphere" -> refuse 2 "%s must come first in the conditions of a field" name
   | "$where" -> refuse 2 "$where cannot be applied to a field"
   | _ -> refuse 2 "unknown operator: %s" name
@@ -192,8 +191,8 @@ and clause ~nested vars (name, (v : Bson.t)) =
   | "$where" when not vars.Vars.conditions -> refuse 2 "$where is not allowed in this context"
   | "$expr" | "$where" | "$text" | "$sampleRate" when nested -> refuse 2 "%s can only be applied to the top-level document" name
   (* it may ask for a score, but gets none *)
-  | "$expr" -> Expr_condition.read (Expr.at_one_time { vars with meta = Scored.lost }) v
-  | "$jsonSchema" -> let holds = Json_schema.compile v in whole ?reads:(Json_schema.reads v) holds
+  | "$expr" -> Vocabulary.condition vars v
+  | "$jsonSchema" -> Vocabulary.schema v
   | "$comment" -> And []
   | "$alwaysTrue" | "$alwaysFalse" ->
     if Schema.natural name v <> 1L then refuse 9 "%s must be an integer value of 1" name;
@@ -225,7 +224,7 @@ and prepare_all answer l =
 (* everything about a condition and its path is found out once *)
 and prepare = function
   | Field (name, Not conditions) -> Not_all (prepare_all true (List.map (fun c -> Field (name, c)) conditions))
-  | Field (name, Near centre) -> let path = Path.parse name in Whole (fun doc -> Geo.is_in_range centre (fst (Geo.nearest centre path doc)))
+  | Field (name, Near centre) -> let path = Path.parse name in Whole (fun doc -> Geo.is_in_range centre (fst (Vocabulary.nearest centre path doc)))
   | Field (name, condition) ->
     At { path = Path.parse name; opens = opens condition; missing = missing condition; holds = meets condition; condition }
   | And _ as node -> All (prepare_all true (conjuncts node))
@@ -289,7 +288,7 @@ let with_text t node =
   let rec put = function Text _ -> node | And l -> And (List.map put l) | Or l -> Or (List.map put l) | other -> other in
   { (with_node t (put t.node)) with text = None; has_text = false }
 
-let compile ?(vars = Vars.none) selector =
+let plain ?(vars = Vars.none) selector =
   Limits.check_asked selector;
   let node = read ~nested:false vars selector in
   let near = if has_near node then near_of vars selector node else None in
@@ -300,6 +299,8 @@ let compile ?(vars = Vars.none) selector =
   | _ :: _ :: _ -> refuse 2 "Too many text expressions"
   (* beside an [{}] in an [$or] it does not matter, nor beside what no document can meet *)
   | [ _ ] -> { (match text_in t.simple with None -> with_text t (Or []) | text -> { t with text }) with has_text = true }
+
+let compile ?vars selector = Vocabulary.whole (); plain ?vars selector
 
 (* what an [$elemMatch] asks is not looked for *)
 let vouched names t =
@@ -340,7 +341,7 @@ let near t = t.near
 let unordered t =
   match t.near with
   | None -> t
-  | Some { field; centre; _ } -> { (with_node t (And [ Field (field, Place (Geo.reach centre)); t.node ])) with near = None }
+  | Some { field; centre; _ } -> { (with_node t (And [ Field (field, Place (Vocabulary.reach centre)); t.node ])) with near = None }
 
 let refuse_order () =
   refuse 5626500
@@ -350,9 +351,9 @@ let refuse_order () =
 let check_unordered t = if Option.is_some t.near then refuse_order ()
 let has_text t = t.has_text
 let text t = t.text
-let distance { field; centre; _ } = let path = Path.parse field in fun doc -> fst (Geo.nearest centre path doc)
+let distance { field; centre; _ } = let path = Path.parse field in fun doc -> fst (Vocabulary.nearest centre path doc)
 let element ?collation v = let inner = inner { Vars.none with collation } v in (inner, inside inner)
-let all = compile (Document [])
+let all = plain (Document [])
 let is_all t = match t.node with And [] -> true | _ -> false
 let both t other = with_node t (And [ t.node; other.node ])
 

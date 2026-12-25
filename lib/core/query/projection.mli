@@ -17,6 +17,9 @@ val compile : ?vars:Vars.t -> Bson.t -> t
 (** Of a find.
     @raise Refused.Refused where MongoDB does: keeping one field and leaving out another *)
 
+val plain : ?vars:Vars.t -> Bson.t -> t
+(** The same with as much of {!Vocabulary} as is there. *)
+
 val project : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
 (** [$project], which has neither [$elemMatch] nor [emails.$], and the [$slice] of expressions. For [late] see {!Expr.compile}. *)
 

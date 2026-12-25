@@ -189,3 +189,4 @@ let read text =
 
 let doc text = match read text with Obj _ as d -> Ejson.of_json d | _ -> fail { text; at = 0; depth = 0 } "expected a document"
 let docs text = match read text with List l -> List.map Ejson.of_json l | v -> [ Ejson.of_json v ]
+let pp fmt v = Format.pp_print_string fmt (Bson.to_string v)

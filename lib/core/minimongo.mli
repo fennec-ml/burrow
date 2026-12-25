@@ -20,6 +20,9 @@ type doc = Bson.t
 val create : ?gen_id:(unit -> string) -> unit -> t
 (** [gen_id] makes the [_id] of a document that has none, {!Query.Id.random_id} otherwise. Other writes wait for it. *)
 
+val plain : ?gen_id:(unit -> string) -> unit -> t
+(** The same for a page that takes no query as BSON, from which js_of_ocaml then leaves out what none of its functions asks for, see {!Query.Vocabulary}. *)
+
 (** {2 Writing} *)
 
 val insert : t -> doc -> string

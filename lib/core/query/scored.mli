@@ -109,7 +109,7 @@ val placed : string list -> distance:float -> place:Bson.t -> Bson.t -> Bson.t
 val told_score : (Bson.t -> float option) -> Bson.t -> Bson.t
 (** With its score, unless that is there. *)
 
-val told_by : (string * Vars.known) list -> Geo.centre -> string -> (Bson.t -> Bson.t) option
+val told_by : (string * Vars.known) list -> nearest:(Geo.centre -> Path.t -> Bson.t -> float * Bson.t) -> Geo.centre -> string -> (Bson.t -> Bson.t) option
 (** With what is asked of a [$near] in this field, unless that is there: none if nothing is. *)
 
 val told : (Bson.t -> Bson.t) option -> Bson.t -> Bson.t
