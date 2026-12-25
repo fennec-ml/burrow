@@ -188,10 +188,36 @@ let%test_unit "a $sort goes if a $group behind it gives the same in any order" =
   let sort = {|{"$sort": {"a": 1}}|} and by fold = Printf.sprintf {|{"$group": {"_id": "$k", "n": %s}}|} fold in
   List.iter (fun fold -> is fold "$group" [ sort; by fold ])
     [ {|{"$sum": 1}|}; {|{"$avg": "$a"}|}; {|{"$min": "$a"}|}; {|{"$max": "$a"}|}; {|{"$stdDevPop": "$a"}|}; {|{"$addToSet": "$a"}|}; {|{"$count": {}}|} ];
+  (* the first one in an order is the least one *)
+  List.iter (fun fold -> is fold "$group" [ sort; by fold ])
+    [ {|{"$first": "$a"}|}; {|{"$last": {"x": "$$ROOT"}}|}; {|{"$firstN": {"input": "$a", "n": 2}}|}; {|{"$lastN": {"n": 2, "input": "$a"}}|} ];
   List.iter (fun fold -> is fold "$sort $group" [ sort; by fold ])
-    [ {|{"$first": "$a"}|}; {|{"$last": "$a"}|}; {|{"$push": "$a"}|}; {|{"$mergeObjects": "$a"}|}; {|{"$firstN": {"input": "$a", "n": 2}}|} ];
+    [ {|{"$push": "$a"}|}; {|{"$mergeObjects": "$a"}|}; {|{"$first": {"$divide": [1, "$a"]}}|}; {|{"$first": {"x": {"$abs": "$a"}}}|} ];
+  is "for some of them" "$sort $group" [ sort; {|{"$group": {"_id": "$k", "n": {"$first": "$a"}, "l": {"$push": "$a"}}}|} ];
   is "behind others" "$set $match $group" [ sort; {|{"$set": {"b": 1}}|}; {|{"$match": {"b": {"$gt": 0}}}|}; by {|{"$sum": 1}|} ];
   is "with a limit" "$sort $limit $group" [ sort; {|{"$limit": 3}|}; by {|{"$sum": 1}|} ];
   is "with nothing behind it" "$sort" [ sort ];
   (* of these no two can be in one document *)
   is "that refuses some" "$sort $group" [ {|{"$sort": {"a": 1, "b": 1}}|}; by {|{"$sum": 1}|} ]
+
+let%test_unit "the first and the last ones of a group, in any order, and whoever is as good as another" =
+  Random.init 6;
+  let keys = [ "a"; "o"; "o.t"; "o.q"; "_id"; "k" ] in
+  for _ = 1 to 3000 do
+    let docs = List.init 14 (fun k -> Bson.Document (Bson.fields (document k) @ [ ("k", value 0) ])) in
+    let by = List.sort_uniq compare (List.init (1 + Random.int 2) (fun _ -> pick keys)) in
+    let sort = Bson.doc [ ("$sort", Bson.doc (List.map (fun key -> (key, Bson.Int (pick [ 1; -1 ]))) by)) ] in
+    let input () = pick [ Bson.str "$_id"; Bson.str "$_id"; Bson.str "$o.t"; Bson.str "$$ROOT"; Bson.doc [ ("i", Bson.str "$_id"); ("m", Bson.str "$missing") ] ] in
+    let fold i =
+      let one = pick [ "$first"; "$last"; "$firstN"; "$lastN"; "$max" ] in
+      (Printf.sprintf "f%d" i, Bson.doc [ (one, if String.ends_with ~suffix:"N" one then Bson.doc [ ("input", input ()); ("n", Bson.Int (1 + Random.int 3)) ] else input ()) ])
+    in
+    let stages = [ sort; Bson.doc [ ("$group", Bson.doc (("_id", pick [ Bson.str "$k"; Bson.str "$o.t"; Null ]) :: List.init (1 + Random.int 2) fold)) ] ] in
+    let run stages docs = Aggregate.run (Aggregate.compile stages) (List.to_seq docs) in
+    match List.fold_left (fun docs stage -> run [ stage ] docs) docs stages with
+    | exception Refused.Refused _ -> ()
+    | expected ->
+      let sorted docs = List.sort compare (List.map Key_codec.encode docs) in
+      check_eq (String.concat ", " (List.map Bson.to_string stages) ^ " of " ^ String.concat "\n" (List.map Bson.to_string docs))
+        ~show:(fun docs -> String.concat "\n" (List.map Bson.to_string docs)) ~equal:(fun a b -> sorted a = sorted b) ~expected ~got:(run stages docs)
+  done

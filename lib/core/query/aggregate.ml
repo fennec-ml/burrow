@@ -103,24 +103,56 @@ let group_minds_order ~sorted (group : Group.t) =
   | Some { folds; _ } -> by_spelling || not (List.for_all (is_same_in_any false) folds)
   | None -> true
 
+let is_by_fields spec = List.for_all (fun (name, by) -> name <> "$natural" && Num.is_number by) (Bson.fields spec)
+
 (* An order by the fields that no document is refused for, and which nobody asks for. *)
-let rec without_needless_sorts stages =
-  if not (List.exists is_sort stages) then stages
-  else
-    match stages with
-    | [] -> []
-    | stage :: rest -> if is_sort stage && is_needless stage.spec rest then without_needless_sorts rest else stage :: without_needless_sorts rest
-
-and is_sort stage = match stage.kind with Sort _ -> true | _ -> false
-
-and is_needless spec rest =
+let is_needless spec rest =
   let rec go = function
     | { kind = Match _ | Change _ | Join _ | Unwind _; _ } :: rest -> go rest
     | { kind = Group group; _ } :: _ -> not (group_minds_order ~sorted:true group)
     | { name = "$count"; _ } :: _ -> true
     | _ -> false
   in
-  go rest && List.for_all (fun (name, by) -> name <> "$natural" && Num.is_number by) (Bson.fields spec) && Sorter.takes_all (Sorter.compile spec)
+  go rest && is_by_fields spec && Sorter.takes_all (Sorter.compile spec)
+
+(* The first one of each group in an order is its least one, for which nobody has to sort them all. That can be computed for more documents, so it has to be
+   something that never fails. Under a collation a group shows how the first one spells its key. *)
+let ranked_group (order : Bson.t) (group : Group.t) : Bson.t option =
+  let rec never_fails : Bson.t -> bool = function
+    | String _ -> true
+    | Document fields -> List.for_all (fun (name, v) -> (not (Bson.is_operator_key name)) && never_fails v) fields
+    | _ -> false
+  in
+  let rec outputs (some : bool) made = function
+    | [] -> if some then Some (Bson.Document (List.rev made)) else None
+    | (("_id", _) as field) :: rest -> outputs some (field :: made) rest
+    | (name, (Bson.Document [ (op, arg) ] as spec)) :: rest -> (
+      let put op more input = if never_fails input then outputs true ((name, Bson.doc [ (op, Document (more @ [ ("sortBy", order); ("output", input) ])) ]) :: made) rest else None in
+      match (op, arg) with
+      | "$first", _ -> put "$top" [] arg
+      | "$last", _ -> put "$bottom" [] arg
+      | ("$firstN" | "$lastN"), Document ([ ("n", n); ("input", input) ] | [ ("input", input); ("n", n) ]) -> put (if op = "$firstN" then "$topN" else "$bottomN") [ ("n", n) ] input
+      | ("$sum" | "$avg" | "$min" | "$max" | "$count" | "$stdDevPop" | "$stdDevSamp" | "$median" | "$percentile"), _ -> outputs some ((name, spec) :: made) rest
+      | _ -> None)
+    | _ -> None
+  in
+  if is_by_fields order && group.collation = None then outputs false [] (Bson.fields group.spec) else None
+
+let rec without_needless_sorts ~vars stages =
+  if not (List.exists is_sort stages) then stages
+  else
+    match stages with
+    | stage :: rest when is_sort stage && is_needless stage.spec rest -> without_needless_sorts ~vars rest
+    | ({ spec = order; _ } as stage) :: (({ name = "$group"; kind = Group in_order; _ } as group) :: rest as behind) when is_sort stage -> (
+      match ranked_group order in_order with
+      | Some spec ->
+        let ranked = Group.compile ~vars spec in
+        { group with spec; kind = Group ranked; reads = Expr.paths spec; flow = Fun.const (Group.flow ranked) } :: without_needless_sorts ~vars rest
+      | None -> stage :: without_needless_sorts ~vars behind)
+    | stage :: rest -> stage :: without_needless_sorts ~vars rest
+    | [] -> []
+
+and is_sort stage = match stage.kind with Sort _ -> true | _ -> false
 
 (* ---- every stage ----------------------------------------------------------------------------------- *)
 
@@ -272,7 +304,7 @@ and compile place specs =
   List.iter2 (check ~last:(place.at + List.length specs - 1)) places specs;
   let does_something = function { kind = Match { conditions = []; _ } | Skip 0; _ } -> false | _ -> true in
   let stages = arrange ~vars:place.vars (List.filter does_something stages) in
-  ((if place.wanted = [] then without_needless_sorts stages else stages), behind)
+  ((if place.wanted = [] then without_needless_sorts ~vars:place.vars stages else stages), behind)
 
 (* ---- the whole --------------------------------------------------------------------------------------------- *)
 

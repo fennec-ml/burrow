@@ -93,7 +93,8 @@ val arrange : ?vars:Vars.t -> stage list -> t
     - and into a [$unionWith], for those that follow. Before a [$redact] it is asked as well what is only true of what is left of a document if it is true of
       the whole.
 
-    A [$sort] goes if only a [$group] comes behind it that gives the same in any order.
+    A [$sort] goes if only a [$group] comes behind it that gives the same in any order, or that asks for the first or the last ones of a group: these are
+    asked for as a [$top] and a [$bottom] are.
 
     MongoDB does the same, and it shows in more than the time: no stage fails for a document that nobody wants. *)
 
