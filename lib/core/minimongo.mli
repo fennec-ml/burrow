@@ -120,7 +120,7 @@ val on_drained : t -> (unit -> unit) -> unit
 (** {2 Indexes and rules} *)
 
 val ensure_index :
-  ?partial:doc -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?collation:doc -> t -> name:string -> keys:doc -> unique:bool -> sparse:bool ->
+  ?partial:doc -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?collation:doc -> ?name:string -> ?unique:bool -> ?sparse:bool -> t -> keys:doc ->
   unit
 (** Over fields, dotted paths and arrays included. It serves what one of a MongoDB server does: equality, ranges, [$in] and the
     branches of an [$or], on its first fields, and a sort by them; {!explain} tells. A [unique] one refuses a second document with

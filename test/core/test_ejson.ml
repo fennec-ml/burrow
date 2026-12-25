@@ -1,7 +1,4 @@
-(* Extended-JSON codec: round-trips (by numeric-aware Bson.equal), the canonical wire forms, relaxed
-   parsing, non-finite floats, find-style arrays, and malformed-input handling.
-   Foldered (not inline) because bson_json is in browser closures (pulse/live/client) — inline
-   registrations would compile into the bundle; see mongo/test/test_mongo.ml for the rule. *)
+(* Extended JSON: there and back, the canonical and the relaxed form, numbers that are not finite, arrays of documents, and what is refused. *)
 
 module BJ = Ejson
 module B = Bson

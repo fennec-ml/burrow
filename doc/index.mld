@@ -50,10 +50,10 @@ What goes into a collection and comes out of it is a {!Burrow_core.Bson.t}. Two 
     | _ -> None
 
   let place order = Burrow_db.insert orders (to_doc order)
-  let unpaid () = List.filter_map of_doc (Burrow_db.find orders (Backend.query ~selector:(Ejson.of_string {|{"paid": false}|}) ()))
+  let unpaid () = List.filter_map of_doc (Burrow_db.find orders (Backend.query ~selector:(Shell.doc "{ paid: false }") ()))
 ]}
 
-{!Burrow_core.Ejson} reads documents from text and writes them, so a query can also stand there as MongoDB's manual has it.
+{!Burrow_core.Shell} reads queries as MongoDB's manual has them, and {!Burrow_core.Ejson} reads and writes documents as JSON with nothing lost.
 
 {1 Texts as people compare them}
 
@@ -81,7 +81,7 @@ says how well a document answers. The languages are in a library of their own, [
   (* the subject counts ten times as much, and a mail can say in [language] that it is in another one *)
   let keys = Bson.(doc [ ("box", int 1); ("subject", str "text"); ("body", str "text") ])
   let options = Bson.[ ("default_language", str "german"); ("weights", doc [ ("subject", int 10) ]) ]
-  let () = Burrow_db.ensure_index mails ~name:"words" ~keys ~options ~unique:false ~sparse:false
+  let () = Burrow_db.ensure_index mails ~name:"words" ~keys ~options
 
   let best_twenty box words =
     let score = Bson.(doc [ ("score", doc [ ("$meta", str "textScore") ]) ]) in
@@ -99,7 +99,7 @@ documents side by side. What needs no others is answered out of these alone, whi
 {[
   let () =
     let keys = Bson.(doc [ ("$**", str "columnstore") ]) and fields = Ejson.of_string {|{"town": 1, "kind": 1, "price": 1, "tags": 1}|} in
-    Burrow_db.ensure_index places ~name:"columns" ~keys ~options:[ ("wildcardProjection", fields) ] ~unique:false ~sparse:false
+    Burrow_db.ensure_index places ~name:"columns" ~keys ~options:[ ("wildcardProjection", fields) ]
 
   let prices_by_kind town =
     let group = Ejson.of_string {|{"_id": "$kind", "places": {"$sum": 1}, "price": {"$avg": "$price"}}|} in

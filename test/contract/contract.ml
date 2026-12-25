@@ -255,7 +255,13 @@ let indexes c =
   equal "found through it" 1 (List.length (find c (query ~selector:(doc [ ("email", str "a@b") ]) ())));
   drop_index c ~name:"email";
   drop_index c ~name:"email";
-  equal "dropped" false (List.mem "email" (index_names c))
+  equal "dropped" false (List.mem "email" (index_names c));
+  ensure_index c ~keys:(doc [ ("email", int 1); ("at", int (-1)) ]);
+  equal "one that nobody named" true (List.mem "email_1_at_-1" (index_names c));
+  drop_index c ~name:"email_1_at_-1";
+  equal "an update is of one, and makes none" (1, 0)
+    (update c (doc []) (doc [ ("$set", doc [ ("n", int 1) ]) ]), update c (doc [ ("_id", str "nobody") ]) (doc [ ("$set", doc [ ("n", int 1) ]) ]));
+  equal "only one has it" (1, 3) (count c (doc [ ("n", int 1) ]), count c (doc []))
 
 (* what is the same to people *)
 let in_any_case = doc [ ("locale", str "en"); ("strength", int 2) ]

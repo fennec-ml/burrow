@@ -5,7 +5,7 @@
 
     {[
       let () = Burrow_text.install () in
-      Memory.ensure_index mails ~name:"words" ~keys:(Bson.doc [ ("subject", Bson.str "text"); ("body", Bson.str "text") ]) ~unique:false ~sparse:false
+      Memory.ensure_index mails ~name:"words" ~keys:(Bson.doc [ ("subject", Bson.str "text"); ("body", Bson.str "text") ]) 
     ]} *)
 
 type asked = {

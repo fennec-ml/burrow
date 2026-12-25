@@ -1,9 +1,5 @@
-(* A tiny, pure JSON value + parser + serializer. Pure OCaml string processing, so the WHOLE DDP
-   protocol layer (EJSON codec, message codec) is shared between native and JavaScript with no
-   Yojson/Js.Json target split. UTF-8 is passed through verbatim on output (only the quote,
-   backslash and control chars are escaped); backslash-u escapes on input are decoded to UTF-8
-   (including surrogate pairs). Numbers round-trip as integers when integral. Sized for protocol
-   frames. *)
+(* Pure OCaml, so that it is the same in the browser. UTF-8 goes through as it is: only the quote, the backslash and control characters are
+   escaped, and an escape that comes in, half pairs included, becomes UTF-8. Whole numbers are written as such. *)
 
 type t =
   | Null
@@ -80,7 +76,7 @@ let to_string (j : t) : string =
 
 exception Parse_error of string
 
-let () = Printexc.register_printer (function Parse_error why -> Some ("JSON that cannot be read: " ^ why) | _ -> None)
+let () = Printexc.register_printer (function Parse_error why -> Some ("a text that cannot be read: " ^ why) | _ -> None)
 
 let parse ?(number = fun s -> Number (float_of_string s)) ?(half = fun () -> 0xFFFD) (s : string) : t =
   let n = String.length s in

@@ -3,15 +3,14 @@ let default_chunk_size = 255 * 1024
 module Make (S : Backend.S) = struct
   type t = { files : S.collection; chunks : S.collection; chunk_size : int }
 
-  let index coll name keys ~unique =
-    S.ensure_index coll ~name ~keys:(Bson.Document (List.map (fun k -> (k, Bson.Int 1)) keys)) ~unique ~sparse:false
+  let index coll keys ~unique = S.ensure_index coll ~keys:(Bson.Document (List.map (fun k -> (k, Bson.Int 1)) keys)) ~unique
 
   (* the names and the keys are those that the drivers of MongoDB make *)
   let bucket ?(name = "fs") ?(chunk_size = default_chunk_size) open_ =
     if chunk_size < 1 then invalid_arg "Gridfs.bucket: chunk_size";
     let files = open_ (name ^ ".files") and chunks = open_ (name ^ ".chunks") in
-    index files "filename_1_uploadDate_1" [ "filename"; "uploadDate" ] ~unique:false;
-    index chunks "files_id_1_n_1" [ "files_id"; "n" ] ~unique:true;
+    index files [ "filename"; "uploadDate" ] ~unique:false;
+    index chunks [ "files_id"; "n" ] ~unique:true;
     { files; chunks; chunk_size }
 
   (* what other programs have put there can have a text of any kind as its _id *)

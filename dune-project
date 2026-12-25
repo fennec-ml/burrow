@@ -16,12 +16,12 @@
 
 (package
  (name burrow)
- (synopsis "An embedded, durable database that speaks MongoDB")
+ (synopsis "MongoDB inside your program: on disk, in memory, in the browser")
  (description
-  "MongoDB's documents, queries, updates, aggregation, indexes and live queries inside your own process: on disk with crash-safe group commits, in memory, or in the browser through js_of_ocaml. mongosh, Compass and every driver can connect to it over MongoDB's own protocol.")
+  "What SQLite is for tables, burrow is for documents: MongoDB's queries, updates, pipelines, indexes, transactions and live queries inside your own process, without a server to run. The address decides where the data is: on disk, where a write that has returned survives a power failure, in memory for tests, or on a MongoDB server. mongosh, Compass and every driver can connect to it. The part in memory runs in the browser, too.")
  (documentation https://ocaml.org/p/burrow/latest/doc)
  (tags
-  (database mongodb embedded nosql bson lmdb eio))
+  (database mongodb embedded nosql document-database live-queries minimongo bson lmdb eio))
  (depends
   (ocaml
    (>= 5.2))
@@ -52,7 +52,7 @@
 
 (package
  (name burrow-mongoc)
- (synopsis "Burrow over a real MongoDB server")
+ (synopsis "burrow on a MongoDB server, by changing the address")
  (description
   "Adds mongodb:// addresses to burrow: the same collections, transactions and live queries over a MongoDB server, through libmongoc built in and linked statically. Also starts and stops a local mongod for development and tests.")
  (documentation https://ocaml.org/p/burrow-mongoc/latest/doc)

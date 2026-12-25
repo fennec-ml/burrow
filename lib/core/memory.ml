@@ -2,7 +2,7 @@ type collection = Minimongo.t
 
 let insert = Minimongo.insert
 let insert_many c docs = List.map (insert c) docs
-let update c ~multi ~upsert ?filters ?collation selector change = Minimongo.update c ~multi ~upsert ?filters ?collation selector change
+let update c ?multi ?upsert ?filters ?collation selector change = Minimongo.update c ?multi ?upsert ?filters ?collation selector change
 let remove = Minimongo.remove
 
 let changed pairs : Backend.written =

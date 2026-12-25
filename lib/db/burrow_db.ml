@@ -105,7 +105,7 @@ let write ?(ordered = true) ?collation t writes =
   let with_id : Backend.write -> Backend.write = function Insert d -> Insert (snd (Ids.given d)) | w -> Writes.check w; w in
   match List.map with_id writes with [] -> Writes.nothing | writes -> written t ~ordered ?collation writes
 
-let update t ~multi ~upsert ?filters ?collation selector change =
+let update t ?(multi = false) ?(upsert = false) ?filters ?collation selector change =
   match t with
   | Mem m -> within (fun tx -> Minimongo.update (mem tx m.it) ~multi ~upsert ?filters ?collation selector change)
   | Emb (e, c) ->
@@ -253,10 +253,11 @@ let fence t k = match t with Mem m -> Memory.fence m.it k | Rem (_, c, _) -> c.f
 
 let on_server what f = match Tx.current () with Some tx -> Tx.outside tx what f | None -> f ()
 
-let ensure_index ?partial ?expire_after ?options ?collation t ~name ~keys ~unique ~sparse =
+let ensure_index ?partial ?expire_after ?options ?collation ?name ?(unique = false) ?(sparse = false) t ~keys =
+  let name = match name with Some name -> name | None -> Query.Key.usual_name keys in
   within @@ fun tx ->
   match t with
-  | Mem m -> Memory.ensure_index ?partial ?expire_after ?options ?collation (mem tx m.it) ~name ~keys ~unique ~sparse
+  | Mem m -> Memory.ensure_index ?partial ?expire_after ?options ?collation ~name ~unique ~sparse (mem tx m.it) ~keys
   | Rem (_, c, coll) ->
     on_server (Printf.sprintf "index %s of %s" name coll) (c.ensure_index ?partial ?expire_after ?options ?collation ~name ~keys ~unique ~sparse)
   | Emb (e, c) ->

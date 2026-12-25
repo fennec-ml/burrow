@@ -51,7 +51,8 @@ let listen t f =
 
 let specs s = Option.fold ~none:[] ~some:Indexes.specs s.indexes
 
-let ensure_index ?partial ?expire_after ?options ?collation t ~name ~keys ~unique ~sparse =
+let ensure_index ?partial ?expire_after ?options ?collation ?name ?(unique = false) ?(sparse = false) t ~keys =
+  let name = match name with Some name -> name | None -> Key.usual_name keys in
   let said = Vars.collated collation Vars.none in
   changing t (fun s ->
       let { Vars.collation; _ } = Vars.within s.collation said in

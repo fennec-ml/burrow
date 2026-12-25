@@ -63,9 +63,11 @@ module type S = sig
   (** In one go, which is much faster than one by one. If one of them is refused, that is raised; those before it are there then, and
       those after it are not. *)
 
-  val update : collection -> multi:bool -> upsert:bool -> ?filters:Bson.t list -> ?collation:Bson.t -> Bson.t -> Bson.t -> int
-  (** [update c ~multi ~upsert selector change], and how many matched. The change is [{$set: …}] and its like, an [Array] with a
-      pipeline, or a whole document, which can only be for one. [filters] are the [arrayFilters]. *)
+  val update : collection -> ?multi:bool -> ?upsert:bool -> ?filters:Bson.t list -> ?collation:Bson.t -> Bson.t -> Bson.t -> int
+  (** Changes the first document that matches, or with [multi] all of them, and says how many matched. With [upsert] there is a new one if none did.
+      {[ Burrow_db.update orders (Shell.doc "{ total: { $gte: 100 } }") (Shell.doc "{ $set: { shipping: 0 } }") ~multi:true ]}
+      The change is [{$set: …}] and its like, an [Array] with a pipeline, or a whole document, which can only be for one. [filters] are the
+      [arrayFilters]. *)
 
   val remove : ?collation:Bson.t -> collection -> Bson.t -> int
   (** All that match, and how many they were. *)
@@ -86,7 +88,7 @@ module type S = sig
     Bson.t option
   (** Changes the first document that matches as {!update} does, and gives it back as it was, or as it is [after] that. Of several
       who ask at the same time each gets another one, which makes a queue of a collection:
-      {[ find_and_update jobs Bson.(doc [ ("state", str "waiting") ]) taken ~sort:Bson.(doc [ ("since", int 1) ]) ~after:true ]} *)
+      {[ find_and_update jobs (Shell.doc "{ state: 'waiting' }") (Shell.doc "{ $set: { state: 'taken' } }") ~sort:(Shell.doc "{ since: 1 }") ~after:true ]} *)
 
   val find_and_remove : ?sort:Bson.t -> ?fields:Bson.t -> ?collation:Bson.t -> collection -> Bson.t -> Bson.t option
   (** Removes the first document that matches, and gives it back. *)
@@ -96,8 +98,8 @@ module type S = sig
   val find : collection -> query -> Bson.t list
   (** A selector can also be written as text, like every other document:
       {[
-        let unpaid = Ejson.of_string {|{"paid": false, "total": {"$gte": 100}}|} in
-        Burrow_db.find orders (Backend.query ~selector:unpaid ~sort:(Bson.doc [ ("total", Bson.int (-1)) ]) ~limit:20 ())
+        let unpaid = Shell.doc "{ paid: false, total: { $gte: 100 } }" in
+        Burrow_db.find orders (Backend.query ~selector:unpaid ~sort:(Shell.doc "{ total: -1 }") ~limit:20 ())
       ]}
       Without a [sort] they come in any order: in memory in that of the inserts, and on disk in that of the [_id]s, which are random texts if nobody gave
       any. So a test in memory does not notice that a [sort] is missing. *)
@@ -116,7 +118,7 @@ module type S = sig
   val aggregate : ?collation:Bson.t -> collection -> Bson.t list -> Bson.t list
   (** Can read the other collections of the database, and write to them with [$out] and [$merge], which a transaction cannot (263).
       {[
-        Burrow_db.aggregate orders (Ejson.list_of_string {|[{"$match": {"paid": true}}, {"$group": {"_id": "$item", "sold": {"$sum": "$count"}}}]|})
+        Burrow_db.aggregate orders (Shell.docs "[ { $match: { paid: true } }, { $group: { _id: '$item', sold: { $sum: '$count' } } } ]")
       ]} *)
 
   val iter_aggregate : ?size:int -> ?collation:Bson.t -> collection -> Bson.t list -> (Bson.t -> unit) -> unit
@@ -164,9 +166,11 @@ module type S = sig
   (** {2 Indexes and rules} *)
 
   val ensure_index :
-    ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?collation:Bson.t -> collection -> name:string -> keys:Bson.t ->
-    unique:bool -> sparse:bool -> unit
-  (** Nothing happens if there is the same one already. A [partial] index has only the documents that match, and
+    ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?collation:Bson.t -> ?name:string -> ?unique:bool ->
+    ?sparse:bool -> collection -> keys:Bson.t -> unit
+  (** Nothing happens if there is the same one already. Without a [name] it has the one that MongoDB gives it, [email_1]:
+      {[ ensure_index users ~keys:(Shell.doc "{ email: 1 }") ~unique:true ]}
+      A [partial] index has only the documents that match, and
       [expire_after] removes a document that many seconds after the date in its field; in memory they stay. [options] are for places on
       a plane, a key with ["2d"]: [min] and [max] of both coordinates, unless they are degrees. And for texts, a key with ["text"]:
       [weights], [default_language], and in [language_override] the field in which a document says its own one. And for
@@ -174,7 +178,7 @@ module type S = sig
       reads nothing else of the documents. A MongoDB server has no such index, so nothing is made there, and the answers are the same.
 
       With a [collation] a [unique] index refuses what is the same to it, and it finds texts for the queries that have the same one:
-      {[ ensure_index users ~name:"email" ~keys:Bson.(doc [ ("email", int 1) ]) ~unique:true ~sparse:false ~collation:but_for_case ]} *)
+      {[ ensure_index users ~keys:(Shell.doc "{ email: 1 }") ~unique:true ~collation:but_for_case ]} *)
 
   val drop_index : collection -> name:string -> unit
   val index_names : collection -> string list

@@ -94,7 +94,7 @@ val transaction : (unit -> 'a) -> 'a
     transaction in a transaction is part of the outer one.
     {[
       Burrow_db.transaction (fun () ->
-          ignore (Burrow_db.update stock ~multi:false ~upsert:false item take_one);
+          ignore (Burrow_db.update stock item take_one);
           Burrow_db.insert orders order)
     ]}
     On disk they run one after another, so keep them short. On a server, and in memory, they run at the same time, and one can come in

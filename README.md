@@ -1,14 +1,23 @@
-# burrow
+<img src="https://raw.githubusercontent.com/fennec-ml/burrow/main/.github/scene.png" alt="burrow. Your data, safe inside your program. A fennec sleeps in its den under the dunes, curled around what it keeps.">
 
-MongoDB's documents, queries and live queries inside your program: on disk, in memory, in the browser, or on a MongoDB server. The address
-decides, the code stays the same.
+**A burrow is where a fennec keeps what matters: close, warm, and safe from every storm.** This one keeps your data. It is MongoDB inside your program: the same documents,
+queries, pipelines and live queries, without a server to run.
 
-- **In an OCaml program** it is what SQLite is for tables: a database in a directory, without a server to run. This page is about that.
-- **As a server** it is one file that takes the place of a `mongod`, for a laptop, a test run or a small machine: [below](#a-server-of-its-own).
-- **In JavaScript** it is a minimongo with all of MongoDB's queries, the npm package [`@fennec-ml/burrow`](npm/README.md).
+- **Next to nothing to wait for.** Finding a document takes a millionth of a second instead of a trip to a server: about 90 times as fast as asking a `mongod` on the same machine.
+- **One address decides.** Memory for tests, a directory in production, a MongoDB cluster when you outgrow one machine. The code stays the same.
+- **Live.** Subscribe to any query, and hear at once when its answer changes, whoever changed it.
+- **Safe.** What has been written survives a crash and a power failure.
+- **Everything you know works.** `mongosh`, Compass and the driver of every language connect to it. More than 7000 answers of a real MongoDB are part of its tests.
 
-Does it have `$lookup`, `collMod`, change streams? [One page](https://ocaml.org/p/burrow/latest/doc/mongodb.html) has every command, stage and operator of MongoDB,
-says which are not here, and what is different.
+Three ways to have it:
+
+| | | |
+|---|---|---|
+| **In an OCaml program** | what SQLite is for tables | `opam install burrow`, and read on |
+| **As a server** | in the place of a `mongod`: one file of 16 MB that starts in 20 ms | [A server of its own](#a-server-of-its-own) |
+| **In the browser** | the queries of your server on the page itself, with 170 KB | [npm `@fennec-ml/burrow`](npm/README.md), or [js_of_ocaml](#in-the-browser) |
+
+## Start
 
 ```
 opam install burrow
@@ -30,12 +39,11 @@ let () =
   let orders = Burrow_db.collection db "orders" in
 
   (* a live query: what it finds now, and again whenever that changes *)
-  let unpaid = Backend.query ~selector:Bson.(doc [ ("paid", bool false) ]) ~sort:Bson.(doc [ ("total", int (-1)) ]) ~limit:3 () in
+  let unpaid = Backend.query ~selector:(Shell.doc "{ paid: false }") ~sort:(Shell.doc "{ total: -1 }") ~limit:3 () in
   let _handle = Burrow_db.subscribe orders unpaid (fun found -> Printf.printf "%d to be paid\n" (List.length found)) in
 
-  let id = Burrow_db.insert orders Bson.(doc [ ("paid", bool false); ("total", int 40) ]) in
-  let this = Bson.(doc [ ("_id", str id) ]) and pay = Bson.(doc [ ("$set", doc [ ("paid", bool true) ]) ]) in
-  ignore (Burrow_db.update orders ~multi:false ~upsert:false this pay);
+  let id = Burrow_db.insert orders (Shell.doc "{ item: 'shovel', total: 40, paid: false }") in
+  ignore (Burrow_db.update orders Bson.(doc [ ("_id", str id) ]) (Shell.doc "{ $set: { paid: true } }"));
 
   List.iter (fun order -> print_endline (Bson.to_string order)) (Burrow_db.find orders (Backend.query ()))
 ```
@@ -45,25 +53,42 @@ $ dune exec ./shop.exe
 0 to be paid
 1 to be paid
 0 to be paid
-{_id: "6tEsYckjzEQENQmd2", paid: true, total: 40}
+{_id: "6tEsYckjzEQENQmd2", item: "shovel", total: 40, paid: true}
 ```
 
-Start it again, and there are two orders. The directory of the database is made if it is not there. To look into it, say `burrow --dbpath /tmp/shop` and
-`mongosh main`, also while the program runs.
+Start it again, and there are two orders. To look inside, also while it runs: `burrow --dbpath /tmp/shop` and `mongosh main`.
 
-## An address for each place
+`Shell.doc` reads a query just as MongoDB's manual shows it. What a user typed in goes beside it as a value, with `Bson`, so nobody can slip a query of their own into yours.
+
+## One address decides
 
 | address | where the documents are |
 |---|---|
+| `:memory:` | In memory, for tests. |
 | `burrow:///var/lib/shop/main` | On disk, in this process. The last part is the name of the database. |
 | `burrow://ops:secret@127.0.0.1:27017/var/lib/shop/main` | The same, and `mongosh`, Compass and every driver can connect. |
-| `:memory:` | In memory, for tests. |
-| `mongodb://…`, `mongodb+srv://…` | On a MongoDB server, with the package `burrow-mongoc`. |
+| `mongodb://…`, `mongodb+srv://…` | On a MongoDB server, with `opam install burrow-mongoc`. |
 
-A program begins with a file and moves to a cluster by changing its address.
+For `mongodb://` a program links `burrow-mongoc` beside `burrow.db` and calls `Burrow_mongoc.install ()` when it starts. MongoDB's C driver is built in, so the machine where it
+runs needs nothing but OpenSSL on Linux.
 
-For `mongodb://` it needs `opam install burrow-mongoc`, the library `burrow-mongoc` beside `burrow.db`, and `Burrow_mongoc.install ()` when the program
-starts. MongoDB's C driver is built in, so the machine where the program runs needs nothing for it, but OpenSSL on Linux.
+## How fast
+
+One operation on 20 000 documents with four indexes, in microseconds, on an Apple M5. `mongod` runs on the same machine, and a call to it goes through a socket:
+
+| | memory | disk | `mongod` |
+|---|--:|--:|--:|
+| find by `_id` | 0.7 | **1.3** | 120 |
+| find 10 by an index | 2.1 | **4.9** | 145 |
+| 20 of a sorted feed | 3.3 | **6.1** | 157 |
+| count 4000 by an index | 2.3 | **3.1** | 787 |
+| look at all of them | 536 | **489** | 5060 |
+| group all of them | 1540 | **930** | 5920 |
+| insert | 3.1 | **11** | 122 |
+| update by `_id` | 3.3 | **8.2** | 145 |
+
+A write that waits until the disk has it takes as long as the disk, 4 ms here, and with 1000 writers at once 12 µs for each. `dune exec --release bench/databases.exe` measures your
+machine.
 
 ## What it does
 
@@ -98,8 +123,8 @@ starts. MongoDB's C driver is built in, so the machine where the program runs ne
 Through the port come change streams, views, capped collections and time series as well. The measurements of a time series lie in columns and take a twentieth of
 the room, and an index of any of their fields finds a single one.
 
-What it does not have is refused with MongoDB's number for it, and nothing is passed over in silence. It is one node, without sharding and elections: what needs
-those needs a MongoDB server, which is why the address is all that changes.
+Burrow is one node. For sharding and elections there is MongoDB itself, one change of the address away. [One page](https://ocaml.org/p/burrow/latest/doc/mongodb.html) has every
+command, stage and operator, and whatever is not here is refused with MongoDB's number for it, never passed over in silence.
 
 ## A server of its own
 
@@ -115,27 +140,6 @@ The program `burrow` takes the place of a `mongod`. It has the options, the conf
 drivers, `mongodump`, Docker Compose, Testcontainers, `mongodb-memory-server` and Meteor stay as they are. A page of the
 [documentation](https://ocaml.org/p/burrow/latest/doc/server.html) says how to change over, and what to know of users, TLS and copies.
 [Another one](https://ocaml.org/p/burrow/latest/doc/moving.html) brings the data of a `mongod` here, and back again.
-
-## How fast
-
-One operation on 20 000 documents with four indexes, in microseconds on an Apple M5 with other programs running. `mongod` runs on the
-same machine:
-
-| | memory | disk | `mongod` |
-|---|--:|--:|--:|
-| find by `_id` | 0.7 | 1.3 | 120 |
-| find 10 by an index | 2.1 | 4.9 | 145 |
-| 20 of a sorted feed | 3.3 | 6.1 | 157 |
-| count 4000 by an index | 2.3 | 3.1 | 787 |
-| look at all of them | 536 | 489 | 5060 |
-| group all of them | 1540 | 930 | 5920 |
-| insert | 3.1 | 11 | 122 |
-| update by `_id` | 3.3 | 8.2 | 145 |
-
-The writes here do not wait for the disk. One that does takes as long as the disk, 4 ms on this one, and with 1000 writers at once it is
-12 µs for each. `dune exec --release bench/databases.exe` and `bench/engine.exe` measure your machine.
-
-The server is one file of 16 MB, answers 20 ms after its start, and idles with 13 MB of memory.
 
 ## In the browser
 
@@ -170,8 +174,15 @@ of MongoDB's driver.
 OCaml 5.2 or later, on Linux and macOS. The [documentation](https://ocaml.org/p/burrow/latest/doc) says how large a program becomes by each, and what to know
 of operation, and [doc/design.md](doc/design.md) how it works.
 
+## The family
+
+A fennec is the fox of the desert, where OCaml lives. [Fennec](https://github.com/Anonyfox/fennec) is the web framework, and its parts stand on their own feet:
+[**hunt**](https://github.com/fennec-ml/hunt) finds the bugs, **burrow** keeps the data safe, [**paw**](https://github.com/fennec-ml/paw) touches the network.
+
 ## License
 
 MIT. Built in are LMDB, under the OpenLDAP Public License, the stemmers of Snowball, under a BSD license, QuickJS, under the MIT license as well, and
 data of Unicode. Whoever passes on a program with Burrow in it passes on [bin/NOTICES](bin/NOTICES) too, which has these licenses and those of the
 packages of OCaml that Burrow is made with. For `burrow-mongoc` there are those of MongoDB's C driver, Apache License 2.0, beside the package's own.
+
+Made by [Fox](https://anonyfox.com).

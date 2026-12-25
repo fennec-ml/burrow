@@ -5,6 +5,7 @@
 module Bson = Bson
 module Decimal = Decimal
 module Ejson = Ejson
+module Shell = Shell
 module Json = Json
 module Codec = Codec
 module Limits = Limits
