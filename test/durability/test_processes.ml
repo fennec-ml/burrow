@@ -243,7 +243,13 @@ let call program args = ignore (said program args)
 let with_disk image place f =
   let all = said hdiutil [ "attach"; "-nobrowse"; "-noautoopen"; "-mountpoint"; place; image ] in
   let device = String.trim (List.hd (String.split_on_char '\t' all)) in
-  Fun.protect ~finally:(fun () -> call hdiutil [ "detach"; "-quiet"; "-force"; device ]) f
+  (* it can say that this has failed, and be done with it a moment later *)
+  let rec pull_out times =
+    match call hdiutil [ "detach"; "-quiet"; "-force"; device ] with
+    | () -> ()
+    | exception e -> if Sys.file_exists device then if times = 1 then raise e else pull_out (times - 1)
+  in
+  Fun.protect ~finally:(fun () -> pull_out 6) f
 
 (* The disk has the first two pages now, which lead to all others, and nobody has asked for those yet. *)
 let give_the_first_pages dir =
