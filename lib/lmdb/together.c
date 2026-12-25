@@ -198,17 +198,22 @@ static int lie_together(const char *a, const char *b) {
   return strncmp(a, b, dir) == 0 && strrchr(b, '/') == (last ? b + dir : NULL);
 }
 
-/* The mark, or that the file is gone. The names around the file of the [later] one are sent after this. */
+/* The mark, or that the file is gone. The names around the file of the [later] one are sent after this. A mark that was sent when somebody had just taken the
+   file away is in no file that anybody finds. */
 static int send_mark(burrow_env *b, const note *n, const note *later) {
   char path[PATH_MAX];
+  struct stat it;
   int rc = path_of(b, n, path);
   if (rc) return rc;
   const int file = open(path, O_RDWR | O_CLOEXEC);
   if (file < 0 && errno != ENOENT && errno != ENOTDIR) return errno;
-  if (file < 0) return later && lie_together(n->path, later->path) ? 0 : send_names(path);
-  rc = burrow_disk_send(file);
-  close(file);
-  return rc;
+  if (file >= 0) {
+    rc = burrow_disk_send(file);
+    const int is_there = fstat(file, &it) == 0 && it.st_nlink > 0;
+    close(file);
+    if (rc || is_there) return rc;
+  }
+  return later && lie_together(n->path, later->path) ? 0 : send_names(path);
 }
 
 /* The note in this place, if it is still the one of that state. Two can be at it at the same time, and there may be another one by then. */
@@ -315,8 +320,8 @@ static int leave_older(burrow_env *b) {
   return it ? burrow_settle(b, b->lmdb->me_fd, it, 0) : 0;
 }
 
-/* The names are sent with this decision, and most of the time that says that the file of the older one is gone. If somebody takes it away only now, the mark is
-   sent. If the disk does not hear of either, a small file may be left after a power failure, and nothing else is wrong. */
+/* The names are sent with this decision, and most of the time that says that the file of the older one is gone. If somebody takes it away only after this, the
+   mark was sent. If the disk fails and does not hear of either, a small file may be left after a power failure, and nothing else is wrong. */
 static void send_older(burrow_env *b) {
   const int data = b->lmdb->me_fd;
   note n, latest;
