@@ -78,6 +78,9 @@ module Make (D : Store) : sig
 
   val remove : 'a t -> where:Filter.t list -> int
 
+  val telling_taken : _ t -> (unit -> 'b) -> 'b
+  (** For what you write by yourself through {!collection}: a value that a unique index has already is said here, too, as {!Sift.Invalid}. *)
+
   (** {1 Reading}
 
       Several conditions in [where] have to be met all of them. *)
