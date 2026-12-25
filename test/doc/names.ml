@@ -17,6 +17,7 @@ let ( twice, txn, unpack, user, users, uses, uuid, vars, w, wait, wanted, was, w
 (* what only Burrow itself sees of its pure part *)
 open Burrow_core__
 module Accumulator = Accumulator
+module Held = Held
 module Columnstore = Columnstore
 module Custom = Custom
 module Decimal_math = Decimal_math

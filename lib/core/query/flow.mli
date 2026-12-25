@@ -25,8 +25,8 @@ val feed : Bson.t Seq.t -> sink -> unit
 val all : (sink -> unit) -> Bson.t list
 (** What something gives to who takes everything. *)
 
-val up_to : int -> (sink -> unit) -> Bson.t list option
-(** The same, or [None] if it is more than that. *)
+val some : most:int -> (sink -> unit) -> Bson.t list option
+(** The same, or [None] if it is more than that, or takes more than the 100 MB that may be kept only to save time. *)
 
 val compose : stage list -> stage
 val map : (Bson.t -> Bson.t) -> stage
@@ -47,7 +47,9 @@ val gather : (unit -> gathering) -> stage
 
 val batches : ?known:(Bson.t -> Bson.t option) -> size:(unit -> int) -> (Bson.t list -> Bson.t list) -> stage
 (** For what is cheaper for many at once. Before each batch it is asked how many documents are to be in it. What becomes of a document can be [known]: then it waits
-    for no others, unless some wait already. *)
+    for no others, unless some wait already. If they are large, fewer are in it. *)
 
-val growing : most:int -> unit -> unit -> int
-(** Such a size, from a hundred to so many. *)
+val together : ?known:(Bson.t -> Bson.t option) -> most:int -> (Held.t -> Bson.t list -> Bson.t list) -> stage
+(** The same for what looks for something with one request for all of them, from a hundred at first up to so many. It counts what it finds for them, all of
+    which is held until each has got its own. If that is too much it is asked again for a half of them, and then for the other one, and if it was much the
+    next batch is a smaller one. *)

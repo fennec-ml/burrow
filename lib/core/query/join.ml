@@ -15,6 +15,7 @@ type finder = {
   values : Bson.t list -> (Bson.t -> unit) -> Bson.t -> unit;  (** which of the values that are asked for a document can be found by *)
   collation : Collation.t option;
   known : (int * Bson.t) list Table.t;  (** what there is for each value that was asked for, as the collation has it, in the order of the collection *)
+  held : Held.t;  (** how much that is *)
 }
 
 (* All that an equality can meet at a path, and null for a document without it. *)
@@ -49,9 +50,11 @@ let ask t keys =
     in
     values under doc;
     incr n;
-    true
+    Held.add t.held doc;
+    Held.fits t.held
   in
   if keys <> [] then t.run [ having ~is_plain:t.is_plain t.field keys ] { push; finish = ignore };
+  Held.check t.held;
   Table.iter (fun key found -> Table.replace t.known key (List.rev !found)) asked
 
 let found t key = Table.find t.known (Collation.value t.collation key)
@@ -151,8 +154,12 @@ let by_comparison ~vars (field, (sign : Comparison.sign), e) =
   | Among -> by (function Bson.Array l -> Some l | _ -> None)
   | Different | Less | At_most | More | At_least -> None
 
-(* So many documents are kept for the next ones, of which some can be needed again. *)
+(* Of so many documents some can be needed again for the next ones. *)
 let few = 20_000
+
+(* a list of documents that others have as well *)
+let listed = 24
+let hold held docs = Held.also held (listed * List.length docs); docs
 
 let lookup context spec =
   let name = "$lookup" in
@@ -210,7 +217,8 @@ let lookup context spec =
       let stays (stage : Pipeline.stage) = let spec = Bson.Document [ (stage.name, stage.spec) ] in (not (varies spec)) && are_steady [ spec ] in
       let rec split fixed = function stage :: rest when stays stage -> split (stage :: fixed) rest | rest -> (List.rev fixed, rest) in
       let fixed, others = split [] (matching own @ behind) in
-      let found = lazy (Flow.up_to (if others = [] then max_int else few) (run ?asked:(Pipeline.paths ?asked others) [] fixed)) in
+      let kept give = if others = [] then Some (Flow.all give) else Flow.some ~most:few give in
+      let found = lazy (kept (run ?asked:(Pipeline.paths ?asked others) [] fixed)) in
       let rest = through others and alone = alone () in
       fun doc -> match Lazy.force found with Some docs -> bind doc; put doc (rest docs) | None -> alone doc
     in
@@ -220,15 +228,15 @@ let lookup context spec =
     let together by =
       let rest = through behind and asked_of_all = Option.map (List.cons by.field) (Pipeline.paths ?asked behind) in
       let find conditions = run ?asked:asked_of_all (conditions @ own) [] and alone = alone () and answers = answers () in
-      let all docs =
+      let all held docs =
         let look doc = bind doc; let keys = by.keys doc in let question = question keys in (doc, keys, question, Answers.find answers question) in
         let looking = List.map look docs in
-        let finder = { run = find; field = by.field; is_plain; values = by.values; collation = vars.collation; known = Table.create 64 } in
+        let finder = { run = find; field = by.field; is_plain; values = by.values; collation = vars.collation; known = Table.create 64; held } in
         ask finder (List.concat_map (function _, Some keys, _, None -> keys | _ -> []) looking);
         let answer (doc, keys, question, known) =
           match (known, keys) with
           | Some found, _ -> put doc found
-          | None, Some keys -> put doc (Answers.or_ask answers question (fun () -> bind doc; rest (found_by_any finder keys)))
+          | None, Some keys -> put doc (Answers.or_ask answers question (fun () -> bind doc; hold held (rest (found_by_any finder keys))))
           | None, None -> alone doc
         in
         List.map answer looking
@@ -280,9 +288,9 @@ let lookup context spec =
     let by_path by =
       let known, together = together by and alone = alone ~by () in
       let is_found doc = match by.keys doc with Some keys -> List.for_all Wildcard.is_found keys | None -> false in
-      let all docs =
+      let all held docs =
         let docs = List.map (fun doc -> (doc, is_found doc)) docs in
-        let others = ref (together (List.filter_map (fun (doc, is_found) -> if is_found then None else Some doc) docs)) in
+        let others = ref (together held (List.filter_map (fun (doc, is_found) -> if is_found then None else Some doc) docs)) in
         let next () = match !others with doc :: rest -> others := rest; doc | [] -> assert false in
         List.map (fun (doc, is_found) -> if is_found then alone doc else next ()) docs
       in
@@ -295,7 +303,7 @@ let lookup context spec =
     | by :: _ when is_the_same && not (List.exists is_led joined) ->
       fun out ->
         let known, all = if has_path by then by_path by else together by in
-        Flow.batches ~known ~size:(Flow.growing ~most:4096 ()) all out
+        Flow.together ~known ~most:4096 all out
     | _ :: _ when is_the_same && needs_all && List.exists (fun by -> is_led by && is_all_there_is by) joined ->
       fun out ->
         let by = List.find (fun by -> is_led by && is_all_there_is by) joined in
@@ -352,6 +360,7 @@ let graph context spec =
       (* two documents are not the same because a collation takes their _ids for equal *)
       if is_new None walk.seen (Option.value ~default:doc (Bson.get doc "_id")) then begin
         walk.found <- found_at level doc :: walk.found;
+        Held.also finder.held (if depth_field = None then listed else 10 * listed);
         List.rev_append (List.filter (is_new collation walk.asked) (looks_for out doc)) keys
       end
       else keys
@@ -378,7 +387,7 @@ let graph context spec =
   fun ~asked host ->
     let run = host.Pipeline.run ~vars:{ (now context.vars) with meta = [] } from and ways = [ "_id"; Path.top into; Path.top (Path.to_string out) ] in
     let run conditions = run ?asked:(Option.map (List.append ways) asked) (conditions @ Pipeline.conditions restriction) [] in
-    let finder () = { run; field = into; is_plain = is_value; values = ways_in (Path.parse into); collation; known = Table.create 64 } in
+    let finder held = { run; field = into; is_plain = is_value; values = ways_in (Path.parse into); collation; known = Table.create 64; held } in
     let is_led index = Key.leads_to ?collation into index || Key.has_path ?collation into index in
     let most = if List.exists is_led (host.indexes from) then 256 else 4096 in
-    Flow.batches ~size:(Flow.growing ~most ()) (fun docs -> from_all (finder ()) docs)
+    Flow.together ~most (fun held docs -> from_all (finder held) docs)
