@@ -214,11 +214,13 @@ let lookup context spec =
       let rest = through others and alone = alone () in
       fun doc -> match Lazy.force found with Some docs -> bind doc; put doc (rest docs) | None -> alone doc
     in
+    (* what is known of a document before any other is asked for *)
+    let known by answers doc = bind doc; Option.map (put doc) (Answers.find answers (question (by.keys doc))) in
     (* and several with one request *)
     let together by =
       let rest = through behind and asked_of_all = Option.map (List.cons by.field) (Pipeline.paths ?asked behind) in
       let find conditions = run ?asked:asked_of_all (conditions @ own) [] and alone = alone () and answers = answers () in
-      fun docs ->
+      let all docs =
         let look doc = bind doc; let keys = by.keys doc in let question = question keys in (doc, keys, question, Answers.find answers question) in
         let looking = List.map look docs in
         let finder = { run = find; field = by.field; is_plain; values = by.values; collation = vars.collation; known = Table.create 64 } in
@@ -230,6 +232,8 @@ let lookup context spec =
           | None, None -> alone doc
         in
         List.map answer looking
+      in
+      (known by answers, all)
     in
     (* or each value once, where an index leads to who has it *)
     let by_value by ~alone { Pipeline.at_once; find } =
@@ -266,27 +270,32 @@ let lookup context spec =
         | _ -> Lazy.force alone doc
       in
       let begun = ref false in
-      Flow.batches ~size:at_once (function [ doc ] when not !begun -> begun := true; [ one doc ] | docs -> all docs)
+      let known doc = if Lazy.is_val answers then known by (Lazy.force answers) doc else None in
+      Flow.batches ~known ~size:at_once (function [ doc ] when not !begun -> begun := true; [ one doc ] | docs -> all docs)
     in
     let indexes = Option.fold ~none:[] ~some:host.indexes from and is_the_same = are_steady view && not source_varies in
     let is_led by = List.exists (Key.leads_to ?collation:vars.collation by.field) indexes in
     let has_path by = (not by.is_said) && List.exists (Key.has_path ?collation:vars.collation by.field) indexes in
     (* what an index on [$**] does not find is looked for once for all of them *)
     let by_path by =
-      let together = together by and alone = alone ~by () in
+      let known, together = together by and alone = alone ~by () in
       let is_found doc = match by.keys doc with Some keys -> List.for_all Wildcard.is_found keys | None -> false in
-      fun docs ->
+      let all docs =
         let docs = List.map (fun doc -> (doc, is_found doc)) docs in
         let others = ref (together (List.filter_map (fun (doc, is_found) -> if is_found then None else Some doc) docs)) in
         let next () = match !others with doc :: rest -> others := rest; doc | [] -> assert false in
         List.map (fun (doc, is_found) -> if is_found then alone doc else next ()) docs
+      in
+      ((fun doc -> if is_found doc then None else known doc), all)
     in
     (* An index can do more for one alone: it counts, has them in an order, ends with the first ones, or knows more than one value of what is looked for. *)
     let needs_all = List.for_all (fun (stage : Pipeline.stage) -> match stage.kind with Match _ | Change _ | Unwind _ | Join _ -> true | _ -> false) rest in
     let is_all_there_is by = by.field = "_id" || List.compare_length_with compared (Bool.to_int by.is_said) = 0 in
     match joined with
     | by :: _ when is_the_same && not (List.exists is_led joined) ->
-      fun out -> Flow.batches ~size:(Flow.growing ~most:4096 ()) (if has_path by then by_path by else together by) out
+      fun out ->
+        let known, all = if has_path by then by_path by else together by in
+        Flow.batches ~known ~size:(Flow.growing ~most:4096 ()) all out
     | _ :: _ when is_the_same && needs_all && List.exists (fun by -> is_led by && is_all_there_is by) joined ->
       fun out ->
         let by = List.find (fun by -> is_led by && is_all_there_is by) joined in

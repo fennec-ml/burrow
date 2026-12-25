@@ -59,7 +59,7 @@ let growing ~most () =
   let next = ref 128 in
   fun () -> let size = !next in next := Int.min most (2 * size); size
 
-let batches ~size f out =
+let batches ?(known = Fun.const None) ~size f out =
   let most = ref (size ()) and docs = ref [] and n = ref 0 in
   let flush () =
     let batch = List.rev !docs in
@@ -71,9 +71,12 @@ let batches ~size f out =
   in
   let wants = ref true in
   let push doc =
-    docs := doc :: !docs;
-    incr n;
-    if !n >= !most then wants := flush ();
-    !wants
+    match if !n = 0 then known doc else None with
+    | Some doc -> wants := out.push doc; !wants
+    | None ->
+      docs := doc :: !docs;
+      incr n;
+      if !n >= !most then wants := flush ();
+      !wants
   in
   { push; finish = (fun () -> if !wants then ignore (flush ()); out.finish ()) }
