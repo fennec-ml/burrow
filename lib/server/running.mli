@@ -30,6 +30,19 @@ val worked : t -> float
 val deadline : t -> float
 (** [infinity] without one. *)
 
+val grown : t -> int
+(** The bytes that its turns have added to OCaml's heap, more or less. *)
+
+(** {1 All of them} *)
+
+val begun : unit -> int
+(** A number that is another one after each {!start}. *)
+
+val is_one_at_work : unit -> bool
+(** Whether any does something, and does not only wait for something to happen. *)
+
+(** {1 While it is answered} *)
+
 val step : t -> unit
 (** To be called for every document or as often. Costs next to nothing most of the time.
     @raise Query.Refused.Refused if the command is to end: 50 if its time is over, or what {!end_} was given *)

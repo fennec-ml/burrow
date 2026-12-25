@@ -139,6 +139,24 @@ let%test_unit "large values count as soon as they are there" =
           ("in an expression", [ d [ ("$project", d [ ("n", d [ ("$size", each) ]) ]) ] ]) ];
       ignore (Sys.opaque_identity others))
 
+let%test_unit "what a question has left is collected when nobody asks any more" =
+  with_server (fun server ->
+      let run = Client.run (server.connect ()) ~db:"t" in
+      let heap () = (Gc.quick_stat ()).heap_words * 8 / 1024 / 1024 in
+      ignore (run [ ("insert", s "c"); ("documents", l [ d [ ("_id", i 0); ("t", s (String.make 60_000 't')); ("l", l (List.init 5000 i)) ] ]) ]);
+      Gc.full_major ();
+      let before = heap () in
+      let all = [ d [ ("$unwind", s "$l") ]; d [ ("$sort", d [ ("l", i (-1)) ]) ] ] in
+      let first = run [ ("aggregate", s "c"); ("pipeline", l all); ("cursor", d [ ("batchSize", i 1) ]) ] in
+      Gc.minor ();
+      check (Printf.sprintf "%d MB beside %d" (heap ()) before) (heap () > before + 200);
+      ignore (run [ ("killCursors", s "c"); ("cursors", l [ get "cursor.id" first ]) ]);
+      (* as every driver does, which only waits to hear of something *)
+      let hears = server.connect () in
+      let version = get "topologyVersion" (Client.run hears ~db:"admin" [ ("hello", i 1) ]) in
+      let listen () = ignore (Client.run hears ~db:"admin" [ ("hello", i 1); ("topologyVersion", version); ("maxAwaitTimeMS", i 60_000) ]) in
+      Eio.Fiber.first listen (fun () -> wait_until "it to be collected" (fun () -> heap () < before + 20)))
+
 (* to sort and to group is done in C, with memory that OCaml's collector knows nothing of *)
 let%test_unit "what a query holds outside of OCaml's heap counts, too" =
   with_server ~max_command_memory:4_000_000 (fun server ->

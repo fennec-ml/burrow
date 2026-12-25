@@ -36,9 +36,9 @@ let found from ~limit (selector : Bson.t) =
   let by_id = match selector with Document [ ("_id", v) ] -> not (Matcher.is_condition v) | _ -> false in
   Found { from; most = (match limit with Some 0 | None -> max_int | Some limit -> limit); by_id }
 
-type t = { table : (int64, cursor) Hashtbl.t; mutable bytes : int; mutable opened : int; mutable timed_out : int }
+type t = { table : (int64, cursor) Hashtbl.t; leaves : int -> unit; mutable bytes : int; mutable opened : int; mutable timed_out : int }
 
-let create () = { table = Hashtbl.create 16; bytes = 0; opened = 0; timed_out = 0 }
+let create ?(leaves = ignore) () = { table = Hashtbl.create 16; leaves; bytes = 0; opened = 0; timed_out = 0 }
 let count t = Hashtbl.length t.table
 let to_list t = List.of_seq (Hashtbl.to_seq_values t.table)
 
@@ -57,6 +57,7 @@ let remove t c =
   if Hashtbl.mem t.table c.id then begin
     Hashtbl.remove t.table c.id;
     t.bytes <- t.bytes - c.bytes;
+    t.leaves c.bytes;
     close c.source
   end
 

@@ -23,16 +23,27 @@ type t = {
   mutable held : int; (* what queries of this domain held outside of it when its turn began *)
   mutable outside : int; (* what its own turns have added to that *)
   mutable over : bool;
+  mutable works : bool; (* and does not wait *)
 }
 
 let numbers = Atomic.make 1
+let begun () = Atomic.get numbers
+
+let at_work = Atomic.make 0
+let is_one_at_work () = Atomic.get at_work > 0
+
+let works t now =
+  if t.works <> now then begin
+    t.works <- now;
+    if now then Atomic.incr at_work else Atomic.decr at_work
+  end
 
 let start ?(takes_long = ignore) ?(memory = max_int) () =
   Pace.turns := 16;
   let now = Unix.gettimeofday () and ended, end_it = Eio.Promise.create () in
   { id = Atomic.fetch_and_add numbers 1; since = now; deadline = infinity; takes_long; long = false; ended; end_it; also = ignore; steps = 4; stride = 4;
     looked = now; rested = now; waited = 0.; memory; heap = -1; collection = -1; own = 0; allocated = 0; grown = 0; held = Burrow.Store.held (); outside = 0;
-    over = false }
+    over = false; works = false }
 
 let limit t seconds = t.deadline <- Float.min t.deadline (t.since +. seconds)
 
@@ -40,6 +51,7 @@ let id t = t.id
 let since t = t.since
 let worked t = Unix.gettimeofday () -. t.since -. t.waited
 let deadline t = t.deadline
+let grown t = t.grown
 let late () = Refused.refuse 50 "operation exceeded time limit"
 let end_ t code why = ignore (Eio.Promise.try_resolve t.end_it (code, why))
 let end_with (code, why) = Refused.refuse code "%s" why
@@ -52,7 +64,10 @@ let check_at t now =
 
 let check t = check_at t (if t.deadline = infinity then 0. else Unix.gettimeofday ())
 
-let work t f = Fun.protect (fun () -> check t; f ()) ~finally:(fun () -> t.over <- true)
+let work t f =
+  works t true;
+  Fun.protect (fun () -> check t; f ()) ~finally:(fun () -> t.over <- true; works t false)
+
 let also t f = t.also <- f
 
 (* After two milliseconds others go on, or this does so elsewhere. *)
@@ -153,7 +168,8 @@ let in_turn t f =
 
 let waiting t f =
   announce t;
-  let began = Unix.gettimeofday () and go_on = let_others t in
+  let began = Unix.gettimeofday () and go_on = let_others t and worked = t.works in
+  works t false;
   Fun.protect
     (fun () -> match Eio.Fiber.first (fun () -> Ok (f ())) (fun () -> Error (Eio.Promise.await t.ended)) with Ok v -> v | Error why -> end_with why)
-    ~finally:(fun () -> go_on (); t.waited <- t.waited +. Unix.gettimeofday () -. began)
+    ~finally:(fun () -> works t worked; go_on (); t.waited <- t.waited +. Unix.gettimeofday () -. began)

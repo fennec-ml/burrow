@@ -115,6 +115,7 @@ let answer t message cmd =
       | Some e -> Answer.refused e
       | None -> Peer.tell t.peer (Failed { command = name; db; error = e }); refuse 1 (Printexc.to_string e))
   in
+  Sweeping.left server.sweeping (Running.grown running);
   let seconds = Running.worked running and command = Commands.find name in
   let known = match command with Some c -> Some c.name | None -> if List.mem name Login.commands then Some name else None in
   let is_a_write = match command with Some { kind = Writes; _ } -> true | _ -> false in

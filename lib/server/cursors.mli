@@ -50,7 +50,8 @@ type t
 val found : Engine.cursor -> limit:int option -> Bson.t -> source
 (** Of the documents that match this selector. *)
 
-val create : unit -> t
+val create : ?leaves:(int -> unit) -> unit -> t
+(** @param leaves hears how many bytes one has kept that is gone *)
 
 val add :
   t -> ns:string -> owner:string -> ?session:string -> ?transaction:int64 -> ?snapshot:Snapshots.state -> asked:Bson.t -> ?no_timeout:bool ->
