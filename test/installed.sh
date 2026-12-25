@@ -1,6 +1,6 @@
 #!/bin/sh
-# Two programs outside of this repository, with the packages as they are installed and nothing left of their build: the first one of the README,
-# and one for a MongoDB server. CI runs it, and it takes a minute or two.
+# Three programs outside of this repository, with the packages as they are installed and nothing left of their build: the first one of the README,
+# one with a type of its own, and one for a MongoDB server. CI runs it, and it takes a minute or two.
 
 set -eu
 cd "$(dirname "$0")/.."
@@ -12,8 +12,8 @@ first() {
   awk -v fence="\`\`\`$1" '$0 == fence { on = 1; next } on && $0 == "```" { exit } on' README.md
 }
 
-mkdir "$there/source" "$there/shop" "$there/cluster"
-echo '(lang dune 3.17)' | tee "$there/shop/dune-project" > "$there/cluster/dune-project"
+mkdir "$there/source" "$there/shop" "$there/types" "$there/cluster"
+echo '(lang dune 3.17)' | tee "$there/shop/dune-project" "$there/types/dune-project" > "$there/cluster/dune-project"
 first dune > "$there/shop/dune"
 first ocaml | sed "s|/tmp/shop|$there/data|" > "$there/shop/shop.ml"
 
@@ -30,6 +30,25 @@ export CAML_LD_LIBRARY_PATH="$there/prefix/lib/stublibs${CAML_LD_LIBRARY_PATH:+:
 
 cd "$there/shop"
 dune exec --root . ./shop.exe
+
+cd "$there/types"
+echo '(executable (name types) (libraries burrow.sift) (preprocess (pps burrow-ppx)))' > dune
+cat > types.ml <<'END'
+open Burrow_core
+open Burrow_sift
+
+module Fox = struct
+  type t = { id : string; name : string; [@non_empty] rank : int [@default 1] } [@@deriving collection ~name:"foxes"]
+end
+
+module Db = Typed.Make (Memory)
+
+let () =
+  let foxes = Db.open_ (fun _ -> Minimongo.create ()) Fox.collection in
+  ignore (Db.insert foxes { id = ""; name = "Ada"; rank = 2 });
+  print_endline (List.hd (Db.find foxes ~where:Fox.([%q rank > 1]) ())).name
+END
+[ "$(dune exec --root . ./types.exe)" = Ada ]
 
 cd "$there/cluster"
 echo '(executables (names cluster) (modes byte exe) (libraries burrow.db burrow-mongoc eio_main))' > dune

@@ -1,0 +1,66 @@
+{0 burrow-ppx}
+
+Typed documents from an OCaml record, for {{:https://ocaml.org/p/burrow/latest/doc} burrow} and MongoDB. Its documentation has the page of [Burrow_sift], with every module that is named here. List it in [(preprocess (pps burrow-ppx))] and link
+[burrow.sift]:
+
+{[
+  open Burrow_sift
+
+  type status = Open | Sent [@label "On its way"] [@@deriving model]
+
+  module Line = struct
+    type t = { item : string; [@trim] [@non_empty] count : int; [@min 1] } [@@deriving model]
+  end
+
+  module Order = struct
+    type t = {
+      id : string;
+      mail : string; [@lowercase] [@email "Where do we write to?"]
+      status : status;
+      lines : Line.t list; [@min_items 1]
+      paid : bool; [@default false]
+      note : string option;
+    }
+    [@@deriving collection ~name:"orders"]
+
+    let () = [%index mail; status]
+  end
+
+  let to_send = Order.([%q paid && status = Open && lines.count > 0])
+  let newest = Order.([%sort id desc])
+  let send = Order.([%set status = Sent])
+  let short = Order.([%fields mail; status])
+]}
+
+{1 Types}
+
+[[@@deriving model]] on a record named [t] writes [codec], a [Sift.t], and [Fields] with each [Sift.field]. With
+[[@@deriving collection ~name:"…"]] there is [collection] as well, a [Collection.t]. A field is a [string], an [int], a [float], a [bool], an
+[int64], which is a date, a [Bson.t], a type [M.t] of a module with a model, an enum, or lists and options of these. A field [id] is the [_id] of the
+document, and one that ends in an underscore, as [done_], is stored without it.
+
+On a type whose cases have no data it writes an enum. For [status] that is [status_codec], [statuses], [status_slug], [status_of_slug] and [status_label], and for a [t]
+inside of a module [codec], [all], [slug], [of_slug] and [label]. A case is stored in small letters, [In_progress] as ["in_progress"], or as [[@name "…"]] says.
+
+{1 Attributes of a field}
+
+{t
+| | |
+|---|---|
+| [[@key "…"]] | another name in the document |
+| [[@default …]] | what it is read as where a document does not have it |
+| [[@trim]], [[@lowercase]] | change a text before it is checked |
+| [[@non_empty]], [[@min_len n]], [[@max_len n]] | how long a text is |
+| [[@email]], [[@url]], [[@slug]], [[@matches "^[A-Z]+$"]], [[@one_of [ "a"; "b" ]]] | what is in it |
+| [[@min n]], [[@max n]], [[@positive]] | how large a number is |
+| [[@min_items n]], [[@max_items n]], [[@unique_items]] | a list. The others are for each thing in it |
+| [[@check fun v -> …]] | whatever else |
+}
+
+Each one can say it in your words: [[@non_empty "What is it?"]], [[@min (1, "At least one")]]. One that does not exist is a mistake that the compiler shows.
+
+{1 Queries}
+
+[[%q …]] is a [Filter.t], [[%sort …]] a [Sort.t], [[%set …]] an [Update.t], [[%fields …]] a
+[Projection.t], and [[%index …]] declares each [Index.t] of a collection. What they can say is on these pages. They speak of the
+[Fields] that are in scope, so outside of the module one writes [Order.([%q …])]. What stands on the right of a comparison is OCaml.

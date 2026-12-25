@@ -1,3 +1,3 @@
 (library
  (name contract)
- (libraries burrow.db hunt.unit eio unix))
+ (libraries burrow.db burrow.sift hunt.unit eio unix))

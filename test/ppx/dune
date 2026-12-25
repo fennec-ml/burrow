@@ -1,0 +1,14 @@
+(rule
+ (deps
+  (glob_files test_*.ml))
+ (action
+  (with-stdout-to
+   main.ml
+   (run sh %{dep:../main.sh}))))
+
+(test
+ (name main)
+ (package burrow-ppx)
+ (libraries burrow.core burrow.sift burrow-ppx burrow_ppx_rules hunt.unit ppxlib)
+ (preprocess
+  (pps hunt.ppx burrow-ppx)))

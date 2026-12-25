@@ -25,6 +25,29 @@
  (action
   (run node %{dep:answers.js})))
 
+; Typed documents say the same there, where a number has 32 bits.
+
+(executable
+ (name typed)
+ (modules typed)
+ (modes byte exe)
+ (libraries burrow.core burrow.sift))
+
+(rule
+ (alias runtest)
+ (package burrow)
+ (enabled_if %{bin-available:node})
+ (action
+  (progn
+   (run js_of_ocaml --opt 3 %{dep:typed.bc} -o typed.js)
+   (with-stdout-to
+    typed.here
+    (run %{exe:typed.exe}))
+   (with-stdout-to
+    typed.there
+    (run node typed.js))
+   (diff typed.here typed.there))))
+
 ; Then the npm package.
 
 (rule

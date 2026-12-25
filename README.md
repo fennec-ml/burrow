@@ -5,6 +5,7 @@ queries, pipelines and live queries, without a server to run.
 
 - **Next to nothing to wait for.** Finding a document takes a millionth of a second instead of a trip to a server: about 90 times as fast as asking a `mongod` on the same machine.
 - **One address decides.** Memory for tests, a directory in production, a MongoDB cluster when you outgrow one machine. The code stays the same.
+- **Your types, checked.** Write a record, and documents are values of it. The compiler reads your queries, and nothing wrong gets in.
 - **Live.** Subscribe to any query, and hear at once when its answer changes, whoever changed it.
 - **Safe.** What has been written survives a crash and a power failure.
 - **Everything you know works.** `mongosh`, Compass and the driver of every language connect to it. More than 7000 answers of a real MongoDB are part of its tests.
@@ -59,6 +60,39 @@ $ dune exec ./shop.exe
 Start it again, and there are two orders. To look inside, also while it runs: `burrow --dbpath /tmp/shop` and `mongosh main`.
 
 `Shell.doc` reads a query just as MongoDB's manual shows it. What a user typed in goes beside it as a value, with `Bson`, so nobody can slip a query of their own into yours.
+
+## Your types
+
+With `opam install burrow-ppx`, `burrow.sift` among the libraries and `(preprocess (pps burrow-ppx))`, a record is all it takes:
+
+```ocaml
+open Burrow_core
+open Burrow_sift
+
+module Order = struct
+  type t = {
+    id : string;
+    item : string; [@trim] [@non_empty "What is it?"]
+    total : float; [@min 0.]
+    paid : bool; [@default false]
+    tags : string list;
+  }
+  [@@deriving collection ~name:"orders"]
+
+  let () = [%index item; desc total]
+end
+
+module Db = Typed.Make (Burrow_db)
+
+let orders = Db.open_ (Burrow_db.collection db) Order.collection
+let shovel = Db.create orders { id = ""; item = "shovel"; total = 40.; paid = false; tags = [ "garden" ] }
+let unpaid = Db.find orders ~where:Order.([%q (not paid) && total >= 10.]) ~sort:Order.([%sort total desc]) ()
+let _ = Db.update orders ~where:Order.([%q id = shovel.id]) Order.([%set paid = true])
+```
+
+A field that does not exist is a mistake where you write it. A value that breaks a rule comes back with everything that is wrong, ready for a form, and the database holds
+everybody else to the same rules. The indexes are made when you open the collection, and those you no longer declare are removed. `Sift.decode_json` reads what an API or a form
+sends with the same checks, in the browser too. An order with ten fields and four lines is read and checked in a quarter of a microsecond.
 
 ## One address decides
 
@@ -162,6 +196,8 @@ of MongoDB's driver.
 | library | |
 |---|---|
 | `burrow.db` | `Burrow_db`: one database for every address. Most programs need only this. |
+| `burrow.sift` | `Sift`, `Typed`: documents as values of your types, on all kinds of databases. Runs in the browser. |
+| `burrow-ppx` | Writes the above from a record: `[@@deriving collection]`, `[%q …]`. |
 | `burrow-mongoc` | `Burrow_mongoc`: MongoDB servers, and a `mongod` for tests that ends with the program. |
 | `burrow.text` | `Burrow_text`: text indexes and `$text`, on all kinds of databases. |
 | `burrow.javascript` | `Burrow_javascript`: `$where`, `$function` and `$accumulator`, on all kinds of databases. |

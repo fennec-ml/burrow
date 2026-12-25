@@ -1,0 +1,9 @@
+; Typed documents. Like the core it runs in the browser too, with no dependency but the core.
+
+(library
+ (name burrow_sift)
+ (public_name burrow.sift)
+ (private_modules shape pattern broken reader writer text derived rules)
+ (flags
+  (:standard -no-alias-deps -open Burrow_core))
+ (libraries burrow.core))

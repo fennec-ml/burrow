@@ -84,3 +84,23 @@
    (and
     (>= 1.2.0)
     :with-test))))
+
+(package
+ (name burrow-ppx)
+ (synopsis "Typed documents for burrow and MongoDB, from an OCaml record")
+ (description
+  "Write a record, and get its documents: [@@deriving model] reads, writes and checks them, and tells everything that is wrong at once. [@@deriving collection] puts them into a collection of burrow, with its indexes. Queries, sort orders, updates and projections are written as OCaml, and the compiler finds the field that does not exist.")
+ (documentation https://ocaml.org/p/burrow-ppx/latest/doc)
+ (tags
+  (database mongodb ppx deriving bson json validation))
+ (depends
+  (ocaml
+   (>= 5.2))
+  (burrow
+   (= :version))
+  (ppxlib
+   (>= 0.36.0))
+  (hunt
+   (and
+    (>= 0.1.3)
+    :with-test))))

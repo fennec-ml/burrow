@@ -15,10 +15,30 @@ val parse : ?number:(string -> t) -> ?half:(unit -> int) -> string -> t
     U+FFFD.
     @raise Parse_error also if it is nested too deeply. *)
 
+type 'a makers = {
+  null : 'a;
+  bool : bool -> 'a;
+  number : string -> 'a;  (** from its text *)
+  string : string -> 'a;
+  list : 'a list -> 'a;
+  obj : (string * 'a) list -> 'a;
+}
+
+val read : ?half:(unit -> int) -> 'a makers -> string -> 'a
+(** What {!parse} does, for whoever wants something else than a {!t}: these make it, without a [t] in between. *)
+
 val parse_opt : string -> t option
 
 val to_string : t -> string
 (** JSON has no NaN and no infinity: they become [null]. *)
+
+val write_text : Buffer.t -> string -> unit
+(** With its quotes. It becomes UTF-8 in any case: for bytes that are no letter stands U+FFFD. *)
+
+val write_int : Buffer.t -> int -> unit
+
+val number_to_string : float -> string
+(** As short as it can be and still be the same number. *)
 
 val int_cutoff : float
 (** Whole numbers below it are written without a fraction or an exponent. *)

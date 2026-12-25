@@ -11,11 +11,13 @@
  (modules names)
  (flags
   (:standard \ -open Burrow_core))
- (libraries burrow.core))
+ (libraries burrow.db burrow.sift)
+ (preprocess
+  (pps burrow-ppx)))
 
 (rule
  (deps
-  (:pages ../../README.md ../../doc/index.mld ../../doc/moving.mld ../../doc/server.mld ../../mongoc/index.mld)
+  (:pages ../../README.md ../../doc/index.mld ../../doc/moving.mld ../../doc/server.mld ../../mongoc/index.mld ../../ppx/index.mld)
   (:public
    ../../lib/server/burrow_server.mli
    ../../lib/server/role.mli
@@ -29,6 +31,8 @@
    ../../lib/core/backend.ml
    (glob_files_rec ../../lib/core/*.mli))
   (:engine ../../doc/operation.mld ../../lib/engine/engine.mli ../../lib/engine/databases.mli)
+  (:sift
+   (glob_files ../../lib/sift/*.mli))
   (:within_engine
    (glob_files ../../lib/engine/*.mli))
   (:within_raw
@@ -54,6 +58,9 @@
     %{pages}
     %{public}
     %{core}
+    --open
+    Burrow_sift
+    %{sift}
     --open
     Burrow
     %{engine}
@@ -84,7 +91,9 @@
  (modes byte)
  (flags
   (:standard -w -a+5+6+8+10 -I mongoc/.burrow_mongoc.objs/byte \ -open Burrow_core))
- (libraries names burrow burrow.db burrow.server burrow.javascript burrow.text burrow-mongoc burrow_raw eio_main))
+ (libraries names burrow burrow.db burrow.sift burrow.server burrow.javascript burrow.text burrow-mongoc burrow_raw eio_main)
+ (preprocess
+  (pps burrow-ppx)))
 
 (rule
  (alias runtest)

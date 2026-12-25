@@ -21,23 +21,39 @@ let escaped = function
   | '\012' -> "\\f"
   | c -> Printf.sprintf "\\u%04x" (Char.code c)
 
-(* What needs no escape is copied in runs, and most texts have nothing else. *)
-let escape_string (buf : Buffer.t) (s : string) =
-  let start = ref 0 in
+(* What needs no escape is copied in runs, and most texts have nothing else. For bytes that are no letter, as those of a text that was cut in
+   the middle of one, stands U+FFFD, as wherever a browser reads them. *)
+let write_text (buf : Buffer.t) (s : string) =
+  let rec run start at =
+    if at = String.length s then Buffer.add_substring buf s start (at - start)
+    else
+      match String.unsafe_get s at with
+      | ('"' | '\\' | '\000' .. '\031') as c -> instead start at (escaped c) (at + 1)
+      | '\032' .. '\127' -> run start (at + 1)
+      | _ ->
+        let letter = String.get_utf_8_uchar s at in
+        let next = at + Uchar.utf_decode_length letter in
+        if Uchar.utf_decode_is_valid letter then run start next else instead start at "\u{FFFD}" next
+  and instead start at text next =
+    Buffer.add_substring buf s start (at - start);
+    Buffer.add_string buf text;
+    run next next
+  in
   Buffer.add_char buf '"';
-  for at = 0 to String.length s - 1 do
-    match String.unsafe_get s at with
-    | ('"' | '\\' | '\000' .. '\031') as c ->
-      if at > !start then Buffer.add_substring buf s !start (at - !start);
-      Buffer.add_string buf (escaped c);
-      start := at + 1
-    | _ -> () (* UTF-8 bytes pass through unescaped *)
-  done;
-  if !start = 0 then Buffer.add_string buf s else Buffer.add_substring buf s !start (String.length s - !start);
+  run 0 0;
   Buffer.add_char buf '"'
 
 (* the integral cutoff shared by serialize and (in Ejson) the Int/Float decode boundary *)
 let int_cutoff = 1e15
+
+let write_int buf n =
+  let rec digits n =
+    if n >= 10 then digits (n / 10);
+    Buffer.add_char buf (Char.unsafe_chr (48 + (n mod 10)))
+  in
+  if n >= 0 then digits n
+  else if n = min_int then Buffer.add_string buf (string_of_int n)
+  else (Buffer.add_char buf '-'; digits (-n))
 
 let number_to_string (f : float) : string =
   (* JSON has no NaN/Infinity; match JSON.stringify and emit null rather than invalid wire bytes *)
@@ -51,7 +67,7 @@ let rec write (buf : Buffer.t) (j : t) =
   | Bool true -> Buffer.add_string buf "true"
   | Bool false -> Buffer.add_string buf "false"
   | Number f -> Buffer.add_string buf (number_to_string f)
-  | String s -> escape_string buf s
+  | String s -> write_text buf s
   | List xs ->
       Buffer.add_char buf '[';
       List.iteri (fun i x -> if i > 0 then Buffer.add_char buf ','; write buf x) xs;
@@ -61,7 +77,7 @@ let rec write (buf : Buffer.t) (j : t) =
       List.iteri
         (fun i (k, v) ->
           if i > 0 then Buffer.add_char buf ',';
-          escape_string buf k;
+          write_text buf k;
           Buffer.add_char buf ':';
           write buf v)
         kvs;
@@ -78,7 +94,16 @@ exception Parse_error of string
 
 let () = Printexc.register_printer (function Parse_error why -> Some ("a text that cannot be read: " ^ why) | _ -> None)
 
-let parse ?(number = fun s -> Number (float_of_string s)) ?(half = fun () -> 0xFFFD) (s : string) : t =
+type 'a makers = {
+  null : 'a;
+  bool : bool -> 'a;
+  number : string -> 'a;
+  string : string -> 'a;
+  list : 'a list -> 'a;
+  obj : (string * 'a) list -> 'a;
+}
+
+let read ?(half = fun () -> 0xFFFD) (make : 'a makers) (s : string) : 'a =
   let n = String.length s in
   let pos = ref 0 in
   let depth = ref 0 in
@@ -186,12 +211,12 @@ let parse ?(number = fun s -> Number (float_of_string s)) ?(half = fun () -> 0xF
   let rec parse_value () =
     skip_ws ();
     match peek () with
-    | '"' -> String (parse_string ())
+    | '"' -> make.string (parse_string ())
     | '{' -> incr depth; if !depth > 1000 then fail "nesting too deep"; let v = parse_obj () in decr depth; v
     | '[' -> incr depth; if !depth > 1000 then fail "nesting too deep"; let v = parse_arr () in decr depth; v
-    | 't' -> lit "true" (Bool true)
-    | 'f' -> lit "false" (Bool false)
-    | 'n' -> lit "null" Null
+    | 't' -> lit "true" (make.bool true)
+    | 'f' -> lit "false" (make.bool false)
+    | 'n' -> lit "null" make.null
     | c when c = '-' || (c >= '0' && c <= '9') -> parse_number ()
     | _ -> fail "expected a value"
   and lit word v =
@@ -208,11 +233,11 @@ let parse ?(number = fun s -> Number (float_of_string s)) ?(half = fun () -> 0xF
     (match peek () with
     | 'e' | 'E' -> adv (); (match peek () with '+' | '-' -> adv () | _ -> ()); digits ()
     | _ -> ());
-    number (String.sub s start (!pos - start))
+    make.number (String.sub s start (!pos - start))
   and parse_arr () =
     expect '[';
     skip_ws ();
-    if peek () = ']' then (adv (); List [])
+    if peek () = ']' then (adv (); make.list [])
     else (
       let acc = ref [] in
       let rec loop () =
@@ -225,11 +250,11 @@ let parse ?(number = fun s -> Number (float_of_string s)) ?(half = fun () -> 0xF
         | _ -> fail "expected , or ]"
       in
       loop ();
-      List (List.rev !acc))
+      make.list (List.rev !acc))
   and parse_obj () =
     expect '{';
     skip_ws ();
-    if peek () = '}' then (adv (); Obj [])
+    if peek () = '}' then (adv (); make.obj [])
     else (
       let acc = ref [] in
       let rec loop () =
@@ -247,12 +272,18 @@ let parse ?(number = fun s -> Number (float_of_string s)) ?(half = fun () -> 0xF
         | _ -> fail "expected , or }"
       in
       loop ();
-      Obj (List.rev !acc))
+      make.obj (List.rev !acc))
   in
   let v = parse_value () in
   skip_ws ();
   if !pos <> n then fail "trailing characters";
   v
+
+let itself =
+  let number s = Number (float_of_string s) in
+  { null = Null; bool = (fun b -> Bool b); number; string = (fun s -> String s); list = (fun l -> List l); obj = (fun o -> Obj o) }
+
+let parse ?(number = itself.number) ?half s = read ?half { itself with number } s
 
 (* ---- small accessors used by the codecs ---------------------------------- *)
 

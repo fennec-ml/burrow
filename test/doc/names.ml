@@ -43,3 +43,10 @@ module Term = Term
 module Text = Text
 module Wide = Wide
 module Window = Window
+
+(* what the pages on typed documents speak of *)
+module Order = struct
+  type t = { id : string; item : string; total : float; paid : bool } [@@deriving collection ~name:"orders"]
+end
+
+module Db = Burrow_sift.Typed.Make (Burrow_db)

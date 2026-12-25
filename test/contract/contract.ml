@@ -858,8 +858,54 @@ let without_transactions db ~settle =
   files db;
   on "window" (window ~settle)
 
+module Typed_documents = struct
+  open Burrow_sift
+  module Db = Typed.Make (Burrow_db)
+
+  type fox = { id : string; mail : string; city : string option; dens : string list; rank : int }
+
+  let mail = Sift.(req "mail" (email string)) and city = Sift.(opt "city" string) and dens = Sift.(opt_list "dens" string) and rank = Sift.(dft "rank" (min_i 1 int) 1)
+
+  let codec =
+    Sift.(
+      record (fun id mail city dens rank -> { id; mail; city; dens; rank })
+      |> field doc_id (fun f -> f.id) |> field mail (fun f -> f.mail) |> field city (fun f -> f.city) |> field dens (fun f -> f.dens)
+      |> field rank (fun f -> f.rank) |> seal)
+
+  let foxes indexes = Collection.v ~indexes "typed" codec
+
+  let check db =
+    let ours c = List.sort compare (List.filter Index.is_declared (index_names (Db.collection c))) in
+    let c = Db.open_ (collection db) (foxes Index.[ unique (asc mail); desc rank ]) in
+    equal "the indexes that are declared" [ "fx_m_rank_-1"; "fx_u_mail_1" ] (ours c);
+    let c = Db.open_ (collection db) (foxes Index.[ unique (asc mail); unique (asc dens) ]) in
+    equal "one that is no longer declared is gone" [ "fx_u_mail_1"; "fx_up_dens_1" ] (ours c);
+    let ada = Db.create c { id = ""; mail = "ada@x.io"; city = Some "Oslo"; dens = [ "rock"; "root" ]; rank = 2 } in
+    let bob = { id = "bob"; mail = "bob@x.io"; city = None; dens = []; rank = 1 } in
+    ignore (insert (Db.collection c) (doc [ ("_id", str "cy"); ("mail", str "cy@x.io") ]));
+    equal "ids" [ "bob" ] (Db.insert_many c [ bob ]);
+    let ids where = List.map (fun f -> f.id) (Db.find c ~where ~sort:(Sort.asc mail) ()) in
+    equal "all of them" [ ada.id; "bob"; "cy" ] (ids []);
+    equal "a document without the field has its default" [ "bob"; "cy" ] (ids [ Filter.eq rank 1 ]);
+    equal "or None" [ "bob"; "cy" ] (ids [ Filter.eq city None ]);
+    equal "or an empty list" [ "bob"; "cy" ] (ids [ Filter.eq dens [] ]);
+    let why f = match f () with exception Sift.Invalid errors -> List.map (fun (e : Sift.error) -> (e.path, e.code)) errors | _ -> [] in
+    equal "a value that somebody has" [ ([ "mail" ], "taken") ] (why (fun () -> Db.insert c { bob with id = ""; dens = [ "x" ] }));
+    equal "also by a change" [ ([ "dens" ], "taken") ] (why (fun () -> Db.update c ~where:[ Filter.eq Sift.doc_id "bob" ] (Update.push dens "root")));
+    equal "all that is wrong" [ ([ "mail" ], "pattern"); ([ "rank" ], "min") ] (why (fun () -> Db.save c { bob with mail = "?"; rank = 0 }));
+    refused "whoever writes without the type meets its rules, too" 121 (fun () -> insert (Db.collection c) (doc [ ("mail", int 1) ]));
+    let moved = { ada with city = None; rank = 5 } in
+    equal "a change of one value" 1 (Db.update c ~where:[ Filter.eq Sift.doc_id ada.id ] (Update.between codec ada moved));
+    equal "is that value" (Some moved) (Db.find_one c ~where:[ Filter.gt rank 1 ] ());
+    equal "saved" moved { (Db.save c { moved with rank = 7 }) with rank = 5 };
+    equal "of a list what lies in it" [ "rock"; "root" ] (List.sort compare (Db.distinct c (Sift.each dens) ()));
+    equal "removed" 2 (Db.remove c ~where:[ Filter.lt rank 7 ]);
+    equal "left" 1 (Db.count c ())
+end
+
 let run ?(settle = fun _ -> ()) db =
   let on name check = check (collection db name) in
+  Typed_documents.check db;
   without_transactions db ~settle;
   creating db;
   indexes_in_transactions db;

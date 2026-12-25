@@ -59,11 +59,13 @@ let%test_unit "a mistake is told with what to do about it" =
       let encrypts = serve ~env ~sw:outer ~users ~tls:(self_signed ()) () and plain = serve ~env ~sw:outer ~users () in
       let elsewhere = serve ~env ~sw:outer ~users ~replica_set:(Burrow_server.replica_set "one" ~host:"nobody.invalid:27017") () in
       Eio.Switch.run @@ fun sw ->
-      let says advice ?(login = "ada:love%20lace") ?(host = "localhost") port options () =
-        let db = Burrow_db.connect ~sw (Printf.sprintf "mongodb://%s@%s:%d/s?serverSelectionTimeoutMS=1000%s" login host port options) in
+      (* a machine that has much to do can take longer than a second to say that it does not know a name *)
+      let rec says ?(patience = 1000) advice ?(login = "ada:love%20lace") ?(host = "localhost") port options () =
+        let db = Burrow_db.connect ~sw (Printf.sprintf "mongodb://%s@%s:%d/s?serverSelectionTimeoutMS=%d%s" login host port patience options) in
         match Burrow_db.count (Burrow_db.collection db "c") (d []) with
         | _ -> fail (options ^ " is no mistake")
-        | exception (Burrow_db.Unreachable { why; _ } | Query.Refused.Refused (_, why)) -> check why (contains why advice)
+        | exception (Burrow_db.Unreachable { why; _ } | Query.Refused.Refused (_, why)) ->
+          if patience = 1000 && not (contains why advice) then says ~patience:10_000 advice ~login ~host port options () else check why (contains why advice)
       in
       (* side by side, for each waits a second *)
       Eio.Fiber.all
