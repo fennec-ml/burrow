@@ -51,7 +51,7 @@ val decode_json : 'a t -> string -> ('a, error list) result
 (** Of JSON as an API speaks it: an id is a text there, and a date its milliseconds. For JSON that knows MongoDB's types there is {!Burrow_core.Ejson}. *)
 
 val encode_json : 'a t -> 'a -> string
-(** A number that is not finite becomes [null]. *)
+(** A record, or whatever the codec is of, as JSON, the way {!decode_json} reads it. A number that is not finite becomes [null]. *)
 
 val json_of_bson : Bson.t -> string
 (** The same for a document without a type. *)
