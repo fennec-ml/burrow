@@ -55,9 +55,10 @@ void forget_ordered(ordered *o) {
 
 /* ---- what goes in --------------------------------------------------------------------------------------------- */
 
-/* what a row goes by; or 0, if only OCaml can say that, or something went wrong */
+/* What a row goes by, see encode_for_sort; NOT_ENCODED if only OCaml can say that, or something went wrong. */
 static int write_text(const ordered *o, buffer *to, const batch *b, uint32_t row, source *from, value letters, int *rc) {
   const size_t before = to->size;
+  const key_text last = { o->piles.last.at, o->piles.last.size };
   for (uint32_t k = 0; k < o->n_parts; k++) {
     const slot s = slot_at(&b->fields[o->parts[k].column], row);
     const size_t start = to->size;
@@ -66,12 +67,16 @@ static int write_text(const ordered *o, buffer *to, const batch *b, uint32_t row
       item found;
       to->size = before;
       *rc = from->document(from, row, &found);
-      return *rc == 0 && encode_for_sort(to, o->fields, document(&found), letters);
+      return *rc != 0 ? NOT_ENCODED : encode_for_sort(to, o->fields, document(&found), letters, NULL);
     }
-    if (!encode(to, as_raw(&s, room), letters)) return 0;
+    if (!encode(to, as_raw(&s, room), letters)) return NOT_ENCODED;
     if (o->parts[k].is_down) turn_around(to, start);
+    if (o->piles.bounded && may_stop_behind(k, o->n_parts) && is_beyond(to, before, &last)) {
+      to->size = before;
+      return BEYOND_LAST;
+    }
   }
-  return 1;
+  return ENCODED;
 }
 
 /* The text is at the end of the last pile, from there on. Most rows come after all that are wanted, and of those nothing is kept. */
@@ -104,9 +109,10 @@ static int take(ordered *o, const batch *b, const uint64_t *rows, source *from, 
     if (!p) return ENOMEM;
     const size_t start = p->texts.size;
     int rc = 0;
-    if (write_text(o, &p->texts, b, row, from, letters, &rc)) {
+    const int written = write_text(o, &p->texts, b, row, from, letters, &rc);
+    if (written == ENCODED) {
       if ((rc = add(o, start, b, row, from))) return rc;
-    } else {
+    } else if (written == NOT_ENCODED) {
       if (rc) return rc;
       p->texts.size = start;
       set_bit(o->asking, row);

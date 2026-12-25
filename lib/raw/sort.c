@@ -69,9 +69,7 @@ static inline uint64_t least_with(bytes p, size_t size, bytes end, uint8_t turn)
 
 /* whether all texts with this beginning come after the last one that counts */
 static int is_behind(const sort *s, const buffer *b, size_t from) {
-  const size_t size = b->size - from;
-  const line *last = &s->piles.last;
-  return s->piles.bounded && memcmp(b->at + from, b->at + last->at, size < last->size ? size : last->size) > 0;
+  return s->piles.bounded && is_beyond(b, from, &(key_text){ s->piles.last.at, s->piles.last.size });
 }
 
 /* Whether the first field says that already. Of many nearly all are behind those that are wanted, so only as much is read as it takes for this. */
@@ -225,7 +223,10 @@ static int take_document(sort *s, const item *found, value fields, uint32_t path
   pile *p = with_room(s);
   if (!p) caml_raise_out_of_memory();
   const size_t start = p->texts.size;
-  if (is_too_large(found, paths) || !encode_for_sort(&p->texts, fields, document(found), letters)) {
+  const key_text last = { s->piles.last.at, s->piles.last.size };
+  const int encoded = is_too_large(found, paths) ? NOT_ENCODED : encode_for_sort(&p->texts, fields, document(found), letters, s->piles.bounded ? &last : NULL);
+  if (encoded == BEYOND_LAST) { s->taken++; return 1; }
+  if (encoded == NOT_ENCODED) {
     p->texts.size = start;
     return 0;
   }

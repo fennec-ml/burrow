@@ -65,7 +65,21 @@ static inline bytes behind(bytes p, bytes end, uint8_t turn) {
 static inline int is_null(uint8_t first, uint8_t turn) { return (first ^ turn) == AN_ABSENT || (first ^ turn) == A_NULL; }
 
 /* What a sort goes by: of each field the least value at its path, or the greatest and all bytes turned around. Which elements
-   belong together, if there are arrays in two fields, and what a number in a path means in one, is for Path.tuples to say. */
-int encode_for_sort(buffer *b, value fields, raw doc, value letters);
+   belong together, if there are arrays in two fields, and what a number in a path means in one, is for Path.tuples to say.
+
+   Most documents come behind the last one that is wanted, if there is a [last], and their first field says so. Then the others are not looked for: BEYOND_LAST, and
+   nothing is written. */
+enum { NOT_ENCODED = 0, ENCODED = 1, BEYOND_LAST = 2 };
+typedef struct { size_t at, size; } key_text; /* where the last one is in the same buffer */
+int encode_for_sort(buffer *b, value fields, raw doc, value letters, const key_text *last);
+
+/* Whether a sort can stop there, behind this field of so many: two others could be arrays, which is a mistake that has to be told. */
+static inline int may_stop_behind(uint32_t field, uint32_t fields) { return field + 1 < fields && field + 2 >= fields; }
+
+/* whether all that begin with the text from there to the end come behind the last one */
+static inline int is_beyond(const buffer *b, size_t from, const key_text *last) {
+  const size_t size = b->size - from;
+  return memcmp(b->at + from, b->at + last->at, size < last->size ? size : last->size) > 0;
+}
 
 #endif

@@ -280,14 +280,21 @@ static int better(void *context, raw v) {
   return 1;
 }
 
-int encode_for_sort(buffer *b, value fields, raw doc, value letters) {
-  for (int arrays = 0; fields != Val_emptylist; fields = Field(fields, 1)) {
+int encode_for_sort(buffer *b, value fields, raw doc, value letters, const key_text *last) {
+  const size_t start = b->size;
+  const uint32_t all = last ? length(fields) : 0;
+  int arrays = 0;
+  for (uint32_t k = 0; fields != Val_emptylist; k++, fields = Field(fields, 1)) {
     value path = Field(Field(fields, 0), 1);
     best s = { b, b->size, Long_val(Field(Field(fields, 0), 2)) < 0, letters };
     raw v = doc;
     if (!follow(&path, &v)) return 0;
     if (v.type != ARRAY ? !encode(b, v, letters) : arrays++ || has_number(path) || !values_at(path, v, better, &s)) return 0;
     if (s.down) turn_around(b, s.start);
+    if (last && arrays == 0 && may_stop_behind(k, all) && is_beyond(b, start, last)) {
+      b->size = start;
+      return BEYOND_LAST;
+    }
   }
-  return 1;
+  return ENCODED;
 }
