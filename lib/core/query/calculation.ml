@@ -191,14 +191,18 @@ type stretch = {
 let stretches own front =
   let first = lazy (Option.fold ~none:(Some []) ~some:read_by own) in
   let rec go own before entered into front =
-    let ends (stage : Pipeline.stage) = match stage.kind with Unwind _ -> true | _ -> false in
-    let stages = if List.exists ends front then List.of_seq (Seq.take_while (fun stage -> not (ends stage)) (List.to_seq front)) else front in
+    let rec split before : Pipeline.t -> _ = function
+      | ({ kind = Unwind by; _ } as stage) :: rest -> (List.rev before, Some (by, stage, rest))
+      | stage :: rest -> split (stage :: before) rest
+      | [] -> (front, None)
+    in
+    let stages, next = split [] front in
     let reading before asked = all_of [ Lazy.force first; Pipeline.paths ?asked before ] in
     let seen reads value = { reads = reading before reads; value = (fun places doc -> value (into places doc)) } in
     let before = if List.is_empty before then stages else before @ stages in
     let one = { entered; stages; reads = reading before; into; seen } in
-    match if stages == front then [] else List.drop (List.length stages) front with
-    | ({ kind = Unwind by; _ } as stage) :: rest ->
+    match next with
+    | Some (by, stage, rest) ->
       let through = going_through own stages and last = ref (Bson.Null, [||]) in
       let into places doc =
         let made = snd (through (into (List.tl places) doc)) in
@@ -206,7 +210,7 @@ let stretches own front =
         (snd !last).(List.hd places)
       in
       one :: go None (before @ [ stage ]) (Some by) into rest
-    | _ -> [ one ]
+    | None -> [ one ]
   in
   go own [] None (fun _ doc -> doc) front
 
