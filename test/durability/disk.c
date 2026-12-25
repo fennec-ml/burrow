@@ -331,7 +331,8 @@ int burrow_disk_remove(const char *path) {
   enter();
   const file file = file_that_may_be(path);
   const int lost = has_failed(file), rc = lost ? EIO : unlink(path) ? errno : 0;
-  note(lost ? FAILED : REMOVED, file, lost ? (off_t)atomic_load(&all->number) : 0, NULL, 0);
+  /* one that was not there is not gone */
+  if (lost || !rc) note(lost ? FAILED : REMOVED, file, lost ? (off_t)atomic_load(&all->number) : 0, NULL, 0);
   leave();
   return rc;
 }
