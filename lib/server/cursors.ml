@@ -25,6 +25,7 @@ type cursor = {
   asked : Bson.t;
   source : source;
   bytes : int;
+  since : float;
   no_timeout : bool;
   rest : unit -> unit;
   mutable left : float;
@@ -76,9 +77,9 @@ let add t ~ns ~owner ?session ?transaction ?snapshot ~asked ?(no_timeout = false
   if t.bytes + bytes > t.most_bytes then Refused.refuse 146 "the results that open cursors keep are too large in all";
   t.bytes <- t.bytes + bytes;
   t.opened <- t.opened + 1;
-  let id = new_id t in
+  let id = new_id t and now = Unix.gettimeofday () in
   Hashtbl.replace t.table id
-    { id; ns; owner; session; transaction; snapshot; asked; source; bytes; no_timeout; rest; left; used = Unix.gettimeofday (); busy = None };
+    { id; ns; owner; session; transaction; snapshot; asked; source; bytes; since = now; no_timeout; rest; left; used = now; busy = None };
   id
 
 (* ---- using one ----------------------------------------------------------------------------------------- *)

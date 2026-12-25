@@ -39,6 +39,9 @@ val began : t -> float
 val is_over : t -> bool
 (** Committed, aborted, or given up because a statement of it failed. *)
 
+val is_busy : t -> bool
+(** With a statement. *)
+
 val engine : t -> string -> (unit -> Engine.t) -> Engine.t
 (** The database of this name, as this transaction sees it. The function is asked for it once.
     @raise Query.Refused.Refused (246) if it has changed since this transaction began, and what was in it then was not kept *)

@@ -76,7 +76,8 @@ let operations (ask : Ask.t) spec =
   (match spec with
    | Bson.Document options -> List.iter check options
    | v -> Refused.refuse 14 "$currentOp options must be specified in an object, but found: %s" (Schema.type_name v));
-  Operations.in_progress ask ~all:(Fields.flag spec "allUsers") ~idle:(Fields.flag spec "idleConnections")
+  Operations.in_progress ask ~all:(Fields.flag spec "allUsers") ~connections:(Fields.flag spec "idleConnections")
+    ~sessions:(Bson.get spec "idleSessions" <> Some (Bool false)) ~cursors:(Fields.flag spec "idleCursors")
 
 let session_fields = Fields.(make [ ("users", Each (Part Sessions.user_fields)); ("allUsers", Flag) ])
 

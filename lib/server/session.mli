@@ -30,6 +30,9 @@ val key : owner:string -> Bson.t -> string
 val id : string -> Bson.t
 val owner_of : string -> string
 
+val bson : string -> Bson.t
+(** With both, as MongoDB lists it. *)
+
 val shown : string -> string
 (** For messages, as MongoDB writes it. *)
 

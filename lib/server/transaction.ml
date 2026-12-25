@@ -34,6 +34,7 @@ let start all ~over =
   t
 
 let is_over t = t.over
+let is_busy t = t.busy <> None
 let began t = t.began
 
 let weigh (t : t) bytes =

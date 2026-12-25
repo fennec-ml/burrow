@@ -38,6 +38,7 @@ type cursor = private {
   asked : Bson.t;  (** the command that began it *)
   source : source;
   bytes : int;
+  since : float;
   no_timeout : bool;
   rest : unit -> unit;  (** what is done when a batch is there and nobody has asked for the next one *)
   mutable left : float;  (** the seconds that it may still take *)

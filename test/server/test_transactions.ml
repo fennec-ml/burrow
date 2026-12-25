@@ -42,6 +42,30 @@ let%test_unit "one after the other, from any connection" =
       is "it is gone" "code" (i 251) after;
       is "so the driver begins anew" "errorLabels" transient after)
 
+let%test_unit "what is open and idle can be seen" =
+  with_two (fun _ a b _ ->
+      let x = session () in
+      let seen options = batch (b ~db:"admin" [ ("aggregate", i 1); ("pipeline", l [ d [ ("$currentOp", d options) ] ]); ("cursor", d []) ]) in
+      let of_type kind found = List.filter (fun op -> Bson.get op "type" = Some (s kind)) found in
+      let sessions found = List.length (of_type "idleSession" found) and cursors found = of_type "idleCursor" found in
+      ignore (a (plus 1 @ first x 7));
+      let told = b ~db:"admin" [ ("currentOp", i 1); ("type", s "idleSession") ] in
+      is "a transaction that waits for its client" "inprog.0.transaction.parameters.txnNumber" (Int64 7L) told;
+      is "whose it is" "inprog.0.lsid.id" (get "id" x) told;
+      check "as a stage, unless it is not asked for" (sessions (seen []) = 1 && sessions (seen [ ("idleSessions", Bson.Bool false) ]) = 0);
+      ignore (a ~db:"admin" (abort @ next x 7));
+      check "it is over" (sessions (seen []) = 0);
+      let id = get "cursor.id" (a (find [] @ [ ("batchSize", i 1) ])) in
+      check "a cursor only if it is asked for" (cursors (seen []) = []);
+      (match cursors (seen [ ("idleCursors", yes) ]) with
+       | [ c ] ->
+         is "which one" "cursor.cursorId" id c;
+         is "of what" "ns" (s "t.c") c;
+         is "and what it was" "cursor.originatingCommand.find" (s "c") c
+       | _ -> check "one cursor" false);
+      ignore (a [ ("killCursors", s "c"); ("cursors", l [ id ]) ]);
+      check "nor that" (cursors (seen [ ("idleCursors", yes) ]) = []))
+
 let%test_unit "an error ends it" =
   with_two (fun _ a _ here ->
       let x = session () in

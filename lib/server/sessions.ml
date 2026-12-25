@@ -59,8 +59,6 @@ let committed_before (ask : Ask.t) key (s : Session.t) number =
     List.find_map in_there (Burrow.Databases.all ask.server.databases)
   | Written | Open _ | Aborted -> None
 
-let shown key = Bson.doc [ ("id", Session.id key); ("uid", Binary { subtype = 0; data = Session.owner_of key }) ]
-
 let commit (ask : Ask.t) =
   ends ask ~verb:"a commit" (fun key s number ->
       let is_there name =
@@ -69,7 +67,7 @@ let commit (ask : Ask.t) =
         | _ -> false
       in
       let commit () =
-        let by = Bson.doc [ ("txnNumber", Int64 number); ("lsid", shown key) ] and note e tx = Retries.remember e tx ~session:key number Transaction in
+        let by = Bson.doc [ ("txnNumber", Int64 number); ("lsid", Session.bson key) ] and note e tx = Retries.remember e tx ~session:key number Transaction in
         let t = Session.open_transaction s number ask.cmd in
         let dbs = Transaction.safe_by t in
         Frozen.wait ask.server.frozen ask.running;
@@ -121,7 +119,7 @@ let listed (ask : Ask.t) ~all ~users =
   let theirs = Named.among (if users = [] then [ ask.peer.owner ] else List.map owner users) and known = Session.table ask.server.sessions in
   let one (key, used) =
     Pace.step ();
-    if all || theirs (Session.owner_of key) then Some (Bson.doc [ ("_id", shown key); ("lastUse", Date (Int64.of_float (used *. 1000.))) ])
+    if all || theirs (Session.owner_of key) then Some (Bson.doc [ ("_id", Session.bson key); ("lastUse", Date (Int64.of_float (used *. 1000.))) ])
     else None
   in
   (* that in which this is asked is in use as well *)

@@ -15,6 +15,7 @@ let key ~owner (id : Bson.t) =
 let id key : Bson.t = Binary { subtype = 4; data = String.sub key 0 16 }
 let owner_of key = String.sub key 16 32
 
+let bson key = Bson.doc [ ("id", id key); ("uid", Binary { subtype = 0; data = owner_of key }) ]
 let shown key = Printf.sprintf "%s - %s -  - " (Message.uuid (String.sub key 0 16)) (Base64.encode (owner_of key))
 
 (* ---- all of them ------------------------------------------------------------------------------------- *)
