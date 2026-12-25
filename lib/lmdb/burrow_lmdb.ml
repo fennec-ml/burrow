@@ -42,6 +42,7 @@ external share : txn -> unit = "burrow_share" [@@noalloc]
 external knows_all : txn -> bool = "burrow_knows_all" [@@noalloc]
 external clear : txn -> dbi -> unit = "burrow_clear"
 external entries : txn -> dbi -> int = "burrow_entries"
+external by_chance : txn -> dbi -> int -> (string * int) option = "burrow_by_chance"
 external bytes : txn -> dbi -> int = "burrow_bytes"
 external free_bytes : txn -> int = "burrow_free_bytes"
 external put : txn -> dbi -> string -> string -> unit = "burrow_put"

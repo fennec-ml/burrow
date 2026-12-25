@@ -9,6 +9,9 @@
 val of_spec : Bson.t -> string * Bson.t
 (** The name of a stage and what it is given. The name is one that MongoDB knows. *)
 
+val most : int
+(** So many stages can a pipeline have. *)
+
 val check_length : Bson.t list -> unit
 (** No pipeline has more than 1000 stages. *)
 
@@ -53,4 +56,6 @@ val count : Bson.t -> Flow.stage
 val sort : ?vars:Vars.t -> Bson.t -> string list * (int option -> Flow.stage)
 (** With the paths that it sorts by. *)
 
-val sample : Bson.t -> Flow.stage
+val sample : Bson.t -> int option * Flow.stage
+(** How many documents a [$sample] wants, or [None] for more than there can be. *)
+

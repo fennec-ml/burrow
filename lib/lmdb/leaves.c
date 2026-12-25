@@ -518,6 +518,26 @@ int walk_ready(MDB_txn *txn, MDB_dbi table, size_t entries, uint32_t *leaves) {
   return MDB_SUCCESS;
 }
 
+int entry_by_chance(MDB_txn *txn, MDB_dbi table, uint64_t chance, MDB_val *key, uint64_t *among) {
+  MDB_cursor c;
+  int rc = usable(txn, table);
+  if (rc != MDB_SUCCESS) return rc;
+  mdb_cursor_init(&c, txn, table, NULL);
+  if ((rc = mdb_page_search(&c, NULL, MDB_PS_ROOTONLY)) != MDB_SUCCESS) return rc;
+  MDB_page *page = c.mc_pg[0];
+  *among = 1;
+  for (int level = 0;; level++) {
+    const uint32_t n = NUMKEYS(page), at = n > 0 ? (uint32_t)(chance % n) : 0;
+    if (n == 0) return level == 0 ? MDB_NOTFOUND : MDB_CORRUPTED;
+    chance /= n;
+    if (level > 0) *among *= n;
+    if (IS_LEAF(page)) { *key = key_of(NODEPTR(page, at)); return MDB_SUCCESS; }
+    if (level + 1 >= CURSOR_STACK) return MDB_CORRUPTED;
+    if ((rc = page_below(&c, level, at, &page)) != MDB_SUCCESS) return rc;
+    c.mc_pg[level + 1] = page;
+  }
+}
+
 size_t walk_between(const walk *start, const walk *w) {
   const MDB_cursor *c = Cursor(start), *d = Cursor(w);
   const uint32_t was = w->backwards ? start->end : start->at, is = w->backwards ? w->end : w->at;

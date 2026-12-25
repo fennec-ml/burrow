@@ -11,6 +11,7 @@
 
 /* so they are called in the program, which can have functions with such names of its own */
 #define check burrow_check
+#define entry_by_chance burrow_entry_by_chance
 #define expect_twigs burrow_expect_twigs
 #define find_all burrow_find_all
 #define leaves_are_far burrow_leaves_are_far
@@ -119,6 +120,10 @@ uint32_t so_many_together(const MDB_txn *txn);
 
 /* The data for each key, and where the key itself lies; data.mv_data is NULL if there is no such record. */
 int find_all(finder *f, MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n);
+
+/* The key of some entry, to which [chance] leads. [among] is how many there would be if all pages were as full as those on the way, but for the root: so many
+   times less often is this one found than one that is alone in its pages. MDB_NOTFOUND if there is none. */
+int entry_by_chance(MDB_txn *txn, MDB_dbi table, uint64_t chance, MDB_val *key, uint64_t *among);
 
 /* Raises in OCaml what the number says, if it is not 0; see lmdb_stubs.c. */
 void check(int rc);

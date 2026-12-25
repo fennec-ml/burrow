@@ -346,6 +346,23 @@ let knows_tables txn = L.knows_all txn.raw
 let db txn name = Option.get (table txn name ~create:true)
 let entries txn db = L.entries txn.raw db
 let bytes txn db = L.bytes txn.raw db
+
+let some txn db n =
+  let draw () = L.by_chance txn.raw db (int_of_float (Query.Id.random () *. 0x1p53)) in
+  let known = Hashtbl.create (2 * n) and found = ref [] in
+  (* The first ones say how full pages are. Whatever lies in fuller ones is found less often, and of the others some are left for that. *)
+  let first = List.filter_map (fun _ -> draw ()) (List.init (64 + (2 * n)) Fun.id) in
+  let most = float_of_int (List.fold_left (fun most (_, among) -> Int.max most among) 1 first) in
+  let take (key, among) =
+    if Hashtbl.length known < n && (not (Hashtbl.mem known key)) && Query.Id.random () *. most < float_of_int among then begin
+      Hashtbl.add known key ();
+      found := key :: !found
+    end
+  in
+  List.iter take first;
+  let rec go left = if Hashtbl.length known < n && left > 0 then begin Option.iter take (draw ()); go (left - 1) end in
+  go (1000 * n);
+  if Hashtbl.length known < n then None else Some !found
 let get txn db key = L.get txn.raw db key
 let find txn db key = Raw.find txn.raw db key
 let writing txn f x = txn.writes <- txn.writes + 1; guarded_in txn f x

@@ -17,7 +17,8 @@ and kind =
   | Limit of int
   | Change of Stage.how option
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
-  | Union of (asked:string list option -> host -> Flow.stage)
+  | Union of { flow : asked:string list option -> host -> Flow.stage; meeting : (Bson.t list -> stage) option }
+  | Sample of int
   | Unwind of Stage.unwinding
   | Group of Group.t
   | Facet of (string * t) list
@@ -124,6 +125,23 @@ let rec asked_before ?vars stage (condition : Bson.t) : Bson.t option =
     | Document fields -> Option.map together (each (List.map (fun field -> Bson.Document [ field ]) fields))
     | _ -> None
 
+(* Of a document a [$redact] takes away objects within it, and nothing else becomes another value. So what asks for a value that is no object is true of the
+   whole if it is of the rest. Only the number of an element can be another one. *)
+let rec stays_true : Bson.t -> bool = function
+  | Document fields -> List.for_all still_there fields
+  | _ -> false
+
+and still_there : string * Bson.t -> bool = function
+  | ("$and" | "$or"), Array l -> List.for_all stays_true l
+  | path, asked -> (not (Bson.is_operator_key path || Path.has_number (Path.parse path))) && asks_for_value asked
+
+and asks_for_value : Bson.t -> bool =
+  let is_value : Bson.t -> bool = function String _ | Int _ | Int64 _ | Float _ | Decimal128 _ | Date _ | Bool _ | Object_id _ -> true | _ -> false in
+  function
+  | Document (_ :: _ as all) ->
+    List.for_all (function ("$eq" | "$gt" | "$gte" | "$lt" | "$lte"), v -> is_value v | "$in", Bson.Array l -> List.for_all is_value l | _ -> false) all
+  | v -> is_value v
+
 (* The field with their distance, if they come from near to far. *)
 let rec by_distance = function
   | { kind = Match _ | Skip _ | Limit _; _ } :: before -> by_distance before
@@ -158,6 +176,17 @@ let rec add ?vars stage before =
     | [], _ -> stage :: before
     | free, [] -> previous :: add ?vars (matching ?vars free) rest
     | free, bound -> matching ?vars bound :: previous :: add ?vars (matching ?vars free) rest)
+  | Match { conditions; _ }, ({ kind = Union { meeting = Some meeting; _ }; _ }) :: rest -> (
+    (* what lies beside a document is another thing there *)
+    match List.partition (fun condition -> Options.(is_steady condition && not (looks_beside condition))) conditions with
+    | [], _ -> stage :: before
+    | free, [] -> meeting free :: add ?vars (matching ?vars free) rest
+    | free, bound -> matching ?vars bound :: meeting free :: add ?vars (matching ?vars free) rest)
+  | Match { conditions; _ }, ({ name = "$redact"; _ } as previous) :: rest -> (
+    let is_asked condition = List.exists (function { kind = Match { conditions; _ }; _ } -> List.mem condition conditions | _ -> false) rest in
+    match List.filter (fun condition -> stays_true condition && not (is_asked condition)) conditions with
+    | [] -> stage :: before
+    | asked -> stage :: previous :: add ?vars (matching ?vars asked) rest)
   | _ -> stage :: before
 
 let arrange ?vars stages = List.rev (List.fold_left (fun before stage -> add ?vars stage before) [] stages)
@@ -216,7 +245,7 @@ let rec flows t host =
       match stage.kind with
       | Sort first -> first (wanted rest)
       | Join { at; flow } -> flow ~asked:(asked_at at rest) host
-      | Union flow -> flow ~asked:(paths rest) host
+      | Union { flow; _ } -> flow ~asked:(paths rest) host
       | _ -> stage.flow host
     in
     Option.fold ~none:flow ~some:(fun pace -> paced pace flow) host.pace :: flows rest host

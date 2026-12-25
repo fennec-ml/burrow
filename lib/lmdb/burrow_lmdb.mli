@@ -116,6 +116,11 @@ external knows_all : txn -> bool = "burrow_knows_all" [@@noalloc]
 
 external clear : txn -> dbi -> unit = "burrow_clear"
 external entries : txn -> dbi -> int = "burrow_entries"
+
+external by_chance : txn -> dbi -> int -> (string * int) option = "burrow_by_chance"
+(** The key to which this number leads down the tree, and how many there would be if all pages were as full as those on the way: the more, the less often is
+    this one found. *)
+
 external bytes : txn -> dbi -> int = "burrow_bytes"
 
 external free_bytes : txn -> int = "burrow_free_bytes"

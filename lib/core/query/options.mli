@@ -50,6 +50,9 @@ val mentions : Vars.t -> Bson.t -> bool
 val is_steady : Bson.t -> bool
 (** Whether a stage does the same each time, unlike a [$sample] and one with a [$rand]. *)
 
+val looks_beside : Bson.t -> bool
+(** Whether it asks for what lies beside a document. *)
+
 val calls_functions : Bson.t -> bool
 (** Whether it calls functions in JavaScript. Nobody knows of them whether they do. *)
 

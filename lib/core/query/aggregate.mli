@@ -164,6 +164,9 @@ val start : ?host:host -> t -> (Bson.t -> bool) * (unit -> Bson.t list)
 (** {!val-run} for who has the documents one after the other: what takes one, and says whether it wants more of them, and what has come out once all are
     there. *)
 
+val sampled : t -> (int * t) option
+(** What begins with a [$sample] of so many, and what comes behind it: for who can find some by chance without a look at all of them. *)
+
 val minds_order : sorted:bool -> t -> bool
 (** Whether something else can come out if the documents come in another order.
     @param sorted

@@ -269,6 +269,21 @@ value burrow_entries(value txn, value dbi) {
   return Val_long((intnat)stat.ms_entries);
 }
 
+value burrow_by_chance(value txn, value dbi, value chance) {
+  CAMLparam0();
+  CAMLlocal2(found, pair);
+  MDB_val key;
+  uint64_t among;
+  const int rc = entry_by_chance(Txn_val(txn), Dbi_val(dbi), (uint64_t)Long_val(chance), &key, &among);
+  if (rc == MDB_NOTFOUND) CAMLreturn(Val_none);
+  check(rc);
+  found = caml_alloc_initialized_string(key.mv_size, key.mv_data);
+  pair = caml_alloc_small(2, 0);
+  Field(pair, 0) = found;
+  Field(pair, 1) = Val_long((intnat)among);
+  CAMLreturn(caml_alloc_some(pair));
+}
+
 value burrow_bytes(value txn, value dbi) {
   MDB_stat stat;
   check(mdb_stat(Txn_val(txn), Dbi_val(dbi), &stat));

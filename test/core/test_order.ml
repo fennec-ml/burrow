@@ -84,6 +84,20 @@ let%test_unit "what goes before a stage, and what does not" =
   waits {|{"_id.$abs": 1}|} [ by {|{"$abs": "$a"}|} ];
   waits {|{"_id": 0}|} [ {|{"$bucket": {"groupBy": "$a", "boundaries": [0, 5]}}|} ];
   is "in part" {|{"a": 1}|} {|{"_id": 1, "a": {"$gt": 5}}|} [ by {|"$a"|} ];
+  (* what is true of the rest of a document where that is only so if it was of the whole *)
+  let less = [ {|{"$redact": {"$cond": [{"$eq": ["$t", 1]}, "$$PRUNE", "$$DESCEND"]}}|} ] in
+  List.iter (fun condition -> goes condition less)
+    [ {|{"o.t": 1}|}; {|{"o.t": {"$gt": 1, "$lte": 5}}|}; {|{"o.t": {"$in": [1, "x"]}}|}; {|{"$or": [{"a": 1}, {"$and": [{"o.t": 1}, {"b": 2}]}]}|} ];
+  List.iter (fun condition -> waits condition less)
+    [ {|{"o.t": null}|}; {|{"o.t": {"$ne": 1}}|}; {|{"o.t": {"$gt": 1, "$ne": 5}}|}; {|{"o": {"t": 1}}|}; {|{"o": [1]}|}; {|{"o.0": 1}|}; {|{"o.t": {"$exists": false}}|};
+      {|{"o": {"$size": 1}}|}; {|{"o.t": {"$not": {"$gt": 1}}}|}; {|{"$nor": [{"a": 1}]}|}; {|{"$or": [{"a": 1}, {"o.t": null}]}|}; {|{"$expr": {"$eq": ["$a", 1]}}|};
+      {|{"o.t": {"$gte": {"$minKey": 1}}}|} ];
+  is "in part" {|{"a": 1}|} {|{"a": 1, "o.t": null}|} less;
+  (* those that follow are asked, too *)
+  let more = [ {|{"$unionWith": {"coll": "others", "pipeline": [{"$limit": 3}]}}|} ] in
+  goes {|{"o.t": null}|} more;
+  goes {|{"o.t": 1}|} (more @ [ {|{"$unionWith": "others"}|} ] @ hidden);
+  waits {|{"$sampleRate": 0.5}|} more;
   (* before all of them, or as far as it can *)
   goes {|{"o.t": 1}|} (made @ apart @ hidden);
   waits {|{"o.t": 1}|} ({|{"$set": {"o.t": 1}}|} :: made)
@@ -109,7 +123,7 @@ let path () = pick [ "o"; "o.t"; "o.t"; "o.t.q"; "o.q"; "o.q.r"; "o.q.t"; "o.0";
 
 let stage () =
   let changed () = pick [ "o.q"; "o.q"; "o.q.r"; "o.0"; "o.t"; "o"; "a.q" ] in
-  match Random.int 9 with
+  match Random.int 11 with
   | 0 | 1 -> Bson.doc [ ("$set", Bson.doc [ (changed (), pick [ Bson.str "$a"; Int 1; Bson.str "$o.t"; Bson.doc [ ("$type", Bson.str "$o") ] ]) ]) ]
   | 2 -> Bson.doc [ ("$unset", Bson.str (changed ())) ]
   | 3 -> Bson.doc [ ("$project", Bson.doc [ (changed (), Bson.Int 0) ]) ]
@@ -119,6 +133,10 @@ let stage () =
   | 7 ->
     let index = if Random.bool () then [ ("includeArrayIndex", Bson.str (pick [ "o.n"; "n"; "a.n" ])) ] else [] in
     Bson.doc [ ("$unwind", Bson.doc ([ ("path", Bson.str (pick [ "$o.l"; "$o.t"; "$a" ])); ("preserveNullAndEmptyArrays", Bson.bool true) ] @ index)) ]
+  | 8 -> Bson.doc [ ("$unionWith", pick [ Bson.str "others"; Bson.doc [ ("coll", Bson.str "others"); ("pipeline", Bson.array [ Bson.doc [ ("$limit", Bson.Int 2) ] ]) ] ]) ]
+  | 9 ->
+    let asked = Bson.doc [ ("$eq", Bson.array [ Bson.str (pick [ "$t"; "$q"; "$0"; "$r" ]); pick [ Bson.Int 1; Bson.str "x"; Null ] ]) ] in
+    Bson.doc [ ("$redact", Bson.doc [ ("$cond", Bson.array [ asked; Bson.str "$$PRUNE"; Bson.str (pick [ "$$DESCEND"; "$$DESCEND"; "$$KEEP" ]) ]) ]) ]
   | _ ->
     let at = pick [ "o.t"; "o.l"; "a" ] in
     Bson.doc [ ("$lookup", Bson.doc [ ("from", Bson.str "others"); ("localField", Bson.str at); ("foreignField", Bson.str "k"); ("as", Bson.str (pick [ "o.q"; "a"; "o" ])) ]) ]
@@ -162,3 +180,18 @@ let%test_unit "whatever goes before whatever, the answer stays" =
         ~show:(fun docs -> String.concat "\n" (List.map Bson.to_string docs)) ~equal:(List.equal Bson.same) ~expected ~got
   done;
   check (Printf.sprintf "%d of them went before, and %d found something" !gone !found) (!gone > 2000 && !found > 2000)
+
+let%test_unit "a $sort goes if a $group behind it gives the same in any order" =
+  let left stages = List.map (fun (stage, _) -> fst (List.hd (Bson.fields stage))) (fst (Aggregate.counted (Aggregate.compile (List.map json stages)))) in
+  let names = String.concat " " in
+  let is what expected stages = check_eq what ~show:Fun.id ~expected ~got:(names (left stages)) in
+  let sort = {|{"$sort": {"a": 1}}|} and by fold = Printf.sprintf {|{"$group": {"_id": "$k", "n": %s}}|} fold in
+  List.iter (fun fold -> is fold "$group" [ sort; by fold ])
+    [ {|{"$sum": 1}|}; {|{"$avg": "$a"}|}; {|{"$min": "$a"}|}; {|{"$max": "$a"}|}; {|{"$stdDevPop": "$a"}|}; {|{"$addToSet": "$a"}|}; {|{"$count": {}}|} ];
+  List.iter (fun fold -> is fold "$sort $group" [ sort; by fold ])
+    [ {|{"$first": "$a"}|}; {|{"$last": "$a"}|}; {|{"$push": "$a"}|}; {|{"$mergeObjects": "$a"}|}; {|{"$firstN": {"input": "$a", "n": 2}}|} ];
+  is "behind others" "$set $match $group" [ sort; {|{"$set": {"b": 1}}|}; {|{"$match": {"b": {"$gt": 0}}}|}; by {|{"$sum": 1}|} ];
+  is "with a limit" "$sort $limit $group" [ sort; {|{"$limit": 3}|}; by {|{"$sum": 1}|} ];
+  is "with nothing behind it" "$sort" [ sort ];
+  (* of these no two can be in one document *)
+  is "that refuses some" "$sort $group" [ {|{"$sort": {"a": 1, "b": 1}}|}; by {|{"$sum": 1}|} ]

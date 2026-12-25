@@ -1042,6 +1042,18 @@ let sharing (w : _ Catalog.work) c records ~vars ~find ?sort (q : Observer.query
   in
   { parts; together; going }
 
+(* A few of many are found without a look at the others: a $sample of a whole collection. *)
+let some_by_chance (w : _ Catalog.work) c (find : Aggregate.find) (q : Observer.query) (n, after) =
+  let is_plain = w.hint = None && not (q.scored || Observer.looks_beside q || Option.is_some (Catalog.series w c)) in
+  match if is_plain && find = { selector = Document []; sort = Document []; skip = 0; limit = None } then Catalog.table w c else None with
+  | Some records when n > 0 && n < Store.entries w.txn records / 20 ->
+    let read keys =
+      Option.iter (fun effort -> Effort.fetched effort n) w.effort;
+      (List.filter_map (Store.find w.txn records) keys, after)
+    in
+    Option.map read (Store.some w.txn records n)
+  | _ -> None
+
 let without_hint (w : _ Catalog.work) f = if w.hint = None then f () else Catalog.accompanied w ?pace:w.pace ?effort:w.effort (fun _ -> f ())
 
 let rec aggregate_over ?most ?into (w : _ Catalog.work) docs pipeline =
@@ -1251,6 +1263,7 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into ?written (w
   let q = if Option.is_some series then { q with selector = Matcher.unordered q.selector } else q in
   let in_parts q = Option.is_some near || (Option.is_some series && in_parts q) in
   let facets = if Matcher.near q.selector <> None || is_text q || in_parts q then None else Aggregate.facets ~vars ~find rest in
+  let drawn = Option.bind (Aggregate.sampled rest) (some_by_chance w c find q) in
   match Aggregate.counting rest with
   | _ when Option.is_some facets && Catalog.table w c <> None ->
     let facets = Option.get facets in
@@ -1267,6 +1280,9 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into ?written (w
     let n = Int.max 0 (count w c ~most:(Observer.wanted q) q.selector - q.skip) in
     came_together (fun () -> [ n ]);
     run after (List.to_seq (counted n))
+  | _ when Option.is_some drawn ->
+    let raws, after = Option.get drawn in
+    run after (Chain.decoded ?only:(Aggregate.paths after) (Seq.return raws))
   | _ -> (
     let beginning wanted =
       match series with

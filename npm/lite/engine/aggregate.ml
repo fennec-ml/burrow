@@ -56,5 +56,6 @@ let up_to_facet t = t
 let start ?host:_ () = none ()
 let minds_order ~sorted:_ () = none ()
 let counted () = none ()
+let sampled () = none ()
 let goes_one_by_one () = none ()
 let counting () = none ()

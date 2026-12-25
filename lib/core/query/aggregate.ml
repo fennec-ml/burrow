@@ -88,6 +88,40 @@ let unscored = { bare with spec = Bson.str "textScore" }
 let begins_with_text = function { kind = Match { conditions; _ }; _ } :: _ -> List.exists Text_index.is_asked_in conditions | _ -> false
 let needs_score stages = begins_with_text stages && not (List.memq unscored stages)
 
+(* ---- the order they come in ----------------------------------------------------------------------- *)
+
+(* A sum of fractions can have another last digit then, as it can by another index, and nobody promises an order of what is in a set. *)
+let group_minds_order ~sorted (group : Group.t) =
+  let is_same_in_any by_spelling : Grouping.fold -> bool = function
+    | Sum _ | Average _ | Min _ | Max _ | Deviation_of_all _ | Deviation_of_some _ | Shares _ -> true
+    | Add_to_set _ -> not by_spelling
+    | First _ | Last _ | Push _ | Ranked _ | Other -> false
+  in
+  let by_spelling = sorted && Option.is_some group.collation in
+  match Grouping.of_group group with
+  | Some { id = Constant _; folds; _ } -> not (List.for_all (is_same_in_any by_spelling) folds)
+  | Some { folds; _ } -> by_spelling || not (List.for_all (is_same_in_any false) folds)
+  | None -> true
+
+(* An order by the fields that no document is refused for, and which nobody asks for. *)
+let rec without_needless_sorts stages =
+  if not (List.exists is_sort stages) then stages
+  else
+    match stages with
+    | [] -> []
+    | stage :: rest -> if is_sort stage && is_needless stage.spec rest then without_needless_sorts rest else stage :: without_needless_sorts rest
+
+and is_sort stage = match stage.kind with Sort _ -> true | _ -> false
+
+and is_needless spec rest =
+  let rec go = function
+    | { kind = Match _ | Change _ | Join _ | Unwind _; _ } :: rest -> go rest
+    | { kind = Group group; _ } :: _ -> not (group_minds_order ~sorted:true group)
+    | { name = "$count"; _ } :: _ -> true
+    | _ -> false
+  in
+  go rest && List.for_all (fun (name, by) -> name <> "$natural" && Num.is_number by) (Bson.fields spec) && Sorter.takes_all (Sorter.compile spec)
+
 (* ---- every stage ----------------------------------------------------------------------------------- *)
 
 let number code name v =
@@ -143,7 +177,10 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
       let n = number 5107201 name spec in
       if n = 0 then refuse 15958 "the limit must be positive";
       [ stage ~kind:(Limit n) (Some []) (Fun.const (Flow.limit n)) ]
-    | "$sample" -> [ stage (Some []) (Fun.const (Scored.by_chance (given ()) (Stage.sample spec))) ]
+    | "$sample" ->
+      let most, flow = Stage.sample spec and given = given () in
+      let kind = match most with Some n when given = [] -> Sample n | _ -> Other in
+      [ stage ~kind (Some []) (Fun.const (Scored.by_chance given flow)) ]
     | "$redact" -> [ stage (Expr.paths spec) (Fun.const (Stage.redact ~vars spec)) ]
     | "$unwind" ->
       let ({ at; index; _ } as unwinding : Stage.unwinding), flow = Stage.unwind spec in
@@ -185,7 +222,13 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
       [ join (Expr.paths (part spec "startWith")) flow ]
     | "$unionWith" ->
       let flow = Join.union { vars; compile } spec in
-      [ stage ~kind:(Union flow) (Some []) (flow ~asked:None) ]
+      let behind = match spec with String _ -> [] | _ -> Option.value ~default:[] (Bson.get_list spec "pipeline") in
+      let meeting conditions =
+        let from = match spec with String _ -> [ ("coll", spec) ] | _ -> List.remove_assoc "pipeline" (Bson.fields spec) in
+        List.hd (read place name (Document (from @ [ ("pipeline", Array (behind @ [ Bson.doc [ ("$match", together conditions) ] ])) ])))
+      in
+      let kind = Union { flow; meeting = (if List.compare_length_with behind Stage.most < 0 then Some meeting else None) } in
+      [ stage ~kind (Some []) (flow ~asked:None) ]
     | "$facet" -> [ facet spec (read_facets (compile ~vars ~inside:name) spec) ]
     | "$out" | "$merge" -> ignore (Output.read ~vars name spec); []
     | "$documents" | "$collStats" | "$indexStats" | "$planCacheStats" | "$changeStream" | "$changeStreamSplitLargeEvent" -> []
@@ -228,7 +271,8 @@ and compile place specs =
   let stages = List.concat (List.map2 (fun place (name, spec) -> read place name spec) places specs) in
   List.iter2 (check ~last:(place.at + List.length specs - 1)) places specs;
   let does_something = function { kind = Match { conditions = []; _ } | Skip 0; _ } -> false | _ -> true in
-  (arrange ~vars:place.vars (List.filter does_something stages), behind)
+  let stages = arrange ~vars:place.vars (List.filter does_something stages) in
+  ((if place.wanted = [] then without_needless_sorts stages else stages), behind)
 
 (* ---- the whole --------------------------------------------------------------------------------------------- *)
 
@@ -352,6 +396,8 @@ let counting t =
     | _ -> None)
   | _ -> None
 
+let sampled t = match t.stages with { kind = Sample n; _ } :: rest -> Some (n, with_stages t rest) | _ -> None
+
 (* ---- the parts of a $facet ---- *)
 
 type facets = { parts : (string * t) list; some : bool list -> t; behind : t; steady : bool }
@@ -381,25 +427,15 @@ let up_to_facet t =
 
 let start ?(host = nobody) t = started t.stages host
 
-(* A sum of fractions can have another last digit then, as it can by another index, and nobody promises an order of what is in a set. *)
 let minds_order ~sorted t =
-  let is_same_in_any by_spelling : Grouping.fold -> bool = function
-    | Sum _ | Average _ | Min _ | Max _ | Deviation_of_all _ | Deviation_of_some _ | Shares _ -> true
-    | Add_to_set _ -> not by_spelling
-    | First _ | Last _ | Push _ | Ranked _ | Other -> false
-  in
   let rec go = function
     | { kind = Match _ | Change _ | Join _ | Unwind _; _ } :: rest -> go rest
     | { kind = Sort _ | Ordering; _ } :: _ | { name = "$count"; _ } :: _ -> false
-    | { kind = Group group; _ } :: _ -> (
-      let by_spelling = sorted && Option.is_some group.collation in
-      match Grouping.of_group group with
-      | Some { id = Constant _; folds; _ } -> not (List.for_all (is_same_in_any by_spelling) folds)
-      | Some { folds; _ } -> by_spelling || not (List.for_all (is_same_in_any false) folds)
-      | None -> true)
+    | { kind = Group group; _ } :: _ -> group_minds_order ~sorted group
     | _ -> true
   in
   go t.stages
+
 
 let documents ?vars e = Join.documents ?vars e ()
 
@@ -420,7 +456,8 @@ let counted t =
       match stage.kind with
       | Sort sorted -> Sort (fun wanted -> count (sorted wanted))
       | Join { at; flow } -> Join { at; flow = (fun ~asked host -> count (flow ~asked host)) }
-      | Union flow -> Union (fun ~asked host -> count (flow ~asked host))
+      | Union { flow; _ } -> Union { flow = (fun ~asked host -> count (flow ~asked host)); meeting = None }
+      | Sample _ -> Other
       | kind -> kind
     in
     let written = match stage.kind with Group group -> ("$group", Group.written group) | _ -> (stage.name, stage.spec) in

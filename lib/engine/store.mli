@@ -246,6 +246,10 @@ val knows_tables : _ txn -> bool
 
 val entries : _ txn -> db -> int
 
+val some : _ txn -> db -> int -> string list option
+(** So many different keys by chance, each as likely as any other one, more or less, and in no order. It takes a few microseconds for each, however large the
+    table is. [None] if they are hard to find, for there are few others. *)
+
 val bytes : _ txn -> db -> int
 (** What its pages take in the file. *)
 

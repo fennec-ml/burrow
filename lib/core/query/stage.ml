@@ -57,7 +57,8 @@ let of_spec : Bson.t -> string * Bson.t = function
   | Document _ -> refuse 40323 "A pipeline stage specification object must contain exactly one field."
   | _ -> refuse 14 "Each element of the 'pipeline' array must be an object"
 
-let check_length stages = if List.compare_length_with stages 1000 > 0 then refuse 7749501 "Pipeline length must be no longer than 1000 stages."
+let most = 1000
+let check_length stages = if List.compare_length_with stages most > 0 then refuse 7749501 "Pipeline length must be no longer than 1000 stages."
 
 (* ---- more of them, or fewer --------------------------------------------------------------------- *)
 
@@ -151,7 +152,7 @@ let sample spec =
     | None when Bson.compare size (Int 0) > 0 -> None
     | _ -> refuse 28747 "size argument to $sample must be a positive integer, not %s" (Bson.to_string size)
   in
-  first Float.compare (fun _ -> Id.random ()) most
+  (most, first Float.compare (fun _ -> Id.random ()) most)
 
 let count (spec : Bson.t) : Flow.stage =
   let name =

@@ -38,7 +38,9 @@ and kind =
   | Change of Stage.how option  (** makes one document of each, and so does a [Join]. [None]: in a way of its own. *)
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
       (** puts documents of another collection at a path, and is given which paths in them the stages behind it ask for *)
-  | Union of (asked:string list option -> host -> Flow.stage)  (** lets others follow *)
+  | Union of { flow : asked:string list option -> host -> Flow.stage; meeting : (Bson.t list -> stage) option }
+      (** lets others follow, or only those that meet these conditions, if that can be asked of them *)
+  | Sample of int  (** so many by chance *)
   | Unwind of Stage.unwinding  (** makes one of each element of an array *)
   | Group of Group.t
   | Facet of (string * t) list  (** makes one document of what comes out of each of these *)
@@ -87,7 +89,11 @@ val arrange : ?vars:Vars.t -> stage list -> t
     - each condition of a [$match] before all of these and [$sort], if they leave alone what it reads, which can be a part of a field: [{"user.name": "ada"}]
       goes before [{$unset: "user.mail"}],
     - and before a stage that only gives a field another name: behind [{$project: {shop: "$shopId"}}], and behind a [$group] by ["$shopId"], what is asked
-      of [shop], or of [_id], is asked of [shopId].
+      of [shop], or of [_id], is asked of [shopId],
+    - and into a [$unionWith], for those that follow. Before a [$redact] it is asked as well what is only true of what is left of a document if it is true of
+      the whole.
+
+    A [$sort] goes if only a [$group] comes behind it that gives the same in any order.
 
     MongoDB does the same, and it shows in more than the time: no stage fails for a document that nobody wants. *)
 

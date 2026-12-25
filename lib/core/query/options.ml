@@ -65,6 +65,7 @@ let rec has names : Bson.t -> bool = function
   | _ -> false
 
 let is_steady spec = not (has [ "$rand"; "$sample"; "$sampleRate"; "$createObjectId"; "$createUUID" ] spec)
+let looks_beside = has [ "$meta" ]
 let calls_functions = has [ "$function"; "$accumulator" ]
 let is_the_same spec = is_steady spec && not (calls_functions spec)
 

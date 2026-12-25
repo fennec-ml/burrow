@@ -105,9 +105,12 @@ let%test_unit "the answer stays" =
           | expected ->
             if (fst (Query.Aggregate.split (compile stages))).selector <> all then incr before;
             if expected <> [] then incr found;
-            check_docs what expected (run docs stages);
+            let same_in_order a b = in_order vars a = in_order vars b in
+            (* nobody sorts for a group *)
+            let any_order = match stages with [ first; _; _ ] -> Bson.get first "$sortByCount" <> None | _ -> false in
+            check_eq what ~show:show_docs ~equal:(if any_order then same_in_order else List.equal Bson.same) ~expected ~got:(run docs stages);
             let got = Engine.aggregate db ~vars c stages in
-            check_eq (what ^ "\nby an index") ~show:show_docs ~equal:(fun a b -> in_order vars a = in_order vars b) ~expected ~got
+            check_eq (what ^ "\nby an index") ~show:show_docs ~equal:same_in_order ~expected ~got
         done
       done);
   check (Printf.sprintf "%d of them went before, and %d found something" !before !found) (!before > 800 && !found > 1000)
