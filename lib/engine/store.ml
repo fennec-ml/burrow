@@ -319,7 +319,8 @@ let abort txn = if not txn.over then begin end_ txn; if not (is_of_parent txn.st
 let commit txn =
   if is_of_parent txn.store then raise Closed;
   end_ txn;
-  let commit () = not_failed (guarded L.commit) txn.raw in
+  (* a draft is refused here, and the disk has no part in that *)
+  let commit () = if txn.is_draft then L.commit txn.raw else not_failed (guarded L.commit) txn.raw in
   if txn.writes > 1000 then Waiting.aside commit else commit ()
 
 (* Nothing is left to be written then. *)
