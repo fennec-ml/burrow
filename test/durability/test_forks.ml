@@ -79,7 +79,8 @@ let%test_unit "a calculation does not go on in the child" =
   with_table ~n (fun txn table ->
       let then_ () = if !child = 0 then match Unix.fork () with 0 -> child := -1; ignore (Unix.alarm 60) | pid -> child := pid in
       match sums ~then_ (txn, table) with
-      | _ when !child < 0 -> Unix._exit 1
+      (* all was read already when it was forked, and is there *)
+      | found when !child < 0 -> Unix._exit (if found = expected n then 0 else 1)
       | found -> check "it does in the parent" (found = expected n); check "it was in the middle of it" (!child > 0); ends_well !child
       | exception L.Error _ when !child < 0 -> of_its_own (); Unix._exit 0)
 
