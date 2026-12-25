@@ -146,9 +146,8 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     | "$sample" -> [ stage (Some []) (Fun.const (Scored.by_chance (given ()) (Stage.sample spec))) ]
     | "$redact" -> [ stage (Expr.paths spec) (Fun.const (Stage.redact ~vars spec)) ]
     | "$unwind" ->
-      let flow = Stage.unwind spec in
-      let at = List.hd (Option.get (Expr.paths spec)) in
-      [ stage ~kind:(Unwind at) ~sets:(named spec "includeArrayIndex") ~changes:[ at ] (Some [ Path.kind_of at ]) (Fun.const flow) ]
+      let ({ at; index; _ } as unwinding : Stage.unwinding), flow = Stage.unwind spec in
+      [ stage ~kind:(Unwind unwinding) ~sets:(Option.to_list index) ~changes:[ at ] (Some [ Path.kind_of at ]) (Fun.const flow) ]
     | "$count" -> [ gives_others (Some []) (Fun.const (Stage.count spec)) ]
     | "$group" -> [ grouped (Group.compile ~vars spec) ]
     | "$sortByCount" -> read place "$group" (Group.by_count spec) @ read place "$sort" (Bson.doc [ ("count", Int (-1)) ])
@@ -331,7 +330,7 @@ let grouping t =
     | { kind = Group group; spec; _ } :: rest when not (Scored.is_asked spec) ->
       Option.map (fun grouping -> (List.rev front, grouping, with_stages t rest)) (Grouping.of_group group)
     | { name = "$count"; spec = String name; _ } :: rest -> Some (List.rev front, Grouping.of_count name, with_stages t rest)
-    | ({ kind = Match _ | Change (Some _); _ } as stage) :: rest when not t.scored -> go (stage :: front) rest
+    | ({ kind = Match _ | Change (Some _) | Unwind _; _ } as stage) :: rest when not t.scored -> go (stage :: front) rest
     | _ -> None
   in
   if t.beside = [] then go [] t.stages else None

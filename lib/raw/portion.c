@@ -48,6 +48,7 @@ static void make_room_for(portion *p, uint32_t rows) {
 
 /* that of a row, from the batch or from its source */
 static int find_document(const portion *p, uint32_t row, item *to) {
+  for (; p->above; p = p->above) row = row_above(p->unwound, row);
   if (!p->now.documents) return p->from->document(p->from, row, to);
   *to = p->now.documents[row];
   return MDB_SUCCESS;
@@ -64,17 +65,24 @@ static int find_documents(portion *p) {
   return MDB_SUCCESS;
 }
 
-/* once they have [most] bytes */
+/* Once they have [most] bytes only those of the last document follow: rows that are its elements are read with it. */
 static value list_of_documents(portion *p, uint64_t *rows, size_t most) {
+  const void *last = NULL;
   uint32_t n = 0;
   size_t size = 0;
   if (!p->listed && !(p->listed = allot(p->all, p->room_rows * sizeof(item)))) caml_raise_out_of_memory();
   for_each_row(row, rows, p->now.rows) {
-    if (size >= most) { rows[row / 64] &= ~(1ull << row % 64); continue; }
-    const int rc = find_document(p, row, &p->listed[n]);
+    item *found = &p->listed[n];
+    if (size >= most && !p->above) { rows[row / 64] &= ~(1ull << row % 64); continue; }
+    const int rc = find_document(p, row, found);
     if (rc == ENOMEM) caml_raise_out_of_memory();
     check(rc);
-    size += p->listed[n++].document.mv_size;
+    if (found->document.mv_data != last) {
+      if (size >= most) { rows[row / 64] &= ~(1ull << row % 64); continue; }
+      size += found->document.mv_size;
+      last = found->document.mv_data;
+    }
+    n++;
   }
   return raw_list(p->listed, n);
 }
@@ -327,6 +335,19 @@ void rows_are_grouped(portion *p) {
   p->stage = after_rows(p);
 }
 
+/* The next elements, for which other rows above can have to be brought on. TO_GROUP: there are some. */
+static enum next next_of_unwound(portion *p, value letters, size_t *steps, int *rc) {
+  p->above_asks = 0;
+  for (;;) {
+    if (!next_unwound(p->unwound, &p->now)) { *rc = ENOMEM; return MORE; }
+    if (p->now.rows > 0) return TO_GROUP;
+    if (p->above->stage == TAKE) rows_are_grouped(p->above);
+    const enum next todo = bring_on(p->above, letters, steps, rc);
+    if (todo != TO_GROUP) { p->above_asks = 1; return todo; }
+    begin_unwound(p->unwound, p->above->ready, p->above->rows);
+  }
+}
+
 enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
   source *from = p->from;
   while (*steps < STEPS) switch (p->stage) {
@@ -336,7 +357,10 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
       forget(p->made);
       p->made = NULL;
       if (p->desk) end_computing(p->desk);
-      *rc = from->next(from, &p->now);
+      if (p->above) {
+        const enum next todo = next_of_unwound(p, letters, steps, rc);
+        if (todo != TO_GROUP) return todo;
+      } else *rc = from->next(from, &p->now);
       if (*rc == MDB_NOTFOUND) { *rc = MDB_SUCCESS; p->stage = OVER; break; }
       if (*rc != MDB_SUCCESS) return MORE;
       *steps += p->now.rows + p->now.size / (BYTES / STEPS) + 1;
@@ -359,7 +383,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
       p->arrived += count_bits(p->chosen, p->now.rows);
       p->is_computed = !p->desk;
       if (p->asked->is_number && p->is_computed) { rows_count(p, p->chosen); p->stage = READ; break; }
-      if (from->fill && (*rc = from->fill(from, &p->now)) != MDB_SUCCESS) return MORE;
+      if (from && from->fill && (*rc = from->fill(from, &p->now)) != MDB_SUCCESS) return MORE;
       p->came = p->now.fields;
       p->is_known = p->now.plain;
       if (p->together < ROWS) p->together += p->together / 4 + 1;
@@ -415,6 +439,7 @@ enum next bring_on(portion *p, value letters, size_t *steps, int *rc) {
       p->some = p->together < left ? p->together : left;
       some_rows(p->grouped, p->some, p->ready->rows, p->each ? p->each->all : p->chosen, p->rows);
       if (count_bits(p->rows, p->ready->rows) == 0) { rows_are_grouped(p); break; }
+      if (p->asked->is_above) { p->stage = TAKE; return TO_GROUP; }
       switch (make_keys(&p->keys, p->ready, p->rows, letters)) {
         case ASKS: return UNWRITTEN;
         case TOO_LARGE: p->together = p->some / 2; return p->together > 0 ? MORE : TOO_MUCH_FOR_ONE;
@@ -439,7 +464,11 @@ int begin_portion(portion *p, const inquiry *asked, arena **all) {
   p->stage = OVER;
   p->keys = (keys){ .by = asked->by, .n_by = asked->n_by, .all = all };
   p->own.source = (source){ next_batch, fill_batch, NULL, NULL, 0 };
-  if (!(p->own.gathering = gathering_of(asked->fields, asked->deciding, all))) return 0;
+  if (asked->above) {
+    if (!(p->above = allot(all, sizeof(portion)))) return 0;
+    memset(p->above, 0, sizeof(portion));
+    if (!begin_portion(p->above, asked->above, all) || !(p->unwound = unwound_of(&asked->unwinding, all))) return 0;
+  } else if (!(p->own.gathering = gathering_of(asked->fields, asked->deciding, all))) return 0;
   if (asked->formula && !(p->desk = desk_of(asked->formula, all))) return 0;
   if (!(p->closed = allot(all, asked->n_gates * sizeof(size_t)))) return 0;
   memset(p->closed, 0, asked->n_gates * sizeof(size_t));
@@ -449,21 +478,29 @@ int begin_portion(portion *p, const inquiry *asked, arena **all) {
   return p->each->trail != NULL;
 }
 
-size_t so_many_through(const portion *p, uint32_t gates) {
+documents *documents_of(portion *p) { while (p->above) p = p->above; return &p->own; }
+
+size_t so_many_through(const portion *p, const inquiry *level, uint32_t gates) {
+  while (p && p->asked != level) p = p->above;
+  if (!p || !p->closed) return 0;
   size_t n = p->arrived;
   for (uint32_t i = 0; i < gates; i++) n -= p->closed[i];
   return n;
 }
 
 void forget_portion(portion *p) {
+  if (p->above) forget_portion(p->above);
   free(p->room.at);
   forget_made_keys(&p->keys);
   forget_desk(p->desk);
   forget(p->made);
 }
 
-void read_from(portion *p, source *from) {
-  p->from = from;
+void read_from(portion *p, source *from, arena **kept) {
+  if (p->above) read_from(p->above, from, kept);
+  p->from = p->above ? NULL : from;
+  p->kept = kept;
+  p->above_asks = 0;
   p->stage = READ;
   p->is_wrong = 0;
 }
@@ -505,6 +542,26 @@ int take_known(portion *p, value written) {
   for_each_row(row, p->asking, p->now.rows)
     for (uint32_t i = 0; i < p->n_odd; i++) if (has_bit(p->odd[i].rows, row) && !next_told(&t, &p->odd[i].to[row])) return 0;
   return 1;
+}
+
+value list_places(const portion *p) {
+  CAMLparam0();
+  CAMLlocal2(all, of_one);
+  uint32_t rows[ROWS], n = 0;
+  heap h;
+  all = of_one = Val_emptylist;
+  for_each_row(row, p->asking, p->now.rows) rows[n++] = row;
+  begin(&h, 6 * (size_t)n);
+  while (n-- > 0) {
+    uint32_t numbers[LEVELS], row = rows[n], levels = 0;
+    for (const portion *q = p; q->above; q = q->above) {
+      numbers[levels++] = number_there(q->unwound, row);
+      row = row_above(q->unwound, row);
+    }
+    for (of_one = Val_emptylist; levels > 0;) of_one = cell(&h, Val_long(numbers[--levels]), of_one, n);
+    all = cell(&h, of_one, all, n);
+  }
+  CAMLreturn(all);
 }
 
 /* the row that has the bit with this number */

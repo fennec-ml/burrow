@@ -68,7 +68,7 @@ struct many {
   int *values;     /* and the fields that these are of, or WHOLE */
   uint32_t n_values, n_folds, n_threads, n_pieces;
   arena *all;
-  size_t *through; /* so many rows have got through each gate, and before these so many have come */
+  size_t *through; /* so many rows have got through each gate, and before these so many have come: for one level after the other, from the last one on */
   groups *groups[PARTS];
   _Atomic int is_over;
   pthread_mutex_t mutex;   /* over all that follows */
@@ -180,9 +180,9 @@ static int begin_piece(const many *m, piece *p) {
   p->end = &p->sheaves;
   p->rows = 0;
   if (!r->all && !begin_portion(&r->portion, m->asked, &r->all)) return ENOMEM;
-  r->portion.own.scan = r->scan;
-  r->portion.kept = &p->bound;
-  read_from(&r->portion, &r->portion.own.source);
+  documents *of = documents_of(&r->portion);
+  of->scan = r->scan;
+  read_from(&r->portion, &of->source, &p->bound);
   return MDB_SUCCESS;
 }
 
@@ -459,7 +459,7 @@ static void wait_until(many *m, uint64_t until) {
 static void is_answered(many *m) {
   piece *p = m->question.piece;
   if (p) set_state(m, p, LEFT);
-  if (p && p->reader->portion.is_wrong) {
+  if (p && is_wrong_somewhere(&p->reader->portion)) {
     m->last = p->number + 1;
     for (uint64_t n = m->last; n < m->begun; n++) if (piece_at(m, n)->state != READING) set_state(m, piece_at(m, n), VACANT);
   }
@@ -484,7 +484,7 @@ enum next go_on_with_many(many *m, int *rc) {
   return m->question.todo;
 }
 
-portion *portion_in_question(many *m) { return &m->question.piece->reader->portion; }
+portion *portion_in_question(many *m) { return who_asks(&m->question.piece->reader->portion); }
 unwritten *unwritten_in_question(many *m) {
   return m->question.part ? unwritten_in(m->groups[m->question.part - m->parts]) : &portion_in_question(m)->keys.unwritten;
 }
@@ -500,15 +500,16 @@ static int number_of(many *m, int field) {
 
 static int prepare(many *m, const fold *folds, uint32_t n_folds) {
   const uint32_t n_by = m->asked->n_by;
-  size_t values = n_folds;
+  size_t values = n_folds, gates = 0;
   for (uint32_t i = 0; i < n_folds; i++) values += folds[i].rank.n_parts;
   m->folds = allot(&m->all, n_folds * sizeof(fold) + 1);
   m->values = allot(&m->all, values * sizeof(int) + 1);
   m->by = allot(&m->all, n_by * sizeof(int) + 1);
-  m->through = allot(&m->all, (m->asked->n_gates + 1) * sizeof(size_t));
+  for (const inquiry *q = m->asked; q; q = q->above) gates += q->n_gates + 1;
+  m->through = allot(&m->all, gates * sizeof(size_t));
   m->pieces = calloc(m->n_pieces, sizeof(piece));
   if (!m->folds || !m->values || !m->by || !m->through || !m->pieces) return 0;
-  memset(m->through, 0, (m->asked->n_gates + 1) * sizeof(size_t));
+  memset(m->through, 0, gates * sizeof(size_t));
   for (uint32_t i = 0; i < n_folds; i++) {
     const rank *r = &folds[i].rank;
     rank_part *parts = allot(&m->all, r->n_parts * sizeof(rank_part) + 1);
@@ -549,7 +550,8 @@ many *many_of(const inquiry *asked, const fold *folds, uint32_t n_folds, scan *o
 void call_others(many *m) { call_helpers(&m->work); }
 
 static void forget_reader(many *m, reader *r) {
-  for (uint32_t i = 0; i <= m->asked->n_gates; i++) m->through[i] += so_many_through(&r->portion, i);
+  size_t *through = m->through;
+  for (const inquiry *q = m->asked; q; q = q->above) for (uint32_t i = 0; i <= q->n_gates; i++) *through++ += so_many_through(&r->portion, q, i);
   forget_portion(&r->portion);
   forget_scan_of_pieces(r->scan, m->of);
   forget(r->all);
@@ -588,5 +590,9 @@ void forget_many(many *m) {
   free(m);
 }
 
-size_t so_many_through_all(const many *m, uint32_t gates) { return m->through[gates]; }
+size_t so_many_through_all(const many *m, const inquiry *level, uint32_t gates) {
+  const size_t *through = m->through;
+  for (const inquiry *q = m->asked; q != level; q = q->above) through += q->n_gates + 1;
+  return through[gates];
+}
 groups *const *groups_in(const many *m, uint32_t *n) { *n = PARTS; return m->groups; }

@@ -39,7 +39,7 @@ and kind =
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
       (** puts documents of another collection at a path, and is given which paths in them the stages behind it ask for *)
   | Union of (asked:string list option -> host -> Flow.stage)  (** lets others follow *)
-  | Unwind of string  (** takes the array at this path apart *)
+  | Unwind of Stage.unwinding  (** makes one of each element of an array *)
   | Group of Group.t
   | Facet of (string * t) list  (** makes one document of what comes out of each of these *)
   | Other

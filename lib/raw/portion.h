@@ -6,6 +6,7 @@
 
 #include "arena.h"
 #include "condition.h"
+#include "unwound.h"
 #include "formula.h"
 #include "gather.h"
 #include "keys.h"
@@ -15,8 +16,12 @@
    with which a group begins are looked at. So where OCaml would have to say one the row has its document, as an ODD value, and nobody asks before the end. */
 enum { VALUES = 1, OF_ARRAYS = 2, OF_FIRSTS = 4 };
 
-/* A Calculation.t, outside of the heap. */
-typedef struct {
+/* A Calculation.t, outside of the heap: what is asked of the rows of one level. */
+typedef struct inquiry inquiry;
+struct inquiry {
+  const inquiry *above; /* its rows are the elements of arrays that those of this one have, or NULL: they are documents */
+  unwinding unwinding;
+  int is_above;         /* and nobody groups rows of whose elements others are made */
   value fields; /* an array of Path.t, and the first ones decide which rows count */
   uint32_t n_fields, deciding;
   const formula *formula; /* what is computed of them, or NULL */
@@ -31,7 +36,7 @@ typedef struct {
   uint32_t n_by;
   value elements; /* for a distinct, or 0: each value at this path is a row, with this one field, */
   int element;    /* and here the documents have it */
-} inquiry;
+};
 
 /* Documents that a scan finds, or that OCaml has found. */
 typedef struct {
@@ -62,8 +67,12 @@ typedef struct {
 /* The rows of a column of which only OCaml knows what they have there, and where that is put. */
 typedef struct { uint32_t column; uint64_t rows[WORDS]; slot *to; } odd_ones;
 
-typedef struct {
+typedef struct portion portion;
+struct portion {
   const inquiry *asked;
+  portion *above;     /* the rows that have the elements which are its own, or NULL */
+  unwound *unwound;
+  int above_asks;     /* what is asked last is about those */
   arena **all;    /* what stays from one batch to the next */
   arena *made;    /* and what does not, */
   arena **kept;   /* unless it is to go there when the next one comes */
@@ -95,17 +104,20 @@ typedef struct {
   uint32_t until, grouped, some; /* so many of its rows have all that is asked for, so many are grouped, and so many of the next ones have keys, */
   uint64_t rows[WORDS];   /* those that count */
   keys keys;
-} portion;
+};
 
 /* All of it is 0 before. False without memory. The arena is that of all portions, or its own. */
 int begin_portion(portion *p, const inquiry *asked, arena **all);
 void forget_portion(portion *p);
 
-/* so many of the rows have got through the first of the gates, up to this one */
-size_t so_many_through(const portion *p, uint32_t gates);
+/* the documents that those of the first level are read from, unless somebody else has them */
+documents *documents_of(portion *p);
 
-/* From now on it has the batches of this source; or documents, all of a scan or those that are given. */
-void read_from(portion *p, source *from);
+/* so many rows of this level have got through the first of its gates, up to this one */
+size_t so_many_through(const portion *p, const inquiry *level, uint32_t gates);
+
+/* From now on it has the batches of this source; or documents, all of a scan or those that are given. What is made for them goes to the arena if there is one. */
+void read_from(portion *p, source *from, arena **kept);
 
 /* For whoever drives it: all is done, there is more to do, or OCaml is to say which of the doubted documents count, what the odd rows have, what the keys
    of some values are, or what rows go by in an order. The keys of one row can be larger than any document, and so can what one group gathers. A mistake that
@@ -119,6 +131,12 @@ static inline void leave_others(portion *p) { p->stage = OVER; } /* nobody wants
 
 /* ---- what only OCaml says ------------------------------------------------------------------------------------- */
 
+/* the one whose rows are asked about, which all of the following is for */
+static inline portion *who_asks(portion *p) { while (p->above_asks) p = p->above; return p; }
+
+/* whether OCaml has come to a mistake in any of them */
+static inline int is_wrong_somewhere(const portion *p) { for (; p; p = p->above) if (p->is_wrong) return 1; return 0; }
+
 /* The documents of these rows, one after the other. Once they are so many that they are not to be read at once the others leave the rows. */
 value list_documents(portion *p, uint64_t *rows);
 
@@ -130,6 +148,9 @@ void let_in(portion *p, value counts);
    those are the same as in the next one. What they have there comes back one after the other, as the fields of these documents. One that has a name is no value. */
 value list_odd(portion *p);
 int take_known(portion *p, value written);
+
+/* the numbers of the element that each of these rows is, and of those that it is in: its own first */
+value list_places(const portion *p);
 
 /* Of these documents, or of those in doubt, the one with this number has a mistake. All that comes before it is still to be done, for there can be another one in
    that, which counts then. When that is over the answer is WRONG. So it is the mistake of the first document that has one, however many are looked at together. */

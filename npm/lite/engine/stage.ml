@@ -3,6 +3,8 @@
 type how = Fields of Projection.t | Root of Expr.t | With_score of how
 type change = { how : how; fate : string -> Projection.fate; reads : string list option }
 
+type unwinding = { at : string; keeps : bool; index : string option }
+
 let none () = Lite.without "pipelines"
 let apply _ = none ()
 let of_spec _ = none ()

@@ -46,8 +46,9 @@ val sift : t -> Raw.t list -> Raw.t list
 (** Those of these documents that count: the ones that are [sure], and whichever a {!Burrow_core.Query.Calculation.of_test} lets through. It can be asked
     again and again. *)
 
-val arrived : ?through:int -> t -> int
-(** How many documents have counted, or got through so many of the [$match] stages in front of a group. *)
+val arrived : ?level:int -> ?through:int -> t -> int
+(** How many documents have counted, or got through so many of the [$match] stages in front of a group.
+    @param level how many [$unwind] are before these: then it is about the documents that the last of them has made *)
 
 val odd : t -> int
 (** How many values C has asked OCaml for. *)

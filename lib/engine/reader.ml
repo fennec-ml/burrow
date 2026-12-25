@@ -1253,7 +1253,7 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into ?written (w
     match if in_parts q then None else Aggregate.grouping rest with
     | Some (front, by, after) ->
       let give t ~close =
-        came_together (fun () -> List.map (fun through -> Calculate.arrived ~through t) (Calculation.gates_before front));
+        came_together (fun () -> List.map (fun (level, through) -> Calculate.arrived ~level ~through t) (Calculation.gates_before front));
         (* who counts the documents of each stage has all of them go through the ones behind it *)
         let few = if Option.fold ~none:false ~some:Effort.counts_stages effort then Some max_int else None in
         Chain.go_on ?few ~hold:(Store.hold w.txn) ~pace:(fun () -> Catalog.keep_pace w) ~vars t ~close after ~give:left

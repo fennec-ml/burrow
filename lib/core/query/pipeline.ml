@@ -18,7 +18,7 @@ and kind =
   | Change of Stage.how option
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
   | Union of (asked:string list option -> host -> Flow.stage)
-  | Unwind of string
+  | Unwind of Stage.unwinding
   | Group of Group.t
   | Facet of (string * t) list
   | Other
@@ -174,7 +174,7 @@ let paths ?asked t =
       let paths = List.rev_append (List.rev_map read more) paths in
       let before path =
         let top = Path.top path in
-        if fate top = Goes then Path.kind_of top else read (match kind with Unwind at when path = Path.kind_of at -> at | _ -> path)
+        if fate top = Goes then Path.kind_of top else read (match kind with Unwind { at; _ } when path = Path.kind_of at -> at | _ -> path)
       in
       (* no stage can speak of a field without a name *)
       if fate "" = Stays then go before paths rest else Some paths

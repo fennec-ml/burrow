@@ -40,7 +40,7 @@ let same_groups counts txn table ?collation ?test ?matches pipeline ~asked docs 
     let counted = match matches with None -> docs | Some matches -> List.filter matches docs in
     let matches = Option.map (fun matches raw -> matches (Raw.decode raw)) matches in
     let stages, pipeline = Query.Aggregate.counted pipeline in
-    let come t = List.map (fun through -> Calculate.arrived ~through t) (Query.Calculation.gates_before front) in
+    let come t = List.map (fun (level, through) -> Calculate.arrived ~level ~through t) (Query.Calculation.gates_before front) in
     match (run pipeline counted, answer (fun () -> calculating ?collation ?matches from calculation (fun t -> (behind pipeline (documents_of t), come t)))) with
     | Ok expected, Ok (got, come) ->
       counts.groups <- counts.groups + List.length got;
@@ -219,7 +219,7 @@ let same_results (counts : Test_formulas.counts) txn table ~what (formula : Quer
   let columns = List.init (Array.length formula.results) column in
   let is_odd = Test_formulas.is_odd and is_true = Test_formulas.bytes_of (Bool true) in
   let run doc (column : Query.Calculation.column) =
-    match column.value doc with v -> Some (Test_formulas.bytes_of v) | exception Query.Refused.Refused _ -> None
+    match column.value [] doc with v -> Some (Test_formulas.bytes_of v) | exception Query.Refused.Refused _ -> None
   in
   (* it asks OCaml for something before a gate is closed *)
   let rec asks n = function [] -> false | v :: others -> is_odd v || ((n >= formula.gates || v = is_true) && asks (n + 1) others) in

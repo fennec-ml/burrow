@@ -73,17 +73,42 @@ type result =
   | Number  (** nobody asks for more than how many they are *)
 
 (** What a document has somewhere, as OCaml finds it. *)
-type column = { reads : string list option;  (** of a document, as {!Expr.paths} has it *) value : Bson.t -> Bson.t }
+type column = {
+  reads : string list option;  (** of a document, as {!Expr.paths} has it *)
+  value : int list -> Bson.t -> Bson.t;  (** for a row of {!unwound} with the numbers of its element, and of those that it is in: its own first *)
+}
+
+type computed = (Formula.t * (int -> column)) option
+(** What is computed of the fields. The results of the formula are more fields, with the numbers behind those of the others, and each is also there as it is for one
+    document. A document counts only if the gates among them are true. *)
+
+(** Where the document of an element has a field. *)
+type place =
+  | Element  (** that is the element *)
+  | Its_number  (** and that its place in the array: a long, or null for who was in none *)
+  | Above of int  (** the row that has the array has it, in the field with this number *)
+  | Inside of int  (** the element has it, at this path in there *)
+
+type unwound = {
+  array : int;  (** in this field of the rows above. None of the arrays that lead to it is looked into: there is nothing then. *)
+  names : int;  (** so many has its path *)
+  keeps : bool;  (** who has no element is a row as well *)
+  inside : Path.t array;
+  fields : Path.t array;
+  places : place array;  (** of each of these fields *)
+  computed : computed;
+  seen : string list option -> (Bson.t -> Bson.t) -> column;  (** what something finds in the document that a [$unwind] makes, which reads this much of it *)
+}
+(** What a [$unwind] in front of a group makes: more rows, one of each element of an array. *)
 
 type t = {
   fields : Path.t array;  (** through documents only: a number in a path is the name of a field *)
   deciding : int;  (** so many of the fields, the first ones, are those of the test *)
   test : test option;  (** which documents count *)
   own : int;  (** so many of the gates, the first ones, are also part of that: what it computes *)
-  computed : (Formula.t * (int -> column)) option;
-      (** What is computed of the fields. The results of the formula are more fields, with the numbers behind those of the others, and each is also there as it is
-          for one document. A document counts only if the gates among them are true. *)
+  computed : computed;
   result : result;
+  unwound : unwound list;  (** Behind that, one after the other: the last ones are those that the result is made of, and its fields are theirs. *)
 }
 (** @canonical Burrow_core.Query.Calculation.t *)
 
@@ -96,12 +121,13 @@ val reads_only_fields : t -> bool
 val of_grouping : ?collation:Collation.t -> ?test:Selector.test -> ?front:Pipeline.t -> Grouping.t -> t option
 (** @param collation the one by which the test was compiled
     @param front
-      Stages between the test and the group that let a document through or make another one of it. Of a name that a document has twice only the
+      Stages between the test and the group that let a document through, or make another one of it, or one of each element. Of a name that a document has twice only the
       first value is there for them: none is left once a stage has taken it away.
     @return [None] if one of these does something that has to be done in OCaml for each document, for then all the rest is better done there as well *)
 
-val gates_before : Pipeline.t -> int list
-(** Of each of the stages in [front], and of the group behind them, how many [$match] a document has to get through to come so far. *)
+val gates_before : Pipeline.t -> (int * int) list
+(** Of each of the stages in [front], and of the group behind them, how many [$unwind] are before it, and how many [$match] behind the last of these a document has to
+    get through to come so far. *)
 
 val of_order : ?collation:Collation.t -> ?test:Selector.test -> ?by_id:bool -> Sorter.t -> skip:int -> most:int -> t option
 (** [None] if one of its paths is so long that it is better followed elsewhere.
@@ -111,9 +137,9 @@ val of_order : ?collation:Collation.t -> ?test:Selector.test -> ?by_id:bool -> S
 val of_test : ?collation:Collation.t -> Selector.test -> t
 (** How many documents pass. *)
 
-val column : t -> int -> column
-(** What a document has in the field with this number, as an expression finds it: an array on the way makes one of all that is in it, and {!Fold.missing}
-    is for nothing. With [elements] it is an array of all these. *)
+val column : ?level:int -> t -> int -> column
+(** What a document, or one that so many [$unwind] have made, has in the field with this number, as an expression finds it: an array on the way makes one of
+    all that is in it, and {!Fold.missing} is for nothing. With [elements] it is an array of all these. *)
 
 (** {2 A distinct} *)
 

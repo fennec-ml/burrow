@@ -15,7 +15,8 @@
 #include "stored.h"
 
 /* the parts of a Calculation.t, of its result, and of a Collation.t */
-enum { FIELDS, DECIDING, TEST, OWN, COMPUTED, RESULT };
+enum { FIELDS, DECIDING, TEST, OWN, COMPUTED, RESULT, UNWOUND };
+enum { AN_ARRAY, NAMES, KEEPS, WITHIN, FIELDS_THERE, PLACES, COMPUTED_THERE }; /* a Calculation.unwound */
 enum { GROUPS, SOME_ROWS };
 enum { BY, FOLDS, ELEMENTS, OUTPUTS };
 enum { LETTERS = 2, COLLATION = 3 };
@@ -99,7 +100,7 @@ static int begin_groups(calculation *c, value of) {
     all[i] = (fold){ .kind = Int_val(Field(Field(folds, i), 0)), .field = Int_val(Field(Field(folds, i), 1)) };
     if (!read_rank(c, &all[i].rank, Field(Field(folds, i), 2))) return 0;
     if (all[i].field == WHOLE) q->whole = 1;
-    else if (all[i].kind == FIRST && all[i].field >= (int)q->n_fields) q->needs[all[i].field] |= OF_FIRSTS;
+    else if (all[i].kind == FIRST && all[i].field >= (int)q->n_fields && !q->above) q->needs[all[i].field] |= OF_FIRSTS;
     else q->needs[all[i].field] |= all[i].kind == TOTAL || all[i].kind == MOMENTS || all[i].kind == ALL_NUMBERS ? VALUES : VALUES | OF_ARRAYS;
   }
   if (Is_some(elements)) {
@@ -111,6 +112,36 @@ static int begin_groups(calculation *c, value of) {
   }
   return (c->groups = groups_of(q->by, q->n_by, all, n_folds, 0, &c->all)) != NULL;
 }
+
+/* What is asked of the rows of one level, but for what the groups need. [made] is a Calculation.computed. */
+static int begin_level(calculation *c, inquiry *q, value fields, value made) {
+  q->fields = fields;
+  q->n_fields = (uint32_t)Wosize_val(fields);
+  if (Is_some(made) && !(q->formula = formula_of(Field(Some_val(made), 0), fields, &c->all))) return 0;
+  q->n_columns = q->n_fields + (q->formula ? count_results(q->formula) : 0);
+  q->n_gates = q->formula ? count_gates(q->formula) : 0;
+  q->whole = q->formula && needs_documents(q->formula);
+  if (!(q->needs = allot(&c->all, q->n_columns + 1))) return 0;
+  memset(q->needs, 0, q->n_columns);
+  memset(q->needs + q->n_fields, VALUES, q->n_gates);
+  return 1;
+}
+
+/* And those of their elements. Whoever makes these needs the arrays, and all that is computed, for it can fail. A field that goes on as it is has what only OCaml
+   knows of it there as well. */
+static int begin_elements_of(calculation *c, inquiry *q, value unwound) {
+  inquiry *above = keep(&c->all, q, sizeof(inquiry));
+  if (!above) return 0;
+  const int array = Int_val(Field(unwound, AN_ARRAY));
+  above->is_above = 1;
+  memset(above->needs + above->n_fields, VALUES, above->n_columns - above->n_fields);
+  above->needs[array] = VALUES;
+  *q = (inquiry){ .above = above };
+  q->unwinding = (unwinding){ array, (uint32_t)Int_val(Field(unwound, NAMES)), Bool_val(Field(unwound, KEEPS)), Field(unwound, WITHIN), Field(unwound, PLACES) };
+  return begin_level(c, q, Field(unwound, FIELDS_THERE), Field(unwound, COMPUTED_THERE));
+}
+
+static const inquiry *first_level(const calculation *c) { const inquiry *q = &c->asked; while (q->above) q = q->above; return q; }
 
 static int begin(calculation *c, value asked, value collation) {
   inquiry *q = &c->asked;
@@ -125,19 +156,12 @@ static int begin(calculation *c, value asked, value collation) {
   }
   asked = outside(asked, Is_some(collation) ? Some_val(collation) : 0, (value)by, &c->all);
   if (!asked) return 0;
-  const value test = Field(asked, TEST), made = Field(asked, COMPUTED), result = Field(asked, RESULT);
-  q->fields = Field(asked, FIELDS);
-  q->n_fields = (uint32_t)Wosize_val(q->fields);
+  const value test = Field(asked, TEST), result = Field(asked, RESULT);
+  if (!begin_level(c, q, Field(asked, FIELDS), Field(asked, COMPUTED))) return 0;
   q->deciding = (uint32_t)Int_val(Field(asked, DECIDING));
-  if (Is_some(made) && !(q->formula = formula_of(Field(Some_val(made), 0), q->fields, &c->all))) return 0;
-  q->n_columns = q->n_fields + (q->formula ? count_results(q->formula) : 0);
-  q->n_gates = q->formula ? count_gates(q->formula) : 0;
   q->n_own = (uint32_t)Int_val(Field(asked, OWN));
-  q->whole = q->formula && needs_documents(q->formula);
-  if (!(q->needs = allot(&c->all, q->n_columns))) return 0;
-  memset(q->needs, 0, q->n_columns);
-  memset(q->needs + q->n_fields, VALUES, q->n_gates);
   if (Is_some(test) && !(q->condition = condition_of(Some_val(test), &c->all))) return 0;
+  for (value left = Field(asked, UNWOUND); Is_block(left); left = Field(left, 1)) if (!begin_elements_of(c, q, Field(left, 0))) return 0;
   if (Is_long(result)) q->is_number = 1;
   else if (Tag_val(result) == GROUPS ? !begin_groups(c, result) : !(c->ordered = ordered_of(result, &c->all))) return 0;
   return begin_portion(&c->portion, q, &c->all);
@@ -164,14 +188,14 @@ static value begin_with(calculation *c, source *from, int64_t times) {
   c->is_at_end = 0;
   c->helpers = 0;
   c->times = times;
-  read_from(&c->portion, from);
+  read_from(&c->portion, from, NULL);
   return Val_unit;
 }
 
 /* What comes next: all documents that a scan leads to, or the rows of somebody else, or the documents of a list, or what the groups of another one become. */
 value burrow_calculate_follow(value v, value scan, value begun, value helpers, value always) {
   calculation *c = Calculation_val(v);
-  documents *d = &c->portion.own;
+  documents *d = documents_of(&c->portion);
   const int is_first = !c->is_used;
   d->scan = scan_of(scan);
   d->begun = Bool_val(begun) ? items_of(scan) : NULL;
@@ -186,12 +210,13 @@ value burrow_calculate_read(value v, value from) { return begin_with(Calculation
 
 value burrow_calculate_columns(value v, value txn, value table, value documents, value numbers) {
   calculation *c = Calculation_val(v);
+  const inquiry *asked = first_level(c);
   source *from;
-  int *fields = allot(&c->all, c->asked.n_fields * sizeof(int));
+  int *fields = allot(&c->all, asked->n_fields * sizeof(int));
   if (!fields) caml_raise_out_of_memory();
-  for (uint32_t i = 0; i < c->asked.n_fields; i++) fields[i] = Int_val(Field(numbers, i));
+  for (uint32_t i = 0; i < asked->n_fields; i++) fields[i] = Int_val(Field(numbers, i));
   const index_of_columns index = { (MDB_txn *)Nativeint_val(txn), Int_val(table), Int_val(documents) };
-  raise_if(stored_of(&from, index, c->asked.fields, c->asked.deciding, fields, &c->looked_up, &c->all));
+  raise_if(stored_of(&from, index, asked->fields, asked->deciding, fields, &c->looked_up, &c->all));
   return begin_with(c, from, 1);
 }
 
@@ -199,7 +224,7 @@ value burrow_calculate_looked_up(value v) { return Val_long(Calculation_val(v)->
 
 value burrow_calculate_give(value v, value times, value passing, value raws) {
   calculation *c = Calculation_val(v);
-  documents *d = &c->portion.own;
+  documents *d = documents_of(&c->portion);
   const uint32_t n = length(raws);
   if (n > d->room) {
     const uint32_t room = n > 2 * d->room ? n : 2 * d->room;
@@ -253,7 +278,7 @@ static grouped *found_by(calculation *c, value paths, uint32_t deciding) {
 
 value burrow_calculate_take(value v, value of) {
   calculation *c = Calculation_val(v), *before = Calculation_val(of);
-  grouped *from = found_by(before, c->asked.fields, c->asked.deciding);
+  grouped *from = found_by(before, first_level(c)->fields, first_level(c)->deciding);
   if (c->ordered) {
     c->are_groups = 1;
     c->n_by = before->n_by;
@@ -291,7 +316,7 @@ static enum next take_and_go_on(calculation *c, value letters, size_t *steps, in
    is OCaml's, and where that is most of the work they would only wait for who can. So they are called as soon as it is not. */
 static void share(calculation *c) {
   const int is_worth_it = c->is_worth_it || c->there / 2 <= c->here;
-  if (!c->many) c->many = many_of(&c->asked, c->folds, c->n_folds, c->portion.own.scan, c->helpers);
+  if (!c->many) c->many = many_of(&c->asked, c->folds, c->n_folds, documents_of(&c->portion)->scan, c->helpers);
   if (c->many && is_worth_it) { call_others(c->many); c->is_shared = 1; }
   if (!c->many || is_worth_it) c->helpers = 0;
   c->here = c->there = 0;
@@ -353,7 +378,7 @@ value burrow_calculate_go_on(value v, value collation) {
 /* of which something is asked */
 static portion *portion_of(value v) {
   calculation *c = Calculation_val(v);
-  return c->many ? portion_in_question(c->many) : &c->portion;
+  return c->many ? portion_in_question(c->many) : who_asks(&c->portion);
 }
 
 value burrow_calculate_doubted(value v) { return list_doubted(portion_of(v)); }
@@ -369,6 +394,21 @@ value burrow_calculate_odd(value v) {
   calculation *c = Calculation_val(v);
   uint32_t n;
   return c->is_at_end ? list_waiting(&c->tour, groups_of_all(c, &n)[0], c->folds) : list_odd(portion_of(v));
+}
+
+/* How many levels are above the one that asks, and which elements these are. */
+value burrow_calculate_places(value v) {
+  CAMLparam0();
+  CAMLlocal1(places);
+  const portion *p = portion_of(v);
+  value all;
+  long level = 0;
+  for (const portion *q = p; q->above; q = q->above) level++;
+  places = level > 0 ? list_places(p) : Val_emptylist;
+  all = caml_alloc_small(2, 0);
+  Field(all, 0) = Val_long(level);
+  Field(all, 1) = places;
+  CAMLreturn(all);
 }
 
 value burrow_calculate_known(value v, value written) {
@@ -407,10 +447,16 @@ value burrow_calculate_ends_before(value v, value number) {
   return Val_bool(!c->is_at_end);
 }
 
-value burrow_calculate_arrived(value v, value through) {
+value burrow_calculate_arrived(value v, value level, value through) {
   const calculation *c = Calculation_val(v);
-  const uint32_t gates = c->asked.n_own + (uint32_t)Long_val(through);
-  return Val_long(c->many ? so_many_through_all(c->many, gates) : so_many_through(&c->portion, gates));
+  const inquiry *q = first_level(c);
+  const uint32_t gates = (uint32_t)Long_val(through) + (Long_val(level) == 0 ? q->n_own : 0);
+  for (long left = Long_val(level); left > 0; left--) {
+    const inquiry *next = &c->asked;
+    while (next->above != q) next = next->above;
+    q = next;
+  }
+  return Val_long(c->many ? so_many_through_all(c->many, q, gates) : so_many_through(&c->portion, q, gates));
 }
 
 value burrow_calculate_count(value v) {

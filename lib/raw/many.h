@@ -30,7 +30,7 @@ unwritten *unwritten_in_question(many *m);
 /* Nobody reads any more: after AT_END it is so, and if OCaml has given up it has to be before the scan is closed. */
 void end_reading(many *m);
 
-size_t so_many_through_all(const many *m, uint32_t gates); /* see portion.h */
+size_t so_many_through_all(const many *m, const inquiry *level, uint32_t gates); /* see portion.h */
 groups *const *groups_in(const many *m, uint32_t *n);
 
 #endif

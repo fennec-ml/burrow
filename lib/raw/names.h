@@ -209,12 +209,14 @@
 #define forget_portion burrow_forget_portion
 #define so_many_through burrow_so_many_through
 #define bring_on burrow_bring_on
+#define documents_of burrow_documents_of
 #define end_before burrow_end_before
 #define rows_are_grouped burrow_rows_are_grouped
 #define let_in burrow_let_in
 #define list_documents burrow_list_documents
 #define list_doubted burrow_list_doubted
 #define list_odd burrow_list_odd
+#define list_places burrow_list_places
 #define read_from burrow_read_from
 #define take_known burrow_take_known
 /* room.h */
@@ -233,6 +235,12 @@
 #define scan_of burrow_scan_of
 #define scan_of_pieces burrow_scan_of_pieces
 #define sort_key_of burrow_sort_key_of
+/* unwound.h */
+#define begin_unwound burrow_begin_unwound
+#define next_unwound burrow_next_unwound
+#define number_there burrow_number_there
+#define row_above burrow_row_above
+#define unwound_of burrow_unwound_of
 /* unwritten.h */
 #define answer_to burrow_answer_to
 #define list_unwritten burrow_list_unwritten

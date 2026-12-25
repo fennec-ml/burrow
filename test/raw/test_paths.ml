@@ -225,7 +225,7 @@ let%test_unit "for an expression" =
 let column stages asked =
   let n = Random.int (Array.length asked.Calculation.fields + Option.fold ~none:0 ~some:(fun ((f : Formula.t), _) -> Array.length f.results) asked.computed) in
   let column = Calculation.column asked n in
-  let value doc = match column.value doc with v when v == Expr.missing -> s "missing" | v -> v in
+  let value doc = match column.value [] doc with v when v == Expr.missing -> s "missing" | v -> v in
   (Bson.Array (stages @ [ Bson.Int n ]), column.reads, List.map value)
 
 let group () =

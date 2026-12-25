@@ -61,7 +61,9 @@ let check_length stages = if List.compare_length_with stages 1000 > 0 then refus
 
 (* ---- more of them, or fewer --------------------------------------------------------------------- *)
 
-let unwind (spec : Bson.t) : Flow.stage =
+type unwinding = { at : string; keeps : bool; index : string option }
+
+let unwind (spec : Bson.t) : unwinding * Flow.stage =
   let name = "$unwind" in
   let o =
     match spec with
@@ -76,16 +78,16 @@ let unwind (spec : Bson.t) : Flow.stage =
     | Some path -> String.sub path 1 (String.length path - 1)
   in
   let names = Path.names path in
-  let index =
-    match string ~wrong:28810 o "includeArrayIndex" with
-    | None -> None
+  let index = string ~wrong:28810 o "includeArrayIndex" in
+  let numbered =
+    match index with
+    | None -> fun _ doc -> doc
     | Some "" -> refuse 28810 "expected a non-empty string for the includeArrayIndex option to $unwind stage"
     | Some index when index.[0] = '$' -> refuse 28822 "includeArrayIndex option to $unwind stage should not be prefixed with a '$': %s" index
-    | Some index -> Some (Path.names index)
+    | Some index -> Path.put (Path.names index)
   in
   let keep = bool ~wrong:28809 o "preserveNullAndEmptyArrays" = Some true in
   let found = Path.(find (parse path)) and remove = Projection.(apply (remove [ path ])) in
-  let numbered i doc = match index with None -> doc | Some index -> Path.put index i doc in
   (* the number can come to where the empty array was *)
   let without_array doc =
     let doc = numbered Null (Path.put names Fold.missing doc) in
@@ -98,7 +100,7 @@ let unwind (spec : Bson.t) : Flow.stage =
     in
     go 0
   in
-  fun out ->
+  let flow (out : Flow.sink) =
     let push doc =
       match found doc with
       | Some (Array (_ :: _ as l)) -> each doc out l
@@ -107,6 +109,8 @@ let unwind (spec : Bson.t) : Flow.stage =
       | Some _ -> out.push (numbered Null doc)
     in
     { out with push }
+  in
+  ({ at = path; keeps = keep; index }, flow)
 
 (* What the expression says of each document inside of a document. For it that one is the current one, the root stays, and so does what is known of it. *)
 let redact ?(vars = Vars.none) e : Flow.stage =

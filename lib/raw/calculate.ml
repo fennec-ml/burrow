@@ -6,7 +6,7 @@ type t = {
   pace : unit -> unit;
   matches : Raw.t -> bool;
   key : Raw.t -> string;
-  columns : Calculation.column Lazy.t array;
+  columns : Calculation.column Lazy.t array array; (* of each level *)
   gathers : bool; (* arrays, *)
   mutable has : int; (* and so many values at most are in those that others have gathered *)
   mutable odd : int;
@@ -43,13 +43,18 @@ external write : nativeint -> string list -> unit = "burrow_calculate_write"
 external unsorted : nativeint -> Raw.t list = "burrow_calculate_unsorted"
 external sort : nativeint -> string list -> unit = "burrow_calculate_sort"
 external ends_before : nativeint -> int -> bool = "burrow_calculate_ends_before" [@@noalloc]
-external arrived : nativeint -> int -> int = "burrow_calculate_arrived" [@@noalloc]
+external places : nativeint -> int * int list list = "burrow_calculate_places"
+external arrived : nativeint -> int -> int -> int = "burrow_calculate_arrived" [@@noalloc]
 external count : nativeint -> int = "burrow_calculate_count" [@@noalloc]
 external documents_of : nativeint -> only_keys:bool -> int -> Raw.t list = "burrow_calculate_documents"
 
 let begin_ ?collation ?(pace = Pace.now) ~matches (asked : Calculation.t) =
-  let computed = Option.fold ~none:0 ~some:(fun ((f : Formula.t), _) -> Array.length f.results) asked.computed in
-  let columns = Array.init (Array.length asked.fields + computed) (fun n -> lazy (Calculation.column asked n)) in
+  let columns level fields computed =
+    let computed = Option.fold ~none:0 ~some:(fun ((f : Formula.t), _) -> Array.length f.results) computed in
+    Array.init (Array.length fields + computed) (fun n -> lazy (Calculation.column ~level asked n))
+  in
+  let first = columns 0 asked.fields asked.computed and behind n (unwound : Calculation.unwound) = columns (n + 1) unwound.fields unwound.computed in
+  let columns = match asked.unwound with [] -> [| first |] | unwound -> Array.of_list (first :: List.mapi behind unwound) in
   let key =
     match asked.result with
     | Rows { order; _ } -> let decode = Raw.decode ~only:(List.map fst (Sorter.fields order)) in fun raw -> Sort_key.of_document order (decode raw)
@@ -59,7 +64,7 @@ let begin_ ?collation ?(pace = Pace.now) ~matches (asked : Calculation.t) =
   { handle = begin_ asked collation; collation; pace; matches; key; columns; gathers; has = 0; odd = 0; wrong = None }
 
 let close t = close t.handle
-let arrived ?(through = 0) t = arrived t.handle through
+let arrived ?(level = 0) ?(through = 0) t = arrived t.handle level through
 let odd_values = odd
 let odd t = t.odd
 let was_shared t = was_shared t.handle
@@ -90,25 +95,32 @@ let of_each t f documents =
   List.rev (go 0 [] documents)
 
 (* What each of them has in its columns, one behind the other. Mostly they are all asked for the same ones. *)
-let of_odd t (raws, columns) =
-  let last = ref ([], [], Fun.const Bson.Null) in
-  let of_one told (raw, numbers) =
+let of_odd t (raws, columns) ~level places =
+  let last = ref ([], [], Fun.const Bson.Null) and document = ref (0, Bson.Null) in
+  let of_one told ((raw : Raw.t), numbers, places) =
     let known, _, _ = !last in
     if known != numbers then begin
-      let columns = List.map (fun n -> Lazy.force t.columns.(n)) numbers in
-      last := (numbers, columns, Raw.decode ?only:(read_by columns))
+      let columns = List.map (fun n -> Lazy.force t.columns.(level).(n)) numbers in
+      last := (numbers, columns, Raw.decode ?only:(read_by columns));
+      document := (0, Null)
     end;
     let _, columns, decode = !last in
-    let doc = decode raw in
+    (* those that are elements of one document come one after the other *)
+    if fst !document <> raw.at then document := (raw.at, decode raw);
+    let doc = snd !document in
     t.odd <- t.odd + List.length columns;
-    List.fold_left (fun told (c : Calculation.column) -> as_told (c.value doc) :: told) told columns
+    List.fold_left (fun told (c : Calculation.column) -> as_told (c.value places doc) :: told) told columns
   in
-  of_each t of_one (List.combine raws columns)
+  let all = List.combine raws columns in
+  of_each t of_one (if level = 0 then List.map (fun (raw, numbers) -> (raw, numbers, [])) all else List.map2 (fun (raw, numbers) places -> (raw, numbers, places)) all places)
 
 let answer t = function
   | At_end | More | Wrong -> ()
   | In_doubt -> let_in t.handle (of_each t (fun counts raw -> t.matches raw :: counts) (doubted t.handle))
-  | Odd_values -> known t.handle (of_odd t (odd_values t.handle))
+  | Odd_values ->
+    let asked = odd_values t.handle in
+    let level, places = if Array.length t.columns = 1 then (0, []) else places t.handle in
+    known t.handle (of_odd t asked ~level places)
   | Unwritten ->
     let all = unwritten t.handle in
     t.odd <- t.odd + List.length all;
@@ -137,7 +149,7 @@ let read t source = read t.handle source; go t
 let columns t txn ~index ~documents numbers = columns t.handle txn index documents numbers; go t; looked_up t.handle
 let give ?(times = 1) ?(passing = false) t raws = give t.handle times passing raws; go t
 
-let gathered t = if t.gathers then arrived t else t.has
+let gathered t = if t.gathers then arrived t ~level:(Array.length t.columns - 1) else t.has
 
 let take t before =
   t.has <- gathered before;

@@ -1,7 +1,7 @@
 (** The stages that look at one document after the other, and those that need no more than an order.
 
     {[
-      let first_lines = Stage.unwind (Bson.str "$lines") in
+      let _, first_lines = Stage.unwind (Bson.str "$lines") in
       Flow.run (Flow.compose [ first_lines; Flow.limit 10 ]) (List.to_seq orders)
     ]}
     @raise Refused.Refused in all of them for what they do not take *)
@@ -35,7 +35,14 @@ val update : ?vars:Vars.t -> Bson.t list -> Bson.t -> Bson.t
 
 (** {2 More of them, or fewer} *)
 
-val unwind : Bson.t -> Flow.stage
+type unwinding = {
+  at : string;  (** takes the array at this path apart *)
+  keeps : bool;  (** also a document that has no element there *)
+  index : string option;  (** where it puts the number of the element *)
+}
+(** @canonical Burrow_core.Query.Aggregate.unwinding *)
+
+val unwind : Bson.t -> unwinding * Flow.stage
 val redact : ?vars:Vars.t -> Bson.t -> Flow.stage
 val count : Bson.t -> Flow.stage
 

@@ -35,8 +35,10 @@ let calculated ?test ?matches ?pace ?(once = how Never) txn records parts (asked
         match Fun.protect ~finally:(fun () -> Scan.close scan) (fun () -> follow ?helpers ?test t scan; Scan.documents scan) with
         | read ->
           let all = match asked.result with Number -> [] | _ -> documents_of t in
-          let gates = match asked.computed with Some (formula, _) -> formula.gates - asked.own | None -> 0 in
-          let through = List.init (gates + 1) (fun through -> Bson.int (Calculate.arrived ~through t)) in
+          let gates = function Some ((formula : Query.Formula.t), _) -> formula.gates | None -> 0 in
+          let of_level level gates = List.init (gates + 1) (fun through -> Bson.int (Calculate.arrived ~level ~through t)) in
+          let levels = (gates asked.computed - asked.own) :: List.map (fun (level : Query.Calculation.unwound) -> gates level.computed) asked.unwound in
+          let through = List.concat (List.mapi of_level levels) in
           Groups (Codec.encode (d [ ("all", Array all); ("arrived", Array through); ("read", Bson.int read) ]))
         | exception ((Codec.Malformed _ | Query.Refused.Refused _ | L.Error _ | Exit) as e) -> Raised e
       in

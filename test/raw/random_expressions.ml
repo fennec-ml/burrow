@@ -284,6 +284,13 @@ let rec selector vars depth =
   | 9 -> d [ clause (); ("$expr", one_of Truth vars) ]
   | _ -> d (List.init (if Random.int 4 = 0 then 2 else 1) (fun _ -> clause ()))
 
+let inside at = [ (at ^ ".p", Number); (at ^ ".q", Number); (at ^ ".t", Text); (at ^ ".on", Date) ]
+
+(* What is taken apart, and what is there then: mostly a list, but also something else, and also behind one or in one that was taken apart before. *)
+let unwound =
+  [ ("items", inside "items"); ("items", inside "items"); ("items", inside "items"); ("l", [ ("l", Number) ]); ("g", [ ("g", Text) ]);
+    ("deep", inside "deep.items"); ("deep.items", inside "deep.items"); ("o", inside "o"); ("o.q", []); ("r.t", []); ("x", inside "x"); ("n", []); ("nobody", []) ]
+
 (* A stage, with what the later ones can name behind it. *)
 let stage vars =
   let computed n =
@@ -291,7 +298,12 @@ let stage vars =
     let value (name, kind) = (name, one_of (if Random.int 9 = 0 then pick kinds else kind) vars) in
     (List.map value made, List.map (fun (name, kind) -> ("CURRENT." ^ name, kind)) made @ vars)
   in
-  match Random.int 14 with
+  match Random.int 18 with
+  | 14 | 15 | 16 | 17 ->
+    let at, inside = pick unwound in
+    let path = [ ("path", s ("$" ^ at)) ] and one_in n more = if Random.int n = 0 then more else [] in
+    let more = one_in 4 [ ("preserveNullAndEmptyArrays", Bson.Bool true) ] @ one_in 6 [ ("includeArrayIndex", s (pick [ "x"; "y"; "n"; "x.y"; at; "o" ])) ] in
+    (alone "$unwind" (if more = [] && Random.bool () then s ("$" ^ at) else d (path @ more)), List.map (fun (name, kind) -> ("CURRENT." ^ name, kind)) inside @ vars)
   | 0 | 1 | 2 | 3 -> let fields, vars = computed 3 in (d [ (pick [ "$set"; "$addFields" ], d fields) ], vars)
   | 4 | 5 ->
     let fields, vars = computed 3 in
