@@ -192,7 +192,7 @@ let stretches own front =
   let first = lazy (Option.fold ~none:(Some []) ~some:read_by own) in
   let rec go own before entered into front =
     let ends (stage : Pipeline.stage) = match stage.kind with Unwind _ -> true | _ -> false in
-    let stages = if List.exists ends front then List.take_while (fun stage -> not (ends stage)) front else front in
+    let stages = if List.exists ends front then List.of_seq (Seq.take_while (fun stage -> not (ends stage)) (List.to_seq front)) else front in
     let reading before asked = all_of [ Lazy.force first; Pipeline.paths ?asked before ] in
     let seen reads value = { reads = reading before reads; value = (fun places doc -> value (into places doc)) } in
     let before = if List.is_empty before then stages else before @ stages in
