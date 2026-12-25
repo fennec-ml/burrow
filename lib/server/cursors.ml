@@ -36,16 +36,15 @@ let found from ~limit (selector : Bson.t) =
   let by_id = match selector with Document [ ("_id", v) ] -> not (Matcher.is_condition v) | _ -> false in
   Found { from; most = (match limit with Some 0 | None -> max_int | Some limit -> limit); by_id }
 
-type t = { table : (int64, cursor) Hashtbl.t; leaves : int -> unit; mutable bytes : int; mutable opened : int; mutable timed_out : int }
+type t = { table : (int64, cursor) Hashtbl.t; most_bytes : int; leaves : int -> unit; mutable bytes : int; mutable opened : int; mutable timed_out : int }
 
-let create ?(leaves = ignore) () = { table = Hashtbl.create 16; leaves; bytes = 0; opened = 0; timed_out = 0 }
+let create ?(most_bytes = 512 * 1024 * 1024) ?(leaves = ignore) () = { table = Hashtbl.create 16; most_bytes; leaves; bytes = 0; opened = 0; timed_out = 0 }
 let count t = Hashtbl.length t.table
 let to_list t = List.of_seq (Hashtbl.to_seq_values t.table)
 
 (* ---- what a server can keep ------------------------------------------------------------------------- *)
 
 let most = 10_000
-let most_bytes = 512 * 1024 * 1024
 
 let rec new_id t =
   let id = Int64.logand (String.get_int64_le (Mirage_crypto_rng.generate 8) 0) Int64.max_int in
@@ -70,10 +69,11 @@ let add t ~ns ~owner ?session ?transaction ?snapshot ~asked ?(no_timeout = false
   let bytes =
     match source with
     | Ready { rest } | Listed { rest } -> List.fold_left (fun n doc -> n + String.length doc) 0 rest
-    | Found _ | Piped _ | Tail _ | Changes _ -> 0
+    | Found { from; _ } | Piped { from; _ } -> Engine.held from
+    | Tail _ | Changes _ -> 0
   in
   if count t >= most then Refused.refuse 146 "there are %d open cursors, and no more are possible" most;
-  if t.bytes + bytes > most_bytes then Refused.refuse 146 "the results that open cursors keep are too large in all";
+  if t.bytes + bytes > t.most_bytes then Refused.refuse 146 "the results that open cursors keep are too large in all";
   t.bytes <- t.bytes + bytes;
   t.opened <- t.opened + 1;
   let id = new_id t in

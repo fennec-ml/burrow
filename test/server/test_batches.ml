@@ -157,3 +157,33 @@ let%test_unit "chance chooses once, and not in each batch anew" =
       let half what found = check (what ^ ": half of them") (abs (List.length (List.concat found) - 1000) < 200) in
       half "a find" (batches run "c" [ ("find", s "c"); ("filter", some); ("sort", by_n) ]);
       half "a pipeline" (batches run "c" [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$match", some) ]; d [ ("$sort", by_n) ] ]); ("cursor", d []) ]))
+
+let%test_unit "what open cursors keep has a limit" =
+  with_client (fun server run ->
+      let open Burrow in
+      let many k = d [ ("_id", i k); ("at", Bson.Date 0L); ("n", i (k * 7919 mod 5000)); ("t", i (k * 13 mod 5000)) ] in
+      ignore (run [ ("create", s "m"); ("timeseries", d [ ("timeField", s "at") ]) ]);
+      ignore (run [ ("create", s "v"); ("viewOn", s "c"); ("pipeline", l [ d [ ("$group", d [ ("_id", s "$_id"); ("n", d [ ("$sum", s "$n") ]) ]) ] ]) ]);
+      List.iter (fun c -> ignore (run [ ("insert", s c); ("documents", l (List.init 5000 many)) ])) [ "c"; "m" ];
+      let e = Databases.get server.databases "t" and by field = d [ (field, i 1) ] in
+      let opened ?sort name =
+        let from = Engine.cursor e ?sort (Engine.collection e name) (d []) in
+        ignore (Engine.next from 10 : Bson.t list);
+        from
+      in
+      let keeps ?sort name = Engine.held (opened ?sort name) in
+      let is_nothing what n = check_eq what ~show:string_of_int ~expected:0 ~got:n in
+      let is_much what n = check (Printf.sprintf "%s: %d bytes" what n) (n > 5000 * 20 && n < 5000 * 1000) in
+      is_nothing "as they lie" (keeps "c");
+      is_much "the keys of a sort" (keeps "c" ~sort:(by "n"));
+      is_much "measurements" (keeps "m" ~sort:(by "n"));
+      is_much "what a view has made" (keeps "v");
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", by "n"); ("name", s "n") ] ]) ]);
+      is_nothing "an index has the order" (keeps "c" ~sort:(by "n"));
+      let cursors = Cursors.create ~most_bytes:((2 * keeps "c" ~sort:(by "t")) + 1) () in
+      let add () = Cursors.add cursors ~ns:"t.c" ~owner:"" ~asked:Null (Cursors.found (opened "c" ~sort:(by "t")) ~limit:None (d [])) in
+      let first = add () in
+      ignore (add () : int64);
+      refused 146 add;
+      Cursors.kill cursors (Option.get (Cursors.find cursors ~owner:"" first));
+      ignore (add () : int64))

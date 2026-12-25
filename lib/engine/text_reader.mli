@@ -8,6 +8,9 @@
 type rest
 (** What comes behind one of them. It holds no transaction. *)
 
+val held : rest -> int
+(** The bytes that this takes in memory, more or less. *)
+
 type found = private {
   raw : Raw.t;
   score : float option;  (** if the query asks for it, and it is not another branch of an [$or] that has found the document *)

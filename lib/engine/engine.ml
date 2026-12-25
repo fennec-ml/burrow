@@ -891,6 +891,9 @@ let most_raw_bytes = 1024 * 1024
 
 let at_end cursor = cursor.rest = Nothing
 
+let held cursor =
+  match cursor.rest with Rest rest -> Reader.held rest | Made docs -> List.fold_left (fun n doc -> n + (4 * Codec.length doc)) 0 docs | All | Nothing -> 0
+
 (* [put] is for the documents of a collection, see {!Reader.next_into}, [made] for those that a view has made, and [encoded] for the
    measurements and the buckets of a time series, all of which it takes. *)
 let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~put ~made ~encoded =

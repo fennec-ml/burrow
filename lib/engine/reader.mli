@@ -15,7 +15,10 @@ val all : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query ->
 (** What it finds, as its projection wants it. In a time series these are the measurements, and not the buckets as in the others. *)
 
 type rest
-(** What of a query has not been read yet. It holds no transaction, and little memory. *)
+(** What of a query has not been read yet. It holds no transaction. *)
+
+val held : rest -> int
+(** The bytes that this takes in memory, more or less. *)
 
 val next_into :
   ?most:int -> ?tail:bool -> ?writing:bool -> _ Catalog.work -> Catalog.collection -> Observer.query -> from:rest option -> docs:int ->

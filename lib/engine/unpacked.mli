@@ -46,6 +46,9 @@ type 'place rest
 
 val beginning : Observer.query -> 'place rest
 
+val held : 'place rest -> int
+(** The bytes that this takes in memory, more or less. *)
+
 type 'place source = { read : 'a. 'place option -> most:int -> (Raw.t -> 'a) -> 'a list * 'place option }
 (** Reads the next buckets behind a place, at least one if there are any, and says where to go on. *)
 

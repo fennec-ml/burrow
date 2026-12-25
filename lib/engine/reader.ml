@@ -368,6 +368,12 @@ type place = { plan : Way.plan; arrays : int list; key : string; skip : int; lef
 type farther = { index : string; behind : float * string; left : int }
 type rest = After of place | Farther of farther | Keys of string list | Texts of Text_reader.rest | Measured of rest Unpacked.rest
 
+let held = function
+  | After _ | Farther _ -> 0
+  | Keys keys -> List.fold_left (fun n key -> n + 40 + String.length key) 0 keys
+  | Texts rest -> Text_reader.held rest
+  | Measured rest -> Unpacked.held rest
+
 (* Whether the documents come as they lie in the collection, or in an index of which the plan reads one entry of each. Then the last one
    tells where to go on, and their number does not matter. *)
 let as_they_lie (q : Observer.query) (plan : Way.plan) =

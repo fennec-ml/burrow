@@ -450,6 +450,10 @@ val pass : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> 
 val at_end : cursor -> bool
 (** That there may be more does not mean that there is. *)
 
+val held : cursor -> int
+(** The bytes that it takes to know what is still to come, more or less. That is nothing if an index has it in its order, and else the keys of all documents that
+    are left. *)
+
 val await : t -> ?of_:collection -> seconds:float -> (unit -> 'a option) -> 'a option
 (** Looks, and again after each write to the collection, or to any, until there is something or so much time has passed. In
     between it does nothing at all, however many wait and whichever process writes.

@@ -9,6 +9,7 @@ type rest = { plan : Way.plan; scored : bool; at : at }
 type found = { raw : Raw.t; score : float option; behind : rest }
 
 let rest { behind; _ } = match behind.at with Reading { left = 0; _ } | Known [] -> None | _ -> Some behind
+let held rest = match rest.at with Reading _ -> 0 | Known all -> List.fold_left (fun n (it : known) -> n + 128 + String.length it.key) 0 all
 
 (* ---- in a transaction ------------------------------------------------------------------------------------------- *)
 

@@ -87,6 +87,10 @@ let add_run rest = function
   | [] -> rest
   | (key, document) :: behind -> { rest with front = Front.add { key; number = rest.runs; document; behind } rest.front; runs = rest.runs + 1 }
 
+let held rest =
+  let one n (key, document) = n + 88 + String.length key + String.length document in
+  Front.fold (fun run n -> List.fold_left one (one n (run.key, run.document)) run.behind) rest.front 0
+
 let by_key (a, _) (b, _) = String.compare a b
 
 (* the first key that a measurement can have in this bucket or in one that comes after it *)
