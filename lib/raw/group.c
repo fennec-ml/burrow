@@ -1,8 +1,10 @@
 #include "group.h"
 
 #include <caml/fail.h>
+#include <errno.h>
 
 #include "heap.h"
+#include "key.h"
 #include "order.h"
 #include "queue.h"
 #include "told.h"
@@ -468,6 +470,68 @@ static enum outcome add_elements(groups *g, const batch *b, const vector *v, con
   return DONE;
 }
 
+/* What a row is ranked by, in [compared]. BEYOND_LAST if it is not among those that are wanted, whatever is still to come of it; and NOT_ENCODED if only OCaml can
+   say what one of the values is ranked by, which is asked for then. */
+static int write_rank(groups *g, const batch *b, const fold *f, uint32_t row, const ranking *r, value letters, int *rc) {
+  buffer *text = &g->compared;
+  int are_asked = 0;
+  text->size = 0;
+  for (uint32_t k = 0; k < f->rank.n_parts; k++) {
+    const rank_part *part = &f->rank.parts[k];
+    const size_t start = text->size;
+    const slot x = part->field == WHOLE ? whole_document(b, row) : slot_at(&b->fields[part->field], row);
+    uint8_t room[8];
+    if (!encode(text, as_raw(&x, room), letters)) {
+      text->size = start;
+      const wanted_key *w = answer_to(&g->unwritten, &x, f->kind == FIRST_ONES || f->kind == LAST_ONES);
+      if (!w) { are_asked = 1; continue; }
+      if (!put(text, g->unwritten.answers.at + w->at, w->size)) { *rc = ENOMEM; return NOT_ENCODED; }
+    }
+    if (part->is_down) turn_around(text, start);
+    if (!are_asked && is_full(r, &f->rank) && is_hopeless(r, text->at, (uint32_t)text->size)) return BEYOND_LAST;
+  }
+  return are_asked ? NOT_ENCODED : ENCODED;
+}
+
+/* The rows from g->row on. */
+static enum outcome add_to_rankings(groups *g, const batch *b, const uint64_t *rows, const fold *f, size_t at, value letters) {
+  const vector *v = f->field == WHOLE ? NULL : &b->fields[f->field];
+  const int passing = v ? goes_by(b, v) : b->passing, is_by_value = f->kind == LEAST_ONES || f->kind == GREATEST_ONES;
+  for_each_row(row, rows, b->rows) {
+    if (row < g->row) continue;
+    if (g->looked_at > BYTES) { g->row = row; return PAUSE; }
+    ranking *r = &((fold_state *)((uint8_t *)(g->one ? g->one : g->of[row]) + at))->ranking;
+    if (f->kind == FIRST_ONES && f->rank.n_parts == 0 && is_full(r, &f->rank)) continue;
+    const slot x = v ? slot_at(v, row) : whole_document(b, row);
+    if (is_by_value && NOTHINGS & ONE_TYPE(x.type)) continue;
+    int rc = 0, is_in;
+    const int written = write_rank(g, b, f, row, r, letters, &rc);
+    if (rc) return NO_MEMORY;
+    if (written == NOT_ENCODED) { g->asking = &g->unwritten; g->row = row; return ASKS; }
+    if (g->unwritten.answered) forget_answers(&g->unwritten);
+    g->looked_at += g->compared.size;
+    if (written == BEYOND_LAST) continue;
+    if (g->compared.size > UINT32_MAX) return NO_MEMORY;
+    if (!add_ranked(r, &f->rank, ranking_of(f->kind), g->compared.at, (uint32_t)g->compared.size, &x, passing, g->kept, &is_in)) return NO_MEMORY;
+    if (is_in && passing) g->looked_at += x.size;
+  }
+  g->row = 0;
+  return DONE;
+}
+
+static int add_numbers(groups *g, const vector *v, const uint64_t *rows, uint32_t n, size_t at) {
+  slot made[64];
+  for (uint32_t w = 0; w < words(n); w++) {
+    if (!rows[w]) continue;
+    const slot *s = word_of(v, w, rows[w], made);
+    for_each_bit(i, rows[w] & of_types(NUMBERS | ONE_TYPE(DECIMAL), s, rows_in(w, n))) {
+      numbers *l = &((fold_state *)((uint8_t *)(g->one ? g->one : g->of[64 * w + i]) + at))->numbers;
+      if (!add_number_to(l, double_in_slot(&s[i]), g->kept)) return 0;
+    }
+  }
+  return 1;
+}
+
 /* The values of the rows, which are documents if they are of no field. NULL without memory. */
 static const vector *values_for(groups *g, set *s, const batch *b, const fold *f, const uint64_t *rows, vector *room) {
   if (f->field != WHOLE) return &b->fields[f->field];
@@ -527,6 +591,8 @@ static enum outcome fold_rows(groups *g, const batch *b, const fold *f, const ui
     case MOMENTS: add_moments(g, v, rows, b->rows, at); return DONE;
     case EACH: return add_elements(g, b, v, rows, at);
     case EACH_ONCE: return add_to_sets(g, b, rows, f, at, letters);
+    case FIRST_ONES: case LAST_ONES: case LEAST_ONES: case GREATEST_ONES: return add_to_rankings(g, b, rows, f, at, letters);
+    case ALL_NUMBERS: return add_numbers(g, v, rows, b->rows, at) ? DONE : NO_MEMORY;
     default: return take(g, b, rows, f, at, letters);
   }
 }

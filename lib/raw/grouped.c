@@ -5,7 +5,7 @@
 #include "write.h"
 
 /* Calculation.output, and behind these what only a path can ask for: a key that is missing if it is, and nothing. */
-enum origin { DOCUMENTS, SUM, AVERAGE, VALUE, ITS_ELEMENTS, DEVIATION, OF_A_SAMPLE, KEY, KEYS, CONSTANT, KEY_IF_ANY, NOWHERE };
+enum origin { DOCUMENTS, SUM, AVERAGE, VALUE, ITS_ELEMENTS, DEVIATION, OF_A_SAMPLE, KEY, KEYS, CONSTANT, RANKED_ONES, AT_SHARES, KEY_IF_ANY, NOWHERE };
 
 typedef struct output output;
 struct output {
@@ -17,6 +17,9 @@ struct output {
   slot constant;
   const output *parts; /* KEYS */
   uint32_t n_parts;
+  int is_single;       /* RANKED_ONES and AT_SHARES: one value and no array */
+  double *shares;      /* and so many of them */
+  uint32_t n_shares;
 };
 
 /* What is asked for: an output, or what is inside of its value at the rest of the path, to which so many names lead. */
@@ -52,6 +55,22 @@ static slot so_many(int64_t documents, int64_t times) {
   return n == (int32_t)n ? (slot){ .type = INT32, .size = 4, .whole = n } : (slot){ .type = INT64, .size = 8, .whole = n };
 }
 
+/* The numbers at these shares, or null for each if there is no number at all. It is rare, and would cost all others something inside of [value_of]. */
+static __attribute__((noinline)) int write_shares(grouped *g, const numbers *l, const output *o, slot *to) {
+  double *found = allot(&g->made, o->n_shares * sizeof(double));
+  elements all = { 0 };
+  if (!found || (l->count > 0 && !numbers_at(l, o->shares, o->n_shares, found, &g->made))) return ENOMEM;
+  if (o->is_single) { *to = l->count > 0 ? double_slot(found[0]) : null; return 0; }
+  for (uint32_t i = 0; i < o->n_shares; i++) {
+    const slot v = l->count > 0 ? double_slot(found[i]) : null;
+    if (!add_element(&all, &v, 0, &g->made)) return ENOMEM;
+  }
+  uint8_t *at = allot(&g->made, size_of_array(&all));
+  if (!at) return ENOMEM;
+  *to = write_array(&all, at);
+  return 0;
+}
+
 /* These answer 0, or what went wrong. */
 static int write_document(grouped *g, const record *r, const output *of, uint32_t n, slot *values, slot *to);
 
@@ -76,6 +95,8 @@ static inline int value_of(grouped *g, const record *r, const output *o, slot *t
       *to = write_array(&s->elements, at);
       return 0;
     }
+    case RANKED_ONES: return write_ranking(&s->ranking, o->is_single, &g->made, to) ? 0 : ENOMEM;
+    case AT_SHARES: return write_shares(g, &s->numbers, o, to);
     case DEVIATION: case OF_A_SAMPLE: *to = deviation_in(&s->moments, o->origin == OF_A_SAMPLE); return 0;
     case KEY: case KEY_IF_ANY: *to = value_of_key(r, o->number); if (to->type == ABSENT && o->origin == KEY) *to = null; return 0;
     case KEYS: return write_document(g, r, o->parts, o->n_parts, g->parts, to);
@@ -136,7 +157,8 @@ static size_t size_in(const grouped *g, const record *r) {
   for (uint32_t k = 0; k < g->n_by; k++) if (!is_short(r->keys[k].type)) size += r->keys[k].size;
   for (uint32_t k = 0; k < g->n_large; k++) {
     const fold_state *s = states_of(r, g->n_by) + g->large[k]->number;
-    size += g->large[k]->origin == VALUE ? s->value.size : size_of_array(&s->elements);
+    const enum origin origin = g->large[k]->origin;
+    size += origin == VALUE ? s->value.size : origin == RANKED_ONES ? size_of_ranking(&s->ranking) : size_of_array(&s->elements);
   }
   return size;
 }
@@ -197,8 +219,8 @@ int next_written(grouped *g, item *found, uint32_t *n) {
 
 int have_arrays(const grouped *g) {
   uint32_t k = 0;
-  while (k < g->n_large && g->large[k]->origin != ITS_ELEMENTS) k++;
-  return k < g->n_large;
+  while (k < g->n_outputs && g->outputs[k].origin != ITS_ELEMENTS && g->outputs[k].origin != RANKED_ONES && g->outputs[k].origin != AT_SHARES) k++;
+  return k < g->n_outputs;
 }
 
 /* ---- what is asked ------------------------------------------------------------------------------------------- */
@@ -218,11 +240,19 @@ static int read_parts(output *o, value list, arena **to) {
   return 1;
 }
 
+static int read_shares(output *o, value list, arena **to) {
+  if (!(o->shares = allot(to, (o->n_shares = length(list)) * sizeof(double)))) return 0;
+  for (uint32_t k = 0; k < o->n_shares; k++, list = Field(list, 1)) o->shares[k] = Double_val(Field(list, 0));
+  return 1;
+}
+
 static int read_output(output *o, value v, arena **to) {
   const value what = Field(v, 1), of = Argument(what);
   *o = named(Field(v, 0));
   o->origin = (enum origin)Tag_val(what);
   if (o->origin == KEYS) return read_parts(o, of, to);
+  if (o->origin == RANKED_ONES || o->origin == AT_SHARES) o->is_single = Bool_val(Field(what, 1));
+  if (o->origin == AT_SHARES && !read_shares(o, Field(what, 2), to)) return 0;
   if (o->origin == DOCUMENTS) o->times = Long_val(of);
   else if (o->origin != CONSTANT) o->number = (uint32_t)Long_val(of);
   else {
@@ -256,7 +286,7 @@ static int read_outputs(grouped *g, value outputs, arena **to) {
     output *o = &g->outputs[k];
     if (!read_output(o, Field(outputs, k), to)) return 0;
     if (o->n_parts > most) most = o->n_parts;
-    if (o->origin == VALUE || o->origin == ITS_ELEMENTS) g->large[g->n_large++] = o;
+    if (o->origin == VALUE || o->origin == ITS_ELEMENTS || o->origin == RANKED_ONES) g->large[g->n_large++] = o;
   }
   return (g->values = allot(to, g->n_outputs * sizeof(slot))) && (g->parts = allot(to, most * sizeof(slot)));
 }

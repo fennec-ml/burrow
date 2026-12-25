@@ -6,8 +6,23 @@ type test =
   | None_of of test list
   | Unsure
 
-type kind = Total | Least | Greatest | First | Last | Each | Each_once | Moments
-type fold = { kind : kind; field : int }
+type kind =
+  | Total
+  | Least
+  | Greatest
+  | First
+  | Last
+  | Each
+  | Each_once
+  | Moments
+  | First_ones
+  | Last_ones
+  | Least_ones
+  | Greatest_ones
+  | Numbers
+
+type rank = { most : int; order : (int * bool) array }
+type fold = { kind : kind; field : int; rank : rank option }
 
 type output =
   | Documents of int
@@ -20,6 +35,8 @@ type output =
   | Key of int
   | Keys of (string * int) list
   | Constant of string
+  | Ranked of int * bool
+  | Shares of int * bool * float list
 
 type result =
   | Groups of { by : int array; folds : fold array; elements : Path.t option; outputs : (string * output) array }
@@ -50,8 +67,19 @@ module Numbered (Of : Map.OrderedType) = struct
 end
 
 module Fields = Numbered (Path)
-module Folds = Numbered (struct type t = fold let compare a b = match Int.compare a.field b.field with 0 -> compare a.kind b.kind | c -> c end)
-module Results = Numbered (Int)
+module Folds = Numbered (struct
+  type t = fold
+
+  let compare a b =
+    match Int.compare a.field b.field with
+    | 0 -> ( match compare a.kind b.kind with 0 -> if a.rank == b.rank then 0 else compare a.rank b.rank | c -> c)
+    | c -> c
+end)
+module Results = Numbered (struct
+  type t = int * string
+
+  let compare (a, x) (b, y) = match Int.compare a b with 0 -> String.compare x y | c -> c
+end)
 
 (* Each name that leads to others takes room for the documents of a whole batch. *)
 let most_deep = 1000
@@ -95,7 +123,13 @@ let in_two make test =
 (* What a group needs of a document: a field, or all of it, or the expression with this number. *)
 type part = Field_ of int | Computed of int
 
-type asked = { expr : Expr.t; is_told : bool  (* its value, for each document that counts *); is_whole : bool  (* it may be the document itself *) }
+type asked = {
+  expr : Expr.t;
+  is_told : bool;  (* its value, for each document that counts *)
+  is_whole : bool;  (* it may be the document itself *)
+  as_ : string;  (* what the value is taken as: expressions that C sees alike can differ where it asks OCaml *)
+}
+
 
 let all_of reads =
   let add all reads = match (all, reads) with Some all, Some reads -> Some (List.rev_append reads all) | _ -> None in
@@ -135,12 +169,13 @@ let formula_of ?collation number ~own ?(front = []) wanted =
     let results = Results.none () and node k = made.results.(made.gates + k) in
     let place k =
       match node k with
-      | -1 -> Computed (Results.number results (-1 - k))
-      | n -> ( match made.nodes.(n) with Field (0, field) when field >= 0 || wanted.(k).is_whole -> Field_ field | _ -> Computed (Results.number results n))
+      | -1 -> Computed (Results.number results (-1 - k, ""))
+      | n -> ( match made.nodes.(n) with Field (0, field) when field >= 0 || wanted.(k).is_whole -> Field_ field | _ -> Computed (Results.number results (n, wanted.(k).as_)))
     in
     let places = Array.init (Array.length wanted) place in
     let nodes = Results.all results in
-    let expr n = wanted.(if n < 0 then -1 - n else Option.get (List.find_opt (fun k -> node k = n) (List.init (Array.length wanted) Fun.id))).expr in
+    let is_that n as_ k = node k = n && String.equal wanted.(k).as_ as_ in
+    let expr (n, as_) = wanted.(if n < 0 then -1 - n else Option.get (List.find_opt (is_that n as_) (List.init (Array.length wanted) Fun.id))).expr in
     let through = going_through own front and reads asked = all_of [ Option.fold ~none:(Some []) ~some:read_by own; Pipeline.paths ?asked front ] in
     let column n =
       if n < made.gates then { reads = reads (Some []); value = (fun doc -> Bool (fst (through doc) > n)) }
@@ -149,12 +184,17 @@ let formula_of ?collation number ~own ?(front = []) wanted =
         let value doc = let passed, made = through doc in if passed = max_int then Expr.run e made else Fold.missing in
         { reads = reads (Expr.reads e); value }
     in
-    let results = Array.append (Array.sub made.results 0 made.gates) (Array.map (Int.max (-1)) nodes) in
+    let results = Array.append (Array.sub made.results 0 made.gates) (Array.map (fun (n, _) -> Int.max (-1) n) nodes) in
     let places = Array.map (function Computed n -> Computed (made.gates + n) | field -> field) places in
     (places, if results = [||] then None else Some ({ made with results }, column))
   in
   if Option.is_none own && List.is_empty front && wanted = [||] then Some ([||], None)
   else Option.map of_all (Formula.compile ~field:number ?collation ?test:own ~front ~is_told (List.map (fun wanted -> wanted.expr) (Array.to_list wanted)))
+
+(* Two orders can go by the same field, and by another element of an array there. *)
+let place_in order n =
+  let part (e, dir) = Printf.sprintf "%s %d" (Option.fold ~none:"" ~some:(String.concat " ") (Expr.reads e)) dir in
+  String.concat "," (string_of_int n :: List.map part order)
 
 let gates_of own = if Option.is_none own then 0 else 1
 
@@ -164,25 +204,29 @@ let of_grouping ?collation ?test ?(front = []) (g : Grouping.t) =
   test |> in_two @@ fun ~own test ->
   let test, deciding, number, fields = beginning ?collation test in
   let wanted = Dynarray.create () in
-  let part ?(is_told = true) ?(is_whole = false) expr =
+  let part ?(is_told = true) ?(is_whole = false) ?(as_ = "") expr =
     match if List.is_empty front then Expr.names expr else None with
     | Some [] when is_whole -> Field_ (-1)
     | Some (_ :: _ as names) when List.compare_length_with names Formula.longest <= 0 -> Field_ (number (Path.of_names names))
-    | _ -> Dynarray.add_last wanted { expr; is_told; is_whole }; Computed (Dynarray.length wanted - 1)
+    | _ -> Dynarray.add_last wanted { expr; is_told; is_whole; as_ }; Computed (Dynarray.length wanted - 1)
   in
   let value = part ~is_whole:true in
   let by = List.map part g.by in
   let asked (what : Grouping.fold) =
     match (Grouping.count what, what) with
     | Some k, _ -> Either.Left k
-    | None, (Sum e | Average e) -> Right (Total, part e)
-    | None, Min e -> Right (Least, value e)
-    | None, Max e -> Right (Greatest, value e)
-    | None, First e -> Right (First, value ~is_told:false e)
-    | None, Last e -> Right (Last, value e)
-    | None, Push e -> Right (Each, value e)
-    | None, Add_to_set e -> Right (Each_once, value e)
-    | None, (Deviation_of_all e | Deviation_of_some e) -> Right (Moments, part e)
+    | None, (Sum e | Average e) -> Right (Total, part e, None)
+    | None, Min e -> Right (Least, value e, None)
+    | None, Max e -> Right (Greatest, value e, None)
+    | None, First e -> Right (First, value ~is_told:false e, None)
+    | None, Last e -> Right (Last, value e, None)
+    | None, Push e -> Right (Each, value e, None)
+    | None, Add_to_set e -> Right (Each_once, value e, None)
+    | None, (Deviation_of_all e | Deviation_of_some e) -> Right (Moments, part e, None)
+    | None, Shares { input; _ } -> Right (Numbers, part input, None)
+    | None, Ranked { ranking; most; order; value = e; _ } ->
+      let kind = match ranking with First_ones -> First_ones | Last_ones -> Last_ones | Least_ones -> Least_ones | Greatest_ones -> Greatest_ones in
+      Right (kind, value e, Some (most, List.mapi (fun n (e, dir) -> (value ~as_:(if kind = Least_ones || kind = Greatest_ones then "" else place_in order n) e, dir < 0)) order))
     | None, Other -> assert false
   in
   let folds = List.map asked g.folds in
@@ -191,14 +235,17 @@ let of_grouping ?collation ?test ?(front = []) (g : Grouping.t) =
     let all = Folds.none () in
     let output (what : Grouping.fold) = function
       | Either.Left k -> Documents k
-      | Right (kind, part) -> (
-        let n = Folds.number all { kind; field = place part } in
+      | Right (kind, part, rank) -> (
+        let rank = Option.map (fun (most, order) -> { most; order = Array.of_list (List.map (fun (part, down) -> (place part, down)) order) }) rank in
+        let n = Folds.number all { kind; field = place part; rank } in
         match what with
         | Sum _ -> Sum n
         | Average _ -> Average n
         | Push _ | Add_to_set _ -> Elements n
         | Deviation_of_all _ -> Deviation_of_all n
         | Deviation_of_some _ -> Deviation_of_some n
+        | Ranked { single; _ } -> Ranked (n, single)
+        | Shares { single; shares; _ } -> Shares (n, single, shares)
         | _ -> Value n)
     in
     let id =

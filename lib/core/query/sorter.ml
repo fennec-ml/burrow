@@ -89,16 +89,26 @@ let prefix t key =
 
 let parallel _ _ = Refused.refuse 2 "cannot sort with keys that are parallel arrays"
 
-let key t doc =
-  let entries key = if Option.is_none t.collation then key else List.map (Collation.sorted t.collation) key in
-  if t.whole then entries [ Option.value ~default:Bson.Null (Bson.get doc "_id") ]
+let seen t key = if Option.is_none t.collation then key else List.map (Collation.sorted t.collation) key
+
+(* as the document has them, and as they are compared *)
+let values_and_key t doc =
+  let both values = (values, seen t values) in
+  if t.whole then both [ Option.value ~default:Bson.Null (Bson.get doc "_id") ]
   else
     match Path.tuples ~parallel t.paths doc with
-    | [ key ] -> entries key
+    | [ values ] -> both values
     | first :: others ->
-      let least best key = let key = entries key in if compare_keys t key best < 0 then key else best in
-      List.fold_left least (entries first) others
-    | [] -> []
+      let least best values = let own = both values in if compare_keys t (snd own) (snd best) < 0 then own else best in
+      List.fold_left least (both first) others
+    | [] -> ([], [])
+
+let key t doc = snd (values_and_key t doc)
+
+let parts t =
+  let part n f = (Expr.unless_array (Expr.compile (String ("$" ^ f.name))) (fun doc -> List.nth (fst (values_and_key t doc)) n), f.dir) in
+  let is_field f = Path.top f.name <> Scored.field in
+  if List.for_all is_field t.fields then Some (List.mapi part t.fields) else None
 
 let keys t doc = List.map2 (fun v f -> (v, f.dir < 0)) (key t doc) t.fields
 let compare t a b = compare_keys t (key t a) (key t b)

@@ -28,7 +28,7 @@ static int write_key(keys *k, slot *s, slot was, value letters) {
   const size_t at = k->written.size;
   if (!put(&k->written, &was, sizeof(slot))) return 0;
   if (!encode(&k->written, as_raw(&was, room), letters)) {
-    const wanted_key *w = answer_to(&k->unwritten, &was);
+    const wanted_key *w = answer_to(&k->unwritten, &was, 0);
     k->written.size = at + sizeof(slot);
     if (!w || !put(&k->written, k->unwritten.answers.at + w->at, w->size)) return 0;
   }

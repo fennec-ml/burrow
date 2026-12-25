@@ -69,10 +69,26 @@ let selector ?(fields = fields) docs =
   | 2 -> let name = pick fields in d [ ("$expr", d [ (pick [ "$gt"; "$eq"; "$lte"; "$ne" ], Bson.array [ Bson.str ("$" ^ name); d [ ("$literal", near docs name) ] ]) ]) ]
   | _ -> one ()
 
+(* one of those that rank the documents of a group, or the values that they have *)
+let ranked ~value field =
+  let n = ("n", Bson.int (1 + Random.int 4)) and direction () = Bson.int (if Random.bool () then 1 else -1) in
+  let by () = ("sortBy", d (List.sort_uniq (fun (a, _) (b, _) -> compare a b) (List.init (1 + Random.int 2) (fun _ -> (field (), direction ()))))) in
+  match Random.int 5 with
+  | 0 -> d [ (pick [ "$top"; "$bottom" ], d [ by (); ("output", value) ]) ]
+  | 1 | 2 -> d [ (pick [ "$topN"; "$bottomN" ], d [ n; by (); ("output", value) ]) ]
+  | 3 -> d [ (pick [ "$firstN"; "$lastN"; "$minN"; "$maxN" ], d [ n; ("input", value) ]) ]
+  | _ ->
+    let shares = Bson.array (List.init (1 + Random.int 4) (fun _ -> Bson.float (float_of_int (Random.int 11) /. 10.))) in
+    if Random.bool () then d [ ("$median", d [ ("input", value); ("method", Bson.str "approximate") ]) ]
+    else d [ ("$percentile", d [ ("input", value); ("p", shares); ("method", Bson.str "approximate") ]) ]
+
 let group ?(fields = fields) () =
   let field () = Bson.str ("$" ^ pick fields) in
   let id = match Random.int 6 with 0 -> Bson.Null | 1 | 2 -> d [ ("p", field ()); ("q", field ()) ] | _ -> field () in
   let of_what kind = if List.mem kind [ "$sum"; "$avg" ] || Random.int 6 > 0 then field () else Bson.str "$$ROOT" in
   let kinds = [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last"; "$push"; "$addToSet"; "$stdDevPop"; "$stdDevSamp" ] in
-  let fold n = let kind = pick kinds in (Printf.sprintf "f%d" n, d [ (kind, of_what kind) ]) in
+  let fold n =
+    let kind = pick kinds in
+    (Printf.sprintf "f%d" n, if Random.int 4 = 0 then ranked ~value:(of_what "$first") (fun () -> pick fields) else d [ (kind, of_what kind) ])
+  in
   d [ ("$group", d (("_id", id) :: ("n", d [ ("$sum", Bson.int 1) ]) :: List.init (Random.int 5) fold)) ]

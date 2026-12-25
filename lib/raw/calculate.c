@@ -66,6 +66,22 @@ static void forget_calculation(calculation *c) {
   forget(all);
 }
 
+/* Calculation.rank, or None */
+static int read_rank(calculation *c, rank *to, value v) {
+  if (!Is_some(v)) return 1;
+  const value order = Field(Some_val(v), 1);
+  const uint32_t n = (uint32_t)Wosize_val(order);
+  rank_part *parts = allot(&c->all, n * sizeof(rank_part) + 1);
+  if (!parts) return 0;
+  for (uint32_t k = 0; k < n; k++) {
+    parts[k] = (rank_part){ Int_val(Field(Field(order, k), 0)), Bool_val(Field(Field(order, k), 1)) };
+    if (parts[k].field == WHOLE) c->asked.whole = 1;
+    else c->asked.needs[parts[k].field] |= VALUES | OF_ARRAYS;
+  }
+  *to = (rank){ (uint64_t)Long_val(Field(Some_val(v), 0)), parts, n };
+  return 1;
+}
+
 static int begin_groups(calculation *c, value of) {
   inquiry *q = &c->asked;
   const value keys = Field(of, BY), folds = Field(of, FOLDS), elements = Field(of, ELEMENTS);
@@ -80,10 +96,11 @@ static int begin_groups(calculation *c, value of) {
     q->needs[q->by[i]] = VALUES | OF_ARRAYS;
   }
   for (uint32_t i = 0; i < n_folds; i++) {
-    all[i] = (fold){ Int_val(Field(Field(folds, i), 0)), Int_val(Field(Field(folds, i), 1)) };
+    all[i] = (fold){ .kind = Int_val(Field(Field(folds, i), 0)), .field = Int_val(Field(Field(folds, i), 1)) };
+    if (!read_rank(c, &all[i].rank, Field(Field(folds, i), 2))) return 0;
     if (all[i].field == WHOLE) q->whole = 1;
     else if (all[i].kind == FIRST && all[i].field >= (int)q->n_fields) q->needs[all[i].field] |= OF_FIRSTS;
-    else q->needs[all[i].field] |= all[i].kind == TOTAL || all[i].kind == MOMENTS ? VALUES : VALUES | OF_ARRAYS;
+    else q->needs[all[i].field] |= all[i].kind == TOTAL || all[i].kind == MOMENTS || all[i].kind == ALL_NUMBERS ? VALUES : VALUES | OF_ARRAYS;
   }
   if (Is_some(elements)) {
     /* its values go to the groups by themselves, as the only field of their rows */

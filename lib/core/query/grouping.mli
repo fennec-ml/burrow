@@ -7,6 +7,14 @@
       | None -> Query.Aggregate.run pipeline documents
     ]} *)
 
+(** Which ones of a group count.
+    @canonical Burrow_core.Query.Grouping.ranking *)
+type ranking = Accumulator.ranking =
+  | First_ones  (** those that come first in an order *)
+  | Last_ones  (** those that come last, which stay in it *)
+  | Least_ones  (** the least values that are not null *)
+  | Greatest_ones  (** and the greatest, which begin with the greatest one *)
+
 (** What a group has of the values of an expression.
     @canonical Burrow_core.Query.Grouping.fold *)
 type fold = Accumulator.what =
@@ -20,6 +28,10 @@ type fold = Accumulator.what =
   | Add_to_set of Expr.t
   | Deviation_of_all of Expr.t  (** the standard deviation, *)
   | Deviation_of_some of Expr.t  (** or what a sample says of it *)
+  | Ranked of { ranking : ranking; most : int; order : (Expr.t * int) list; value : Expr.t; single : bool }
+      (** The values of so many documents, or, if it is a [single] one, that and no array. What they are ranked by goes up with 1, and down with -1; if it is
+          nothing they are in the order in which they come. *)
+  | Shares of { input : Expr.t; shares : float list; single : bool }  (** the numbers at these percentiles, which are from 0 to 1 *)
   | Other  (** none of these *)
 
 (** What the values of [by] make of the [_id]. If it is one, null and a missing value are the same, and it is null.

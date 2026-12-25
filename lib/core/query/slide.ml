@@ -159,7 +159,7 @@ let last ?(compare = in_turn) n f =
 
 let percentiles ps make =
   let each f v = match Bson.as_float v with Some x when not (Float.is_nan x) -> f x | _ -> () in
-  sorted ~each Float.compare (fun all -> Fold.at_percentiles ps make (Sorted.size all) (Sorted.get all))
+  sorted ~each Fold.compare_numbers (fun all -> Fold.at_percentiles ps make (Sorted.size all) (Sorted.get all))
 
 (* ---- all of them ------------------------------------------------------------------------------------- *)
 

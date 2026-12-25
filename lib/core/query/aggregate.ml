@@ -385,9 +385,9 @@ let start ?(host = nobody) t = started t.stages host
 (* A sum of fractions can have another last digit then, as it can by another index, and nobody promises an order of what is in a set. *)
 let minds_order ~sorted t =
   let is_same_in_any by_spelling : Grouping.fold -> bool = function
-    | Sum _ | Average _ | Min _ | Max _ | Deviation_of_all _ | Deviation_of_some _ -> true
+    | Sum _ | Average _ | Min _ | Max _ | Deviation_of_all _ | Deviation_of_some _ | Shares _ -> true
     | Add_to_set _ -> not by_spelling
-    | First _ | Last _ | Push _ | Other -> false
+    | First _ | Last _ | Push _ | Ranked _ | Other -> false
   in
   let rec go = function
     | { kind = Match _ | Change _ | Join _ | Unwind _; _ } :: rest -> go rest

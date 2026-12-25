@@ -109,6 +109,14 @@ let map form f t =
   let of_term = function Constant v -> Constant (f v) | Computed _ as term -> Computed { form = form term; run = (fun env -> f (value env term)) } in
   { t with term = of_term t.term }
 
+let unless_array t other =
+  match t.term with
+  | Constant _ -> t
+  | Computed _ as term ->
+    let is_array = Computed { form = Operator ("$isArray", [ term ]); run = (fun env -> Bool (match value env term with Array _ -> true | _ -> false)) } in
+    let run env = match value env term with Array _ -> other env.root | v -> v in
+    { t with term = Computed { form = Operator ("$cond", [ is_array; opaque (fun env -> other env.root); term ]); run } }
+
 let constant { term; _ } = match term with Constant v -> Some v | Computed _ -> None
 let missing = missing
 let truthy = truthy

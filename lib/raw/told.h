@@ -9,7 +9,7 @@
 
 typedef struct { value left; arena **to; } told;
 
-/* Calculate.told: Nothing, or one of these */
+/* Calculate.told: Nothing, or No_element, or one of these */
 enum { SIMPLE, WRITTEN_DOWN };
 
 static inline slot told_number(int type, uint32_t size, int64_t whole) { return (slot){ .type = (uint8_t)type, .size = size, .whole = whole }; }
@@ -20,7 +20,7 @@ static inline int next_told(told *t, slot *s) {
   if (!Is_block(t->left)) return 1;
   const value one = Field(t->left, 0);
   t->left = Field(t->left, 1);
-  if (!Is_block(one)) return 1;
+  if (!Is_block(one)) { if (one != Val_long(0)) s->type = EMPTY; return 1; }
   const value v = Field(one, 0);
   if (Tag_val(one) == WRITTEN_DOWN) {
     const size_t size = string_size(v);

@@ -101,6 +101,12 @@
 /* stored.h */
 #define stored_documents burrow_stored_documents
 #define stored_of burrow_stored_of
+/* ranking.h */
+#define add_ranked burrow_add_ranked
+#define is_hopeless burrow_is_hopeless
+#define write_ranking burrow_write_ranking
+/* shares.h */
+#define numbers_at burrow_numbers_at
 /* total.h */
 #define add_at_once burrow_add_at_once
 /* gather.h */

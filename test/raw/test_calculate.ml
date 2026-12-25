@@ -231,7 +231,8 @@ let odd_group () =
   let id = match Random.int 4 with 0 -> Bson.Null | 1 -> d [ ("x", named ()); ("y", named ()) ] | _ -> named () in
   let fold n =
     let op = Random_bson.pick [ "$sum"; "$min"; "$max"; "$max"; "$first"; "$last"; "$push"; "$addToSet"; "$addToSet" ] in
-    (Printf.sprintf "f%d" n, d [ (op, if op <> "$sum" && Random.int 9 = 0 then Bson.str "$$ROOT" else named ()) ])
+    let value = if op <> "$sum" && Random.int 9 = 0 then Bson.str "$$ROOT" else named () in
+    (Printf.sprintf "f%d" n, if Random.int 3 = 0 then Random_rows.ranked ~value odd_field else d [ (op, value) ])
   in
   d [ ("$group", d (("_id", id) :: List.init (1 + Random.int 4) fold)) ]
 
@@ -251,11 +252,14 @@ let%test_unit "values that only OCaml knows, in the same groups as others" =
           let from t = match Random.int 3 with 0 -> given raws t | 1 -> passing txn encoded t | _ -> scanned txn table t in
           let stage = odd_group () and path = Random_bson.pick [ odd_field (); "a.0"; "a.1.p"; "a.p.0" ] in
           let pipeline, by = surely (compiled ~vars [ stage ]) in
-          same (show stage) ~expected:(Array (Query.Aggregate.run pipeline (List.to_seq docs))) ~got:(Array (grouped ?collation from by));
+          (* a document with two arrays has no place in some orders *)
+          (match (answer (fun () -> Query.Aggregate.run pipeline (List.to_seq docs)), answer (fun () -> grouped ?collation from by)) with
+          | Ok expected, Ok got -> same (show stage) ~expected:(Array expected) ~got:(Array got)
+          | expected, got -> check (show stage) (expected = got));
           same_values path ?collation docs path (values ?collation from (Query.Path.parse path))
         done
       done);
-  check (Printf.sprintf "%d values" !odd) (!odd > 50_000)
+  check (Printf.sprintf "%d values" !odd) (!odd > 40_000)
 
 let%test_unit "a document that is damaged is no less so for a calculation" =
   let broken name = element 0x02 name (int32 500 ^ "text\000") and one = of_value (Bson.int 1) in

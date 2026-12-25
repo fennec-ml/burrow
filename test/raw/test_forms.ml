@@ -108,7 +108,10 @@ let%test_unit "every form of every field, for conditions and groups" =
             same (show selector ^ " " ^ what) ~expected:(Array expected) ~got:(Array (result got))
           in
           let compiled = of_group ?collation ~test:(Raw.test m) by in
-          ask (show stage) compiled ~expected:(Query.Aggregate.run pipeline (List.to_seq matching)) Fun.id;
+          (match Query.Aggregate.run pipeline (List.to_seq matching) with
+           | expected -> ask (show stage) compiled ~expected Fun.id
+           (* two arrays have no place in an order *)
+           | exception Query.Refused.Refused (2, _) -> ());
           let name = Random_bson.pick Random_rows.fields in
           let path = Query.Path.parse name and in_order = List.sort (Query.Collation.compare collation) in
           let of_values = Option.get (Query.Calculation.of_values ?collation ~test:(Raw.test m) path) in

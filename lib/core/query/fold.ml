@@ -55,8 +55,10 @@ let at_percentiles ps make size get =
   let at p = if size = 0 then Bson.Null else Bson.Float (get (Int.max 0 (Int.min (size - 1) (int_of_float (ceil (p *. float_of_int size)) - 1)))) in
   make (List.map at ps)
 
+let compare_numbers a b = match Float.compare a b with 0 -> Bool.compare (Float.sign_bit b) (Float.sign_bit a) | c -> c
+
 let percentiles ps make () =
-  let all = Sorted.make Float.compare in
+  let all = Sorted.make compare_numbers in
   let add v = match Bson.as_float v with Some f when not (Float.is_nan f) -> Sorted.add all f | _ -> () in
   { add; result = (fun () -> at_percentiles ps make (Sorted.size all) (Sorted.get all)) }
 

@@ -500,14 +500,22 @@ static int number_of(many *m, int field) {
 
 static int prepare(many *m, const fold *folds, uint32_t n_folds) {
   const uint32_t n_by = m->asked->n_by;
+  size_t values = n_folds;
+  for (uint32_t i = 0; i < n_folds; i++) values += folds[i].rank.n_parts;
   m->folds = allot(&m->all, n_folds * sizeof(fold) + 1);
-  m->values = allot(&m->all, n_folds * sizeof(int) + 1);
+  m->values = allot(&m->all, values * sizeof(int) + 1);
   m->by = allot(&m->all, n_by * sizeof(int) + 1);
   m->through = allot(&m->all, (m->asked->n_gates + 1) * sizeof(size_t));
   m->pieces = calloc(m->n_pieces, sizeof(piece));
   if (!m->folds || !m->values || !m->by || !m->through || !m->pieces) return 0;
   memset(m->through, 0, (m->asked->n_gates + 1) * sizeof(size_t));
-  for (uint32_t i = 0; i < n_folds; i++) m->folds[i] = (fold){ folds[i].kind, number_of(m, folds[i].field) };
+  for (uint32_t i = 0; i < n_folds; i++) {
+    const rank *r = &folds[i].rank;
+    rank_part *parts = allot(&m->all, r->n_parts * sizeof(rank_part) + 1);
+    if (!parts) return 0;
+    for (uint32_t k = 0; k < r->n_parts; k++) parts[k] = (rank_part){ number_of(m, r->parts[k].field), r->parts[k].is_down };
+    m->folds[i] = (fold){ folds[i].kind, number_of(m, folds[i].field), { r->most, parts, r->n_parts } };
+  }
   for (uint32_t i = 0; i < n_by; i++) m->by[i] = (int)(m->n_values + i);
   for (int i = 0; i < PARTS; i++) {
     m->parts[i].fields = allot(&m->all, (m->n_values + n_by) * sizeof(vector) + 1);

@@ -17,10 +17,16 @@ static inline void add_moment(moments *m, double x) {
   m->squares += off * (x - m->mean);
 }
 
+/* of any number */
+static inline double double_in_slot(const slot *v) {
+  if (v->type != DECIMAL) return v->type == DOUBLE ? v->real : (double)v->whole;
+  const decimal d = decimal_at(v->at);
+  return double_of_decimal(&d);
+}
+
 /* what is no number does not count */
 static inline void add_any_moment(moments *m, const slot *v) {
-  if (v->type == DECIMAL) { const decimal d = decimal_at(v->at); add_moment(m, double_of_decimal(&d)); }
-  else if (NUMBERS & ONE_TYPE(v->type)) add_moment(m, v->type == DOUBLE ? v->real : (double)v->whole);
+  if ((NUMBERS | ONE_TYPE(DECIMAL)) & ONE_TYPE(v->type)) add_moment(m, double_in_slot(v));
 }
 
 /* of all of them, or of a sample */

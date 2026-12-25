@@ -14,10 +14,10 @@ type t = {
 }
 
 (* which only C makes *)
-type place = { at : int; size : int; kind : int }
+type place = { at : int; size : int; kind : int; sorted : bool }
 
 (* What only OCaml knows, as C takes it at once: a number, a text and the like as they are, and all others as the only field of a document. *)
-type told = Nothing | Simple of Bson.t | Written of string
+type told = Nothing | No_element | Simple of Bson.t | Written of string
 
 type stage = At_end | More | In_doubt | Odd_values | Unwritten | Unsorted | Too_much_for_one | Too_much_in_one | Wrong [@@warning "-unused-constructor"]
 
@@ -55,7 +55,7 @@ let begin_ ?collation ?(pace = Pace.now) ~matches (asked : Calculation.t) =
     | Rows { order; _ } -> let decode = Raw.decode ~only:(List.map fst (Sorter.fields order)) in fun raw -> Sort_key.of_document order (decode raw)
     | Groups _ | Number -> Fun.const ""
   in
-  let gathers = match asked.result with Groups { outputs; _ } -> Array.exists (function _, Calculation.Elements _ -> true | _ -> false) outputs | _ -> false in
+  let gathers = match asked.result with Groups { outputs; _ } -> Array.exists (function _, Calculation.(Elements _ | Ranked _) -> true | _ -> false) outputs | _ -> false in
   { handle = begin_ asked collation; collation; pace; matches; key; columns; gathers; has = 0; odd = 0; wrong = None }
 
 let close t = close t.handle
@@ -72,6 +72,7 @@ let read_by columns =
 let as_told (v : Bson.t) =
   match v with
   | _ when v == Fold.missing -> Nothing
+  | _ when v == Path.empty -> No_element
   | Null | Bool _ | Int _ | Int64 _ | Float _ | Date _ -> Simple v
   | String s when String.length s < 1 lsl 20 -> Simple v
   | _ -> Written (Codec.encode (Document [ ("", v) ]))
@@ -111,7 +112,8 @@ let answer t = function
   | Unwritten ->
     let all = unwritten t.handle in
     t.odd <- t.odd + List.length all;
-    write t.handle (List.map (fun { at; size; kind } -> Key_codec.encode (Collation.value t.collation (Raw.value ~at ~size ~kind))) all)
+    let seen { at; size; kind; sorted } = (if sorted then Collation.sorted else Collation.value) t.collation (Raw.value ~at ~size ~kind) in
+    write t.handle (List.map (fun place -> Key_codec.encode (seen place)) all)
   | Unsorted ->
     let all = unsorted t.handle in
     t.odd <- t.odd + List.length all;

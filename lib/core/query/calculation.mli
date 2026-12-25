@@ -28,8 +28,15 @@ type kind =
   | Each  (** all that are there, one after the other *)
   | Each_once  (** and of those that are the same only the first one *)
   | Moments  (** how far the numbers among them are from their mean *)
+  | First_ones  (** these four as {!Grouping.ranking} has them *)
+  | Last_ones
+  | Least_ones
+  | Greatest_ones
+  | Numbers  (** all of them, as doubles *)
 
-type fold = { kind : kind; field : int  (** -1 is the whole document *) }
+type rank = { most : int; order : (int * bool) array  (** fields, and whether that one goes down. None of their arrays is looked into. *) }
+
+type fold = { kind : kind; field : int;  (** -1 is the whole document *) rank : rank option  (** for those four *) }
 
 (** What a field of a group has, once all documents are there.
     @canonical Burrow_core.Query.Calculation.output *)
@@ -44,6 +51,8 @@ type output =
   | Key of int  (** what they have in the field with this place in [by], or null *)
   | Keys of (string * int) list  (** a document of those. If it is one it can be null, and of several, what is missing is left out. *)
   | Constant of string  (** the only field of this encoded document *)
+  | Ranked of int * bool  (** an array of what a fold with a [rank] has, or the only one, which is null if there is none *)
+  | Shares of int * bool * float list  (** The [Numbers] at these percentiles, each null if there is none: in an array, or the only one. *)
 
 (** What becomes of the documents that count.
     @canonical Burrow_core.Query.Calculation.result *)

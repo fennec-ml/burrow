@@ -7,6 +7,10 @@
       total.result ()
     ]} *)
 
+(** Which ones of a group count: those that come first in an order, or last, and then they stay in it; or the least values that are not null, or the greatest,
+    which begin with the greatest one. *)
+type ranking = First_ones | Last_ones | Least_ones | Greatest_ones
+
 (** What it makes of which values, for who has those of many documents at once: a {!Grouping.fold}. *)
 type what =
   | Sum of Expr.t
@@ -19,6 +23,8 @@ type what =
   | Add_to_set of Expr.t
   | Deviation_of_all of Expr.t
   | Deviation_of_some of Expr.t
+  | Ranked of { ranking : ranking; most : int; order : (Expr.t * int) list; value : Expr.t; single : bool }
+  | Shares of { input : Expr.t; shares : float list; single : bool }
   | Other
 
 type t = {

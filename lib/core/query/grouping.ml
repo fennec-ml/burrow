@@ -1,3 +1,5 @@
+type ranking = Accumulator.ranking = First_ones | Last_ones | Least_ones | Greatest_ones
+
 type fold = Accumulator.what =
   | Sum of Expr.t
   | Average of Expr.t
@@ -9,6 +11,8 @@ type fold = Accumulator.what =
   | Add_to_set of Expr.t
   | Deviation_of_all of Expr.t
   | Deviation_of_some of Expr.t
+  | Ranked of { ranking : ranking; most : int; order : (Expr.t * int) list; value : Expr.t; single : bool }
+  | Shares of { input : Expr.t; shares : float list; single : bool }
   | Other
 
 type id = Constant of Bson.t | Itself | Fields of string list | Left_out

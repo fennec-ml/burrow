@@ -40,6 +40,10 @@ val takes_all : t -> bool
 (** Whether there is no document that it refuses. One with two arrays can only be refused by two fields, and an ambiguous one by a
     number in a path. *)
 
+val parts : t -> (Expr.t * int) list option
+(** Of an order {!of_top}, what a document goes by at each field, and 1 or -1. It is the value that is there, before the collation, or {!Path.empty} for an empty
+    array. [None] if one of them is no field. *)
+
 val natural : t -> bool
 (** For [{$natural: 1}] and [{$natural: -1}]. There are no fields then, and the functions below leave everything as it comes. *)
 
