@@ -59,6 +59,7 @@ static char watched[PATH_MAX], run[BURROW_RUN];
 static unsigned slow; /* microseconds that the disk may take */
 static int broken, saving, changes; /* how often another directory was watched */
 static int fails, in_a_row;         /* so many times until the disk fails, or 0, and how often then */
+static int full, so_long, refusals, why; /* the same for writes that the system refuses, how many it has, and what it says */
 static int there = -1, go_on;       /* whoever waits for the disk next says so there, and goes on when the other one has answered */
 
 static int number_of(const char *name) {
@@ -177,7 +178,17 @@ static size_t note(int what, file file, off_t at, const void *data, size_t size)
   return number;
 }
 
+/* sync.mdb has its room from the beginning. */
+static int refused(file file) {
+  if (file.kind == OTHER || file.kind == SYNC || !full || --full) return 0;
+  if (--so_long > 0) full = 1;
+  refusals++;
+  return why;
+}
+
 static int put(int fd, file file, const void *data, size_t size, off_t at) {
+  const int rc = refused(file);
+  if (rc) return rc;
   if (pwrite(fd, data, size, at) != (ssize_t)size) return errno ? errno : EIO;
   note(WRITTEN, file, at, data, size);
   return 0;
@@ -319,7 +330,7 @@ static file file_that_may_be(const char *path) {
 int burrow_disk_create(const char *path, int *fd) {
   enter();
   const file file = file_that_may_be(path);
-  int rc = has_failed(file) ? EIO : 0;
+  int rc = has_failed(file) ? EIO : refused(file);
   *fd = rc ? -1 : open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
   if (!rc && *fd < 0) rc = errno;
   note(rc ? FAILED : WRITTEN, file, rc ? (off_t)atomic_load(&all->number) : 0, NULL, 0);
@@ -406,6 +417,22 @@ value power_asked(value unit) {
 
 value power_broken(value yes) { broken = Bool_val(yes); return Val_unit; }
 value power_fail_after(value n, value times) { fails = Int_val(n); in_a_row = Int_val(times); return Val_unit; }
+value power_refuse_after(value n, value times, value is_full) {
+  enter();
+  full = Int_val(n);
+  so_long = Int_val(times);
+  why = Bool_val(is_full) ? ENOSPC : EIO;
+  leave();
+  return Val_unit;
+}
+value power_refusals(value unit) {
+  (void)unit;
+  enter();
+  const int n = refusals;
+  full = refusals = 0;
+  leave();
+  return Val_int(n);
+}
 value power_slow(value most) { slow = (unsigned)Int_val(most); return Val_unit; }
 value power_meanwhile(value to, value from) { there = Int_val(to); go_on = Int_val(from); return Val_unit; }
 

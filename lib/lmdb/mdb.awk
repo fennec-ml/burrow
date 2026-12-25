@@ -60,7 +60,10 @@ function put(from, to,    at) {
 
   # There can be pages that nobody uses, and burrow_copy says how many the copy has.
   put("rc = MDB_INCOMPATIBLE;	/* page leak or corrupt DB */", "rc = MDB_SUCCESS;")
+
+  # A meta page that finds no room on the disk refuses its transaction and nothing else: its number is 0 while it is written, see pages.c.
+  if ($0 == "\t\tenv->me_flags |= MDB_FATAL_ERROR;") { $0 = ""; changes++ }
   print
 }
 
-END { exit changes != 38 }
+END { exit changes != 39 }

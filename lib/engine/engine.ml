@@ -521,7 +521,8 @@ let at_once ts f =
    same. Gives where it has failed, and the latest time. *)
 let told { there; read; lost; apart } =
   let waits, others = List.partition (fun (t, _) -> Store.durability t.store = Full) there in
-  let failed = ref (List.map (fun (t, e) -> (t, Store.Disk_failed (Printexc.to_string e))) lost) in
+  let is_there_all_the_same e = Store.Disk_failed (Printexc.to_string e ^ ": this transaction is there, but not in each of its databases yet") in
+  let failed = ref (List.map (fun (t, e) -> (t, is_there_all_the_same e)) lost) in
   let or_failed f (t, it) = try f t it with e -> failed := (t, e) :: !failed in
   let for_all others t it = after t it; if not apart then List.iter (fun (t, it) -> Store.is_there t.store it.id) others in
   Eio.Cancel.protect (fun () ->

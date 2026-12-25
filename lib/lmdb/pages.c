@@ -34,6 +34,9 @@ static void copy_pages(const struct iovec *parts, int n, char *to, unsigned size
   }
 }
 
+/* There may be room again for the next one. */
+static int is_full(int error) { return error == ENOSPC || error == EDQUOT; }
+
 static ssize_t write_pages(MDB_env *env, const struct iovec *parts, int n, off_t at) {
   burrow_env *b = env->me_userctx;
   size_t size = 0;
@@ -55,6 +58,7 @@ static ssize_t write_pages(MDB_env *env, const struct iovec *parts, int n, off_t
     if (place) copy_pages(parts, n, place, env->me_psize);
     rc = place ? 0 : burrow_disk_write(b->disk, parts, n, size, at);
   }
+  if (rc && b->disk && !is_full(rc)) burrow_syncer_fail(b, rc);
   errno = rc;
   return rc ? -1 : (ssize_t)size;
 }

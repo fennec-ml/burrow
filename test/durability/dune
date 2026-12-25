@@ -40,8 +40,8 @@
   (pps hunt.ppx)))
 
 (tests
- (names test_ahead test_power test_several test_together)
- (modules test_ahead test_power test_several test_together)
+ (names test_ahead test_full test_power test_several test_together)
+ (modules test_ahead test_full test_power test_several test_together)
  (package burrow)
  (flags
   (:standard -open Burrow_core -open Burrow_raw -open Burrow__))

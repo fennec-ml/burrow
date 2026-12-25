@@ -75,6 +75,13 @@ external fail_after : int -> times:int -> unit = "power_fail_after"
 (** Of the times that this process tells the disk something from now on, or writes a decision, this one fails, and so many in a row. What the file had not
     brought to the disk by then may be lost, and nobody says so again. *)
 
+external refuse_after : int -> times:int -> is_full:bool -> unit = "power_refuse_after"
+(** Of the writes of this process from now on the system refuses this one, and so many in a row, because the disk is full or because it cannot. Nothing of what
+    is refused is there. *)
+
+external refusals : unit -> int = "power_refusals"
+(** how many it has refused, and now that is over *)
+
 type reading =
   | Quick
   | Busy (* everything is in memory, but there is always somebody else who has to be waited for *)
@@ -307,9 +314,12 @@ let left_of how (before : (string * string) list) (events : event array) =
 
 let read_file path = if Sys.file_exists path then Some (In_channel.with_open_bin path In_channel.input_all) else None
 
+(* one that somebody is just taking away is none *)
+let is_directory path = try Sys.is_directory path with Sys_error _ -> false
+
 (* those of a database, or of all that lie in this directory *)
 let rec names dir =
-  let one name = if Sys.is_directory (Filename.concat dir name) then List.map (Filename.concat name) (names (Filename.concat dir name)) else [ name ] in
+  let one name = if is_directory (Filename.concat dir name) then List.map (Filename.concat name) (names (Filename.concat dir name)) else [ name ] in
   List.concat_map one (List.sort String.compare (Array.to_list (Sys.readdir dir)))
 
 let read_all dir = List.map (fun name -> (name, Option.get (read_file (Filename.concat dir name)))) (names dir)

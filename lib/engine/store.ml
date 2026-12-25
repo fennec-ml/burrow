@@ -48,21 +48,21 @@ let () =
     | Full_disk -> Some "the disk is full"
     | Damaged -> Some "the file of the database is damaged: a disk or another program has changed it"
     | Other_format why -> Some why
-    | Disk_failed why ->
-      let so = "so nobody knows what it has of it, and nothing more is written until the database is opened anew" in
-      Some (Printf.sprintf "the disk did not take what was written (%s), %s" why so)
+    | Disk_failed why -> Some why
     | _ -> None)
 
-let guarded f x =
-  try f x with
-  | L.Error (n, _) when n = L.map_full -> raise Full_disk
-  | L.Error (28, _) (* ENOSPC, on Linux and macOS *) -> raise Full_disk
+(* ENOSPC, and EDQUOT on macOS and on Linux *)
+let no_room n = n = L.map_full || n = 28 || n = 69 || n = 122
+let guarded f x = try f x with L.Error (n, _) when no_room n -> raise Full_disk
 
 (* ENFILE and EMFILE: that has nothing to do with the disk, and passes *)
 let no_file_to_open n = n = 23 || n = 24
 
 (* what the system said once is said again to everybody who wants to write *)
-let not_failed f x = try f x with L.Error (n, why) when n > 0 && not (no_file_to_open n) -> raise (Disk_failed why)
+let not_failed f x =
+  try f x with L.Error (n, why) when n > 0 && not (no_file_to_open n) ->
+    let so = "so nobody knows what it has of it, and nothing more is written until the database is opened anew" in
+    raise (Disk_failed (Printf.sprintf "the disk did not take what was written (%s), %s" why so))
 
 (* ENOENT and EINVAL: that is what the system says of a file in a directory that is just being removed *)
 let no_directory n = n = 2 || n = 22
@@ -319,7 +319,7 @@ let abort txn = if not txn.over then begin end_ txn; if not (is_of_parent txn.st
 let commit txn =
   if is_of_parent txn.store then raise Closed;
   end_ txn;
-  let commit () = guarded L.commit txn.raw in
+  let commit () = not_failed (guarded L.commit) txn.raw in
   if txn.writes > 1000 then Waiting.aside commit else commit ()
 
 (* Nothing is left to be written then. *)
