@@ -46,7 +46,7 @@ typedef struct { connection *on; transaction *within; uint32_t server; int64_t i
 
 typedef enum { PLAIN, READ, PRIMARY, WRITE, ONCE, NEWS, COMMIT, ABORT, FORGET } task;
 
-/* [unsure]: it was sent and no answer came, so the server may have done it. */
+/* [unsure]: it was sent and no answer came that says so, so the server may have done it. */
 typedef struct { bool ok, unsure; bson_error_t error; bson_t reply; cursor *open; } outcome;
 
 typedef struct job {
@@ -391,10 +391,14 @@ static void note_failure(const mongoc_apm_command_failed_t *event) {
   atomic_store(&self->asks, false);
 }
 
+/* The server does not find in its log whether it has done this write already. It looks anew when it is asked again. */
+static bool forgot(const bson_error_t *error) { return error->domain == MONGOC_ERROR_SERVER && error->code == 217; }
+
 static bool passes(const bson_error_t *error) {
   static const uint32_t codes[] = { 6, 7, 89, 91, 134, 189, 262, 9001, 10107, 11600, 11602, 13435, 13436 };
   if (error->domain == MONGOC_ERROR_STREAM) return true;
   if (error->domain != MONGOC_ERROR_SERVER) return false;
+  if (forgot(error)) return true;
   for (size_t i = 0; i < sizeof codes / sizeof *codes; i++) if (error->code == codes[i]) return true;
   return false;
 }
@@ -415,6 +419,7 @@ static bool ask(connection *c, const job *j, const bson_t *command, const bson_t
     : mongoc_client_command_with_opts(c->client, j->db, command, NULL, options, &o->reply, &o->error);
   if (o->ok) return true;
   if (o->error.domain == MONGOC_ERROR_STREAM) o->unsure |= c->sent;
+  o->unsure |= forgot(&o->error);
   sort_out_login(&o->error);
   return false;
 }
@@ -871,7 +876,7 @@ value burrow_mongoc_reply(value v) {
   if (o->open) open = caml_alloc_some(Val_address(o->open));
   result = caml_alloc_small(6, 0);
   bool of_server = o->error.domain == MONGOC_ERROR_SERVER || o->error.domain == MONGOC_ERROR_WRITE_CONCERN;
-  Field(result, 0) = Val_int(o->ok ? 0 : of_server ? 1 : o->unsure ? 3 : 2);
+  Field(result, 0) = Val_int(o->ok ? 0 : of_server && !(o->unsure && passes(&o->error)) ? 1 : o->unsure ? 3 : 2);
   Field(result, 1) = Val_int(o->ok ? 0 : o->error.code);
   Field(result, 2) = why;
   Field(result, 3) = Val_long(bson_get_data(&o->reply));

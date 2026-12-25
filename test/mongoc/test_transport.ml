@@ -38,6 +38,15 @@ let%test_unit "a write whose answer is lost is sent again, and done once" =
           (w.modified, w.removed) = (1, 1));
       check_eq "all of it once" ~expected:(Some 3, 3) ~got:(number c "a", count c (d [])))
 
+(* So a mongod answers now and then after another one has become the primary. *)
+let%test_unit "a write of which the server does not know whether it has done it is sent again" =
+  on_both (fun t ->
+      let forgets times f = failing t "failCommand" ~times (commands [ "insert" ] [ ("errorCode", i 217) ]) f in
+      let c = collection t.db "c" in
+      forgets 3 (fun () -> check "it finds out" (insert c (one "a") = "a"));
+      let impatient = collection (with_options t "&serverSelectionTimeoutMS=300") "c" in
+      forgets 100_000 (fun () -> unreachable "or never does" ~maybe_done:true (fun () -> insert impatient (one "b"))))
+
 let%test_unit "what cannot be sent twice is not, and the program hears that it may be done" =
   on_both (fun t ->
       let c = collection t.db "c" and all = d [] in
