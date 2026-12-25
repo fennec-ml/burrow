@@ -90,6 +90,10 @@ val count_in : Bson.t -> int
 val packed : Kind.series -> rows:int -> Burrow_raw.Columns.packed
 (** How the measurements lie in it. *)
 
+val for_calculating :
+  Kind.series -> ?maybe:Query.Selector.test -> ?surely:Query.Selector.test -> ?only:string list -> unit -> Burrow_raw.Buckets.t
+(** The same for whoever calculates with them. *)
+
 (** {2 In the log} *)
 
 val rows : Bson.t option -> measurement list -> Bson.t

@@ -19,8 +19,8 @@ let few = ref 8
 let are_few raws = List.compare_length_with raws !few <= 0 && List.fold_left (fun n (raw : Raw.t) -> n + raw.size) 0 raws <= 1 lsl 13
 
 (* a calculation that nobody has given anything yet, and what closes it *)
-let begun (w : _ Catalog.work) ?collation ~matches asked =
-  let t = Calculate.begin_ ?collation ~pace:(fun () -> Catalog.keep_pace w) ~matches asked in
+let begun (w : _ Catalog.work) ?collation ?series ~matches asked =
+  let t = Calculate.begin_ ?collation ?series ~pace:(fun () -> Catalog.keep_pace w) ~matches asked in
   (t, Store.hold w.txn (fun () -> Calculate.close t))
 
 (* The same for one batch after the other, and it is there once C is not sure of a document. What a selector computes C does not know for one alone, but for
@@ -621,8 +621,8 @@ let counted (w : _ Catalog.work) records selector (way : Way.t) ~most =
   go 0
 
 (* [come] brings the documents to a calculation, and when all are there [give] gets it, with what closes it. *)
-let calculating (w : _ Catalog.work) ?collation selector asked ~come ~give =
-  let t, close = begun w ?collation ~matches:(matches w selector) asked in
+let calculating (w : _ Catalog.work) ?collation ?series selector asked ~come ~give =
+  let t, close = begun w ?collation ?series ~matches:(matches w selector) asked in
   come t;
   let found = give t ~close in
   close ();
@@ -634,29 +634,6 @@ let columns_to_count w c records selector (usual : Way.plan) ~most =
   else
     let usual = Way.weight w c records usual in
     Column_way.choose w c records selector ~usual ~calculation:(Calculation.of_ How_many ?collation:(Matcher.collation selector))
-
-let count (w : _ Catalog.work) c ?(most = max_int) selector =
-  let all = Observer.matching selector in
-  only_first w c all;
-  match (table w c all, Catalog.series w c) with
-  | None, _ -> 0
-  | Some _, Some series ->
-    let asked = ask_buckets c series all in
-    Unpacked.count w asked ~most (found w c (Unpacked.of_buckets asked))
-  | Some records, None when Matcher.is_all selector && w.hint = None -> min most (Store.entries w.txn records)
-  | Some records, None -> (
-    let usual = Way.plan w c records selector Sorter.none ~reading:(is_text all) ~wanted:most in
-    let columns = columns_to_count w c records selector usual ~most in
-    let way = Way.followed w c selector (Option.fold ~none:usual ~some:(fun (columns : Column_way.t) -> columns.plan) columns) in
-    match (columns, usual.text) with
-    | Some columns, _ ->
-      let come = Column_way.read w records way columns.calculation and give t ~close:_ = Calculate.arrived t in
-      calculating w ?collation:(Matcher.collation selector) selector columns.calculation ~come ~give
-    | None, Some _ -> (
-      match Text_reader.count w records way with
-      | Some n -> min n most
-      | None -> Seq.length (Seq.take most (texts w c records all way)))
-    | None, None -> let n = counted w records selector way ~most in Way.matched way n; n)
 
 (* The entries of one key lie side by side, and each has the key first and then where its document lies. *)
 let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =
@@ -687,7 +664,16 @@ let all_matching w c ?limit selector = found w c (Observer.matching ?limit selec
 
 (* What a pipeline begins with: all that a way leads to, of which nobody has asked yet whether it matches, or the same out of columns, for the calculation
    that was named, or documents in batches, and for how many each of one stands. *)
-type beginning = Along of Store.db * Way.t | Columns of Store.db * Column_way.t * Way.t | Batches of (int * Raw.t list) Seq.t
+type beginning =
+  | Along of Store.db * Way.t
+  | Columns of Store.db * Column_way.t * Way.t
+  | Batches of (int * Raw.t list) Seq.t
+  | Buckets of Store.db * Way.t * Unpacked.t * string list option  (** of a time series, whose measurements have these fields for who asks for documents *)
+
+let in_buckets ?only w c series q =
+  let asked = ask_buckets c series q in
+  let q = Unpacked.of_buckets asked in
+  match table w c q with None -> Batches Seq.empty | Some records -> Buckets (records, way w c records q, asked, only)
 
 let each batches = Batches (Seq.map (fun batch -> (1, batch)) batches)
 let wants_all (q : Observer.query) = q.skip = 0 && q.limit = 0 && Matcher.near q.selector = None
@@ -726,11 +712,18 @@ let all_if_few batches =
 
 (* Where the documents lie. What is [wanted] of them is a calculation, and [give] gets it when all have come to it, with what closes it. If they are few, or if
    there is no such calculation, it is [alone] that gets them. *)
-let calculated (w : _ Catalog.work) ?(passing = false) (q : Observer.query) beginning ~wanted ~alone ~give =
+let calculated (w : _ Catalog.work) c (q : Observer.query) beginning ~wanted ~alone ~give =
   let matches = matches w q.selector in
-  let calculating = calculating w ?collation:q.collation q.selector ~give in
+  let calculating ?series = calculating w ?collation:q.collation ?series q.selector ~give in
   let calculate ?test come ~otherwise =
     match Calculation.of_ wanted ?collation:q.collation ?test () with None -> alone (otherwise ()) | Some asked -> calculating asked ~come
+  in
+  let from_batches ~passing batches =
+    match if passing then Either.Right batches else all_if_few batches with
+    | Left found -> alone (Seq.return found)
+    | Right batches ->
+      let otherwise () = Seq.concat_map (fun (times, batch) -> Seq.init times (fun _ -> batch)) batches in
+      calculate (fun t -> Seq.iter (fun (times, batch) -> Calculate.give t ~times ~passing batch) batches) ~otherwise
   in
   match beginning with
   | Columns (records, columns, way) -> calculating columns.calculation ~come:(Column_way.read w records way columns.calculation)
@@ -751,12 +744,49 @@ let calculated (w : _ Catalog.work) ?(passing = false) (q : Observer.query) begi
         Seq.cons found (some_of w (source w records q.selector ~wanted:max_int ~begun:(scan, close) way) ~skip:0 ~limit:max_int ~at_once)
       in
       calculate ?test (fun t -> Calculate.follow t scan ~begun:true; ends (Calculate.arrived t)) ~otherwise
-  | Batches batches -> (
-    match if passing then Either.Right batches else all_if_few batches with
-    | Left found -> alone (Seq.return found)
-    | Right batches ->
-      let otherwise () = Seq.concat_map (fun (times, batch) -> Seq.init times (fun _ -> batch)) batches in
-      calculate (fun t -> Seq.iter (fun (times, batch) -> Calculate.give t ~times ~passing batch) batches) ~otherwise)
+  | Buckets (records, way, asked, only) -> (
+    let buckets = Unpacked.of_buckets asked and test = if Matcher.is_all q.selector then None else Some (Raw.test q.selector) in
+    let found () = follow w c records buckets way in
+    match Calculation.of_ wanted ?collation:q.collation ?test () with
+    | None | Some { result = Rows _; _ } -> from_batches ~passing:true (Seq.map (fun batch -> (1, batch)) (Unpacked.batches w asked ?only (found ())))
+    | Some calculation ->
+      let come t =
+        if is_plain buckets way then begin
+          let scan, close = Way.scan w records way in
+          Calculate.follow t scan;
+          close ();
+          Way.matched way (Calculate.opened t)
+        end
+        else Seq.iter (Calculate.give t ~passing:true) (found ())
+      in
+      calculating ~series:(Unpacked.for_calculating asked ?only ()) calculation ~come)
+  | Batches batches -> from_batches ~passing:false batches
+
+let count (w : _ Catalog.work) c ?(most = max_int) selector =
+  let all = Observer.matching selector in
+  only_first w c all;
+  match (table w c all, Catalog.series w c) with
+  | None, _ -> 0
+  | Some _, Some series when most = max_int && not (Matcher.is_all selector) ->
+    let length batches = Seq.fold_left (fun n batch -> n + List.length batch) 0 batches and give t ~close:_ = Calculate.arrived t in
+    calculated w c { all with collation = Matcher.collation selector } (in_buckets w c series all) ~wanted:How_many ~alone:length ~give
+  | Some _, Some series ->
+    let asked = ask_buckets c series all in
+    Unpacked.count w asked ~most (found w c (Unpacked.of_buckets asked))
+  | Some records, None when Matcher.is_all selector && w.hint = None -> min most (Store.entries w.txn records)
+  | Some records, None -> (
+    let usual = Way.plan w c records selector Sorter.none ~reading:(is_text all) ~wanted:most in
+    let columns = columns_to_count w c records selector usual ~most in
+    let way = Way.followed w c selector (Option.fold ~none:usual ~some:(fun (columns : Column_way.t) -> columns.plan) columns) in
+    match (columns, usual.text) with
+    | Some columns, _ ->
+      let come = Column_way.read w records way columns.calculation and give t ~close:_ = Calculate.arrived t in
+      calculating w ?collation:(Matcher.collation selector) selector columns.calculation ~come ~give
+    | None, Some _ -> (
+      match Text_reader.count w records way with
+      | Some n -> min n most
+      | None -> Seq.length (Seq.take most (texts w c records all way)))
+    | None, None -> let n = counted w records selector way ~most in Way.matched way n; n)
 
 (* the next ones are read when these are gone *)
 let measured_in_parts ?only w c series q =
@@ -863,6 +893,7 @@ let for_groups ?most ?collation ?wanted ~counting (w : _ Catalog.work) c (q : Ob
 let batches w c q = function
   | Along (records, way) -> follow w c records q way
   | Batches batches -> Seq.map snd batches
+  | Buckets (records, way, asked, only) -> Unpacked.batches w asked ?only (follow w c records (Unpacked.of_buckets asked) way)
   | Columns (records, _, _) -> follow w c records q (way w c records q)
 
 (* with what lies beside them, if somebody asks for it *)
@@ -892,11 +923,11 @@ let distinct w c ?collation selector key =
   let path = Distinct.path key in
   let only = [ key ] and series = Catalog.series w c and q = { (Observer.matching selector) with collation } in
   let wanted : Calculation.wanted = Values path in
-  let beginning = match series with Some series -> each (measured ~only w c series q) | None -> for_values w c ?collation ~wanted selector key in
+  let beginning = match series with Some series -> in_buckets ~only w c series q | None -> for_values w c ?collation ~wanted selector key in
   let alone batches = Distinct.values ?collation path (Chain.decoded ~only batches) in
   let value : Bson.t -> Bson.t = function Document [ (_, v) ] -> v | _ -> Null in
   let give t ~close:_ = in_order w ?collation (Seq.map value (Chain.decoded (Calculate.documents t))) in
-  calculated w ~passing:(series <> None) q beginning ~wanted ~alone ~give
+  calculated w c q beginning ~wanted ~alone ~give
 
 let most_weighed = 100_000
 
@@ -1233,7 +1264,7 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into ?written (w
   | _ -> (
     let beginning wanted =
       match series with
-      | Some series -> each (measured ?only w c series q)
+      | Some series -> in_buckets ?only w c series q
       | None -> for_groups ?collation:vars.collation ~wanted ~counting:true w c q rest
     in
     let alone batches = run rest (Chain.decoded ?only:(if series = None then only else None) batches) in
@@ -1259,7 +1290,7 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into ?written (w
         Chain.go_on ?few ~hold:(Store.hold w.txn) ~pace:(fun () -> Catalog.keep_pace w) ~vars t ~close after ~give:left
       in
       let wanted : Calculation.wanted = Grouped (front, by) in
-      calculated w ~passing:(series <> None) q (beginning wanted) ~wanted ~alone ~give
+      calculated w c q (beginning wanted) ~wanted ~alone ~give
     | None -> (
       let is_plain = series = None && near = None && not (q.scored || Observer.looks_beside q) in
       match if is_plain then writes rest else None with

@@ -25,6 +25,9 @@ val documents : area -> Raw.t -> packed -> ?only:string list -> Query.Selector.t
 (** Those that are packed in this document and pass the test, with only the fields that these paths begin with, or with all if these are very
     many. They are gone when the next are read into the same area, or it is closed. *)
 
+val names : string list option -> string list option
+(** What these paths begin with: only these columns have to be read. All of them, if they are very many. *)
+
 val rows : ?only:string list -> string -> rows:int -> string
 (** All that are packed in these columns, with these of their fields, as an array of BSON: what {!Burrow_core.Codec.decode} takes for a document whose fields have
     no names. *)

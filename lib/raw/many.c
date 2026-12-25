@@ -69,6 +69,7 @@ struct many {
   uint32_t n_values, n_folds, n_threads, n_pieces;
   arena *all;
   size_t *through; /* so many rows have got through each gate, and before these so many have come: for one level after the other, from the last one on */
+  size_t opened;   /* and so many buckets of a time series were opened */
   groups *groups[PARTS];
   _Atomic int is_over;
   pthread_mutex_t mutex;   /* over all that follows */
@@ -552,6 +553,7 @@ void call_others(many *m) { call_helpers(&m->work); }
 static void forget_reader(many *m, reader *r) {
   size_t *through = m->through;
   for (const inquiry *q = m->asked; q; q = q->above) for (uint32_t i = 0; i <= q->n_gates; i++) *through++ += so_many_through(&r->portion, q, i);
+  m->opened += so_many_buckets(&r->portion);
   forget_portion(&r->portion);
   forget_scan_of_pieces(r->scan, m->of);
   forget(r->all);
@@ -595,4 +597,5 @@ size_t so_many_through_all(const many *m, const inquiry *level, uint32_t gates) 
   for (const inquiry *q = m->asked; q != level; q = q->above) through += q->n_gates + 1;
   return through[gates];
 }
+size_t so_many_buckets_of_all(const many *m) { return m->opened; }
 groups *const *groups_in(const many *m, uint32_t *n) { *n = PARTS; return m->groups; }

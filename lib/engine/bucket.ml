@@ -137,7 +137,9 @@ let document t =
   Bson.Document ([ ("_id", t.id); ("control", control) ] @ meta @ [ ("data", Binary { subtype = user_defined; data = t.columns }) ])
 
 let part of_ name = Option.value ~default:Bson.Null (Bson.get of_ name)
-let count_in doc = Option.value ~default:0 (Bson.get_int (part doc "control") "count")
+
+(* nobody puts very many into one *)
+let count_in doc = match Bson.get_int (part doc "control") "count" with Some n when n > 1 lsl 20 -> raise Store.Damaged | n -> Option.value ~default:0 n
 
 let of_document doc =
   let bounds name = match part (part doc "control") name with Document l -> l | _ -> [] in
@@ -154,5 +156,6 @@ let with_rows series id before rows =
   let added = List.map (measurement series) (Option.value ~default:[] (Bson.get_list rows "rows")) in
   (add t added, added)
 
-let packed (series : Kind.series) ~rows : Burrow_raw.Columns.packed =
-  { rows; columns = "data"; common = Option.map (fun name -> ("meta", name)) series.meta }
+let common (series : Kind.series) = Option.map (fun name -> ("meta", name)) series.meta
+let packed series ~rows : Burrow_raw.Columns.packed = { rows; columns = "data"; common = common series }
+let for_calculating series = Burrow_raw.Buckets.make ~control:"control" ~count:"count" ~columns:"data" ?common:(common series)

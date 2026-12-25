@@ -44,6 +44,11 @@ let raw w series ?collation bucket =
   let head = head bucket in
   Raw_bucket.made series ?collation ~id:(Option.get (Bson.get head "_id")) (Bson.get head "meta") (documents w series bucket)
 
+(* For a calculation, which has the selector as its test. A collation has letters that C hears of from that only. *)
+let for_calculating t ?only () =
+  let of_bucket selector = if t.q.collation = None && not (Matcher.is_all t.q.selector) then Some (Raw.test selector) else None in
+  Bucket.for_calculating t.series ?maybe:(of_bucket t.buckets.selector) ?surely:(of_bucket t.surely) ?only:(both only (Matcher.paths t.q.selector)) ()
+
 (* ---- all of them ---------------------------------------------------------------------------------------- *)
 
 let batches w t ?only buckets () =

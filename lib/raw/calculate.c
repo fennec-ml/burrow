@@ -143,7 +143,7 @@ static int begin_elements_of(calculation *c, inquiry *q, value unwound) {
 
 static const inquiry *first_level(const calculation *c) { const inquiry *q = &c->asked; while (q->above) q = q->above; return q; }
 
-static int begin(calculation *c, value asked, value collation) {
+static int begin(calculation *c, value asked, value collation, value series) {
   inquiry *q = &c->asked;
   /* the letters are looked at where OCaml has them, for it finds out about more of them meanwhile */
   value *known = NULL, *by = NULL;
@@ -159,6 +159,7 @@ static int begin(calculation *c, value asked, value collation) {
   const value test = Field(asked, TEST), result = Field(asked, RESULT);
   if (!begin_level(c, q, Field(asked, FIELDS), Field(asked, COMPUTED))) return 0;
   q->deciding = (uint32_t)Int_val(Field(asked, DECIDING));
+  if (Is_some(series) && !(q->series = outside(Some_val(series), 0, 0, &c->all))) return 0;
   q->n_own = (uint32_t)Int_val(Field(asked, OWN));
   if (Is_some(test) && !(q->condition = condition_of(Some_val(test), &c->all))) return 0;
   for (value left = Field(asked, UNWOUND); Is_block(left); left = Field(left, 1)) if (!begin_elements_of(c, q, Field(left, 0))) return 0;
@@ -167,12 +168,12 @@ static int begin(calculation *c, value asked, value collation) {
   return begin_portion(&c->portion, q, &c->all);
 }
 
-value burrow_calculate_begin(value asked, value collation) {
+value burrow_calculate_begin(value asked, value collation, value series) {
   arena *all = arena_of(FOR_FEW);
   if (!all) caml_raise_out_of_memory();
   calculation *c = allot(&all, sizeof(calculation));
   *c = (calculation){ .all = all };
-  if (!begin(c, asked, collation)) { forget_calculation(c); caml_raise_out_of_memory(); }
+  if (!begin(c, asked, collation, series)) { forget_calculation(c); caml_raise_out_of_memory(); }
   return caml_copy_nativeint((intnat)c);
 }
 
@@ -445,6 +446,12 @@ value burrow_calculate_ends_before(value v, value number) {
   const calculation *c = Calculation_val(v);
   if (!c->is_at_end) end_before(portion_of(v), (uint32_t)Long_val(number));
   return Val_bool(!c->is_at_end);
+}
+
+/* of a time series */
+value burrow_calculate_opened(value v) {
+  const calculation *c = Calculation_val(v);
+  return Val_long(c->many ? so_many_buckets_of_all(c->many) : so_many_buckets(&c->portion));
 }
 
 value burrow_calculate_arrived(value v, value level, value through) {

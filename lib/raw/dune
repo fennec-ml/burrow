@@ -9,7 +9,7 @@
   (:standard -open Burrow_core))
  (foreign_stubs
   (language c)
-  (names among apart area arithmetic asked beside between blocks calculate column columns common compare condition dates decimal decode desk filling filter
+  (names among apart area arithmetic asked beside between blocks buckets calculate column columns common compare condition dates decimal decode desk filling filter
    formula found gather gathered group grouped held helpers joined key keyed keys lines logic many meets near order ordered outside packed packing path pieces
    piles place polygon portion ranking room scan sent shares shown sort stored total unwound unwritten)
   (include_dirs ../lmdb)

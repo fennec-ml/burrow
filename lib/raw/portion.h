@@ -6,6 +6,7 @@
 
 #include "arena.h"
 #include "condition.h"
+#include "buckets.h"
 #include "unwound.h"
 #include "formula.h"
 #include "gather.h"
@@ -22,6 +23,7 @@ struct inquiry {
   const inquiry *above; /* its rows are the elements of arrays that those of this one have, or NULL: they are documents */
   unwinding unwinding;
   int is_above;         /* and nobody groups rows of whose elements others are made */
+  value series; /* a Buckets.t, or 0 */
   value fields; /* an array of Path.t, and the first ones decide which rows count */
   uint32_t n_fields, deciding;
   const formula *formula; /* what is computed of them, or NULL */
@@ -42,6 +44,9 @@ struct inquiry {
 typedef struct {
   source source;
   gathering *gathering;
+  buckets *buckets; /* they are those of a time series, and the rows are its measurements; or NULL */
+  arena **made;     /* for what is made of these and goes with a batch, */
+  int makes;        /* and somebody may keep one of their documents for longer */
   scan *scan;
   const items *begun; /* what it has found before, which comes first, or NULL */
   item *given;
@@ -112,6 +117,9 @@ void forget_portion(portion *p);
 
 /* the documents that those of the first level are read from, unless somebody else has them */
 documents *documents_of(portion *p);
+
+/* so many buckets of a time series have been opened */
+size_t so_many_buckets(const portion *p);
 
 /* so many rows of this level have got through the first of its gates, up to this one */
 size_t so_many_through(const portion *p, const inquiry *level, uint32_t gates);

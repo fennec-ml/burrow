@@ -3,8 +3,9 @@
 
 type t
 
-val begin_ : ?collation:Query.Collation.t -> ?pace:(unit -> unit) -> matches:(Raw.t -> bool) -> Query.Calculation.t -> t
+val begin_ : ?collation:Query.Collation.t -> ?series:Buckets.t -> ?pace:(unit -> unit) -> matches:(Raw.t -> bool) -> Query.Calculation.t -> t
 (** @param collation the one by which texts are the same, and with which the test was compiled
+    @param series the documents that come to it are the buckets of this time series, and it is about the measurements in them. Not for one that is about [Rows].
     @param pace lets others go on, before each call that takes a while, and is {!Burrow_core.Query.Pace.now}
     @param matches says whether a document counts if the test does not know *)
 
@@ -49,6 +50,9 @@ val sift : t -> Raw.t list -> Raw.t list
 val arrived : ?level:int -> ?through:int -> t -> int
 (** How many documents have counted, or got through so many of the [$match] stages in front of a group.
     @param level how many [$unwind] are before these: then it is about the documents that the last of them has made *)
+
+val opened : t -> int
+(** How many buckets of a time series have been opened. *)
 
 val odd : t -> int
 (** How many values C has asked OCaml for. *)

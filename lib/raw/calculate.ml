@@ -21,7 +21,7 @@ type told = Nothing | No_element | Simple of Bson.t | Written of string
 
 type stage = At_end | More | In_doubt | Odd_values | Unwritten | Unsorted | Too_much_for_one | Too_much_in_one | Wrong [@@warning "-unused-constructor"]
 
-external begin_ : Calculation.t -> Collation.t option -> nativeint = "burrow_calculate_begin"
+external begin_ : Calculation.t -> Collation.t option -> Buckets.t option -> nativeint = "burrow_calculate_begin"
 external close : nativeint -> unit = "burrow_calculate_close" [@@noalloc]
 external follow : nativeint -> Scan.t -> begun:bool -> int -> bool -> unit = "burrow_calculate_follow" [@@noalloc]
 external read : nativeint -> Source.t -> unit = "burrow_calculate_read" [@@noalloc]
@@ -45,10 +45,11 @@ external sort : nativeint -> string list -> unit = "burrow_calculate_sort"
 external ends_before : nativeint -> int -> bool = "burrow_calculate_ends_before" [@@noalloc]
 external places : nativeint -> int * int list list = "burrow_calculate_places"
 external arrived : nativeint -> int -> int -> int = "burrow_calculate_arrived" [@@noalloc]
+external opened : nativeint -> int = "burrow_calculate_opened" [@@noalloc]
 external count : nativeint -> int = "burrow_calculate_count" [@@noalloc]
 external documents_of : nativeint -> only_keys:bool -> int -> Raw.t list = "burrow_calculate_documents"
 
-let begin_ ?collation ?(pace = Pace.now) ~matches (asked : Calculation.t) =
+let begin_ ?collation ?series ?(pace = Pace.now) ~matches (asked : Calculation.t) =
   let columns level fields computed =
     let computed = Option.fold ~none:0 ~some:(fun ((f : Formula.t), _) -> Array.length f.results) computed in
     Array.init (Array.length fields + computed) (fun n -> lazy (Calculation.column ~level asked n))
@@ -61,10 +62,11 @@ let begin_ ?collation ?(pace = Pace.now) ~matches (asked : Calculation.t) =
     | Groups _ | Number -> Fun.const ""
   in
   let gathers = match asked.result with Groups { outputs; _ } -> Array.exists (function _, Calculation.(Elements _ | Ranked _) -> true | _ -> false) outputs | _ -> false in
-  { handle = begin_ asked collation; collation; pace; matches; key; columns; gathers; has = 0; odd = 0; wrong = None }
+  { handle = begin_ asked collation series; collation; pace; matches; key; columns; gathers; has = 0; odd = 0; wrong = None }
 
 let close t = close t.handle
 let arrived ?(level = 0) ?(through = 0) t = arrived t.handle level through
+let opened t = opened t.handle
 let odd_values = odd
 let odd t = t.odd
 let was_shared t = was_shared t.handle

@@ -52,4 +52,15 @@ void column_same(reader *r, raw v);
 /* The value of the next row. It is ABSENT if there is none, and good until the next one. */
 raw column_next(reader *r);
 
+/* The next values at once, [most] at least 1 of them and as many as are alike: there are none; or all are the same one, that in [literal]; or numbers with the
+   type of that, or int32 among doubles, for which [number_at] says what each is. */
+enum alike { NONE_THERE, THE_SAME, NUMBERS, INTEGERS };
+enum alike column_run(reader *r, uint32_t most, uint64_t *numbers, uint32_t *rows);
+
+/* Such numbers as doubles, in their place. */
+void as_doubles(const reader *r, uint64_t *numbers, uint32_t rows);
+
+/* One of them, good until the next one. */
+raw number_at(reader *r, enum alike kind, uint64_t number);
+
 #endif

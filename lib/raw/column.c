@@ -272,3 +272,107 @@ raw column_next(reader *r) {
   r->last += r->step;
   return of_number(r, r->literal.type);
 }
+
+/* ---- many at once ----------------------------------------------------------------------------------------------------- */
+
+/* The same as read_number for one that ends within eight bytes, and a step has mostly one or two, in any order: so nothing is guessed about that. */
+static inline int read_short(bytes *p, bytes end, uint64_t *n) {
+  if (end - *p < 8) return read_number(p, end, n);
+  uint64_t x = load64(*p);
+  const uint64_t last = ~x & 0x8080808080808080ull;
+  if (__builtin_expect(last == 0, 0)) return read_number(p, end, n);
+  *p += (__builtin_ctzll(last) >> 3) + 1;
+  x &= (last ^ (last - 1)) & 0x7f7f7f7f7f7f7f7full;
+  x = (x & 0x007f007f007f007full) | (x & 0x7f007f007f007f00ull) >> 1;
+  x = (x & 0x00003fff00003fffull) | (x & 0x3fff00003fff0000ull) >> 2;
+  *n = (x & 0x000000000fffffffull) | (x & 0x0fffffff00000000ull) >> 4;
+  return 1;
+}
+
+static int has_steps(int type) {
+  return type == DOUBLE || type == INT32 || type == INT64 || type == DATE || type == TIMESTAMP || type == BOOL || type == OBJECT_ID;
+}
+
+static enum alike none_of(reader *r, uint32_t most, uint32_t *rows) { over(r); *rows = most; return NONE_THERE; }
+
+/* As many as the last step still stands for. */
+static enum alike rest_of_step(reader *r, uint32_t most, uint64_t *numbers, uint32_t *rows) {
+  const uint32_t n = *rows = r->left < most ? r->left : most;
+  r->left -= n;
+  if (r->kind == NOTHING_THERE) return NONE_THERE;
+  if (!has_steps(r->literal.type)) return THE_SAME;
+  const uint64_t last = r->last, step = r->step;
+  for (uint32_t i = 0; i < n; i++) numbers[i] = last + (i + 1) * step;
+  r->last = last + n * step;
+  return NUMBERS;
+}
+
+enum alike column_run(reader *r, uint32_t most, uint64_t *numbers, uint32_t *rows) {
+  uint32_t n = 0;
+  if (r->left > 0) {
+    const enum alike kind = rest_of_step(r, most, numbers, rows);
+    if (kind != NUMBERS) return kind;
+    n = *rows;
+  }
+  while (n < most) {
+    bytes at = r->at;
+    uint64_t said;
+    if (!read_short(&at, r->end, &said)) { if (n > 0) break; return none_of(r, most, rows); }
+    if (!(said & 1) && has_steps(r->literal.type)) {
+      r->at = at;
+      numbers[n++] = r->last += r->step = unfolded(said >> 1);
+      continue;
+    }
+    const int kind = said & 1 ? (int)(said >> 1 & 3) : NEAR;
+    const uint64_t of = said >> 3;
+    if (kind == AGAIN && has_steps(r->literal.type)) {
+      if (of == 0 || of > UINT32_MAX) { if (n > 0) break; return none_of(r, most, rows); }
+      r->at = at;
+      r->kind = AGAIN;
+      r->left = (uint32_t)of;
+      uint32_t more;
+      rest_of_step(r, most - n, numbers + n, &more);
+      n += more;
+      continue;
+    }
+    /* what is not alike comes next */
+    if (n > 0) break;
+    if (kind == INTEGER && r->literal.size > 0) {
+      r->at = at;
+      numbers[0] = r->last += unfolded(of);
+      *rows = 1;
+      return INTEGERS;
+    }
+    if (kind == WHOLE) {
+      const raw first = column_next(r);
+      if (first.type == ABSENT) return none_of(r, most, rows);
+      if (!has_steps(first.type)) { *rows = 1; return THE_SAME; }
+      numbers[n++] = r->last;
+      continue;
+    }
+    if (kind == NEAR || of == 0 || of > UINT32_MAX || (kind == AGAIN && r->literal.at == NULL)) return none_of(r, most, rows);
+    r->at = at;
+    r->kind = (uint8_t)kind;
+    r->left = (uint32_t)of;
+    return rest_of_step(r, most, numbers, rows);
+  }
+  *rows = n;
+  return NUMBERS;
+}
+
+void as_doubles(const reader *r, uint64_t *numbers, uint32_t rows) {
+  if (r->scale >= SCALES) return;
+  const double power = powers[r->scale];
+  for (uint32_t i = 0; i < rows; i++) {
+    const double x = (double)(int64_t)numbers[i] / power;
+    memcpy(&numbers[i], &x, 8);
+  }
+}
+
+raw number_at(reader *r, enum alike kind, uint64_t number) {
+  const uint64_t last = r->last;
+  r->last = number;
+  const raw v = of_number(r, kind == INTEGERS ? INT32 : r->literal.type);
+  r->last = last;
+  return v;
+}

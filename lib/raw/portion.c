@@ -10,6 +10,14 @@
 
 static int next_batch(source *s, batch *b) {
   documents *d = (documents *)s;
+  if (d->buckets) {
+    const int rc = next_measurements(d->buckets, b, d->made);
+    /* documents of these are made, and go with the batch */
+    b->passing = d->passing || d->makes;
+    b->first = d->first;
+    d->first += b->rows;
+    if (rc != MDB_SUCCESS || b->rows > 0) return rc;
+  }
   const item *next;
   uint32_t n = 0;
   if (d->scan) {
@@ -24,6 +32,7 @@ static int next_batch(source *s, batch *b) {
     next = d->given + d->at;
     for (size_t size = 0; n < GATHERED && d->at < d->count && size < BYTES; n++) size += d->given[d->at++].document.mv_size;
   }
+  if (d->buckets) { begin_buckets(d->buckets, next, n); return MDB_SUCCESS; }
   if (!gather_rows(d->gathering, next, n, b)) return ENOMEM;
   memset(d->sure, 0, sizeof d->sure);
   for (uint32_t i = 0; i < n; i++) if (next[i].sure) set_bit(d->sure, i);
@@ -35,7 +44,13 @@ static int next_batch(source *s, batch *b) {
   return MDB_SUCCESS;
 }
 
-static int fill_batch(source *s, batch *b) { return gather_others(((documents *)s)->gathering, b) ? MDB_SUCCESS : ENOMEM; }
+static int fill_batch(source *s, batch *b) {
+  documents *d = (documents *)s;
+  return d->buckets ? fill_measurements(d->buckets, b, d->made) : gather_others(d->gathering, b) ? MDB_SUCCESS : ENOMEM;
+}
+
+/* a batch has the others */
+static int measurement_as_document(source *s, uint32_t row, item *to) { documents *d = (documents *)s; return find_measurement(d->buckets, row, to, d->made); }
 
 /* ---- one batch --------------------------------------------------------------------------------------------- */
 
@@ -468,6 +483,12 @@ int begin_portion(portion *p, const inquiry *asked, arena **all) {
     if (!(p->above = allot(all, sizeof(portion)))) return 0;
     memset(p->above, 0, sizeof(portion));
     if (!begin_portion(p->above, asked->above, all) || !(p->unwound = unwound_of(&asked->unwinding, all))) return 0;
+  } else if (asked->series) {
+    if (!(p->own.buckets = buckets_of(asked->series, asked->fields, asked->deciding, all))) return 0;
+    p->own.source.document = measurement_as_document;
+    p->own.made = &p->made;
+    p->own.makes = asked->whole;
+    for (uint32_t i = asked->n_fields; i < asked->n_columns; i++) p->own.makes |= asked->needs[i] == OF_FIRSTS;
   } else if (!(p->own.gathering = gathering_of(asked->fields, asked->deciding, all))) return 0;
   if (asked->formula && !(p->desk = desk_of(asked->formula, all))) return 0;
   if (!(p->closed = allot(all, asked->n_gates * sizeof(size_t)))) return 0;
@@ -479,6 +500,11 @@ int begin_portion(portion *p, const inquiry *asked, arena **all) {
 }
 
 documents *documents_of(portion *p) { while (p->above) p = p->above; return &p->own; }
+
+size_t so_many_buckets(const portion *p) {
+  while (p->above) p = p->above;
+  return p->own.buckets ? so_many_opened(p->own.buckets) : 0;
+}
 
 size_t so_many_through(const portion *p, const inquiry *level, uint32_t gates) {
   while (p && p->asked != level) p = p->above;

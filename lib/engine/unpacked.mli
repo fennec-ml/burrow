@@ -32,6 +32,10 @@ val raw : _ Catalog.work -> Kind.series -> ?collation:Query.Collation.t -> Raw.t
 val batches : _ Catalog.work -> t -> ?only:string list -> Raw.t list Seq.t -> Raw.t list Seq.t
 (** Of these buckets all that match, with these of their fields, in no order. Each batch is gone when the next one comes. *)
 
+val for_calculating : t -> ?only:string list -> unit -> Buckets.t
+(** For a calculation that has the selector of the query as its test, and to which the buckets come.
+    @param only these fields has a measurement that it asks OCaml about, and those of the selector *)
+
 val count : _ Catalog.work -> t -> most:int -> Raw.t list Seq.t -> int
 (** How many match, and no further than [most]. *)
 

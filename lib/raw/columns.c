@@ -1,5 +1,7 @@
 /* Documents that are alike as columns, and back again. */
 
+#include "columns.h"
+
 #include <caml/alloc.h>
 #include <caml/fail.h>
 #include <caml/memory.h>
@@ -227,6 +229,23 @@ static int put_documents(area *a, uint32_t rows, value test, uint32_t *found) {
     items[(*found)++] = (item){ { 0, NULL }, { doc.size, (void *)start }, passed == YES };
   }
   for (uint32_t i = 0; i < *found; i++) a->items[i].document.mv_data = a->documents.at + (size_t)a->items[i].document.mv_data;
+  return 1;
+}
+
+int unpack_documents(arena **all, raw columns, const shape *as, uint32_t from, uint32_t rows, raw *to) {
+  area a = { { NULL, 0, 0 }, NULL, NULL, 0, 0, 0 };
+  buffer *b = &a.documents;
+  int done = open_sources(&a, columns.at, columns.at + columns.size, as->common, as->name, as->only);
+  for (uint32_t i = 0; done && i < a.count; i++) for (uint32_t row = 0; row < from; row++) column_next(&a.sources[i].values);
+  for (uint32_t row = 0; done && row < rows; row++) {
+    const size_t start = b->size;
+    done = put_document(&a);
+    to[row] = (raw){ NULL, (uint32_t)(b->size - start), DOCUMENT };
+  }
+  bytes at = done && rows > 0 ? keep(all, b->at, b->size) : NULL;
+  forget_area(&a);
+  if (!done || (rows > 0 && !at)) return 0;
+  for (uint32_t row = 0; row < rows; at += to[row++].size) to[row].at = at;
   return 1;
 }
 
