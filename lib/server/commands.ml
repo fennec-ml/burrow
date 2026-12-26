@@ -209,3 +209,7 @@ let known =
 
 let find name = Named.find_opt known name
 let all () = List.sort_uniq by_name (List.of_seq (Named.to_seq_values known))
+
+let%test_unit "every command says who may give it" =
+  let without = List.filter (fun (c : t) -> c.name <> "explain" && not (List.mem_assoc c.name Access.rules)) (all ()) in
+  Hunt_unit.check_eq "none is without a rule" ~show:(String.concat " ") ~expected:[] ~got:(List.map (fun (c : t) -> c.name) without)

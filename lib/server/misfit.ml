@@ -276,3 +276,33 @@ let info ?collation ~rule doc =
         ("details", error 4994600 ("Cannot generate validation error details: no annotation found for expression " ^ Message.value clause)) ]
   in
   Bson.Document (("failingDocumentId", Option.value ~default:Bson.Null (Bson.get doc "_id")) :: why)
+
+let%fixture no () = Bson.bool false
+
+let%fixture get path answer =
+  let step v name = match (v, int_of_string_opt name) with Bson.Array l, Some n -> List.nth_opt l n | v, _ -> Bson.get v name in
+  Option.value ~default:Bson.Null (List.fold_left (fun v name -> Option.bind v (fun v -> step v name)) (Some answer) (String.split_on_char '.' path))
+
+let%test_unit "why a document does not fit its schema" =
+  let told schema doc = info ~rule:(Bson.doc [ ("$jsonSchema", Bson.doc schema) ]) (Bson.doc doc) |> get "details.schemaRulesNotSatisfied" in
+  let same what expected got = Hunt_unit.check_eq what ~show:Bson.to_string ~expected ~got and text = Bson.doc [ ("bsonType", Bson.str "string") ] in
+  let number v = Bson.array [ Bson.doc [ ("operatorName", Bson.str "bsonType"); ("specifiedAs", text); ("reason", Bson.str "type did not match"); ("consideredValue", Bson.int v); ("consideredType", Bson.str "int") ] ] in
+  let others = [ ("properties", Bson.doc [ ("n", Bson.doc []) ]); ("patternProperties", Bson.doc [ ("^x", Bson.doc []) ]) ] in
+  same "the first of the others"
+    (Bson.array [ Bson.doc [ ("operatorName", Bson.str "additionalProperties"); ("title", Bson.str "a name"); ("reason", Bson.str "at least one additional property did not match the subschema");
+             ("failingProperty", Bson.str "b"); ("details", number 2) ] ])
+    (told (others @ [ ("additionalProperties", Bson.doc [ ("title", Bson.str "a name"); ("bsonType", Bson.str "string") ]) ])
+       [ ("n", Bson.int 1); ("x1", Bson.int 1); ("a", Bson.str "a"); ("b", Bson.int 2); ("c", Bson.int 3) ]);
+  same "all of the others"
+    (Bson.array [ Bson.doc [ ("operatorName", Bson.str "additionalProperties"); ("specifiedAs", Bson.doc [ ("additionalProperties", no ()) ]); ("additionalProperties", Bson.array [ Bson.str "a"; Bson.str "b" ]) ] ])
+    (told (others @ [ ("additionalProperties", no ()) ]) [ ("n", Bson.int 1); ("x1", Bson.int 1); ("a", Bson.str "a"); ("b", Bson.int 2) ]);
+  let field rules = [ ("properties", Bson.doc [ ("a", Bson.doc rules) ]) ] in
+  same "each with a schema of its own" (Bson.array [ Bson.doc [ ("operatorName", Bson.str "items"); ("details", Bson.array [ Bson.doc [ ("itemIndex", Int64 1L); ("details", number 5) ] ]) ] ])
+    (get "0.propertiesNotSatisfied.0.details" (told (field [ ("items", Bson.array [ text; text; text ]) ]) [ ("a", Bson.array [ Bson.str "x"; Bson.int 5 ]) ]));
+  let rules = function Bson.Array l -> List.map (get "operatorName") l | _ -> [] in
+  let broken kind =
+    let several = field [ ("bsonType", Bson.str kind); ("enum", Bson.array [ Bson.int 1 ]); ("minimum", Bson.int 9); ("multipleOf", Bson.int 2) ] in
+    rules (get "0.propertiesNotSatisfied.0.details" (told several [ ("a", Bson.int 5) ]))
+  in
+  same "in this order" (Bson.array [ Bson.str "multipleOf"; Bson.str "minimum"; Bson.str "enum" ]) (Bson.array (broken "int"));
+  same "a text has no minimum" (Bson.array [ Bson.str "enum"; Bson.str "bsonType" ]) (Bson.array (broken "string"))

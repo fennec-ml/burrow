@@ -31,25 +31,3 @@ let%test_unit "any document, and what is left of it when some bytes are others" 
       judged (String.sub encoded 0 (Random.int (String.length encoded)))
   done;
   check "many are kept" (!kept > 5_000)
-
-let all_that_is_usual : (string * Bson.t) list =
-  [ ("a", Int 1); ("b", Int64 5L); ("c", Float 1.5); ("d", String "Köln"); ("e", Bool true); ("f", Null); ("g", Date 5L); ("h", Object_id (String.make 24 'a'));
-    ("i", Decimal128 "9999999999999999999999999999999999"); ("j", Decimal128 "-1.50"); ("k", Array (List.init 120 (fun n -> Bson.Int n))); ("l", d [ ("m", Array []); ("n", d []) ]);
-    ("o", Binary { subtype = 0; data = "\000\001" }); ("p", Timestamp { t = 1; i = 1 }); ("q", d [ ("r", Timestamp { t = 0; i = 0 }) ]); ("s", Min_key); ("t", Code "f()") ]
-
-let%test_unit "whose bytes can stay" =
-  let id = ("_id", Bson.Int 7) in
-  let in_front = Codec.encode (d (id :: all_that_is_usual)) in
-  check "it is the same string" (Sent.arranged in_front == in_front);
-  check "the _id comes to the front" (Sent.arranged (Codec.encode (d (all_that_is_usual @ [ id ]))) = in_front);
-  let goes what fields = check what (Sent.arranged (Codec.encode (d fields)) = "") in
-  goes "without one" all_that_is_usual;
-  goes "with two" [ id; ("a", Int 1); id ];
-  goes "with a time that is not known yet" [ id; ("at", Timestamp { t = 0; i = 0 }) ]
-
-(* the elements of an array have their places for names, but nobody makes sure of that *)
-let%test_unit "an array with other names" =
-  let encoded = Codec.encode (d [ ("_id", Bson.Int 1); ("a", Array [ Int 5; Int 6 ]) ]) in
-  let other = String.concat "9" (String.split_on_char '1' encoded) in
-  check "is not the same" (encoded <> other);
-  check "it is written anew" (Sent.arranged other = "" && Sent.end_of other 0 = 0 && Sent.arranged encoded = encoded)

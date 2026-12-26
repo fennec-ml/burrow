@@ -233,6 +233,104 @@ let plain ?(vars = Vars.none) ?filters:(specs = []) ?verbatim (update : Bson.t) 
 
 let compile ?vars ?filters ?verbatim update = whole (); plain ?vars ?filters ?verbatim update
 
+let%fixture refused what code f = Hunt_unit.check_raises what (function Refused.Refused (c, _) -> c = code | _ -> false) f
+let%fixture one () = Bson.int 1
+let%fixture path n = String.concat "." (List.init n (fun _ -> "a"))
+
+(* what takes so many of something, and what it says to one more *)
+let%fixture up_to most code what f =
+  ignore (f most);
+  refused (Printf.sprintf "%s: %d" what (most + 1)) code (fun () -> f (most + 1))
+
+let%test_unit "the names of a path" =
+  up_to 180 5729100 "selector" (fun n -> Matcher.compile (Bson.doc [ (path n, one ()) ]));
+  up_to 200 15 "sort" (fun n -> Sorter.compile (Bson.doc [ (path n, one ()) ]));
+  up_to 200 15 "projection" (fun n -> Projection.compile (Bson.doc [ (path n, one ()) ]));
+  up_to 100 15 "projection below another" (fun n -> Projection.compile (Bson.doc [ (path 100, Bson.doc [ (path n, one ()) ]) ]));
+  up_to 199 15 "expression" (fun n -> Expr.compile (Bson.str ("$" ^ path n)));
+  up_to 199 15 "of a variable" (fun n -> Expr.compile (Bson.str ("$$ROOT." ^ path n)));
+  up_to 255 10396001 "update" (fun n -> compile (Bson.doc [ ("$set", Bson.doc [ (path n, one ()) ]) ]));
+  up_to 255 10396001 "a sort in an update" (fun n ->
+      compile (Bson.doc [ ("$push", Bson.doc [ ("l", Bson.doc [ ("$each", Bson.array []); ("$sort", Bson.doc [ (path n, one ()) ]) ]) ]) ]));
+  up_to 255 10396001 "index" (fun n -> Key.spec ~name:"i" (Bson.doc [ (path n, one ()) ]))
+
+let%fixture name k = Printf.sprintf "f%d" k
+let%fixture numbers n f = List.init n (fun k -> (name k, f k))
+let%fixture check_doc what expected got = Hunt_unit.check_eq what ~show:Bson.to_string ~equal:Bson.same ~expected ~got
+
+(* a few and many, on both sides of where a table is made *)
+let%fixture sizes = [ 1; 15; 16; 17; 40; 600 ]
+
+let%fixture each f = List.iter (fun n -> f n (Printf.sprintf " (%d)" n)) sizes
+
+let%test_unit "an update" =
+  let update u doc = apply (compile (Bson.doc u)) doc in
+  each (fun n what ->
+      check_doc ("$inc" ^ what) (Bson.doc (numbers n (fun k -> Bson.int (k + 1)))) (update [ ("$inc", Bson.doc (List.rev (numbers n (fun _ -> Bson.int 1)))) ] (Bson.doc (numbers n Bson.int)));
+      check_doc ("$unset" ^ what) (Bson.doc [ ("z", Bson.int 0) ]) (update [ ("$unset", Bson.doc (numbers n (fun _ -> Bson.int 1))) ] (Bson.doc (numbers n Bson.int @ [ ("z", Bson.int 0) ])));
+      (* what is new comes in the order of its names, and of its numbers *)
+      let set = update [ ("$set", Bson.doc (List.rev (numbers n Bson.int))) ] (Bson.doc [ ("z", Bson.int 0) ]) in
+      let in_order = List.sort (fun (a, _) (b, _) -> compare (String.length a, a) (String.length b, b)) (numbers n Bson.int) in
+      Hunt_unit.check_eq ("$set" ^ what) ~show:string_of_int ~expected:(n + 1) ~got:(List.length (Bson.fields set));
+      List.iter (fun (name, v) -> Hunt_unit.check (name ^ what) (Bson.get set name = Some v)) in_order;
+      let few = update [ ("$set", Bson.doc [ ("b", Bson.int 2); ("a", Bson.int 1) ]) ] (Bson.doc []) in
+      check_doc "two of them" (Bson.doc [ ("a", Bson.int 1); ("b", Bson.int 2) ]) few;
+      let nested = update [ ("$set", Bson.doc (List.map (fun (name, v) -> ("o." ^ name, v)) (numbers n Bson.int))) ] (Bson.doc [ ("o", Bson.doc [ ("f0", Bson.int 7) ]) ]) in
+      Hunt_unit.check ("inside of another" ^ what) (List.length (Bson.fields (Option.get (Bson.get nested "o"))) = n))
+
+let%test_unit "names that are changed [budget 400ms: documents of up to thousands of names]" =
+  let rename names doc = apply (compile (Bson.doc [ ("$rename", Bson.doc (List.map (fun (name, into) -> (name, Bson.str into)) names)) ])) doc in
+  let renamed n = List.init n (fun k -> (name k, "g" ^ name k)) in
+  let within place = List.map (fun (name, into) -> (place ^ name, place ^ into)) in
+  let same what names doc = check_doc what (Bson.doc (List.sort compare (List.map (fun (name, v) -> ("g" ^ name, v)) doc))) (rename (renamed names) (Bson.doc doc)) in
+  each (fun n what ->
+      let doc = numbers n Bson.int in
+      same ("each" ^ what) (n + 3) doc;
+      let inside doc = Bson.doc [ ("o", Bson.doc [ ("p", doc) ]) ] in
+      check_doc ("inside of others" ^ what) (inside (rename (renamed n) (Bson.doc doc))) (rename (within "o.p." (renamed n)) (inside (Bson.doc doc)));
+      Hunt_unit.check_raises ("in an array" ^ what) (function Refused.Refused (2, _) -> true | _ -> false) (fun () ->
+          rename (renamed n @ [ ("l.0", "y") ]) (Bson.doc (doc @ [ ("l", Bson.array [ Bson.int 1 ]) ]))));
+  let n = 20_000 and before = Sys.time () in
+  same "very many" n (numbers n Bson.int);
+  ignore (rename (within "o." (renamed n)) (Bson.doc [ ("o", Bson.doc (numbers n Bson.int)) ]));
+  let whole = Bson.doc (("_id", Bson.int 1) :: numbers n Bson.int) in
+  let empty = Bson.doc (("_id", Bson.int 1) :: numbers n (fun _ -> Bson.Null)) in
+  check_doc "and so is a whole document, with its _id" whole (apply (compile (Bson.doc [ ("$set", whole) ])) empty);
+  Hunt_unit.check "are done in a moment" (Sys.time () -. before < 2.)
+
+let%test_unit "paths that meet are refused, among many as among two" =
+  let refused fields = Hunt_unit.check_raises "refused" (function Refused.Refused (40, _) -> true | _ -> false) (fun () -> compile (Bson.doc [ ("$set", Bson.doc fields) ])) in
+  each (fun n _ ->
+      refused (numbers n Bson.int @ [ ("f0.x", Bson.int 1) ]);
+      refused (("f0.x", Bson.int 1) :: numbers n Bson.int))
+
+let%test_unit "an update of several stages: a field that one takes away and another one sets keeps its place" =
+  let stage fields = Bson.doc [ ("$set", Bson.doc fields) ] and gone = Bson.str "$$REMOVE" in
+  let run stages doc = apply (compile (Bson.array stages)) doc in
+  let doc = Bson.doc [ ("_id", Bson.int 1); ("o", Bson.doc [ ("x", Bson.int 1); ("y", Bson.int 2) ]); ("l", Bson.array [ Bson.doc [ ("x", Bson.int 1); ("y", Bson.int 2) ] ]) ] in
+  check_doc "taken away inside, and set again" (Bson.doc [ ("_id", Bson.int 1); ("o", Bson.doc [ ("x", Bson.int 5); ("y", Bson.int 2) ]); ("l", Bson.array [ Bson.doc [ ("y", Bson.int 2) ] ]); ("n", Null) ])
+    (run [ stage [ ("o.x", gone); ("l.x", gone) ]; stage [ ("n", Bson.doc [ ("$ifNull", Bson.array [ Bson.str "$o.x"; Null ]) ]) ]; stage [ ("o.x", Bson.int 5) ] ] doc);
+  check_doc "and not set again" (Bson.doc [ ("_id", Bson.int 1); ("o", Bson.doc [ ("y", Bson.int 2) ]); ("l", Bson.array [ Bson.doc [ ("x", Bson.int 1); ("y", Bson.int 3) ] ]) ])
+    (run [ stage [ ("o.x", gone) ]; stage [ ("l.y", Bson.int 3); ("o.z", gone) ]; stage [ ("o.w", gone) ] ] doc)
+
+let%test_unit "values and conditions" =
+  let matches q doc = Matcher.matches (Matcher.compile (Bson.doc q)) doc and update u doc = apply (compile (Bson.doc u)) doc in
+  each (fun n what ->
+      let some = List.init n (fun k -> Bson.int (2 * k)) in
+      let half = Bson.doc [ ("l", Bson.array (List.filteri (fun k _ -> k mod 2 = 0) some)) ] in
+      let added = update [ ("$addToSet", Bson.doc [ ("l", Bson.doc [ ("$each", Bson.array (some @ some)) ]) ]) ] half in
+      let all = Option.get (Bson.get_list added "l") in
+      Hunt_unit.check ("$addToSet" ^ what) (List.sort Bson.compare all = some);
+      check_doc ("$pullAll" ^ what) (Bson.doc [ ("l", Bson.array [ Bson.float 1. ]) ])
+        (update [ ("$pullAll", Bson.doc [ ("l", Bson.array some) ]) ] (Bson.doc [ ("l", Bson.array (some @ [ Bson.float 1. ] @ List.map (fun v -> Bson.float (Option.get (Bson.as_float v))) some)) ]));
+      let either = [ ("$or", Bson.array (List.map (fun v -> Bson.doc [ ("a", v) ]) some)) ] in
+      List.iter (fun (v, expected) -> Hunt_unit.check_eq ("$or" ^ what) ~show:string_of_bool ~expected ~got:(matches either (Bson.doc [ ("a", v) ])))
+        [ (Bson.int 0, true); (List.nth some (n - 1), true); (Bson.float 0., true); (Bson.int 1, false); (Bson.array [ Bson.int 3; Bson.int 0 ], true); (Null, false) ];
+      let conditions doc = [ ("$and", Bson.array (List.map (fun (name, v) -> Bson.doc [ (name, v) ]) doc)) ] in
+      Hunt_unit.check ("all of them hold" ^ what) (matches (conditions (numbers n Bson.int)) (Bson.doc (numbers n Bson.int)));
+      Hunt_unit.check ("the last does not" ^ what) (not (matches (conditions (numbers n Bson.int)) (Bson.doc (numbers (n - 1) Bson.int))));
+      Hunt_unit.check ("one of them" ^ what) (matches [ ("$or", Bson.array (List.map (fun (name, v) -> Bson.doc [ (name, v) ]) (numbers n Bson.int))) ] (Bson.doc [ (name (n - 1), Bson.int (n - 1)) ])))
+
 (* ---- a new document ------------------------------------------------------------------------------------------ *)
 
 (* What a selector says that a document has. *)

@@ -226,7 +226,3 @@ let%test_unit "what a $merge needs is what it does" =
       needs [ "insert" ] (s "fail", "insert");
       List.iter (fun matched -> needs [ "insert"; "update" ] (matched, "insert")) [ s "replace"; s "merge"; s "keepExisting"; stages ];
       List.iter (fun matched -> needs [ "update" ] (matched, "discard")) [ s "replace"; s "merge"; stages ])
-
-let%test_unit "every command says who may give it" =
-  let without = List.filter (fun (c : Commands.t) -> c.name <> "explain" && not (List.mem_assoc c.name Access.rules)) (Commands.all ()) in
-  check_eq "none is without a rule" ~show:(String.concat " ") ~expected:[] ~got:(List.map (fun (c : Commands.t) -> c.name) without)

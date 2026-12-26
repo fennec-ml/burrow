@@ -37,3 +37,16 @@ let encode_made doc =
   | s -> check_made (String.length s); s
   | exception Refused.Refused (15, _) -> Refused.refuse 15 "cannot convert document to BSON because it exceeds the limit of %d levels of nesting" Codec.deepest
   | exception Refused.Refused (10334, _) -> made_too_large Codec.most_bytes
+
+let%fixture refused what code f = Hunt_unit.check_raises what (function Refused.Refused (c, _) -> c = code | _ -> false) f
+let%fixture one () = Bson.int 1
+
+(* a document of so many levels, itself included *)
+let%fixture levels n = List.fold_left (fun d _ -> Bson.doc [ ("a", d) ]) (Bson.doc [ ("x", one ()) ]) (List.init (n - 1) Fun.id)
+
+let%test_unit "the levels and the bytes of what is computed" =
+  ignore (encode_made (levels 200));
+  refused "201 levels" 15 (fun () -> encode_made (levels 201));
+  let of_size n = Bson.doc [ ("t", Bson.str (String.make (n - 13) 'x')) ] in
+  Hunt_unit.check_eq "16 KB more than a document that is kept" ~show:string_of_int ~expected:16793600 ~got:(String.length (encode_made (of_size 16793600)));
+  refused "one byte more" 10334 (fun () -> encode_made (of_size 16793601))

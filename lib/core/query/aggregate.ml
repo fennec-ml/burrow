@@ -343,6 +343,67 @@ let compile ?(vars = Vars.none) ?(indexes = []) ?(from = "") ?(view = []) ?(behi
   { stages = told stages; output; scored; leaves = Scored.is_beside known; again; beside = Scored.are_there place.known; asked = None;
     taken = Atomic.make false; anew }
 
+let%fixture of_json text = Ejson.of_string text
+let%fixture score = {|{"$meta": "textScore"}|}
+
+let%fixture refused_of_scores code stages =
+  Hunt_unit.check_raises (string_of_int code) (function Refused.Refused (n, _) -> n = code | _ -> false) (fun () -> compile (List.map of_json stages))
+
+let%test_unit "where there is no score" =
+  let sort = Printf.sprintf {|{"$sort": {"s": %s}}|} score and text = {|{"$match": {"$text": {"$search": "tea"}}}|} in
+  refused_of_scores 40218 [ sort ];
+  refused_of_scores 40218 [ Printf.sprintf {|{"$project": {"s": %s}}|} score ];
+  refused_of_scores 40218 [ text; Printf.sprintf {|{"$match": {"$expr": {"$gt": [%s, 1]}}}|} score ];
+  refused_of_scores 40218 [ text; Printf.sprintf {|{"$lookup": {"from": "b", "as": "l", "pipeline": [%s]}}|} sort ];
+  refused_of_scores 40218 [ Printf.sprintf {|{"$facet": {"a": [%s]}}|} text ];
+  refused_of_scores 17313 [ {|{"$limit": 1}|}; text ];
+  refused_of_scores 17313 [ {|{"$match": {"x": 1}}|}; text ]
+
+let%fixture refused what code f = Hunt_unit.check_raises what (function Refused.Refused (c, _) -> c = code | _ -> false) f
+let%fixture one_of_limits () = Bson.int 1
+
+(* a document of so many levels, itself included *)
+let%fixture levels n = List.fold_left (fun d _ -> Bson.doc [ ("a", d) ]) (Bson.doc [ ("x", one_of_limits ()) ]) (List.init (n - 1) Fun.id)
+
+(* what takes so many of something, and what it says to one more *)
+let%fixture up_to most code what f =
+  ignore (f most);
+  refused (Printf.sprintf "%s: %d" what (most + 1)) code (fun () -> f (most + 1))
+
+let%test_unit "the levels of what is asked" =
+  let around n v = List.fold_left (fun v _ -> Bson.doc [ ("$nor", Bson.array [ v ]) ]) v (List.init n Fun.id) in
+  up_to 99 15 "selector" (fun n -> Matcher.compile (around n (levels 1)));
+  up_to 200 15 "projection" (fun n -> Projection.compile (levels n));
+  up_to 197 15 "pipeline" (fun n -> compile [ Bson.doc [ ("$match", Bson.doc [ ("a", levels n) ]) ] ])
+
+let%test_unit "the pipelines of a pipeline" =
+  let within n = List.fold_left (fun l _ -> [ Bson.doc [ ("$unionWith", Bson.doc [ ("coll", Bson.str "c"); ("pipeline", Bson.array l) ]) ] ]) [] (List.init n Fun.id) in
+  up_to 20 232 "one in the other" (fun n -> compile (within n));
+  let stages n = List.init n (fun _ -> Bson.doc [ ("$set", Bson.doc [ ("a", one_of_limits ()) ]) ]) in
+  up_to 1000 7749501 "stages" (fun n -> compile (stages n));
+  up_to 1000 7749501 "stages of a $facet" (fun n -> compile [ Bson.doc [ ("$facet", Bson.doc [ ("f", Bson.array (stages n)) ]) ] ]);
+  up_to 1000 7749501 "of an update" (fun n -> Modifier.compile (Bson.array (stages n)))
+
+(* Of so many parts each takes a moment only, and all of them together much longer than anyone is to wait. *)
+let%fixture n = 10_000
+
+let%fixture name k = Printf.sprintf "f%d" k
+
+(* a few and many, on both sides of where a table is made *)
+let%fixture sizes = [ 1; 15; 16; 17; 40; 600 ]
+
+let%fixture each f = List.iter (fun n -> f n (Printf.sprintf " (%d)" n)) sizes
+
+let%test_unit "the outputs of a window" =
+  let refused paths =
+    let output = Bson.doc (List.map (fun path -> (path, Bson.doc [ ("$sum", Bson.int 1) ])) paths) in
+    match compile [ Bson.doc [ ("$setWindowFields", Bson.doc [ ("output", output) ]) ] ] with _ -> false | exception Refused.Refused (6307900, _) -> true
+  in
+  each (fun n what ->
+      let paths = List.init n (fun k -> name k ^ ".a") in
+      Hunt_unit.check ("beside each other" ^ what) (not (refused (paths @ [ "f0.b"; "f0.ab"; "f" ])));
+      List.iter (fun one -> Hunt_unit.check (one ^ what) (refused (paths @ [ one ]) && refused (one :: paths))) [ "f0"; "f0.a.b"; "f0.a" ])
+
 let with_stages t stages = { t with stages; anew = None }
 
 let part ?asked ?after ~(vars : Vars.t) stages =
@@ -369,6 +430,373 @@ let run ?most ?(host = nobody) ?into t docs =
     match through t.stages with docs -> give_back (); docs | exception e -> give_back (); raise e)
   | Some read -> through (read ())
 
+let%fixture l docs = Bson.Array docs
+let%fixture run_of_fusions ?host stages docs = run ?host (compile stages) (List.to_seq docs)
+let%fixture below state n = Random.State.int state n
+let%fixture one state l = List.nth l (below state (List.length l))
+let%fixture maybe state part = Random.State.float state 1. < part
+let%fixture some state part stage = if maybe state part then [ stage () ] else []
+let%fixture meta name = Bson.doc [ ("$meta", Bson.str name) ]
+
+let%fixture docs state =
+  let value most = if maybe state 0.5 then Bson.int (below state most - 2) else Bson.Float (float_of_int (below state (2 * most)) /. 2.) in
+  let field name most = if maybe state 0.15 then [] else [ (name, value most) ] in
+  List.init (below state 40) (fun n -> Bson.doc ((("_id", Bson.int n) :: field "a" 6) @ field "b" 30))
+
+let%fixture selecting state = Bson.doc [ ("$match", Bson.doc [ ("b", Bson.doc [ ("$gt", Bson.int (below state 15)) ]) ]) ]
+let%fixture limiting state () = Bson.doc [ ("$limit", Bson.int (1 + below state 20)) ]
+
+(* ---- added up here ------------------------------------------------------------------------------------------ *)
+let%fixture number_of_fusions v = Option.value ~default:0. (Option.bind v Bson.as_float)
+
+(* What each document that one of the pipelines finds is worth there. *)
+let%fixture places field docs =
+  let place (found, before, rank) (n, doc) =
+    let key = Option.value ~default:Bson.Null (Bson.get doc field) in
+    let rank = if Option.fold ~none:false ~some:(fun before -> Bson.compare before key = 0) before then rank else n + 1 in
+    ((Bson.field "_id" (Bson.fields doc) |> Option.get, 1. /. float_of_int (60 + rank)) :: found, Some key, rank)
+  in
+  let found, _, _ = List.fold_left place ([], None, 0) (List.mapi (fun n doc -> (n, doc)) docs) in
+  found
+
+(* The best first, and those with the same by their _id. *)
+let%fixture together_of_fusions parts =
+  let worth id part = List.fold_left (fun best (other, v) -> if other = id then Float.max best v else best) 0. part in
+  let ids = List.sort_uniq Bson.compare (List.concat_map (List.map fst) parts) in
+  let all = List.map (fun id -> (id, List.fold_left (fun sum part -> sum +. worth id part) 0. parts)) ids in
+  List.stable_sort (fun (_, a) (_, b) -> Float.compare b a) (List.map (fun (id, v) -> (id, Float.round (v *. 1e9))) all)
+
+let%fixture agree what expected got =
+  let show l = String.concat " " (List.map (fun (id, v) -> Printf.sprintf "%s:%.0f" (Bson.to_string id) v) l) in
+  let got = List.map (fun doc -> (Option.get (Bson.get doc "_id"), Float.round (number_of_fusions (Bson.get doc "s") *. 1e9))) got in
+  (* those that are the same but for the last bits come in any order *)
+  let by_id = List.sort (fun (a, _) (b, _) -> Bson.compare a b) in
+  Hunt_unit.check_eq what ~show ~expected:(by_id expected) ~got:(by_id got);
+  Hunt_unit.check (what ^ ", the best first") (List.map snd expected = List.map snd got)
+
+let%fixture see () = Bson.doc [ ("$project", Bson.doc [ ("s", meta "score") ]) ]
+let%fixture names state = List.filteri (fun n _ -> n <= below state 4) [ "a"; "Z"; "b"; "_c" ]
+let%fixture in_order parts = List.map snd (List.sort (fun (a, _) (b, _) -> String.compare a b) parts)
+let%fixture weights state names = List.map (fun name -> (name, one state [ 1.; 2.; 0.5; 0. ])) names
+
+let%prop "$rankFusion adds up the places" = fun (seed : int) ->
+  let state = Random.State.make [| seed |] in
+  let docs = docs state and names = names state in
+  let weights = weights state names in
+  let pipeline name =
+    let field = one state [ "a"; "b"; "_id" ] in
+    let sort () = Bson.doc [ ("$sort", Bson.doc [ (field, Bson.int (one state [ 1; -1 ])) ]) ] in
+    (name, field, some state 0.5 (fun () -> selecting state) @ [ sort () ] @ some state 0.6 (limiting state))
+  in
+  let pipelines = List.map pipeline names in
+  let part (name, field, stages) = (name, List.map (fun (id, v) -> (id, v *. List.assoc name weights)) (places field (run_of_fusions stages docs))) in
+  let input = Bson.doc [ ("pipelines", Bson.doc (List.map (fun (name, _, stages) -> (name, l stages)) pipelines)) ] in
+  let combination = Bson.doc [ ("weights", Bson.doc (List.map (fun (name, w) -> (name, Bson.Float w)) weights)) ] in
+  let got = run_of_fusions [ Bson.doc [ ("$rankFusion", Bson.doc [ ("input", input); ("combination", combination) ]) ]; see () ] docs in
+  agree "ranks" (together_of_fusions (in_order (List.map part pipelines))) got;
+  true
+
+let%fixture scaled values =
+  let least = List.fold_left Float.min infinity values and most = List.fold_left Float.max neg_infinity values in
+  fun v -> if least = most then 0. else (v -. least) /. (most -. least)
+
+let%fixture normal how weight found =
+  let weighed (id, v) = (id, v *. weight) in
+  match how with
+  | "sigmoid" -> List.map (fun (id, v) -> weighed (id, 1. /. (1. +. exp (-.v)))) found
+  | "minMaxScaler" -> let found = List.map weighed found in let scale = scaled (List.map snd found) in List.map (fun (id, v) -> (id, scale v)) found
+  | _ -> List.map weighed found
+
+let%prop "$scoreFusion adds up the scores" = fun (seed : int) ->
+  let state = Random.State.make [| seed |] in
+  let docs = docs state and names = names state and how = one state [ "none"; "sigmoid"; "minMaxScaler" ] in
+  let weights = weights state names in
+  let score () =
+    let e = Bson.doc [ ("$ifNull", l [ Bson.str (one state [ "$a"; "$b"; "$_id" ]); Bson.int 0 ]) ] in
+    Bson.doc [ ("$score", Bson.doc [ ("score", e); ("normalization", Bson.str (one state [ "none"; "sigmoid"; "minMaxScaler" ])); ("weight", Float (one state [ 1.; 0.5 ])) ]) ]
+  in
+  let best_first = Bson.doc [ ("$sort", Bson.doc [ ("s", meta "score"); ("_id", Bson.int 1) ]) ] in
+  let pipeline name = (name, some state 0.5 (fun () -> selecting state) @ [ score () ] @ if maybe state 0.5 then best_first :: [ limiting state () ] else []) in
+  let pipelines = List.map pipeline names in
+  let part (name, stages) =
+    let found = List.map (fun doc -> (Option.get (Bson.get doc "_id"), number_of_fusions (Bson.get doc "s"))) (run_of_fusions (stages @ [ see () ]) docs) in
+    (name, normal how (List.assoc name weights) found)
+  in
+  let input = Bson.doc [ ("pipelines", Bson.doc (List.map (fun (name, stages) -> (name, l stages)) pipelines)); ("normalization", Bson.str how) ] in
+  let combination = Bson.doc [ ("weights", Bson.doc (List.map (fun (name, w) -> (name, Bson.Float w)) weights)) ] in
+  let got = run_of_fusions [ Bson.doc [ ("$scoreFusion", Bson.doc [ ("input", input); ("combination", combination) ]) ]; see () ] docs in
+  let many = float_of_int (List.length names) in
+  let average = List.map (fun (id, v) -> (id, v /. many)) in
+  agree ("scores, " ^ how) (together_of_fusions (List.map average (in_order (List.map part pipelines)))) got;
+  true
+
+(* ---- beside a document ---------------------------------------------------------------------------------------- *)
+let%fixture rec is_clean : Bson.t -> bool = function
+  | Document fields -> List.for_all (fun (name, v) -> name <> Scored.field && is_clean v) fields
+  | Array l -> List.for_all is_clean l
+  | _ -> true
+
+(* Stages of all kinds, some of which give a score and some of which ask for one. *)
+let%fixture rec stages state depth =
+  let score () = Bson.doc [ ("$score", Bson.doc [ ("score", Bson.doc [ ("$ifNull", l [ Bson.str "$a"; Bson.int 1 ]) ]); ("scoreDetails", Bool (maybe state 0.5)) ]) ] in
+  let fusion () =
+    let by field up = Bson.doc [ ("$sort", Bson.doc [ (field, Bson.int up) ]) ] in
+    let pipelines = Bson.doc [ ("x", l [ by "a" 1 ]); ("y", l [ by "b" (-1); Bson.doc [ ("$limit", Bson.int 5) ] ]) ] in
+    Bson.doc [ ("$rankFusion", Bson.doc [ ("input", Bson.doc [ ("pipelines", pipelines) ]) ]) ]
+  in
+  let within () = l (stages state (depth + 1)) in
+  let ask () = Bson.doc [ ("$set", Bson.doc [ ("m", meta "score") ]) ] in
+  let stage () =
+    match below state (if depth > 1 then 12 else 16) with
+    | 0 -> score ()
+    | 1 -> ask ()
+    | 2 -> Bson.doc [ ("$replaceWith", Bson.doc [ ("_id", Bson.str "$_id"); ("a", Bson.str "$a"); ("r", Bson.str "$$ROOT") ]) ]
+    | 3 -> Bson.doc [ ("$group", Bson.doc [ ("_id", Bson.str "$a"); ("all", Bson.doc [ ("$push", Bson.str "$$ROOT") ]); ("best", Bson.doc [ ("$max", Bson.str "$$CURRENT") ]) ]) ]
+    | 4 -> Bson.doc [ ("$redact", Bson.str "$$KEEP") ]
+    | 5 -> Bson.doc [ ("$sort", Bson.doc [ ("s", meta "score"); ("a", Bson.int 1) ]) ]
+    | 6 -> Bson.doc [ ("$limit", Bson.int (1 + below state 9)) ]
+    | 7 -> Bson.doc [ ("$setWindowFields", Bson.doc [ ("sortBy", Bson.doc [ ("a", Bson.int 1) ]); ("output", Bson.doc [ ("w", Bson.doc [ ("$push", Bson.str "$$ROOT") ]) ]) ]) ]
+    | 8 -> Bson.doc [ ("$project", Bson.doc [ ("a", Bson.int 1); ("f", Bson.doc [ ("$objectToArray", Bson.str "$$ROOT") ]) ]) ]
+    | 9 -> selecting state
+    | 10 -> Bson.doc [ ("$bucketAuto", Bson.doc [ ("groupBy", Bson.str "$a"); ("buckets", Bson.int 3); ("output", Bson.doc [ ("all", Bson.doc [ ("$push", Bson.str "$$ROOT") ]) ]) ]) ]
+    | 11 -> Bson.doc [ ("$match", Bson.doc [ ("$expr", Bson.doc [ ("$ne", l [ Bson.str "$$ROOT"; Bson.int 5 ]) ]) ]) ]
+    | 12 -> Bson.doc [ ("$facet", Bson.doc [ ("x", within ()); ("y", within ()) ]) ]
+    | 13 -> Bson.doc [ ("$unionWith", Bson.doc [ ("coll", Bson.str "others"); ("pipeline", within ()) ]) ]
+    | 14 -> Bson.doc [ ("$lookup", Bson.doc [ ("from", Bson.str "others"); ("as", Bson.str "j"); ("let", Bson.doc [ ("r", Bson.str "$$ROOT") ]); ("pipeline", within ()) ]) ]
+    | _ -> Bson.doc [ ("$graphLookup", Bson.doc [ ("from", Bson.str "others"); ("as", Bson.str "g"); ("startWith", Bson.str "$a"); ("connectFromField", Bson.str "a"); ("connectToField", Bson.str "b") ]) ]
+  in
+  some state 0.3 (fun () -> if maybe state 0.5 then score () else fusion ()) @ List.init (below state 5) (fun _ -> stage ())
+
+let%test_unit "nobody sees what lies beside a document [budget 800ms: 4,000 pipelines by chance]" =
+  let ran = ref 0 in
+  for seed = 1 to 4000 do
+    let state = Random.State.make [| seed |] in
+    let docs = docs state and host = among (fun _ -> List.to_seq (docs state)) and stages = stages state 0 in
+    match run_of_fusions ~host stages docs with
+    | exception Refused.Refused _ -> ()
+    | found ->
+      incr ran;
+      if not (List.for_all is_clean found) then Hunt_unit.check (Bson.to_string (l stages)) false
+  done;
+  Hunt_unit.check (Printf.sprintf "%d ran" !ran) (!ran > 1000)
+
+(* How often others are asked for by documents with these values, if an index leads to them and each question finds one of so many bytes. *)
+let%fixture asked ?(bytes = 10) ?(value = Bson.int) values =
+  let times = ref 0 in
+  let answer ~vars:_ _ ?asked:_ _ _ (out : Output.writing) =
+    incr times;
+    ignore (out.push (Bson.doc [ ("text", Bson.str (String.make bytes 'x')) ]));
+    out.finish ()
+  in
+  let by_k = Key.of_description (Bson.doc [ ("key", Bson.doc [ ("k", Bson.int 1) ]); ("name", Bson.str "k_1") ]) in
+  let join = Bson.doc [ ("$lookup", Bson.doc [ ("from", Bson.str "others"); ("localField", Bson.str "k"); ("foreignField", Bson.str "k"); ("as", Bson.str "found") ]) ] in
+  let host = { nobody with run = answer; indexes = (fun _ -> [ by_k ]) } in
+  let is_right doc = Bson.get_list doc "found" = Some [ Bson.doc [ ("text", Bson.str (String.make bytes 'x')) ] ] in
+  let into : Output.writing = { push = (fun doc -> Hunt_unit.check "found" (is_right doc); true); finish = ignore } in
+  ignore (run ~host ~into (compile [ join ]) (Seq.map (fun n -> Bson.doc [ ("k", value n) ]) values));
+  !times
+
+let%fixture turns n ~of_ = Seq.init n (fun k -> k mod of_)
+let%fixture is what expected got = Hunt_unit.check_eq what ~show:string_of_int ~expected ~got
+
+let%test_unit "each value once" =
+  is "a few" 10 (asked (turns 1000 ~of_:10));
+  is "each its own" 1000 (asked (turns 1000 ~of_:1000))
+
+let%test_unit "many values find room in the end" =
+  let times = asked (turns 50_000 ~of_:5000) in
+  Hunt_unit.check (Printf.sprintf "%d times, not much more than the first time for each" times) (times < 25_000)
+
+let%test_unit "what is long is not kept [budget 400ms: texts of up to 16 MB]" =
+  is "short enough" 3 (asked ~bytes:100_000 (turns 30 ~of_:3));
+  is "too long" 30 (asked ~bytes:200_000 (turns 30 ~of_:3));
+  let long bytes n = Bson.str (String.make bytes 'x' ^ string_of_int n) in
+  is "asked by what is short enough" 3 (asked ~value:(long 100_000) (turns 30 ~of_:3));
+  is "asked by what is too long" 30 (asked ~value:(long 200_000) (turns 30 ~of_:3));
+  is "or longer than any document" 2 (asked ~value:(Fun.const (Bson.Array [ Bson.int 1; long (Codec.most_bytes + 1) 0; Bson.int 2 ])) (turns 2 ~of_:1))
+
+(* The same text for all of them, which is counted for each. *)
+let%fixture of_a_megabyte () = Bson.str (String.make 1_000_000 'x')
+
+(* How often others are asked for by so many documents, if there are two of them for each [k]. What is found has to be right in any case. *)
+let%fixture times ?(ours = Bson.Null) ~text many stage found =
+  let others = List.init (2 * many) (fun n -> Bson.doc [ ("_id", Bson.int n); ("k", Bson.int (n / 2)); ("text", text) ]) and times = ref 0 in
+  let host = among (fun _ () -> incr times; List.to_seq others ()) in
+  let docs = List.init many (fun k -> Bson.doc [ ("k", Bson.int k); ("ours", ours) ]) in
+  let made = run ~host (compile [ stage ]) (List.to_seq docs) in
+  let is_right k doc = Bson.get_list doc "found" = Some (List.filter (found k) others) in
+  Hunt_unit.check "each has its own" (List.length made = many && List.for_all Fun.id (List.mapi is_right made));
+  !times
+
+let%test_unit "not too much is held at once" =
+  let small = Bson.str "x" and large = (of_a_megabyte ()) in
+  let of_k k other = Bson.get_int other "k" = Some k in
+  let lookup = Bson.doc [ ("$lookup", Bson.doc [ ("from", Bson.str "others"); ("localField", Bson.str "k"); ("foreignField", Bson.str "k"); ("as", Bson.str "found") ]) ] in
+  (* two megabytes for each: 128 of them are asked for again in halves until it is no more than 100 MB, and those after them are fewer from the beginning *)
+  let is_in_parts what n = Hunt_unit.check (Printf.sprintf "%s: %d times" what n) (n >= 7 && n <= 14) in
+  is "found for many" 2 (times ~text:small 200 lookup of_k);
+  is_in_parts "for some of them" (times ~text:large 200 lookup of_k);
+  let from_there = [ ("startWith", Bson.str "$k"); ("connectFromField", Bson.str "none"); ("connectToField", Bson.str "k") ] in
+  let graph = Bson.doc [ ("$graphLookup", Bson.doc (("from", Bson.str "others") :: ("as", Bson.str "found") :: from_there)) ] in
+  is "reached by many" 2 (times ~text:small 200 graph of_k);
+  is_in_parts "by some of them" (times ~text:large 200 graph of_k);
+  let either = Bson.doc [ ("$or", Bson.Array [ Bson.doc [ ("$lt", Bson.Array [ Bson.str "$k"; Bson.int 2 ]) ]; Bson.doc [ ("$eq", Bson.Array [ Bson.str "$k"; Bson.str "$$k" ]) ] ]) ] in
+  let pipeline = Bson.Array [ Bson.doc [ ("$match", Bson.doc [ ("$expr", either) ]) ] ] in
+  let once = Bson.doc [ ("$lookup", Bson.doc [ ("from", Bson.str "others"); ("let", Bson.doc [ ("k", Bson.str "$k") ]); ("pipeline", pipeline); ("as", Bson.str "found") ]) ] in
+  let first_or k other = of_k k other || Option.get (Bson.get_int other "k") < 2 in
+  is "kept for all" 1 (times ~text:small 60 once first_or);
+  is "asked for by each" 61 (times ~text:large 60 once first_or);
+  is "large ones that look for others" 10 (times ~ours:(Bson.str (String.make 10_000_000 'x')) ~text:small 100 lookup of_k)
+
+(* Pipelines that have to remember of each document what they are at. *)
+let%fixture remembering =
+  [ ("$lookup", {|{"$lookup": {"from": "others", "let": {"n": "$n"}, "pipeline": [{"$match": {"$expr": {"$lt": ["$n", {"$add": ["$$n", {"$size": {"$range": [0, 2]}}]}]}}}], "as": "l"}}|});
+    ("$redact", {|{"$redact": {"$cond": [{"$and": [{"$gt": [{"$size": {"$range": [0, 3]}}, 1]}, {"$lt": ["$$ROOT.n", 5]}]}, "$$DESCEND", "$$PRUNE"]}}|});
+    ("$setWindowFields", {|{"$setWindowFields": {"sortBy": {"n": 1}, "output": {"a": {"$sum": "$n"}, "b": {"$push": "$n", "window": {"documents": [-1, 0]}}}}}|}) ]
+
+let%fixture numbered from = List.init 4 (fun k -> Bson.doc [ ("n", Bson.int (from + k)); ("in", Bson.doc [ ("n", Bson.int 0) ]) ])
+
+let%test_unit "a pipeline that several run at the same time [budget 300ms: 4 domains, 2,000 times each]" =
+  let others = among (fun _ -> List.to_seq (numbered 0)) and turns = !Pace.turns in
+  let run pipeline from = run ~host:others pipeline (List.to_seq (numbered from)) in
+  let is_right (what, stage) =
+    let compile () = compile [ Ejson.of_string stage ] in
+    let low = run (compile ()) 0 and high = run (compile ()) 9 and shared = compile () in
+    (* as fibers do it: whenever one makes room, another one runs it for other documents *)
+    let rec another () =
+      Pace.make_room := ignore;
+      Hunt_unit.check (what ^ ", in the middle of another run") (run shared 9 = high);
+      Pace.make_room := another
+    in
+    Pace.turns := 1;
+    Pace.make_room := another;
+    let got = Fun.protect (fun () -> run shared 0) ~finally:(fun () -> Pace.turns := turns; Pace.make_room := ignore) in
+    Hunt_unit.check (what ^ ", with other runs in between") (got = low);
+    let domain k =
+      let from, expected = if k land 1 = 0 then (0, low) else (9, high) in
+      Domain.spawn (fun () -> List.for_all (fun _ -> run shared from = expected) (List.init 2000 Fun.id))
+    in
+    Hunt_unit.check (what ^ ", in several domains") (List.for_all Domain.join (List.init 4 domain))
+  in
+  List.iter is_right remembering
+
+(* ---- by chance --------------------------------------------------------------------------------------------- *)
+let%fixture pick l = List.nth l (Random.int (List.length l))
+
+let%fixture rec value depth : Bson.t =
+  match Random.int (if depth = 0 then 5 else 10) with
+  | 0 -> Null
+  | 1 -> Int 1
+  | 2 -> Int (Random.int 4)
+  | 3 -> Bson.str "x"
+  | 4 -> Float 1.
+  | 5 | 6 -> Array (List.init (Random.int 4) (fun _ -> value (depth - 1)))
+  | _ -> Document (List.filter_map (fun name -> if Random.int 3 = 0 then None else Some (name, value (depth - 1))) [ "t"; "q"; "0"; "r"; "l" ])
+
+let%fixture document k = Bson.doc ([ ("_id", Bson.Int k); ("a", value 1) ] @ if Random.int 9 = 0 then [] else [ ("o", value 3) ])
+let%fixture path () = pick [ "o"; "o.t"; "o.t"; "o.t.q"; "o.q"; "o.q.r"; "o.q.t"; "o.0"; "o.0.t"; "o.t.0"; "o.l"; "o.l.t"; "a"; "a.t"; "_id" ]
+
+let%fixture stage () =
+  let changed () = pick [ "o.q"; "o.q"; "o.q.r"; "o.0"; "o.t"; "o"; "a.q" ] in
+  match Random.int 11 with
+  | 0 | 1 -> Bson.doc [ ("$set", Bson.doc [ (changed (), pick [ Bson.str "$a"; Int 1; Bson.str "$o.t"; Bson.doc [ ("$type", Bson.str "$o") ] ]) ]) ]
+  | 2 -> Bson.doc [ ("$unset", Bson.str (changed ())) ]
+  | 3 -> Bson.doc [ ("$project", Bson.doc [ (changed (), Bson.Int 0) ]) ]
+  | 4 -> Bson.doc [ ("$project", Bson.doc [ ("o.t", Bson.Int 1); ("o.q", pick [ Bson.str "$a"; Int 1 ]) ]) ]
+  | 5 -> Bson.doc [ ("$project", Bson.doc [ (changed (), Bson.Int 1) ]) ]
+  | 6 -> Bson.doc [ ("$unwind", Bson.str (pick [ "$o.l"; "$o"; "$o.q.l"; "$a" ])) ]
+  | 7 ->
+    let index = if Random.bool () then [ ("includeArrayIndex", Bson.str (pick [ "o.n"; "n"; "a.n" ])) ] else [] in
+    Bson.doc [ ("$unwind", Bson.doc ([ ("path", Bson.str (pick [ "$o.l"; "$o.t"; "$a" ])); ("preserveNullAndEmptyArrays", Bson.bool true) ] @ index)) ]
+  | 8 -> Bson.doc [ ("$unionWith", pick [ Bson.str "others"; Bson.doc [ ("coll", Bson.str "others"); ("pipeline", Bson.array [ Bson.doc [ ("$limit", Bson.Int 2) ] ]) ] ]) ]
+  | 9 ->
+    let asked = Bson.doc [ ("$eq", Bson.array [ Bson.str (pick [ "$t"; "$q"; "$0"; "$r" ]); pick [ Bson.Int 1; Bson.str "x"; Null ] ]) ] in
+    Bson.doc [ ("$redact", Bson.doc [ ("$cond", Bson.array [ asked; Bson.str "$$PRUNE"; Bson.str (pick [ "$$DESCEND"; "$$DESCEND"; "$$KEEP" ]) ]) ]) ]
+  | _ ->
+    let at = pick [ "o.t"; "o.l"; "a" ] in
+    Bson.doc [ ("$lookup", Bson.doc [ ("from", Bson.str "others"); ("localField", Bson.str at); ("foreignField", Bson.str "k"); ("as", Bson.str (pick [ "o.q"; "a"; "o" ])) ]) ]
+
+let%test_unit "the first and the last ones of a group, in any order, and whoever is as good as another [budget 300ms: 3,000 pipelines by chance]" =
+  Random.init 6;
+  let keys = [ "a"; "o"; "o.t"; "o.q"; "_id"; "k" ] in
+  for _ = 1 to 3000 do
+    let docs = List.init 14 (fun k -> Bson.Document (Bson.fields (document k) @ [ ("k", value 0) ])) in
+    let by = List.sort_uniq compare (List.init (1 + Random.int 2) (fun _ -> pick keys)) in
+    let sort = Bson.doc [ ("$sort", Bson.doc (List.map (fun key -> (key, Bson.Int (pick [ 1; -1 ]))) by)) ] in
+    let input () = pick [ Bson.str "$_id"; Bson.str "$_id"; Bson.str "$o.t"; Bson.str "$$ROOT"; Bson.doc [ ("i", Bson.str "$_id"); ("m", Bson.str "$missing") ] ] in
+    let fold i =
+      let one = pick [ "$first"; "$last"; "$firstN"; "$lastN"; "$max" ] in
+      (Printf.sprintf "f%d" i, Bson.doc [ (one, if String.ends_with ~suffix:"N" one then Bson.doc [ ("input", input ()); ("n", Bson.Int (1 + Random.int 3)) ] else input ()) ])
+    in
+    let stages = [ sort; Bson.doc [ ("$group", Bson.doc (("_id", pick [ Bson.str "$k"; Bson.str "$o.t"; Null ]) :: List.init (1 + Random.int 2) fold)) ] ] in
+    let run stages docs = run (compile stages) (List.to_seq docs) in
+    match List.fold_left (fun docs stage -> run [ stage ] docs) docs stages with
+    | exception Refused.Refused _ -> ()
+    | expected ->
+      let sorted docs = List.sort compare (List.map Key_codec.encode docs) in
+      Hunt_unit.check_eq (String.concat ", " (List.map Bson.to_string stages) ^ " of " ^ String.concat "\n" (List.map Bson.to_string docs))
+        ~show:(fun docs -> String.concat "\n" (List.map Bson.to_string docs)) ~equal:(fun a b -> sorted a = sorted b) ~expected ~got:(run stages docs)
+  done
+
+(* ends after so many questions, for none of these would ever end *)
+let%fixture asked_within most f =
+  let n = ref 0 in
+  Pace.make_room := (fun () -> incr n; if !n > most then raise Exit);
+  Fun.protect f ~finally:(fun () -> Pace.make_room := ignore)
+
+let%fixture ends what f = Hunt_unit.check_raises what (fun e -> e = Exit) (fun () -> asked_within 100 f)
+let%fixture rec doubled_document n = if n = 0 then Bson.doc [ ("a", Bson.int 1) ] else let v = doubled_document (n - 1) in Bson.doc [ ("a", Bson.array [ v; v ]) ]
+let%fixture path_of_pace n = String.concat "." (List.init n (fun _ -> "a"))
+
+let%test_unit "paths through documents that are in others twice" =
+  let doc = doubled_document 60 in
+  let stage s = List.length (run (compile [ Bson.doc s ]) (List.to_seq [ doc ])) in
+  ends "an expression" (fun () -> stage [ ("$project", Bson.doc [ ("v", Bson.str ("$" ^ path_of_pace 61)) ]) ]);
+  ends "a selector" (fun () -> stage [ ("$match", Bson.doc [ (path_of_pace 61, Bson.int 5) ]) ]);
+  ends "a projection" (fun () -> stage [ ("$project", Bson.doc [ (path_of_pace 61, Bson.int 1) ]) ]);
+  ends "$redact" (fun () -> stage [ ("$redact", Bson.str "$$DESCEND") ]);
+  ends "an order" (fun () -> stage [ ("$sort", Bson.doc [ (path_of_pace 61, Bson.int 1) ]) ]);
+  let rec schema n = if n = 0 then Bson.doc [] else Bson.doc [ ("properties", Bson.doc [ ("a", Bson.doc [ ("items", schema (n - 1)) ]) ]) ] in
+  ends "a schema" (fun () -> stage [ ("$match", Bson.doc [ ("$jsonSchema", schema 60) ]) ])
+
+let%test_unit "what has very many parts [budget 700ms: so many that a recursion would end the stack]" =
+  let asks ?(least = n / 256) what f =
+    let asked = ref 0 in
+    Pace.make_room := (fun () -> incr asked);
+    Fun.protect f ~finally:(fun () -> Pace.make_room := ignore);
+    Hunt_unit.check (Printf.sprintf "%s asks %d times" what !asked) (!asked >= least)
+  in
+  let name k = Printf.sprintf "f%d" k in
+  let each f = List.init n f and fields f = Bson.doc (List.init n (fun k -> (name k, f k))) in
+  let doc = Bson.doc [ ("o", fields Bson.int); ("l", Bson.array (each Bson.int)); ("docs", Bson.array (each (fun k -> Bson.doc [ ("a", Bson.int k) ]))) ] in
+  let bytes = Codec.encode doc in
+  asks "writing" (fun () -> ignore (Codec.encode doc));
+  asks "measuring" (fun () -> ignore (Codec.length doc));
+  asks "reading" ~least:(String.length bytes / 40_000) (fun () -> ignore (Codec.decode bytes));
+  let expression what e = asks what (fun () -> ignore (Expr.run (Expr.compile e) doc)) in
+  let paths = each (fun _ -> Bson.str "$o.f1") in
+  List.iter (fun op -> expression op (Bson.doc [ (op, Bson.array paths) ])) [ "$sum"; "$add"; "$max"; "$and" ];
+  List.iter (fun op -> expression op (Bson.doc [ (op, Bson.array (each (fun _ -> Bson.str "$none"))) ])) [ "$ifNull"; "$or"; "$concatArrays" ];
+  expression "an array of paths" (Bson.array paths);
+  expression "$in" (Bson.doc [ ("$in", Bson.array [ Bson.str "$o"; Bson.doc [ ("$literal", Bson.array (each Bson.int)) ] ]) ]);
+  expression "$zip" (Bson.doc [ ("$zip", Bson.doc [ ("inputs", Bson.array (each (fun _ -> Bson.array [ Bson.str "$o.f1" ]))) ]) ]);
+  expression "$switch" (Bson.doc [ ("$switch", Bson.doc [ ("branches", Bson.array (each (fun k -> Bson.doc [ ("case", Bson.str "$none"); ("then", Bson.int k) ]))); ("default", Bson.int 0) ]) ]);
+  expression "$sortArray" (Bson.doc [ ("$sortArray", Bson.doc [ ("input", Bson.array [ Bson.doc []; Bson.doc [] ]); ("sortBy", fields (fun _ -> Bson.int 1)) ]) ]);
+  expression "$regexFindAll" (Bson.doc [ ("$regexFindAll", Bson.doc [ ("input", Bson.str (String.make n 'a')); ("regex", Bson.str "a") ]) ]);
+  let update what u = asks what (fun () -> ignore (Modifier.apply (Modifier.compile (Bson.doc u)) doc)) in
+  update "$rename" [ ("$rename", Bson.doc (List.init n (fun k -> ("o." ^ name k, Bson.str ("p." ^ name k))))) ];
+  update "$set in documents of an array" [ ("$set", Bson.doc [ ("docs.$[].a", Bson.int 0) ]) ];
+  let selector what q = asks what (fun () -> ignore (Matcher.matches (Matcher.compile (Bson.doc q)) doc)) in
+  selector "patterns, at an array" [ ("l", Bson.doc [ ("$in", Bson.array [ Regex { pattern = "a"; options = "" } ]) ]) ];
+  let schema what of_ = selector what [ ("$jsonSchema", Bson.doc [ ("properties", Bson.doc [ of_ ]) ]) ] in
+  schema "items of a schema" ("l", Bson.doc [ ("items", Bson.doc [ ("bsonType", Bson.str "int") ]) ]);
+  schema "no two items alike" ("l", Bson.doc [ ("uniqueItems", Bson.bool true) ]);
+  schema "patterns of a schema" ("o", Bson.doc [ ("patternProperties", Bson.doc [ ("^g", Bson.doc []) ]) ]);
+  let window = [ ("sortBy", Bson.doc [ ("a", Bson.int 1) ]); ("output", fields (fun _ -> Bson.doc [ ("$sum", Bson.int 1) ])) ] in
+  asks "the outputs of a window" (fun () -> ignore (compile [ Bson.doc [ ("$setWindowFields", Bson.doc window) ] ]));
+  let sums = compile [ Bson.doc [ ("$group", Bson.doc (("_id", Bson.Null) :: List.init n (fun k -> (name k, Bson.doc [ ("$sum", Bson.str ("$o." ^ name k)) ])))) ] ] in
+  asks "a document for the outputs of a group" (fun () -> ignore (List.length (run sums (Seq.return doc))))
+
 let output t = t.output
 let scored t = t.scored
 let beside t = t.beside
@@ -378,7 +806,189 @@ let split ?(host = nobody) ?(conditions = []) t =
   let find, stages = split host ~conditions t.stages in
   (find, { (with_stages t stages) with scored = t.scored || List.exists Text_index.is_asked_in conditions })
 
+(* what [$text] has found: a document with an [_id] of 1 has a score of 1.5, and so on *)
+let%fixture found () = List.map (fun n -> Scored.put (Some (float_of_int n +. 0.5)) (of_json (Printf.sprintf {|{"_id": %d, "x": %d}|} n (n mod 2)))) [ 1; 2; 3 ]
+
+let%fixture gives what stages expected =
+  let find, rest = split (compile (List.map of_json ({|{"$match": {"$text": {"$search": "tea"}}}|} :: stages))) in
+  let found = if scored rest then (found ()) else List.map Scored.bare (found ()) in
+  let sorted = Sorter.sort (Sorter.compile ~vars:{ Vars.none with meta = Scored.text } find.sort) found in
+  let got = Bson.Array (run rest (Seq.take (Option.value ~default:max_int find.limit) (List.to_seq sorted))) in
+  Hunt_unit.check_eq ~show:Bson.to_string ~equal:Bson.equal what ~expected:(Bson.get (of_json (Printf.sprintf {|{"l": %s}|} expected)) "l" |> Option.get) ~got
+
+let%test_unit "a score goes from stage to stage" =
+  let set = Printf.sprintf {|{"$set": {"s": %s}}|} score in
+  gives "a field" [ set; {|{"$limit": 1}|} ] {|[{"_id": 1, "x": 1, "s": 1.5}]|};
+  gives "after others" [ {|{"$project": {"x": 1, "_id": 0}}|}; {|{"$replaceWith": {"y": "$x"}}|}; {|{"$unset": "z"}|}; set; {|{"$limit": 1}|} ] {|[{"y": 1, "s": 1.5}]|};
+  gives "the best first" [ Printf.sprintf {|{"$sort": {"any": %s}}|} score; {|{"$project": {"x": 1}}|}; {|{"$limit": 1}|} ] {|[{"_id": 3, "x": 1}]|};
+  gives "in a group" [ Printf.sprintf {|{"$group": {"_id": "$x", "s": {"$sum": %s}}}|} score; {|{"$sort": {"_id": 1}}|} ] {|[{"_id": 0, "s": 2.5}, {"_id": 1, "s": 5.0}]|};
+  gives "in parts" [ Printf.sprintf {|{"$facet": {"a": [%s, {"$skip": 2}]}}|} set ] {|[{"a": [{"_id": 3, "x": 1, "s": 3.5}]}]|}
+
+let%test_unit "nobody sees it who does not ask" =
+  let set = Printf.sprintf {|{"$set": {"s": %s}}|} score in
+  gives "the root" [ {|{"$replaceWith": {"d": "$$ROOT"}}|}; {|{"$limit": 1}|}; set ] {|[{"d": {"_id": 1, "x": 1}, "s": 1.5}]|};
+  gives "a list of them" [ set; {|{"$limit": 1}|}; {|{"$group": {"_id": null, "d": {"$push": "$$ROOT"}}}|} ] {|[{"_id": null, "d": [{"_id": 1, "x": 1, "s": 1.5}]}]|};
+  gives "the fields" [ set; {|{"$limit": 1}|}; {|{"$project": {"f": {"$objectToArray": "$$CURRENT"}}}|}; {|{"$project": {"n": {"$size": "$f"}}}|} ] {|[{"_id": 1, "n": 3}]|};
+  gives "what is grouped has none" [ {|{"$group": {"_id": null}}|}; set ] {|[{"_id": null}]|};
+  gives "nor what $redact lets through" [ {|{"$redact": "$$KEEP"}|}; {|{"$limit": 1}|}; set ] {|[{"_id": 1, "x": 1}]|}
+
+let%fixture match_ condition = Bson.doc [ ("$match", condition) ]
+
+(* what is asked of the collection itself *)
+let%fixture asked_of_order ?vars stages condition = (fst (split (compile ?vars (List.map Ejson.of_string stages @ [ match_ (Ejson.of_string condition) ])))).selector
+
+let%test_unit "what goes before a stage, and what does not" =
+  Calendar.now := (fun () -> 0L);
+  let is how expected condition stages =
+    Hunt_unit.check_eq (String.concat " " (condition :: how :: stages)) ~show:Bson.to_string ~expected:(Ejson.of_string expected) ~got:(asked_of_order stages condition)
+  in
+  let goes condition = is "before" condition condition and waits condition = is "behind" "{}" condition in
+  let made = [ {|{"$set": {"o.q": {"$abs": "$a"}}}|} ] and deeper = [ {|{"$set": {"o.q.r": {"$abs": "$a"}}}|} ] in
+  (* above the place of a change, at it, and below it *)
+  List.iter (fun condition -> waits condition made; waits condition deeper)
+    [ {|{"o": 1}|}; {|{"o.q": 1}|}; {|{"o.q.r": 1}|}; {|{"o.q.r.s": 1}|}; {|{"o": {"$elemMatch": {"t": 1}}}|}; {|{"$expr": {"$eq": ["$o", 1]}}|}; {|{"$expr": {"$isArray": "$o"}}|};
+      {|{"o.": 1}|} ];
+  (* beside it *)
+  List.iter (fun condition -> goes condition made; goes condition deeper)
+    [ {|{"o.t": 1}|}; {|{"o.qq": 1}|}; {|{"o.t.q": {"$gt": 1}}|}; {|{"a": 1}|}; {|{"oo": null}|}; {|{"o.t": {"$exists": false}}|}; {|{"o.t": {"$ne": 1}}|}; {|{"$expr": {"$gt": ["$o.t", 1]}}|};
+      {|{"$or": [{"o.t": 1}, {"a": null}]}|} ];
+  goes {|{"o.q.s": 1}|} deeper;
+  waits {|{"o.q.s": 1}|} made;
+  (* who asks for nothing finds it in a document that was none, and a number can be that of an element *)
+  List.iter (fun condition -> waits condition made)
+    [ {|{"o.t": null}|}; {|{"o.t": {"$ne": null}}|}; {|{"o.t": {"$in": [1, null]}}|}; {|{"o.t": {"$lte": null}}|}; {|{"o.0.t": 1}|}; {|{"$nor": [{"o.t": 1}, {"o.t": null}]}|} ];
+  (* where nothing is made in it, it is what it was *)
+  let hidden = [ {|{"$unset": "o.q"}|} ] in
+  List.iter (fun condition -> goes condition hidden)
+    [ {|{"o.t": 1}|}; {|{"o.t": null}|}; {|{"o.t": {"$ne": null}}|}; {|{"o": {"$exists": true}}|}; {|{"o": {"$size": 2}}|}; {|{"$expr": {"$isArray": "$o"}}|} ];
+  List.iter (fun condition -> waits condition hidden) [ {|{"o.q": 1}|}; {|{"o.q": null}|}; {|{"o": {"t": 1}}|}; {|{"o.0.t": 1}|}; {|{"o": null}|} ];
+  List.iter (fun parent -> waits {|{"o.t": 1}|} [ parent ])
+    [ {|{"$unset": "o"}|}; {|{"$set": {"o": "$a.b"}}|}; {|{"$project": {"a": 1}}|}; {|{"$project": {"o.q": 1}}|}; {|{"$project": {"o": {"t": "$a"}}}|}; {|{"$replaceRoot": {"newRoot": "$o"}}|} ];
+  goes {|{"o.t": 1}|} [ {|{"$project": {"o.t": 1, "o.q": "$a"}}|} ];
+  goes {|{"o.t": 1}|} [ {|{"$project": {"o": 1, "p": "$o.q"}}|} ];
+  goes {|{"_id.t": 1}|} [ {|{"$project": {"o.t": 1}}|} ];
+  let apart = [ {|{"$unwind": "$o.l"}|} ] and numbered = [ {|{"$unwind": {"path": "$o.l", "includeArrayIndex": "o.n"}}|} ] in
+  goes {|{"o.t": 1}|} apart;
+  goes {|{"o.ll": 1}|} apart;
+  waits {|{"o.l": 1}|} apart;
+  waits {|{"o.l.t": 1}|} apart;
+  waits {|{"o": {"$type": "object"}}|} apart;
+  waits {|{"o.t": 1}|} numbered;
+  (* who draws by chance does so where that was written, but others go by *)
+  let chance = {|{"$expr": {"$lt": [{"$rand": {}}, 0.5]}}|} in
+  List.iter
+    (fun stages -> List.iter (fun condition -> waits condition stages) [ {|{"$sampleRate": 0.5}|}; chance; Printf.sprintf {|{"$or": [{"a": 1}, %s]}|} chance ];
+      is "in part" {|{"a": 1}|} {|{"a": 1, "$sampleRate": 0.5}|} stages)
+    [ apart; hidden; made; [ {|{"$sort": {"b": 1}}|} ]; [ {|{"$lookup": {"from": "others", "localField": "a", "foreignField": "a", "as": "f"}}|} ] ];
+  goes {|{"a": 1}|} [ {|{"$set": {"r": {"$rand": {}}}}|} ];
+  waits {|{"o.t": 1}|} [ {|{"$lookup": {"from": "others", "localField": "a", "foreignField": "a", "as": "o.found"}}|} ];
+  (* where a field was that has got another name *)
+  let was expected condition stage = is "before" expected condition [ stage ] in
+  let named = {|{"$project": {"n": "$a", "o": "$o", "t": "$o.t", "m.n": "$a", "e": {"n": "$a"}}}|} and set = {|{"$set": {"a": "$o", "o": "$a", "b": "$b"}}|} in
+  was {|{"a": 1}|} {|{"n": 1}|} named;
+  was {|{"a.0.x": {"$exists": false}}|} {|{"n.0.x": {"$exists": false}}|} named;
+  was {|{"$or": [{"a": null}, {"o.t": {"$gt": 1}, "_id": {"$type": 2}}]}|} {|{"$or": [{"n": null}, {"o.t": {"$gt": 1}, "_id": {"$type": 2}}]}|} named;
+  was {|{"o": 1, "a": 2, "b": 3, "c": 4}|} {|{"a": 1, "o": 2, "b": 3, "c": 4}|} set;
+  was {|{"$and": [{"a": 1}, {"a": {"$ne": 2}}]}|} {|{"n": 1, "$and": [{"n": {"$ne": 2}}]}|} named;
+  was {|{"a": 1}|} {|{"n": 1}|} {|{"$set": {"n": {}, "n": "$a"}}|};
+  waits {|{"n": 1}|} [ {|{"$set": {"n": "$a", "n": {}}}|} ];
+  List.iter (fun condition -> waits condition [ named ])
+    [ {|{"t": 1}|}; {|{"m.n": 1}|}; {|{"e.n": 1}|}; {|{"e": 1}|}; {|{"nn": 1}|}; {|{"$or": [{"n": 1}, {"t": 1}]}|}; {|{"$expr": {"$eq": ["$n", 1]}}|} ];
+  List.iter (fun variable -> waits {|{"n": 1}|} [ Printf.sprintf {|{"$set": {"n": "%s"}}|} variable ]) [ "$$ROOT"; "$$CURRENT"; "$$CURRENT.a"; "$$NOW" ];
+  (* a client can say that a field is one of something else *)
+  let elsewhere = Vars.make [ ("CURRENT", ref (Ejson.of_string {|{"a": 5}|})) ] in
+  Hunt_unit.check_eq "of another document" ~show:Bson.to_string ~expected:(Ejson.of_string "{}") ~got:(asked_of_order ~vars:elsewhere [ {|{"$set": {"n": "$a"}}|} ] {|{"n": 5}|});
+  (* and behind a group what is asked of its key *)
+  let by id = Printf.sprintf {|{"$group": {"_id": %s, "a": {"$sum": 1}}}|} id in
+  was {|{"a": 1}|} {|{"_id": 1}|} (by {|"$a"|});
+  was {|{"a.b": {"$in": [1, null]}}|} {|{"_id.b": {"$in": [1, null]}}|} (by {|"$a"|});
+  was {|{"a": 1, "b.c": {"$not": {"$gte": 5}}}|} {|{"_id.x": 1, "_id.y.c": {"$not": {"$gte": 5}}}|} (by {|{"x": "$a", "y": "$b"}|});
+  was {|{"a": {"$ne": null}}|} {|{"_id": {"$ne": null}}|} {|{"$sortByCount": "$a"}|};
+  List.iter (fun condition -> waits condition [ by {|"$a"|} ])
+    [ {|{"a": 1}|}; {|{"_id": {"$exists": false}}|}; {|{"_id": {"$type": "int"}}|}; {|{"_id": {"$regex": "x"}}|}; {|{"_id": {"$regularExpression": {"pattern": "x", "options": ""}}}|};
+      {|{"_id": {"$in": [{"$regularExpression": {"pattern": "x", "options": ""}}]}}|};
+      {|{"$expr": {"$eq": ["$_id", null]}}|}; {|{"$expr": {"$lt": [{"$rand": {}}, 0.5]}}|}; {|{"$or": [{"_id": 1}, {"a": 1}]}|} ];
+  List.iter (fun id -> waits {|{"_id.x": 1}|} [ by id ]) [ {|{"x": {"$abs": "$a"}}|}; {|{"y": "$a"}|}; {|{"x": "$a.b"}|}; {|{"x": {"y": "$a"}}|}; {|{"$ifNull": ["$a", 1]}|}; "null" ];
+  waits {|{"_id": {"x": 1}}|} [ by {|{"x": "$a"}|} ];
+  waits {|{"_id.$abs": 1}|} [ by {|{"$abs": "$a"}|} ];
+  waits {|{"_id": 0}|} [ {|{"$bucket": {"groupBy": "$a", "boundaries": [0, 5]}}|} ];
+  is "in part" {|{"a": 1}|} {|{"_id": 1, "a": {"$gt": 5}}|} [ by {|"$a"|} ];
+  (* what is true of the rest of a document where that is only so if it was of the whole *)
+  let less = [ {|{"$redact": {"$cond": [{"$eq": ["$t", 1]}, "$$PRUNE", "$$DESCEND"]}}|} ] in
+  List.iter (fun condition -> goes condition less)
+    [ {|{"o.t": 1}|}; {|{"o.t": {"$gt": 1, "$lte": 5}}|}; {|{"o.t": {"$in": [1, "x"]}}|}; {|{"$or": [{"a": 1}, {"$and": [{"o.t": 1}, {"b": 2}]}]}|} ];
+  List.iter (fun condition -> waits condition less)
+    [ {|{"o.t": null}|}; {|{"o.t": {"$ne": 1}}|}; {|{"o.t": {"$gt": 1, "$ne": 5}}|}; {|{"o": {"t": 1}}|}; {|{"o": [1]}|}; {|{"o.0": 1}|}; {|{"o.t": {"$exists": false}}|};
+      {|{"o": {"$size": 1}}|}; {|{"o.t": {"$not": {"$gt": 1}}}|}; {|{"$nor": [{"a": 1}]}|}; {|{"$or": [{"a": 1}, {"o.t": null}]}|}; {|{"$expr": {"$eq": ["$a", 1]}}|};
+      {|{"o.t": {"$gte": {"$minKey": 1}}}|} ];
+  is "in part" {|{"a": 1}|} {|{"a": 1, "o.t": null}|} less;
+  (* those that follow are asked, too *)
+  let more = [ {|{"$unionWith": {"coll": "others", "pipeline": [{"$limit": 3}]}}|} ] in
+  goes {|{"o.t": null}|} more;
+  goes {|{"o.t": 1}|} (more @ [ {|{"$unionWith": "others"}|} ] @ hidden);
+  waits {|{"$sampleRate": 0.5}|} more;
+  (* before all of them, or as far as it can *)
+  goes {|{"o.t": 1}|} (made @ apart @ hidden);
+  waits {|{"o.t": 1}|} ({|{"$set": {"o.t": 1}}|} :: made)
+
+(* one $sort at most, since of two only the last counts *)
+let%fixture rec stages_of_order n =
+  if n > 0 then stage () :: stages_of_order (n - 1)
+  else if Random.bool () then []
+  else Bson.doc [ ("$sort", Bson.doc [ (pick [ "o.t"; "o.l"; "o.q.t"; "o"; "a"; "_id" ], Bson.Int (pick [ 1; -1 ])) ]) ] :: List.init (Random.int 2) (fun _ -> stage ())
+
+let%fixture rec condition_of_order depth =
+  let scalar () : Bson.t = pick [ Bson.Null; Int 1; Int 2; Bson.str "x"; Int 1 ] in
+  match Random.int (if depth = 0 then 10 else 13) with
+  | 0 | 1 | 2 -> Bson.doc [ (path (), scalar ()) ]
+  | 3 -> Bson.doc [ (path (), Bson.doc [ (pick [ "$gt"; "$lte"; "$ne"; "$gte" ], scalar ()) ]) ]
+  | 4 -> Bson.doc [ (path (), Bson.doc [ ("$exists", Bson.bool (Random.bool ())) ]) ]
+  | 5 -> Bson.doc [ (path (), Bson.doc [ (pick [ "$in"; "$nin" ], Bson.array [ scalar (); scalar () ]) ]) ]
+  | 6 -> Bson.doc [ (path (), Bson.doc [ pick [ ("$size", Bson.Int 1); ("$type", Bson.str (pick [ "object"; "array"; "int"; "null" ])); ("$elemMatch", Bson.doc [ ("t", scalar ()) ]) ] ]) ]
+  | 7 -> Bson.doc [ (path (), Bson.doc [ ("$not", Bson.doc [ ("$gt", scalar ()) ]) ]) ]
+  | 8 | 9 ->
+    let at = Bson.str ("$" ^ path ()) in
+    let of_it = pick [ at; Bson.doc [ ("$type", at) ]; Bson.doc [ ("$ifNull", Bson.array [ at; Int 1 ]) ] ] in
+    Bson.doc [ ("$expr", Bson.doc [ (pick [ "$eq"; "$gt"; "$ne" ], Bson.array [ of_it; pick [ Bson.Int 1; Bson.str "missing"; Bson.array []; Null ] ]) ]) ]
+  | _ -> Bson.doc [ (pick [ "$and"; "$or"; "$nor" ], Bson.array (List.init (1 + Random.int 2) (fun _ -> condition_of_order (depth - 1)))) ]
+
+let%test_unit "whatever goes before whatever, the answer stays [budget 600ms: 6,000 pipelines by chance]" =
+  Random.init 5;
+  let gone = ref 0 and found = ref 0 and others = List.init 4 (fun k -> Bson.doc [ ("_id", Bson.Int k); ("k", value 1) ]) in
+  let host = among (fun _ -> List.to_seq others) in
+  for _ = 1 to 6000 do
+    let docs = List.init 12 document and stages = stages_of_order (1 + Random.int 2) @ [ match_ (condition_of_order 2) ] in
+    let run stages docs = run ~host (compile stages) (List.to_seq docs) in
+    (* One alone has nothing to go before. Where one fails, that can be for a document that nobody wants. *)
+    match List.fold_left (fun docs stage -> run [ stage ] docs) docs stages with
+    | exception Refused.Refused _ -> ()
+    | expected ->
+      let got = run stages docs in
+      if (fst (split (compile stages))).selector <> Bson.Document [] then incr gone;
+      if expected <> [] then incr found;
+      Hunt_unit.check_eq (String.concat ", " (List.map Bson.to_string stages) ^ " of " ^ String.concat "\n" (List.map Bson.to_string docs))
+        ~show:(fun docs -> String.concat "\n" (List.map Bson.to_string docs)) ~equal:(List.equal Bson.same) ~expected ~got
+  done;
+  Hunt_unit.check (Printf.sprintf "%d of them went before, and %d found something" !gone !found) (!gone > 2000 && !found > 2000)
+
 let paths t = Option.map (List.filter (( != ) Scored.field)) (paths ?asked:t.asked t.stages)
+
+(* a path with .? behind it asks only what is there *)
+let%fixture said () =
+  let one path = if String.ends_with ~suffix:Path.kind path then String.sub path 0 (String.length path - 1) ^ "?" else path in
+  function None -> "all" | Some paths -> String.concat " " (List.map one paths)
+
+let%test_unit "what several stages read" =
+  let reads expected stages =
+    let stages = List.map Ejson.of_string stages in
+    Hunt_unit.check_eq (String.concat " " (List.map Bson.to_string stages)) ~show:Fun.id ~expected ~got:((said ()) (paths (compile stages)))
+  in
+  let by = {|{"$group": {"_id": "$a", "n": {"$sum": "$c"}}}|} in
+  reads "a c" [ by ];
+  (* what has been made does not matter, but whether there was something in its place *)
+  reads "a.? b c" [ {|{"$set": {"a": {"$abs": "$b"}}}|}; by ];
+  reads "a.? c" [ {|{"$unset": "a"}|}; by ]
+
 let fields t = Option.map Path.tops (paths t)
 let is_empty t = t.stages = []
 
@@ -468,7 +1078,6 @@ let minds_order ~sorted t =
   in
   go t.stages
 
-
 let documents ?vars e = Join.documents ?vars e ()
 
 let of_find ?(sort = Bson.Document []) ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) selector =
@@ -497,5 +1106,24 @@ let counted t =
   in
   let counts, stages = List.split (List.map counting t.stages) in
   (counts, with_stages t stages)
+
+let%test_unit "a $sort goes if a $group behind it gives the same in any order" =
+  let left stages = List.map (fun (stage, _) -> fst (List.hd (Bson.fields stage))) (fst (counted (compile (List.map Ejson.of_string stages)))) in
+  let names = String.concat " " in
+  let is what expected stages = Hunt_unit.check_eq what ~show:Fun.id ~expected ~got:(names (left stages)) in
+  let sort = {|{"$sort": {"a": 1}}|} and by fold = Printf.sprintf {|{"$group": {"_id": "$k", "n": %s}}|} fold in
+  List.iter (fun fold -> is fold "$group" [ sort; by fold ])
+    [ {|{"$sum": 1}|}; {|{"$avg": "$a"}|}; {|{"$min": "$a"}|}; {|{"$max": "$a"}|}; {|{"$stdDevPop": "$a"}|}; {|{"$addToSet": "$a"}|}; {|{"$count": {}}|} ];
+  (* the first one in an order is the least one *)
+  List.iter (fun fold -> is fold "$group" [ sort; by fold ])
+    [ {|{"$first": "$a"}|}; {|{"$last": {"x": "$$ROOT"}}|}; {|{"$firstN": {"input": "$a", "n": 2}}|}; {|{"$lastN": {"n": 2, "input": "$a"}}|} ];
+  List.iter (fun fold -> is fold "$sort $group" [ sort; by fold ])
+    [ {|{"$push": "$a"}|}; {|{"$mergeObjects": "$a"}|}; {|{"$first": {"$divide": [1, "$a"]}}|}; {|{"$first": {"x": {"$abs": "$a"}}}|} ];
+  is "for some of them" "$sort $group" [ sort; {|{"$group": {"_id": "$k", "n": {"$first": "$a"}, "l": {"$push": "$a"}}}|} ];
+  is "behind others" "$set $match $group" [ sort; {|{"$set": {"b": 1}}|}; {|{"$match": {"b": {"$gt": 0}}}|}; by {|{"$sum": 1}|} ];
+  is "with a limit" "$sort $limit $group" [ sort; {|{"$limit": 3}|}; by {|{"$sum": 1}|} ];
+  is "with nothing behind it" "$sort" [ sort ];
+  (* of these no two can be in one document *)
+  is "that refuses some" "$sort $group" [ {|{"$sort": {"a": 1, "b": 1}}|}; by {|{"$sum": 1}|} ]
 
 let goes_one_by_one t = List.for_all (fun stage -> match stage.kind with Match _ | Change _ | Unwind _ -> true | _ -> stage.name = "$redact") t.stages

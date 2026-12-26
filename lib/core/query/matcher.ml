@@ -315,6 +315,38 @@ let vouched names t =
   if names = [] then t else { t with test = go t.test }
 
 let matches t doc = passes t.test doc
+
+let%fixture name k = Printf.sprintf "f%d" k
+let%fixture numbers n f = List.init n (fun k -> (name k, f k))
+
+(* a few and many, on both sides of where a table is made *)
+let%fixture sizes = [ 1; 15; 16; 17; 40; 600 ]
+
+let%fixture each f = List.iter (fun n -> f n (Printf.sprintf " (%d)" n)) sizes
+
+let%test_unit "a schema" =
+  let holds schema doc = matches (compile (Bson.doc [ ("$jsonSchema", Bson.doc schema) ])) (Bson.doc doc) in
+  let names n = Bson.array (List.init n (fun k -> Bson.str (name k))) and number = Bson.doc [ ("bsonType", Bson.str "int") ] in
+  each (fun n what ->
+      let whole = numbers n Bson.int and short = numbers (n - 1) Bson.int and text = (name (n - 1), Bson.str "x") in
+      let is said expected schema doc = Hunt_unit.check_eq (said ^ what) ~show:string_of_bool ~expected ~got:(holds schema doc) in
+      is "all are there" true [ ("required", names n) ] (List.rev whole);
+      is "one is not" false [ ("required", names n) ] short;
+      is "one of a path is not" false [ ("required", Bson.array [ Bson.str "f0.a" ]) ] whole;
+      let properties = ("properties", Bson.doc (numbers n (fun _ -> number))) in
+      is "each as it should be" true [ properties ] whole;
+      is "or not there" true [ properties ] short;
+      is "one of them is not" false [ properties ] (short @ [ text ]);
+      let no_others = [ properties; ("additionalProperties", Bool false) ] in
+      is "no others" true no_others whole;
+      is "but one" false no_others (whole @ [ ("_id", Bson.int 1) ]);
+      let depends = [ ("dependencies", Bson.doc (numbers n (fun k -> Bson.array [ Bson.str (name ((k + 1) mod n)) ]))) ] in
+      is "each needs the next" true depends whole;
+      is "and the last the first" (n = 1) depends short;
+      let one_of = [ ("properties", Bson.doc [ ("a", Bson.doc [ ("enum", Bson.array (List.init n (fun k -> Bson.doc [ ("x", Bson.int k); ("y", Bson.int 0) ]))) ]) ]) ] in
+      is "one of these" true one_of [ ("a", Bson.doc [ ("y", Bson.int 0); ("x", Bson.int (n - 1)) ]) ];
+      is "none of these" false one_of [ ("a", Bson.doc [ ("y", Bson.int 0); ("x", Bson.int n) ]) ])
+
 let node t = t.node
 let simplified t = t.simple
 

@@ -6,4 +6,10 @@
  (kind ppx_rewriter)
  (synopsis "Typed documents from a record: [@@deriving model], [@@deriving collection], [%q], [%sort], [%set], [%fields], [%index]")
  (ppx_runtime_libraries burrow.sift)
- (libraries burrow.ppx.rules ppxlib))
+ (libraries burrow.ppx.rules ppxlib)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

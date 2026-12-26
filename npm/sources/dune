@@ -1,0 +1,27 @@
+; The pure part of Burrow for JavaScript: the sources of ../engine and ../lite/engine. They are those of lib/core, but stdlib/ has what JavaScript
+; brings along itself, capitals.ml asks it for the letters, and text_*.ml have no texts. That and the runtime of the engine make it a quarter
+; smaller.
+
+(copy_files#
+ (mode fallback)
+ (only_sources true)
+ (files ../../lib/core/*.{ml,mli}))
+
+(copy_files#
+ (mode fallback)
+ (only_sources true)
+ (files ../../lib/core/query/*.{ml,mli}))
+
+(copy_files#
+ (mode fallback)
+ (only_sources true)
+ (files ../../lib/core/query/expr/*.{ml,mli}))
+
+(copy_files#
+ (files stdlib/*.ml))
+
+; refused.ml here has more to say than this one. Its interface stays behind, for that has formats, which are texts here: see
+; stdlib/printf.ml.
+
+(rule
+ (copy# ../../lib/core/query/refused.ml refusal.ml))

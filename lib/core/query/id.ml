@@ -21,12 +21,35 @@ let random_id ?(n = 17) ?rng () =
   let len = String.length unmistakable in
   String.init n (fun _ -> unmistakable.[rng len])
 
+let%prop "random_id has the requested length" = fun (n : int) ->
+  let n = n land 63 in
+  String.length (random_id ~n ()) = n
+
+let%prop "random_id uses only unmistakable characters" = fun (n : int) ->
+  let n = n land 31 in
+  String.for_all
+    (fun c -> String.contains "23456789ABCDEFGHJKLMNPQRSTWXYZabcdefghijkmnopqrstuvwxyz" c)
+    (random_id ~n ())
+
+(* the default stream is self-seeded and independent of the global [Random]: two processes (two
+   browser tabs) starting from the same fixed global seed must still mint different ids — they used to
+   replay one sequence, colliding optimistic inserts across clients *)
+let%test "random_id does not replay the global Random's fixed-seed stream" =
+  Random.init 7; let a = random_id () in
+  Random.init 7; let b = random_id () in
+  a <> b
+
 (* the seconds, five random bytes of the process and three that count up *)
 let object_id () =
   let it = source () in
   it.count <- (it.count + 1) land 0xffffff;
   let seconds = match !Calendar.now () with ms -> Int64.div ms 1000L | exception Refused.Refused _ -> Int64.of_int (Random.State.int it.random 0x3fffffff) in
   Printf.sprintf "%08Lx%s%06x" (Int64.logand seconds 0xffffffffL) it.process it.count
+
+(* ── Id ── *)
+let%test "object_id is 24 hex chars" =
+  let s = object_id () in
+  String.length s = 24 && String.for_all (fun c -> String.contains "0123456789abcdef" c) s
 
 (* a name with a dollar is for a reference *)
 let rec plain : Bson.t -> unit = function

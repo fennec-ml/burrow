@@ -54,6 +54,17 @@ let make ?(level = Strict) ?(action = Error) rule =
   let action = if action = Error then [] else [ ("validationAction", Bson.str (List.assoc action actions)) ] in
   of_options (Bson.Document (("validator", rule) :: (level @ action)))
 
+let%fixture refused n f = Hunt_unit.check_raises (Printf.sprintf "refused with %d" n) (function Refused.Refused (m, _) -> m = n | _ -> false) f
+
+let%test_unit "a rule is about one document by itself" =
+  let expr e = Bson.doc [ ("$expr", e) ] in
+  let wrong n rule = refused n (fun () -> make rule) in
+  wrong 5626500 (Bson.doc [ ("a", Bson.doc [ ("$near", Bson.array [ Bson.int 0; Bson.int 0 ]) ]) ]);
+  wrong 2 (Bson.doc [ ("$or", Bson.array [ Bson.doc [ ("$where", Bson.str "true") ] ]) ]);
+  wrong 3040500 (Bson.doc [ ("$sampleRate", Float 0.5) ]);
+  wrong 3040500 (expr (Bson.doc [ ("$lt", Bson.array [ Bson.doc [ ("$rand", Bson.doc []) ]; Bson.int 1 ]) ]));
+  Hunt_unit.check "a word is not an operator" (make (expr (Bson.doc [ ("$eq", Bson.array [ Bson.str "$a"; Bson.doc [ ("$literal", Bson.doc [ ("$rand", Bson.int 1) ]) ] ]) ])) <> None)
+
 let collated collation t =
   if Option.is_none collation then t else { t with rule = Option.map (fun (rule, _) -> (rule, compile ?collation rule)) t.rule }
 

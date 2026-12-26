@@ -45,6 +45,13 @@ let deviation ~sample () =
   in
   { add; result }
 
+let%fixture equal what expected got = Hunt_unit.check_eq what ~show:Fun.id ~expected ~got
+
+let%test_unit "a deviation" =
+  let deviation = deviation ~sample:false () in
+  List.iter (fun x -> deviation.add (Bson.float x)) [ 1.8; 6.1; -2.4; -2.9; -3.8 ];
+  equal "of five numbers" "3.708692491970721" (Ejson.to_relaxed_string (deviation.result ()))
+
 let count () =
   let n = ref 0 in
   { add = (fun _ -> incr n); result = (fun () -> Num.of_int64 (Int64.of_int !n)) }

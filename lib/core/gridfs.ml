@@ -110,3 +110,60 @@ module Make (S : Backend.S) = struct
     let all = Buffer.create 4096 in
     if read t id (Buffer.add_string all) then Some (Buffer.contents all) else None
 end
+
+(* What it does on every database is in the contract, in test/. This is what only its own collections show. *)
+
+let%fixture bytes n = String.init n (fun i -> Char.chr (((i * 131) + 7) land 255))
+
+let%fixture bucket () =
+  let module Files = Make (Memory) in
+  let all = Hashtbl.create 2 in
+  let open_ name = match Hashtbl.find_opt all name with Some c -> c | None -> let c = Minimongo.create () in Hashtbl.replace all name c; c in
+  let files = Files.bucket ~chunk_size:64 open_ in
+  object
+    method files = open_ "fs.files"
+    method chunks = open_ "fs.chunks"
+    method put ?filename ?metadata bytes = Files.put files ?filename ?metadata bytes
+    method write next = Files.write files next
+    method stat id = Files.stat files id
+    method get id = Files.get files id
+    method part id from length = let all = Buffer.create 200 in ignore (Files.read files id ~from ~length (Buffer.add_string all)); Buffer.contents all
+  end
+
+let%test_unit "the documents are those that MongoDB's own tools write" =
+  Query.Calendar.now := (fun () -> 1_700_000_000_000L);
+  let bucket = bucket () in
+  let id = bucket#put ~filename:"z" ~metadata:(Bson.doc [ ("owner", Bson.str "ada") ]) (bytes 130) in
+  Hunt_unit.check_eq "file" ~show:Bson.to_string
+    ~expected:
+      (Bson.doc
+         [ ("_id", Object_id id); ("length", Int64 130L); ("chunkSize", Int 64); ("uploadDate", Date 1_700_000_000_000L);
+           ("filename", String "z"); ("metadata", Bson.doc [ ("owner", Bson.str "ada") ]) ])
+    ~got:(Option.get (bucket#stat id));
+  let chunks = Memory.find bucket#chunks (Backend.query ~sort:(Bson.doc [ ("n", Int 1) ]) ()) in
+  Hunt_unit.check_eq "chunks" ~expected:[ Some 0; Some 1; Some 2 ] ~got:(List.map (fun c -> Bson.get_int c "n") chunks);
+  Hunt_unit.check "of the file" (List.for_all (fun c -> Bson.get c "files_id" = Some (Object_id id)) chunks);
+  Hunt_unit.check_eq "indexes" ~expected:[ "files_id_1_n_1" ] ~got:(List.filter (( <> ) "_id_") (Memory.index_names bucket#chunks))
+
+let%test_unit "a file with a hole is an error, not a shorter file" =
+  let bucket = bucket () in
+  let id = bucket#put (bytes 200) in
+  ignore (Memory.remove bucket#chunks (Bson.doc [ ("n", Int 1) ]));
+  Hunt_unit.check_raises "hole" (function Failure _ -> true | _ -> false) (fun () -> bucket#get id)
+
+let%test_unit "numbers that no file has" =
+  let bucket = bucket () in
+  let id = bucket#put (bytes 200) in
+  Hunt_unit.check_eq "all from there on" ~show:Fun.id ~expected:(String.sub (bytes 200) 150 50) ~got:(bucket#part id 150 max_int);
+  let with_ name v = ignore (Minimongo.update bucket#files (Bson.doc []) (Bson.doc [ ("$set", Bson.doc [ (name, v) ]) ])) in
+  let is_no_file what = Hunt_unit.check_raises what (function Failure _ -> true | _ -> false) (fun () -> bucket#get id) in
+  with_ "length" (Float 1e300);
+  is_no_file "longer than its pieces";
+  List.iter (fun size -> with_ "chunkSize" size; is_no_file (Bson.to_string size)) [ Int 0; Int (-64); Float nan; Float neg_infinity ]
+
+let%test_unit "one whose source fails leaves nothing" =
+  let bucket = bucket () in
+  let parts = ref 0 in
+  let next () = incr parts; if !parts > 3 then failwith "gone" else Some (bytes 100) in
+  Hunt_unit.check_raises "raises on" (function Failure _ -> true | _ -> false) (fun () -> bucket#write next);
+  Hunt_unit.check_eq "chunks" ~expected:0 ~got:(Memory.count bucket#chunks (Bson.doc []))

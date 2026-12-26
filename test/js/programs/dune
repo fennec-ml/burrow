@@ -1,0 +1,76 @@
+; What ../dune builds in the profile js, and runs.
+
+(executables
+ (names answers_js small typed page vocabulary)
+ (enabled_if
+  (= %{profile} js))
+ (modes byte exe)
+ (libraries answers random_numbers burrow.core burrow.sift))
+
+(rule
+ (alias programs)
+ (enabled_if
+  (= %{profile} js))
+ (deps
+  ../../conformance/documents.json
+  (glob_files ../../conformance/*.txt))
+ (action
+  (progn
+   (run js_of_ocaml --opt 3 %{dep:answers_js.bc} -o answers.js)
+   (chdir
+    ..
+    (run node programs/answers.js)))))
+
+; what every page with live data loads
+
+(rule
+ (alias programs)
+ (enabled_if
+  (= %{profile} js))
+ (targets small.js)
+ (action
+  (run js_of_ocaml --opt 3 %{dep:small.bc} -o small.js)))
+
+; Typed documents say the same there, where a number has 32 bits.
+
+(rule
+ (alias programs)
+ (enabled_if
+  (= %{profile} js))
+ (action
+  (progn
+   (run js_of_ocaml --opt 3 %{dep:typed.bc} -o typed.js)
+   (with-stdout-to
+    typed.here
+    (run %{exe:typed.exe}))
+   (with-stdout-to
+    typed.there
+    (run node typed.js))
+   (diff typed.here typed.there))))
+
+; A page whose queries are all typed says it too, and carries nothing of what they cannot ask. Its size is asked in ../dune: more is a mistake or worth
+; a thought.
+
+(rule
+ (targets page.js)
+ (enabled_if
+  (= %{profile} js))
+ (action
+  (run js_of_ocaml --opt 3 %{dep:page.bc} -o page.js)))
+
+(rule
+ (alias programs)
+ (enabled_if
+  (= %{profile} js))
+ (action
+  (progn
+   (with-stdout-to
+    page.here
+    (run %{exe:page.exe}))
+   (with-stdout-to
+    page.there
+    (run node %{dep:page.js}))
+   (diff page.here page.there)
+   (run js_of_ocaml --opt 3 %{dep:vocabulary.bc} -o vocabulary.js)
+   (run node vocabulary.js)
+   (run %{exe:vocabulary.exe}))))

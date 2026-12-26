@@ -490,18 +490,21 @@ That makes it a quarter smaller than a page of OCaml with the same.
 
 ## Tests
 
+What a function does is tested right below it, in its own file: a third of all tests, and everything there is for `lib/core` and `lib/sift`. Each folder in `test` has what one
+module cannot show:
+
 | | |
 |---|---|
 | `test/conformance` | The `*.txt` files have questions, and below each what a real `mongod` said. Memory has to give the same answers, with and without indexes; so do the engine, with five kinds of index, and JavaScript. `record.sh` asks again. |
 | `test/contract` | What every kind of database can do, as one program that runs on all of them: memory, disk, `mongod`, and the driver against our own server. |
-| `test/raw` | C against OCaml. |
-| `test/places`, `test/numbers` | No tests: they make places and numbers by chance, for the others. |
+| `test/raw` | C against OCaml, on tables in a file. |
+| `test/places`, `test/numbers` | Places and numbers by chance, for the others. |
 | `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. Processes are killed while they write, and the disk fails and is well again. Whatever it says of which pages are in memory, the answers stay the same. |
 | `test/engine` | The rest of the engine: it is killed while it writes, read while its indexes change, given random queries, and compared to the memory. |
 | `test/db` | An address, and transactions among fibers and threads. |
 | `test/server`, `test/mongoc` | The protocol, with `mongosh` and with the driver. |
 | `test/bin` | The program `burrow`: its options and its configuration file, its log, how it begins and how it ends. |
-| `test/js` | The browser: a page of OCaml, and the npm package with its types. `driver.mjs` is a program for MongoDB's driver, and `driver.txt` what that answered it. `@test/js/registry` installs it beside TypeScript, a bundler and `bson`, for which it needs the network, and `@test/js/speed` compares it with mingo. |
+| `test/js` | The browser: pages of OCaml, built as they are for whoever installs Burrow, and the npm package with its types. `driver.mjs` is a program for MongoDB's driver, and `driver.txt` what that answered it. `@test/js/registry` installs it beside TypeScript, a bundler and `bson`, for which it needs the network, and `@test/js/speed` compares it with mingo. |
 | `test/doc` | The examples of the README, of these pages and of each interface, which the compiler has to understand. |
 
 What needs a `mongod`, `mongosh` or Node.js is skipped where there is none.

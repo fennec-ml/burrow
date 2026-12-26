@@ -1,4 +1,4 @@
-(* Documents to values of a type and back: dune exec --release bench/types.exe *)
+(* Documents to values of a type and back: dune exec --release --workspace release.workspace bench/types.exe *)
 
 open Burrow_sift
 

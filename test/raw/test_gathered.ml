@@ -92,11 +92,3 @@ let%test_unit "no more than so many, or so many bytes, but one at least" =
           Gathered.drop picked;
           Gathered.drop none)
         [ (3, max_int, 3); (20, max_int, 10); (20, 5 * size, 5); (20, (6 * size) - 1, 5); (20, 1, 1); (0, max_int, 0) ])
-
-let%test_unit "what was given back is not there any more" =
-  let all = Gathered.create () in
-  ignore (Gathered.put_text all (of_size 10) ~bytes:max_int);
-  let array = Gathered.array all in
-  Gathered.give_back array;
-  Gathered.give_back array;
-  List.iter (fun (piece, _) -> check_eq "bytes" ~show:string_of_int ~expected:0 ~got:(Bigarray.Array1.dim piece)) array.pieces

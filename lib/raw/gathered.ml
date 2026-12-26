@@ -79,3 +79,13 @@ let decoded t =
 
 let drop t = free t.piece; List.iter (fun (piece, _) -> free piece) t.full
 let give_back (a : Codec.apart) = List.iter (fun (piece, _) -> free piece) a.pieces
+
+let%fixture of_size n = Codec.encode (Bson.doc [ ("t", Binary { subtype = 0; data = String.make n 'x' }) ])
+
+let%test_unit "what was given back is not there any more" =
+  let all = create () in
+  ignore (put_text all (of_size 10) ~bytes:max_int);
+  let array = array all in
+  give_back array;
+  give_back array;
+  List.iter (fun (piece, _) -> Hunt_unit.check_eq "bytes" ~show:string_of_int ~expected:0 ~got:(Bigarray.Array1.dim piece)) array.pieces

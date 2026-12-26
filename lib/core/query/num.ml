@@ -108,6 +108,29 @@ let nearest_int32 v =
 
 let sum a b = if a > max_int - b then max_int else a + b
 
+let%test_unit "any number becomes the nearest int" =
+  let is v expected = Hunt_unit.check_eq (Bson.to_string v) ~expected ~got:(whole v) in
+  is (Int64 Int64.max_int) (Some max_int);
+  is (Int64 Int64.min_int) (Some min_int);
+  is (Float 1e300) (Some max_int);
+  is (Float (float_of_int max_int)) (Some max_int);
+  is (Float neg_infinity) (Some min_int);
+  is (Float nan) (Some 0);
+  is (Float (-2.9)) (Some (-2));
+  is (Decimal128 "1E+6000") (Some max_int);
+  is (Decimal128 "NaN") (Some 0);
+  is (String "1") None;
+  let near v expected = Hunt_unit.check_eq (Bson.to_string v) ~expected:(Some expected) ~got:(nearest_int32 v) in
+  near (Float 2.9) 2;
+  near (Float (-1e300)) (-2147483648);
+  near (Int64 9000000000L) 2147483647;
+  near (Decimal128 "2.9") 3;
+  near (Decimal128 "2.5") 2;
+  near (Decimal128 "1E+300") 2147483647;
+  near (Float nan) 0;
+  Hunt_unit.check_eq "a sum" ~expected:7 ~got:(sum 3 4);
+  Hunt_unit.check_eq "one that is too large" ~expected:max_int ~got:(sum max_int 1)
+
 let exactly name (v : Bson.t) =
   let no what = Refused.refuse 9 "%s: %s: %s" what name (Bson.to_string v) in
   match (v, to_int64 v) with

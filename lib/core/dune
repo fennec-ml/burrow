@@ -7,4 +7,10 @@
  (name burrow_core)
  (public_name burrow.core)
  (flags
-  (:standard -no-alias-deps)))
+  (:standard -no-alias-deps))
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

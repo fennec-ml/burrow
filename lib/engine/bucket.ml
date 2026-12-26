@@ -141,6 +141,13 @@ let part of_ name = Option.value ~default:Bson.Null (Bson.get of_ name)
 (* A few bytes can stand for a long text in very many rows. *)
 let count_in doc = match Bson.get_int (part doc "control") "count" with Some n when n < 0 || n > most -> raise Store.Damaged | n -> Option.value ~default:0 n
 
+let%fixture number what expected got = Hunt_unit.check_eq what ~show:string_of_int ~expected ~got
+
+let%test_unit "a bucket that says it has more than fit into one is damaged" =
+  let says n = count_in (Bson.doc [ ("control", Bson.doc [ ("count", Bson.int n) ]) ]) in
+  number "a full one" 1000 (says 1000);
+  List.iter (fun n -> Hunt_unit.check_raises (string_of_int n) (( = ) Store.Damaged) (fun () -> says n)) [ 1001; 1 lsl 20; -1 ]
+
 let of_document doc =
   let bounds name = match part (part doc "control") name with Document l -> l | _ -> [] in
   let least = bounds "min" and greatest = bounds "max" in
@@ -150,6 +157,11 @@ let of_document doc =
     count = count_in doc;
     ranges = List.map2 (fun (name, least) (_, greatest) -> (name, { least; greatest; row = -1 })) least greatest;
     columns = (match part doc "data" with Binary { data; _ } -> data | _ -> "") }
+
+let%test_unit "a bucket that is damaged says so" =
+  let read ~least ~greatest = of_document (Bson.doc [ ("_id", Bson.int 1); ("control", Bson.doc [ ("count", Bson.int 1); ("min", Bson.doc least); ("max", Bson.doc greatest) ]) ]) in
+  Hunt_unit.check "one that is well" (List.length (read ~least:[ ("t", Bson.int 1); ("x", Bson.int 1) ] ~greatest:[ ("t", Bson.int 2); ("x", Bson.int 3) ]).ranges = 2);
+  Hunt_unit.check_raises "one without a greatest value" (( = ) Store.Damaged) (fun () -> read ~least:[ ("t", Bson.int 1); ("x", Bson.int 1) ] ~greatest:[ ("t", Bson.int 2) ])
 
 let with_rows series id before rows =
   let t = match before with Some doc -> of_document doc | None -> begun ~id (Bson.get rows "meta") in

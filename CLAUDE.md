@@ -9,8 +9,8 @@ dune build @test/engine/runtest          # one part of it
 dune exec test/engine/main.exe -- --only-file test_plans --grep "a page"
 dune build @lib/core/runtest             # the tests in the code, of one library
 dune build @doc                          # the documentation, in _build/default/_doc/_html, where a reference to nothing is an error
-dune exec --release bench/engine.exe     # the engine
-dune exec --release bench/databases.exe  # memory, disk and mongod side by side
+dune exec --release --workspace release.workspace bench/engine.exe     # the engine
+dune exec --release --workspace release.workspace bench/databases.exe  # memory, disk and mongod side by side
 ```
 
 Compare a benchmark only with another run on the same machine, a moment before or after.

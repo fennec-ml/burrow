@@ -1,9 +1,9 @@
-; dune exec --release bench/engine.exe
-; dune exec --release bench/types.exe         documents to values of a type and back
-; dune exec --release bench/databases.exe     needs a mongod
-; dune exec --release bench/large.exe 1000000 a shop with so many orders, on Burrow and on a mongod
-; dune exec --release bench/places.exe 1000000 so many places in towns, the same
-; dune exec --release bench/mails.exe 200000   so many mails, and the words in them, the same
+; dune exec --release --workspace release.workspace bench/engine.exe
+; dune exec --release --workspace release.workspace bench/types.exe         documents to values of a type and back
+; dune exec --release --workspace release.workspace bench/databases.exe     needs a mongod
+; dune exec --release --workspace release.workspace bench/large.exe 1000000 a shop with so many orders, on Burrow and on a mongod
+; dune exec --release --workspace release.workspace bench/places.exe 1000000 so many places in towns, the same
+; dune exec --release --workspace release.workspace bench/mails.exe 200000   so many mails, and the words in them, the same
 
 (executables
  (names engine types databases large places mails driver)

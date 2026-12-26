@@ -29,3 +29,13 @@ let rec take many ~after =
   if Atomic.compare_and_set last seen given then given else take many ~after
 
 let next ~after = take 1 ~after
+
+let%test_unit "times go on, whatever the clock says" =
+  let before = now () in
+  let a = next ~after:none in
+  let ahead = shift a 1000. in
+  Hunt_unit.check "each is greater" (a > before && next ~after:none > a && next ~after:ahead = ahead + 1);
+  Hunt_unit.check "also when the clock is behind" (next ~after:none = ahead + 2 && now () = ahead + 2);
+  Hunt_unit.check "many at once" (take 100 ~after:none = ahead + 102 && next ~after:none = ahead + 103);
+  Hunt_unit.check "a second has 2 to the 30 of them" (parts (make 5 7) = (5, 7) && make 6 0 = make 5 max_int + 1);
+  Hunt_unit.check "as a date" (milliseconds (make 5 7_000_000) = 5007L)

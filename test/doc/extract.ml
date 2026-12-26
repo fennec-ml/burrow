@@ -31,6 +31,8 @@ let of_ocaml path = if Filename.check_suffix path ".md" then between "```ocaml\n
 (* A line of its own for each mistake, with the place where it is. Nothing of it is run. *)
 let rec examples opened = function
   | "--open" :: modules :: rest -> examples (String.concat "" (List.map (( ^ ) " open ") (String.split_on_char ' ' modules))) rest
+  (* what the compiler reads of an interface without its tests, once more *)
+  | path :: rest when Filename.check_suffix path ".pp.mli" -> examples opened rest
   | path :: rest ->
     let print (line, example) = Printf.printf "let _ = fun () -> let module _ = struct open Names%s;;\n# %d %S\n%s\nend in ()\n\n" opened line path example in
     List.iter print (of_ocaml path);

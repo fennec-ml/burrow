@@ -7,4 +7,10 @@
  (public_name burrow.text)
  (flags
   (:standard -no-alias-deps -open Burrow_core))
- (libraries burrow.core))
+ (libraries burrow.core)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

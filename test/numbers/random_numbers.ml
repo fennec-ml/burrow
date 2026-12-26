@@ -96,3 +96,7 @@ let rec wrong pairs =
     let is_beginning = x <> y && (String.starts_with ~prefix:x y || String.starts_with ~prefix:y x) in
     if sign (String.compare x y) = sign (Bson.compare a b) && sign turned = sign (Bson.compare b a) && not is_beginning then wrong (pairs - 1)
     else Some (Printf.sprintf "%s (%s) and %s (%s)" (Bson.to_string a) (hex x) (Bson.to_string b) (hex y))
+
+let%test_unit "the keys of any two numbers are in the order of the numbers [budget 2s: 300,000 pairs]" =
+  Random.init 8;
+  Option.iter Hunt_unit.fail (wrong 300_000)

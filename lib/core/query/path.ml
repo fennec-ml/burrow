@@ -120,6 +120,47 @@ and along_all paths ~open_last ~missing test (v : Bson.t) =
     (over <> [] && at_end ~open_last test v) || go 0 elements
   | _ -> missing
 
+(* What Path.exists has to say, one way after the other. *)
+let%fixture rec exists_of_paths (path : t) ~open_last ~missing test (v : Bson.t) =
+  match v with
+  | Document fields -> (
+    match (Bson.field path.name fields, path.rest) with
+    | None, _ -> missing
+    | Some v, Some rest -> exists_of_paths rest ~open_last ~missing test v
+    | Some (Array l as v), None when open_last -> List.exists test l || test v
+    | Some v, None -> test v)
+  | Array elements ->
+    let element i (e : Bson.t) =
+      (match e with Document _ -> exists_of_paths path ~open_last ~missing test e | _ -> false)
+      || i = path.index
+         && match (path.rest, e) with
+            | None, _ -> test e
+            | Some rest, (Document _ | Array _) -> exists_of_paths rest ~open_last ~missing test e
+            | Some _, _ -> false
+    in
+    List.exists Fun.id (List.mapi element elements)
+  | _ -> missing
+
+let%test_unit "ways that fork lead where each of them would [budget 250ms: 100,000 documents by chance]" =
+  Random.init 5;
+  let name () = string_of_int (Random.int 2) in
+  let rec value depth : Bson.t =
+    match if depth = 0 then 0 else Random.int 5 with
+    | 0 -> Int (Random.int 3)
+    | 1 | 2 -> Document (List.sort_uniq (fun (a, _) (b, _) -> Stdlib.compare a b) (List.init (1 + Random.int 2) (fun _ -> (name (), value (depth - 1)))))
+    | _ -> Array (List.init (Random.int 3) (fun _ -> value (depth - 1)))
+  in
+  let found = ref 0 in
+  for _ = 1 to 100_000 do
+    let v = value 6 and text = String.concat "." (List.init (1 + Random.int 5) (fun _ -> name ())) in
+    let open_last = Random.bool () and missing = Random.int 4 = 0 and path = parse text in
+    let test v = v = Bson.Int 0 in
+    let expected = exists_of_paths path ~open_last ~missing test v in
+    if expected then incr found;
+    if exists path ~open_last ~missing test v <> expected then Hunt_unit.fail (Printf.sprintf "%s in %s: %b" text (Bson.to_string v) expected)
+  done;
+  Hunt_unit.check (Printf.sprintf "both answers are frequent: %d" !found) (!found > 10_000 && !found < 90_000)
+
 let alone = -1 and nowhere = -2
 
 let first test l =

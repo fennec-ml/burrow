@@ -1,39 +1,5 @@
 open Support
 
-let hello = "n,,n=user,r=rOprNGfwEbeRWgbNEkqO"
-let nonce = "%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0"
-let challenge = "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"
-let answer = "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ="
-let last = "v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="
-let credential = Scram.credential ~iterations:4096 ~salt:(Option.get (Base64.decode "W22ZaJ0SNY7soEsUEjb6gQ=="))
-let failed what f = check_raises what (( = ) Scram.Failed) f
-
-let%test_unit "the exchange that RFC 7677 gives" =
-  let same what expected got = check_eq what ~expected ~got in
-  let state, said = Scram.challenge (credential "pencil") ~nonce hello in
-  same "who" "user" (Scram.user hello);
-  same "challenge" challenge said;
-  same "last word" last (Scram.verify state answer);
-  same "the client's answer" answer (fst (Scram.respond ~password:"pencil" ~hello challenge));
-  same "what it expects" last (snd (Scram.respond ~password:"pencil" ~hello challenge))
-
-let%test_unit "whatever is wrong fails alike" =
-  let state, _ = Scram.challenge (credential "pen") ~nonce hello in
-  failed "another password" (fun () -> Scram.verify state answer);
-  let state, _ = Scram.challenge (credential "pencil") ~nonce:"other" hello in
-  failed "another nonce" (fun () -> Scram.verify state answer);
-  List.iter (fun m -> failed ("nonsense: " ^ m) (fun () -> Scram.verify state m)) [ ""; "c=biws"; "c=biws,r=x,p="; ",,," ];
-  failed "channel binding" (fun () -> Scram.user "p=tls-unique,,n=user,r=x");
-  failed "a server with another nonce" (fun () -> Scram.respond ~password:"pencil" ~hello "r=other,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096");
-  failed "a server that wants few rounds" (fun () -> Scram.respond ~password:"pencil" ~hello (String.sub challenge 0 (String.length challenge - 4) ^ "1"));
-  let nobody = Scram.nobody ~secret:"x" "ghost" in
-  let state, said = Scram.challenge nobody ~nonce hello in
-  check_eq "nobody looks the same each time" ~expected:said ~got:(snd (Scram.challenge (Scram.nobody ~secret:"x" "ghost") ~nonce hello));
-  failed "and is refused at the end like others" (fun () -> Scram.verify state (fst (Scram.respond ~password:"" ~hello said)))
-
-let%test_unit "names with signs in them" =
-  List.iter (fun user -> check_eq "comes back" ~expected:user ~got:(Scram.user (Scram.hello ~user ~nonce:"x"))) [ "a,b=c"; "=2C"; "ada" ]
-
 let ping = [ ("ping", i 1) ]
 let count = [ ("count", s "c") ]
 let insert = [ ("insert", s "c"); ("documents", l [ d [] ]) ]

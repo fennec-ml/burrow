@@ -42,12 +42,19 @@ let is_hex_char c =
 let object_id_of_string s =
   if String.length s = 24 && String.for_all is_hex_char s then Some (oid s) else None
 
+let%test "object_id_of_string validates 24 hex" =
+  object_id_of_string (String.make 24 'a') = Some (Object_id (String.make 24 'a'))
+  && object_id_of_string "too-short" = None
+  && object_id_of_string (String.make 24 'z') = None
+
 (* a top-level field key that names a Mongo operator ($-prefixed) *)
 let is_operator_key k = String.length k > 0 && k.[0] = '$'
 
 (* ---- access -------------------------------------------------------------- *)
 
 let fields = function Document kvs -> kvs | _ -> []
+
+let%test "fields returns the field list" = fields (doc [ ("a", int 1) ]) = [ ("a", Int 1) ]
 
 (* Most names differ in their first byte. An empty one has a byte there as well: the one that ends it. *)
 let[@inline] same_name a b = a == b || (String.unsafe_get a 0 = String.unsafe_get b 0 && String.equal a b)
@@ -57,9 +64,23 @@ let rec field key = function
   | (k, v) :: rest -> if same_name k key then Some v else field key rest
 
 let get t key = match t with Document kvs -> field key kvs | _ -> None
+
+(* ── Bson: access + new DX ── *)
+let%test "get reads a top-level field" = get (doc [ ("a", int 1) ]) "a" = Some (Int 1)
+
+let%test "get of a missing field is None" = get (doc [ ("a", int 1) ]) "b" = None
+let%test "get of a non-document is None" = get (str "x") "a" = None
+
 let get_string t key = match get t key with Some (String s) -> Some s | _ -> None
 let get_bool t key = match get t key with Some (Bool b) -> Some b | _ -> None
 let get_time t key = match get t key with Some (Date ms) -> Some (Int64.to_float ms /. 1000.) | _ -> None
+
+let%test "a time is kept to the millisecond" =
+  let at seconds = get_time (doc [ ("at", time seconds) ]) "at" in
+  time 1766548800.1239 = Date 1766548800124L
+  && List.for_all (fun ms -> let s = Int64.to_float ms /. 1000. in time s = Date ms && at s = Some s) [ 0L; -1L; 1766548800123L; 253402300799999L ]
+  && get_time (doc [ ("at", int 5) ]) "at" = None
+
 let get_list t key = match get t key with Some (Array xs) -> Some xs | _ -> None
 
 let get_int t key =
@@ -74,6 +95,14 @@ let get_float t key =
   | Some (Int n) -> Some (float_of_int n)
   | Some (Int64 n) -> Some (Int64.to_float n)
   | _ -> None
+
+let%test "typed accessors" =
+  let r = doc [ ("s", str "x"); ("n", int 3); ("f", float 1.5); ("b", bool true); ("l", array [ int 1 ]) ] in
+  get_string r "s" = Some "x"
+  && get_int r "n" = Some 3
+  && get_float r "f" = Some 1.5
+  && get_bool r "b" = Some true
+  && get_list r "l" = Some [ Int 1 ]
 
 let as_float = function
   | Int n -> Some (float_of_int n)
@@ -187,6 +216,10 @@ and compare_elements steps a b =
 let no_steps = ref 0
 let steps_of = function Document _ | Array _ | Code_with_scope _ -> ref 0 | _ -> no_steps
 let compare a b = compare_in (steps_of a) a b
+
+let%test "compare orders by BSON type precedence (number before string)" =
+  compare (int 1) (str "a") < 0 && compare (str "a") (int 1) > 0
+
 (* The type, and behind it as much of the value as finds room: the first bytes of a string, or the upper bits of the number that is
    nearest. An [int] has 32 bits in JavaScript. *)
 let room = Sys.int_size - 5
@@ -221,6 +254,15 @@ let equal a b =
   | (String x | Symbol x), (String y | Symbol y) | Object_id x, Object_id y -> String.equal x y
   | _ -> compare a b = 0
 
+(* ── Bson: equality & ordering ── *)
+let%test "equal across numeric types" =
+  equal (int 1) (float 1.0) && equal (int 1) (int64 1L)
+
+let%test "document equality is order-sensitive" =
+  not (equal (doc [ ("a", int 1); ("b", int 2) ]) (doc [ ("b", int 2); ("a", int 1) ]))
+
+let%test "nan is one value, as an index needs it to be" = equal (float nan) (float nan)
+
 let rec same a b =
   a == b
   ||
@@ -252,6 +294,12 @@ let rec hash_in steps v =
   | v -> Hashtbl.hash v
 
 let hash v = hash_in (steps_of v) v
+
+let%test "equal values have equal hashes" =
+  let same (a, b) = equal a b && hash a = hash b in
+  let within v = [ v; doc [ ("a", v) ]; array [ v ]; Code_with_scope ("f", [ ("a", v) ]) ] in
+  List.for_all (fun (a, b) -> List.for_all same (List.combine (within a) (within b)))
+    [ (int 1, Float 1.); (int 1, Decimal128 "1.0"); (Float 0., Float (-0.)); (Int64 5L, int 5); (Decimal128 "NaN", Float nan); (Symbol "a", String "a") ]
 
 (* ---- showing them, which is not extended JSON ----------------------------- *)
 
@@ -328,4 +376,10 @@ let text ~most v =
   Buffer.contents b
 
 let to_string v = text ~most:max_int v
+
+let%test "to_string renders a document" = to_string (doc [ ("a", int 1) ]) = "{a: 1}"
+
+let%test "with every digit of a number, and a quote in a text is one of it" =
+  to_string (doc [ ("at", float 1766563300.25); ("said", str {|"yes" \ no|}) ]) = {|{at: 1766563300.25, said: "\"yes\" \\ no"}|}
+
 let brief v = text ~most:10_000 v

@@ -22,6 +22,29 @@ let point lng lat =
   let c = Sine.cos lat in
   { x = c *. Sine.cos lng; y = c *. Sine.sin lng; z = Sine.sin lat }
 
+(* nothing of the system is in these *)
+let%fixture numbers () =
+  let seed = ref 1 in
+  fun least most ->
+    seed := ((!seed * 1103515245) + 12345) land 0x3fffffff;
+    least +. ((most -. least) *. float_of_int !seed /. 0x1p30)
+
+let%fixture digest parts = Digest.to_hex (Digest.string (String.concat " " parts))
+let%fixture bits x = Int64.to_string (Int64.bits_of_float x)
+let%fixture equal what expected got = Hunt_unit.check_eq what ~show:Fun.id ~expected ~got
+
+let%test_unit "sines" =
+  let number = numbers () in
+  let angles = List.init 73 (fun n -> float_of_int ((5 * n) - 180)) @ List.init 20_000 (fun _ -> number (-180.) 180.) in
+  (* no farther than one step from what the system says *)
+  let is_next x y = Float.abs (x -. y) <= Float.succ (Float.abs y) -. Float.abs y in
+  let of_ degrees =
+    let p = point degrees 0. and angle = degrees *. (Float.pi /. 180.) in
+    if not (is_next p.x (cos angle) && is_next p.y (sin angle)) then Hunt_unit.fail (Printf.sprintf "of %h degrees" degrees);
+    [ bits p.x; bits p.y ]
+  in
+  equal "all of them" "7d7c243995ddeeb4475c5c91f22862fd" (digest (List.concat_map of_ angles))
+
 (* ---- distances, to the last digit as MongoDB has them -------------------------------------------------------- *)
 
 let chord a b = let d = minus a b in dot d d

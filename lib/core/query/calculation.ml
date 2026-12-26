@@ -105,7 +105,6 @@ let are_too_deep (fields : Fields.t) =
   let rec deep n ({ rest; _ } : Path.t) = match rest with None -> n | Some rest -> deep (n + 1) rest in
   List.fold_left deep 0 fields.all > most_deep
 
-
 (* ---- the test --------------------------------------------------------------------------------------- *)
 
 let rec of_test ?collation number : Selector.test -> test = function
@@ -403,6 +402,22 @@ let of_test ?collation test =
   let unsure = { fields = [||]; deciding = 0; test = Some Unsure; own = 0; computed = None; result = Number; unwound = [] } in
   Option.value (of_fields ?collation (Some test) (Fun.const Number)) ~default:unsure
 
+(* Each name that leads to others takes room for a whole batch of documents, and a question can have twenty thousand. *)
+let%test_unit "with very many names in names there is no calculation" =
+  let paths n = List.init n (fun k -> String.concat "." (List.init 100 (Printf.sprintf "a%d_%d" k))) in
+  let is_grouped paths =
+    let fold k path = (Printf.sprintf "s%d" k, Bson.doc [ ("$sum", Bson.str ("$" ^ path)) ]) in
+    let stage = Bson.doc [ ("$group", Bson.doc (("_id", Bson.Null) :: List.mapi fold paths)) ] in
+    let front, by, _ = Option.get (Aggregate.grouping (Aggregate.compile [ stage ])) in
+    Option.is_some (of_grouping ~front by)
+  in
+  let is_tested paths =
+    let selector = Bson.doc (List.map (fun path -> (path, Bson.int 1)) paths) in
+    Array.length (of_test (Matcher.test (Matcher.compile selector))).fields > 0
+  in
+  Hunt_unit.check "a thousand" (is_grouped (paths 10) && is_tested (paths 10));
+  Hunt_unit.check "and more" (not (is_grouped (paths 11) || is_tested (paths 11)))
+
 (* ---- what it reads ---------------------------------------------------------------------------------------- *)
 
 let rec is_sure = function
@@ -441,6 +456,41 @@ let column ?(level = 0) (t : t) n =
 let of_values ?collation ?test path =
   if Formula.is_long path then None
   else of_fields ?collation test (fun number -> Groups { by = [| number path |]; folds = [||]; elements = Some path; outputs = [| ("_id", Key 0) |] })
+
+let%fixture path name = Path.of_names (String.split_on_char '.' name)
+
+let%test_unit "whether the fields are all that has to be known" =
+  let of_group ?(test = "{}") stages =
+    let front, by, _ = Option.get (Aggregate.grouping (Aggregate.compile (List.map Ejson.of_string stages))) in
+    Option.get (of_grouping ~test:(Matcher.test (Matcher.compile (Ejson.of_string test))) ~front by)
+  in
+  let is expected ?test stages =
+    let what = String.concat ", " (Option.to_list test @ stages) in
+    Hunt_unit.check_eq what ~show:string_of_bool ~expected ~got:(reads_only_fields (of_group ?test stages))
+  in
+  let by_key fold = Printf.sprintf {|{"$group": {"_id": "$k", "v": %s}}|} fold in
+  let unknown = {|{"$dateToParts": {"date": "$t"}}|} in
+  List.iter (fun fold -> is true [ by_key fold ])
+    [ {|{"$sum": 1}|}; {|{"$first": "$a"}|}; {|{"$sum": {"$multiply": ["$a", "$b"]}}|}; {|{"$max": {"$dateToString": {"date": "$t"}}}|};
+      {|{"$sum": {"$switch": {"branches": [{"case": "$a", "then": 1}]}}}|} ];
+  List.iter (fun fold -> is false [ by_key fold ])
+    [ {|{"$first": "$$ROOT"}|}; {|{"$sum": {"$bsonSize": "$$ROOT"}}|}; {|{"$sum": {"$sum": {"$map": {"input": "$items", "in": "$$this.n"}}}}|};
+      Printf.sprintf {|{"$max": %s}|} unknown; Printf.sprintf {|{"$max": {"$ifNull": ["$a", %s]}}|} unknown ];
+  is false [ {|{"$group": {"_id": "$$ROOT"}}|} ];
+  let count = by_key {|{"$sum": 1}|} in
+  List.iter (fun test -> is true ~test [ count ])
+    [ {|{"a": {"$gt": 5}, "b.c": null}|}; {|{"$expr": {"$gt": ["$a", "$b"]}}|}; {|{"$or": [{"a": 5}, {"$expr": {"$lt": [{"$add": ["$a", 1]}, "$b"]}}]}|} ];
+  List.iter (fun test -> is false ~test [ count ])
+    [ {|{"a": {"$mod": [5, 0]}}|}; {|{"a": 5, "b": {"$not": {"$regex": "a.*b"}}}|}; {|{"$jsonSchema": {"required": ["a"]}}|};
+      Printf.sprintf {|{"$expr": {"$eq": ["$a", %s]}}|} unknown; {|{"$expr": {"$gt": [{"$bsonSize": "$$ROOT"}, 100]}}|} ];
+  is true [ {|{"$set": {"o.x": {"$multiply": ["$a", 2]}}}|}; {|{"$match": {"o.x": {"$gt": 5}, "o.y": 3}}|}; count ];
+  is true [ {|{"$replaceRoot": {"newRoot": "$o"}}|}; count ];
+  is false [ {|{"$set": {"x": "$$ROOT"}}|}; {|{"$group": {"_id": "$x"}}|} ];
+  let is what expected asked = Hunt_unit.check what (reads_only_fields asked = expected) in
+  is "a distinct" true (Option.get (of_values (path "a.b")));
+  let is_number json expected = is json expected (of_test (Matcher.test (Matcher.compile (Ejson.of_string json)))) in
+  is_number {|{"a": 5}|} true;
+  is_number {|{"a": {"$bitsAllSet": 5}}|} false
 
 (* ---- whatever is done with those that a query finds ------------------------------------------------------- *)
 

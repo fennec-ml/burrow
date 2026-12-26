@@ -1,76 +1,29 @@
-; The pure part of Burrow in JavaScript: that it gets there at all, says there what MongoDB says, and stays small. First as an OCaml
-; program that js_of_ocaml compiles as it is.
-
-(executables
- (names answers_js small)
- (modules answers_js small)
- (modes byte)
- (libraries answers random_numbers burrow.core))
-
-(rule
- (targets answers.js small.js)
- (action
-  (progn
-   (run js_of_ocaml --opt 3 %{dep:answers_js.bc} -o answers.js)
-   (run js_of_ocaml --opt 3 %{dep:small.bc} -o small.js))))
+; The pure part of Burrow in JavaScript: that it gets there at all, says there what MongoDB says, and stays small. First as OCaml programs that
+; js_of_ocaml compiles as they are, with Burrow as whoever installs it has it: here its tests are in it.
 
 (rule
  (alias runtest)
  (package burrow)
- (enabled_if %{bin-available:node})
+ (enabled_if
+  (and %{bin-available:node} %{bin-available:js_of_ocaml}))
  (deps
-  ../conformance/documents.json
-  (glob_files ../conformance/*.txt)
-  small.js)
+  (sandbox always)
+  size.mjs
+  ../dune
+  ../../dune-project
+  ../../burrow.opam.template
+  ../../release.workspace
+  (source_tree programs)
+  (source_tree ../conformance)
+  (source_tree ../numbers)
+  (source_tree ../../untested)
+  (source_tree ../../lib/core)
+  (source_tree ../../lib/sift))
  (action
   (progn
-   (run node %{dep:answers.js})
-   ; what every page with live data loads
-   (run node %{dep:size.mjs} small.js 477500))))
-
-; Typed documents say the same there, where a number has 32 bits.
-
-(executables
- (names typed page vocabulary)
- (modules typed page vocabulary)
- (modes byte exe)
- (libraries burrow.core burrow.sift))
-
-(rule
- (alias runtest)
- (package burrow)
- (enabled_if %{bin-available:node})
- (action
-  (progn
-   (run js_of_ocaml --opt 3 %{dep:typed.bc} -o typed.js)
-   (with-stdout-to
-    typed.here
-    (run %{exe:typed.exe}))
-   (with-stdout-to
-    typed.there
-    (run node typed.js))
-   (diff typed.here typed.there))))
-
-; A page whose queries are all typed says it too, and carries nothing of what they cannot ask. More than this is a mistake or worth a thought.
-
-(rule
- (alias runtest)
- (package burrow)
- (enabled_if %{bin-available:node})
- (action
-  (progn
-   (run js_of_ocaml --opt 3 %{dep:page.bc} -o page.js)
-   (with-stdout-to
-    page.here
-    (run %{exe:page.exe}))
-   (with-stdout-to
-    page.there
-    (run node page.js))
-   (diff page.here page.there)
-   (run node %{dep:size.mjs} page.js 285000)
-   (run js_of_ocaml --opt 3 %{dep:vocabulary.bc} -o vocabulary.js)
-   (run node vocabulary.js)
-   (run %{exe:vocabulary.exe}))))
+   (run dune build --root ../.. --workspace ../../release.workspace --profile js @test/js/programs/programs)
+   (run node size.mjs ../../_build/default/test/js/programs/small.js 477500)
+   (run node size.mjs ../../_build/default/test/js/programs/page.js 285000))))
 
 ; Then the npm package.
 
@@ -120,7 +73,7 @@
 ; What it has instead of OCaml's printf.
 
 (copy_files#
- (files ../../npm/engine/stdlib/printf.ml))
+ (files ../../npm/sources/stdlib/printf.ml))
 
 (test
  (name test_printf)

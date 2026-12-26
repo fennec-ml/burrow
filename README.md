@@ -120,7 +120,7 @@ One operation on 20 000 documents with four indexes, in microseconds, on an Appl
 | insert | 3.1 | **11** | 122 |
 | update by `_id` | 3.3 | **8.2** | 145 |
 
-A write that waits until the disk has it takes as long as the disk, 4 ms here, and with 1000 writers at once 12 µs for each. `dune exec --release bench/databases.exe` measures your
+A write that waits until the disk has it takes as long as the disk, 4 ms here, and with 1000 writers at once 12 µs for each. `dune exec --release --workspace release.workspace bench/databases.exe` measures your
 machine.
 
 ## What it does

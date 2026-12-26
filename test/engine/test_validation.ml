@@ -56,15 +56,6 @@ let%test_unit "an expression that cannot be computed is not met" =
       refused 121 (fun () -> insert db c 3 [ ("a", i 1); ("b", i 0) ]);
       refused 121 (fun () -> change db c 1 [ ("b", i 0) ]))
 
-let%test_unit "a rule is about one document by itself" =
-  let expr e = d [ ("$expr", e) ] in
-  let wrong n rule = refused n (fun () -> Validation.make rule) in
-  wrong 5626500 (d [ ("a", d [ ("$near", l [ i 0; i 0 ]) ]) ]);
-  wrong 2 (d [ ("$or", l [ d [ ("$where", s "true") ] ]) ]);
-  wrong 3040500 (d [ ("$sampleRate", Float 0.5) ]);
-  wrong 3040500 (expr (d [ ("$lt", l [ d [ ("$rand", d []) ]; i 1 ]) ]));
-  check "a word is not an operator" (Validation.make (expr (d [ ("$eq", l [ s "$a"; d [ ("$literal", d [ ("$rand", i 1) ]) ] ]) ])) <> None)
-
 let%test_unit "the options are listed as MongoDB does it" =
   with_db (fun db ->
       let names kind =

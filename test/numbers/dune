@@ -2,4 +2,10 @@
 
 (library
  (name random_numbers)
- (libraries burrow.core))
+ (inline_tests
+  (backend hunt.ppx))
+ (libraries burrow.core)
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

@@ -15,4 +15,10 @@
   tls
   tls-eio
   unix
-  x509))
+  x509)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

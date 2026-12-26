@@ -266,6 +266,31 @@ let at_point t (p : Globe.t) =
   | Round pieces -> in_pieces pieces p
   | Box _ | Disc _ | Flat _ -> Outside
 
+let%fixture point (x, y) = Globe.point x y
+
+(* much of a map is drawn in whole degrees: then a point is on the line of an edge, and an edge on the diagonal of a face *)
+let%test_unit "a point is inside or not, whichever corner is the first [budget 400ms: 20,000 polygons]" =
+  Random.init 5;
+  let one_of l = List.nth l (Random.int (List.length l)) in
+  let on_map (x, y) = float_of_int (if x > 180 then x - 360 else if x < -180 then x + 360 else x), float_of_int (Int.max (-90) (Int.min 90 y)) in
+  for _ = 1 to 20_000 do
+    let w = 1 + Random.int 60 and h = 1 + Random.int 60 in
+    let x = one_of [ -135; -45; 45; 135; -90; 0; -135 - w; 45 - w; Random.int 300 - 180; Random.int 300 - 180 ] and y = -Random.int (h + 1) in
+    let between = x + (w / 2) in
+    let corners = if w = 1 || Random.bool () then [ (x, y); (x + w, y); (x + w, y + h); (x, y + h) ] else [ (x, y); (between, y); (x + w, y); (x + w, y + h); (x, y + h) ] in
+    let ring = Array.of_list (List.map (fun corner -> point (on_map corner)) (if Random.bool () then corners else List.rev corners)) in
+    let at =
+      if Random.bool () then (Random.int 361 - 180, Random.int 181 - 90)
+      else (one_of [ x; x + w; between; x - 3; x + w + 3; x + 179; between - 180 ], one_of [ y; y + h; 0; y - 2; y + h + 2; -y ])
+    in
+    let p = point (on_map at) and n = Array.length ring in
+    let from i = Shape.polygon [ Array.init n (fun j -> ring.((i + j) mod n)) ] in
+    let holds = List.init n (fun i -> Shape.holds (from i) p) in
+    let answers = match at_point (round [ figure (from 0) ]) p with Border -> holds | where -> (where = Inside) :: holds in
+    if List.length (List.sort_uniq Bool.compare answers) > 1 then
+      Hunt_unit.fail (String.concat " " (List.map (fun (x, y) -> Printf.sprintf "[%d,%d]" x y) (at :: corners)))
+  done
+
 let far x y x' y' = let dx = x -. x' and dy = y -. y' in sqrt (Unfused.products dx dx dy dy)
 
 (* To the side of the middle, and above and below it, MongoDB adds the radius instead of subtracting the numbers of the points: that
@@ -279,6 +304,18 @@ let at t x y =
   | Disc a -> certain (is_in_disc x y a.(0) a.(1) a.(3) && far x y a.(0) a.(1) >= a.(2))
   | Flat piece -> certain (in_piece piece x y <> Outside)
   | Cap _ | Round _ -> if Globe.is_on x y then at_point t (Globe.point x y) else Outside
+
+let%test_unit "what is drawn on the plane has its border, too" =
+  Random.init 6;
+  let number () = float_of_int (Random.int 2001 - 1000) /. 100. in
+  for _ = 1 to 5000 do
+    let a = number () and b = number () and c = number () and d = number () in
+    let west = Float.min a b and east = Float.max a b and south = Float.min c d and north = Float.max c d in
+    let area = flat [| (west, south); (east, south); (east, north); (west, north) |] in
+    let is_in (x, y) = if at area x y = Outside then Hunt_unit.fail (Printf.sprintf "%g %g is not in %g..%g %g..%g" x y west east south north) in
+    let across = (west +. east) /. 2. and up = (south +. north) /. 2. in
+    if west < east && south < north then List.iter is_in [ (west, up); (east, up); (across, south); (across, north); (west, south); (east, south); (east, north); (west, north) ]
+  done
 
 (* ---- edges that may touch ----------------------------------------------------------------------------------------- *)
 

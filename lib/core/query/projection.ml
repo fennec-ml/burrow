@@ -360,6 +360,24 @@ let apply ?position t (doc : Bson.t) =
     List.fold_left (cut position) (if t.others && List.is_empty t.tree.nodes then doc else Document (fields t.others t.tree doc kvs)) t.cuts
   | v -> v
 
+let%fixture name k = Printf.sprintf "f%d" k
+let%fixture numbers n f = List.init n (fun k -> (name k, f k))
+let%fixture check_doc what expected got = Hunt_unit.check_eq what ~show:Bson.to_string ~equal:Bson.same ~expected ~got
+
+(* a few and many, on both sides of where a table is made *)
+let%fixture sizes = [ 1; 15; 16; 17; 40; 600 ]
+
+let%fixture each f = List.iter (fun n -> f n (Printf.sprintf " (%d)" n)) sizes
+
+let%test_unit "a projection" =
+  let project p doc = apply (compile (Bson.doc p)) doc in
+  each (fun n what ->
+      let doc = Bson.doc (("_id", Bson.int 1) :: numbers (2 * n) Bson.int) in
+      check_doc ("some" ^ what) (Bson.doc (("_id", Bson.int 1) :: numbers n Bson.int)) (project (List.rev (numbers n (fun _ -> Bson.int 1))) doc);
+      check_doc ("the others" ^ what) (Bson.doc (("_id", Bson.int 1) :: List.init n (fun k -> (name (n + k), Bson.int (n + k))))) (project (numbers n (fun _ -> Bson.int 0)) doc);
+      let made = List.init n (fun k -> ("g" ^ name k, Bson.str ("$" ^ name k))) in
+      check_doc ("made" ^ what) (Bson.doc (("_id", Bson.int 1) :: List.init n (fun k -> ("g" ^ name k, Bson.int k)))) (project made doc))
+
 (* ---- several $addFields, one after the other ------------------------------------------------------------------------------ *)
 
 (* It stands where one of them found nothing for a field, until another one sets it there or the last one is done. *)

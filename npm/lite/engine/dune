@@ -3,12 +3,14 @@
 
 (copy_files#
  (mode fallback)
- (files ../../engine/*.{ml,mli}))
+ (files ../../sources/*.{ml,mli}))
 
 (executable
  (name engine)
  (modules :standard \ burrow_core calculation formula gridfs memory url)
  (modes js)
+ (preprocess
+  (pps untested))
  (flags
   (:standard -no-alias-deps -w -20-49))
  (js_of_ocaml

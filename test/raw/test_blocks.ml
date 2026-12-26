@@ -317,17 +317,6 @@ let%test_unit "whatever cannot be in a record is told" =
       broken "another number of fields" ~read:count number "a" (byte 16 succ);
       broken "fields that are cut" ~read:count number "a" (without 8))
 
-let%test_unit "nothing is noted twice, and what is not kept is asked of the document" =
-  let t = Blocks.make (Array.map Query.Path.parse [| "a"; "x.y" |]) in
-  let note doc = Blocks.note t (Codec.encode (d doc)) in
-  let a = ("a", Bson.Int 1) and x v = ("x", v) and y v = d [ ("y", v) ] in
-  check "of other fields nothing is said" (note [ a; ("b", Bson.Int 1) ] = note [ ("b", Bson.Int 2); a ]);
-  check "but of these" (note [ a ] <> note [ ("a", Bson.Int 2) ] && note [ a ] <> note [ ("a", Bson.Float 1.) ]);
-  let long n = Bson.str (String.make n 'l') in
-  check "long texts are all the same" (note [ ("a", long 1001) ] = note [ ("a", long 5000) ] && note [ ("a", long 900) ] <> note [ ("a", long 901) ]);
-  check "and those with an array on the way" (note [ x (Bson.array [ y (Bson.Int 1) ]) ] = note [ x (Bson.array [ y (Bson.Int 2) ]) ]);
-  check "one that has nothing is still there" (note [] <> Blocks.gone)
-
 (* ---- what is calculated with it -------------------------------------------------------------------------------------------------- *)
 
 (* With so many documents looked up. *)

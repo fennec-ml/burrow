@@ -111,6 +111,9 @@ let verify t message =
 
 let hello ~user ~nonce = Printf.sprintf "%sn=%s,r=%s" no_binding (escaped user) nonce
 
+let%test_unit "names with signs in them" =
+  List.iter (fun name -> Hunt_unit.check_eq "comes back" ~expected:name ~got:(user (hello ~user:name ~nonce:"x"))) [ "a,b=c"; "=2C"; "ada" ]
+
 let respond ~password ~hello challenge =
   let hello = bare hello and nonce = part 'r' challenge in
   if not (String.starts_with ~prefix:(part 'r' hello) nonce) then raise Failed;
@@ -121,3 +124,35 @@ let respond ~password ~hello challenge =
   let key = client_key hmac salted in
   let proof = xor key (hmac (digest Sha256 key) signed) in
   (Printf.sprintf "c=biws,r=%s,p=%s" nonce (Base64.encode proof), "v=" ^ Base64.encode (hmac (server_key hmac salted) signed))
+
+let%fixture hello_of_login = "n,,n=user,r=rOprNGfwEbeRWgbNEkqO"
+let%fixture nonce = "%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0"
+let%fixture challenge_of_login = "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"
+let%fixture answer = "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ="
+let%fixture last = "v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="
+let%fixture credential_of_login () = credential ~iterations:4096 ~salt:(Option.get (Base64.decode "W22ZaJ0SNY7soEsUEjb6gQ=="))
+
+let%test_unit "the exchange that RFC 7677 gives" =
+  let same what expected got = Hunt_unit.check_eq what ~expected ~got in
+  let state, said = challenge ((credential_of_login ()) "pencil") ~nonce hello_of_login in
+  same "who" "user" (user hello_of_login);
+  same "challenge" challenge_of_login said;
+  same "last word" last (verify state answer);
+  same "the client's answer" answer (fst (respond ~password:"pencil" ~hello:hello_of_login challenge_of_login));
+  same "what it expects" last (snd (respond ~password:"pencil" ~hello:hello_of_login challenge_of_login))
+
+let%fixture failed what f = Hunt_unit.check_raises what (( = ) Failed) f
+
+let%test_unit "whatever is wrong fails alike" =
+  let state, _ = challenge ((credential_of_login ()) "pen") ~nonce hello_of_login in
+  failed "another password" (fun () -> verify state answer);
+  let state, _ = challenge ((credential_of_login ()) "pencil") ~nonce:"other" hello_of_login in
+  failed "another nonce" (fun () -> verify state answer);
+  List.iter (fun m -> failed ("nonsense: " ^ m) (fun () -> verify state m)) [ ""; "c=biws"; "c=biws,r=x,p="; ",,," ];
+  failed "channel binding" (fun () -> user "p=tls-unique,,n=user,r=x");
+  failed "a server with another nonce" (fun () -> respond ~password:"pencil" ~hello:hello_of_login "r=other,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096");
+  failed "a server that wants few rounds" (fun () -> respond ~password:"pencil" ~hello:hello_of_login (String.sub challenge_of_login 0 (String.length challenge_of_login - 4) ^ "1"));
+  let ghost = nobody ~secret:"x" "ghost" in
+  let state, said = challenge ghost ~nonce hello_of_login in
+  Hunt_unit.check_eq "nobody looks the same each time" ~expected:said ~got:(snd (challenge (nobody ~secret:"x" "ghost") ~nonce hello_of_login));
+  failed "and is refused at the end like others" (fun () -> verify state (fst (respond ~password:"" ~hello:hello_of_login said)))

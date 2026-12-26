@@ -221,16 +221,6 @@ let%test_unit "what a replica knows ends with what it has heard" =
           using ~sw ~dir (fun copy -> check "nor later" (not (is_a_copy copy)));
           using ~sw ~log:logged (fun copy -> Engine.oplog_apply copy (tail source); check "who takes what was written elsewhere is a copy" (is_a_copy copy))))
 
-let%test_unit "times go on, whatever the clock says" =
-  let before = Clock.now () in
-  let a = Clock.next ~after:Clock.none in
-  let ahead = Clock.shift a 1000. in
-  check "each is greater" (a > before && Clock.next ~after:Clock.none > a && Clock.next ~after:ahead = ahead + 1);
-  check "also when the clock is behind" (Clock.next ~after:Clock.none = ahead + 2 && Clock.now () = ahead + 2);
-  check "many at once" (Clock.take 100 ~after:Clock.none = ahead + 102 && Clock.next ~after:Clock.none = ahead + 103);
-  check "a second has 2 to the 30 of them" (Clock.parts (Clock.make 5 7) = (5, 7) && Clock.make 6 0 = Clock.make 5 max_int + 1);
-  check "as a date" (Clock.milliseconds (Clock.make 5 7_000_000) = 5007L)
-
 let%test_unit "who waits hears of what is written" =
   with_db (fun db ->
       let c = Engine.collection db "t" and other = Engine.collection db "other" and heard = ref 0 and looked = ref 0 in

@@ -270,6 +270,55 @@ let of_description ?stored ?(of_series = false) d =
     ~hidden:(truth d "hidden")
     ?collation:(Option.bind (Bson.get d "collation") Collation.of_bson)
 
+let%fixture up () = Bson.int 1
+let%fixture yes = Bson.Bool true
+let%fixture name () = "name", Bson.str "n"
+let%fixture on path = ("key", Bson.doc [ (path, up ()) ])
+let%fixture index fields = of_description (Bson.doc fields)
+let%fixture same_text what expected got = Hunt_unit.check_eq what ~show:Fun.id ~expected ~got
+
+let%test_unit "it is listed in one order, however it was said" =
+  let listed fields = Message.value (Document (description (index fields))) in
+  same_text "what counts, and what means nothing" {|{ v: 2, key: { a: 1 }, name: "n", background: true, hidden: true, sparse: false, expireAfterSeconds: 5 }|}
+    (listed
+       [ ("expireAfterSeconds", Float 5.9); ("background", up ()); name (); ("sparse", Bool false); ("hidden", yes); on "a"; ("bits", up ()); ("ns", Bson.str "x") ]);
+  same_text "an older version" {|{ v: 1, key: { a: 1 }, name: "a_1" }|} (listed [ ("v", Float 1.); on "a"; ("unique", Bool false) ]);
+  same_text "of a place" {|{ v: 2, key: { at: "2dsphere" }, name: "at_2dsphere", 2dsphereIndexVersion: 4 }|}
+    (listed [ ("key", Bson.doc [ ("at", Bson.str "2dsphere") ]) ])
+
+let%test_unit "a refusal has what was said" =
+  let refused why fields = Hunt_unit.check_raises why (function Refused.Refused (_, said) -> said = why | _ -> false) (fun () -> index fields) in
+  refused {|The field 'key' for an _id index must be {_id: 1}, but got { _id: -1 }|} [ ("key", Bson.doc [ ("_id", Bson.int (-1)) ]) ];
+  refused {|The index name '_id_' is reserved for the _id index, which must have key pattern {_id: 1}, found key: { a: "hashed" }|}
+    [ ("key", Bson.doc [ ("a", Bson.str "hashed") ]); ("name", Bson.str "_id_") ];
+  refused "Index key contains an illegal field name: field name starts with '$'." [ ("key", Bson.doc [ ("a.$**", Bson.str "text") ]); name () ];
+  refused "wildcardProjection paths must exclude all regular index fields, however 'b'is not excluded"
+    [ ("key", Bson.doc [ ("$**", up ()); ("b", up ()) ]); ("wildcardProjection", Bson.doc [ ("a", Bson.int 0) ]) ]
+
+(* no mongod can be asked for these: MongoDB had such indexes before 8.0, and only to try them *)
+let%fixture columns ?(keys = [ ("$**", Bson.str "columnstore") ]) ?(name = "n") ?(more = []) fields =
+  index ((("key", Bson.doc keys) :: ("name", Bson.str name) :: more) @ [ ("wildcardProjection", Bson.doc fields) ])
+
+let%test_unit "and takes nothing that needs entries" =
+  let refused code make = Hunt_unit.check_raises (string_of_int code) (function Refused.Refused (c, _) -> c = code | _ -> false) make in
+  let town = [ ("town", up ()) ] in
+  refused 67 (fun () -> index [ ("key", Bson.doc [ ("$**", Bson.str "columnstore") ]); name () ]);
+  List.iter
+    (fun (code, fields) -> refused code (fun () -> columns fields))
+    [ (9, []); (67, [ ("town", Bson.int 0) ]); (67, [ ("_id", Bson.int 0) ]); (31254, [ ("town", up ()); ("other", Bson.int 0) ]);
+      (31249, [ ("at", up ()); ("at.zip", up ()) ]); (67, List.init 1001 (fun n -> (string_of_int n, up ()))) ];
+  let store = Bson.str "columnstore" in
+  List.iter (fun keys -> refused 67 (fun () -> columns ~keys town)) [ [ ("a", store) ]; [ ("a.$**", store) ]; [ ("$**", store); ("a", up ()) ]; [ ("a", up ()); ("$**", store) ] ];
+  List.iter
+    (fun option -> refused 67 (fun () -> columns ~more:[ option ] town))
+    [ ("unique", yes); ("prepareUnique", yes); ("sparse", yes); ("partialFilterExpression", Bson.doc town); ("expireAfterSeconds", up ()); ("v", up ()) ];
+  Hunt_unit.check "but it can be hidden" (columns ~more:[ ("hidden", yes) ] town).hidden
+
+let%test_unit "some mistakes are found when it is made, and not before" =
+  let both = index [ ("key", Bson.doc [ ("a", Bson.str "hashed") ]); ("unique", yes) ] in
+  Hunt_unit.check_raises "hashed and unique" (function Refused.Refused (16764, _) -> true | _ -> false) (fun () -> check_build both);
+  check_build (index [ on "a"; ("unique", yes) ])
+
 let id =
   { name = first; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false; is_place = false } ];
     unique = false; prepare_unique = false; sparse = false; partial = None; expire_after = None; frame = Cell.sphere; text = None; options = [];
@@ -335,6 +384,34 @@ let known ?(told = told) ?(filter = Fun.id) t all =
       let other = if t.kind = Text then List.find_opt (fun (o : spec) -> o.kind = Text) all else None in
       Option.iter (fun (o : spec) -> Refused.refuse 67 "only one text index per collection allowed, found existing text index \"%s\"" o.name) other;
       false)
+
+let%test_unit "what makes it another one" =
+  let answer ?filter ?(there = []) more =
+    match known ?filter (index (on "a" :: (name ()) :: more)) [ index (on "a" :: (name ()) :: there) ] with
+    | true -> "there"
+    | false -> "new"
+    | exception Refused.Refused (code, _) -> string_of_int code
+  in
+  let is what expected got = same_text what expected got in
+  is "itself" "there" (answer []);
+  is "nothing that means nothing" "there" (answer [ ("v", up ()); ("background", yes); ("sparse", Bool false); ("unique", Bool false) ]);
+  is "but what a mongod keeps of it" "85" (answer [ ("bucketSize", up ()) ]);
+  is "whether it is seen" "85" (answer [ ("hidden", yes) ]);
+  is "what it refuses" "86" (answer [ ("unique", yes) ]);
+  let filter v = ("partialFilterExpression", Bson.doc [ ("a", v) ]) in
+  let equal = Bson.doc [ ("$eq", up ()) ] in
+  is "what it holds, by its words" "86" (answer [ filter (up ()) ] ~there:[ filter equal ]);
+  let first _ (v : Bson.t) = match v with Document [ (_, Document [ ("$eq", v) ]) ] | Document [ (_, v) ] -> v | v -> v in
+  is "or by what they say" "there" (answer [ filter (up ()) ] ~there:[ filter equal ] ~filter:(first ()));
+  is "which can be another thing" "86" (answer [ filter (Bson.int 2) ] ~there:[ filter equal ] ~filter:(first ()))
+
+let%test_unit "two of them can have other fields" =
+  let one = columns [ ("a", up ()); ("b", up ()) ] in
+  let is_known t = match known t [ one ] with known -> string_of_bool known | exception Refused.Refused (code, _) -> string_of_int code in
+  same_text "the same" "true" (is_known (columns [ ("b", yes); ("a", up ()) ]));
+  same_text "others by this name" "86" (is_known (columns [ ("a", up ()) ]));
+  same_text "or by another one" "false" (is_known (columns ~name:"m" [ ("a", up ()) ]));
+  same_text "the same by another one" "85" (is_known (columns ~name:"m" [ ("a", up ()); ("b", up ()) ]))
 
 let most = 64
 
@@ -474,6 +551,54 @@ let rec entries ?(whole = max_int) (spec : spec) doc =
     | [ values ] -> { none with keys = [ key spec values ]; arrays = arrays spec doc }
     | several -> { none with keys = List.sort_uniq String.compare (List.map (key spec) several); arrays = arrays spec doc })
 
+(* nothing of the system is in these *)
+let%fixture numbers () =
+  let seed = ref 1 in
+  fun least most ->
+    seed := ((!seed * 1103515245) + 12345) land 0x3fffffff;
+    least +. ((most -. least) *. float_of_int !seed /. 0x1p30)
+
+let%fixture digest parts = Digest.to_hex (Digest.string (String.concat " " parts))
+let%fixture equal what expected got = Hunt_unit.check_eq what ~show:Fun.id ~expected ~got
+
+let%test_unit "the keys of places [budget 250ms: places by chance]" =
+  let number = numbers () in
+  let on_earth () = (number (-180.) 180., number (-90.) 90.) in
+  let near (x, y) = (Float.max (-180.) (Float.min 180. (x +. number (-2.) 2.)), Float.max (-90.) (Float.min 90. (y +. number (-2.) 2.))) in
+  let pair (x, y) = Bson.(array [ float x; float y ]) in
+  let shape kind coordinates = Bson.(doc [ ("type", str kind); ("coordinates", coordinates) ]) in
+  let line () = let at = on_earth () in shape "LineString" (Bson.array (List.init 5 (fun _ -> pair (near at)))) in
+  let triangle () = let at = on_earth () in let a = pair (near at) in shape "Polygon" Bson.(array [ array [ a; pair (near at); pair (near at); a ] ]) in
+  let keys kind make n =
+    let spec = of_description Bson.(doc [ ("name", str "p"); ("key", doc [ ("p", str kind) ]) ]) in
+    digest (List.concat (List.init n (fun _ -> (entries spec (Bson.doc [ ("p", make ()) ])).keys)))
+  in
+  let point () = pair (on_earth ()) in
+  equal "on the sphere" "2c464746ffb37f4fdbcd0937877cd782" (keys "2dsphere" point 20_000);
+  equal "on the plane" "8684f629a509f21044a623092588a84c" (keys "2d" point 20_000);
+  equal "of lines" "f9c3939c6b97926fc93060ca1ccdadc6" (keys "2dsphere" line 1000);
+  equal "of polygons" "5194369c7bf467a51c19b78a24f28415" (keys "2dsphere" triangle 1000)
+
+let%test_unit "what it cannot have of a document is told" =
+  let l = Bson.array and i = Bson.int in
+  let below = Bson.doc [ ("e", l [ i 1 ]); ("f", l [ i 2 ]) ] and other = Bson.doc [ ("0", i 5) ] in
+  let doc = Bson.doc [ ("_id", i 1); ("a", l [ i 1; i 2 ]); ("b", l [ i 3 ]); ("d", below); ("n", l [ i 4; other ]); ("t", Bson.str "x") ] in
+  let refused why keys =
+    let spec = index [ ("key", Bson.doc keys) ] in
+    Hunt_unit.check_raises why (function Refused.Refused (_, said) -> said = why | _ -> false) (fun () -> entries spec doc)
+  in
+  refused "cannot index parallel arrays [b] [a]" [ ("a", up ()); ("t", up ()); ("b", up ()); ("d.e", up ()) ];
+  refused "cannot index parallel arrays [f] [e]" [ ("d.e", up ()); ("d.f", up ()) ];
+  let hashed = "Error: hashed indexes do not currently support array values. Found array at path: " in
+  refused (hashed ^ "d.e") [ ("t", up ()); ("d.e.x.y", Bson.str "hashed") ];
+  refused (hashed ^ "a") [ ("a", up ()); ("t", Bson.str "hashed") ];
+  refused
+    "Ambiguous field name found in array (do not use numeric field names in embedded elements in an array), field: '0' for array: { 0: 4, 1: { 0: 5 } }"
+    [ ("n.0", up ()) ];
+  let all = {|{ _id: 1, a: [ 1, 2 ], b: [ 3 ], d: { e: [ 1 ], f: [ 2 ] }, n: [ 4, { 0: 5 } ], t: "x" }|} in
+  refused (Printf.sprintf {|Can't extract geo keys: %s  geo element must be an array or object: t: "x"|} all) [ ("t", Bson.str "2dsphere") ];
+  refused (Printf.sprintf "geo field only has 1 element :: caused by :: %s" all) [ ("b", Bson.str "2d") ]
+
 let rec minus a b =
   match (a, b) with
   | [], _ -> []
@@ -541,6 +666,23 @@ let touches before after =
     | None -> false
     | Some (Some tops) -> List.exists is_altered tops
     | Some None -> Wildcard.differing before after <> ([], [])
+
+let%test_unit "an index of columns names its fields" =
+  let spec = columns [ ("town", up ()); ("at", Bson.doc [ ("lng", up ()); ("lat", up ()) ]); ("at.zip", up ()); ("_id", up ()) ] in
+  let paths = List.map Path.to_string (Array.to_list spec.columns) in
+  same_text "one by one, in some order" "_id at.lat at.lng at.zip town" (String.concat " " paths);
+  Hunt_unit.check "and reads nothing else" (reads spec = Some paths);
+  same_text "as it is listed" {|{ v: 2, key: { $**: "columnstore" }, name: "n", wildcardProjection: { town: 1, _id: 0 } }|}
+    (Message.value (Document (description (columns [ ("town", up ()); ("_id", Bson.int 0) ]))));
+  Hunt_unit.check "it has no entries" (entries spec (Bson.doc [ ("town", Bson.str "x") ]) = none);
+  let fields = [ ("_id", up ()); ("town", Bson.str "x"); ("other", up ()); ("at", Bson.doc [ ("lng", up ()) ]) ] in
+  let is_for what expected name v =
+    let after = List.map (fun (its, was) -> (its, if its = name then v else was)) fields in
+    Hunt_unit.check what (touches (Document fields) (Document after) spec = expected)
+  in
+  is_for "a change of one of them" true "town" (Bson.str "y");
+  is_for "or of what is in one" true "at" (Bson.doc [ ("lng", Bson.int 2) ]);
+  is_for "and no other one" false "other" (Bson.int 2)
 
 (* Where every path has its entries for itself, those of a field that has stayed as it was are not even looked at. *)
 let change ?whole (spec : spec) before after =

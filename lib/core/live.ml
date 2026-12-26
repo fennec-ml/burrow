@@ -309,6 +309,87 @@ let observe t ?(known = fun _ -> Fanout.is_quiet t.fan) ?(text = Fun.const None)
   | () -> Hearer.ready l.hearer; stop
   | exception e -> stop (); raise e
 
+let%test_unit "what is shown and sorted by is read, and no more" =
+  let asked (query : Backend.query) =
+    let fields = ref Bson.Null in
+    let read (q : Backend.query) = fields := q.fields; fun () -> (0, Seq.empty) in
+    observe (create ()) ~read query ignore ();
+    !fields
+  in
+  let shows what ~expected query = Hunt_unit.check_eq what ~expected:(List.map (fun name -> (name, Bson.int 1)) expected) ~got:(Bson.fields (asked query)) in
+  let names = Bson.doc [ ("name", Bson.int 1); ("home.city", Bson.int 1) ] in
+  shows "all of it" ~expected:[] (Backend.query ~sort:(Bson.doc [ ("n", Bson.int 1) ]) ());
+  shows "the fields and the _id" ~expected:[ "_id"; "home"; "name" ] (Backend.query ~fields:names ());
+  shows "the _id though it is not shown" ~expected:[ "_id"; "n" ] (Backend.query ~fields:(Bson.doc [ ("_id", Bson.int 0); ("n", Bson.int 1) ]) ());
+  shows "what a window is sorted by" ~expected:[ "_id"; "at"; "home"; "name" ] (Backend.query ~fields:names ~sort:(Bson.doc [ ("at.hour", Bson.int (-1)) ]) ~limit:3 ());
+  shows "for all but one field all of it" ~expected:[] (Backend.query ~fields:(Bson.doc [ ("name", Bson.int 0) ]) ());
+  shows "for the element that was found all of it" ~expected:[] (Backend.query ~selector:(Bson.doc [ ("tags", Bson.int 3) ]) ~fields:(Bson.doc [ ("tags.$", Bson.int 1) ]) ())
+
+let%fixture written_of_live ?before ?after at id place = Written (at, [ { id = Bson.int id; place; is_new = before = None; before; after } ])
+
+let%test_unit "what is written while the first one reads is told once" =
+  List.iter
+    (fun limit ->
+      let live = create () in
+      let doc n = Bson.doc [ ("_id", Bson.int n) ] in
+      let read _ () =
+        Fanout.publish (fan live) (written_of_live 5 ~after:(doc 5) 5 5);
+        Fanout.publish (fan live) (written_of_live 6 ~after:(doc 6) 6 6);
+        (5, Seq.return (5, doc 5))
+      in
+      let told = ref [] in
+      let stop = observe live ~read (Backend.query ~limit ()) (Observer.by_document ~added:(fun doc -> told := Diff.doc_id doc :: !told) ~changed:(fun _ _ -> ()) ~removed:ignore) in
+      Hunt_unit.check_eq (Printf.sprintf "with the limit %d" limit) ~expected:[ "5"; "6" ] ~got:(List.rev !told);
+      stop ())
+    [ 0; 3 ]
+
+let%test_unit "what goes while the first one reads it does not stay" =
+  let live = create ~remember:true () in
+  let read _ () = Fanout.publish (fan live) (written_of_live 5 1 0); (4, Seq.return (Observer.nowhere, Bson.doc [ ("_id", Bson.int 1); ("room", Bson.int 1) ])) in
+  let shown = ref 0 in
+  let stop = observe live ~read (Backend.query ~selector:(Bson.doc [ ("room", Bson.int 1) ]) ()) (Observer.by_document ~added:(fun _ -> incr shown) ~changed:(fun _ _ -> ()) ~removed:(fun _ -> decr shown)) in
+  Hunt_unit.check_eq "gone" ~expected:0 ~got:!shown;
+  stop ()
+
+(* Another domain is telling of a change, and is held up by whom it tells: it is not over, and nothing comes after it. *)
+let%test_unit "one who read before a change that is being told hears of it too" =
+  let empty _ () = (0, Seq.empty) in
+  let while_telling first second =
+    let live = create ~remember:true () in
+    let telling = Semaphore.Binary.make false and go_on = Semaphore.Binary.make false in
+    let observe name tell = observe live ~read:empty (Backend.query ~fields:(Bson.doc [ (name, Bson.int 1) ]) ()) tell in
+    let hold_up _ = Semaphore.Binary.release telling; Semaphore.Binary.acquire go_on in
+    let stops = List.map (fun name -> observe name (if name = "slow" then hold_up else ignore)) [ first; second ] in
+    let writer = Domain.spawn (fun () -> Fanout.publish (fan live) (written_of_live 1 ~after:(Bson.doc [ ("_id", Bson.int 1) ]) 1 1)) in
+    Semaphore.Binary.acquire telling;
+    let told = ref 0 in
+    let stop = observe "quick" (fun _ -> incr told) in
+    Semaphore.Binary.release go_on;
+    Domain.join writer;
+    Hunt_unit.check_eq "told once" ~expected:1 ~got:!told;
+    List.iter (fun stop -> stop ()) (stop :: stops)
+  in
+  while_telling "quick" "slow";
+  while_telling "slow" "quick"
+
+let%test_unit "nothing is left of documents that have passed by" =
+  let live = create ~remember:true () in
+  let size () = Obj.reachable_words (Obj.repr live) in
+  let doc n = Bson.doc [ ("_id", Bson.int n); ("n", Bson.int n) ] in
+  let read found _ () = (0, List.to_seq found) in
+  let stop = observe live ~read:(read []) (Backend.query ~sort:(Bson.doc [ ("n", Bson.int (-1)) ]) ~limit:10 ()) ignore in
+  let pass n = Fanout.publish (fan live) (written_of_live n ~after:(doc n) n n) in
+  List.iter pass (List.init 100 succ);
+  let after_some = size () in
+  List.iter pass (List.init 5000 (fun n -> n + 101));
+  Hunt_unit.check "no more than after the first hundred" (size () < after_some + 1000);
+  let all = List.init 5000 (fun n -> (Observer.nowhere, doc n)) in
+  let stop_all = observe live ~read:(read all) (Backend.query ()) ignore in
+  Hunt_unit.check "all of them" (size () > after_some + 50_000);
+  stop_all ();
+  Hunt_unit.check "nor when a query has gone that showed them all" (size () < after_some + 10_000);
+  stop ()
+
 let watch t ?(after = min_int) tell =
   let one w = tell (match w.after with Some doc when w.is_new -> Backend.Inserted doc | Some doc -> Updated doc | None -> Removed w.id) in
   let hear = function Written (at, writes) -> if at > after then List.iter one writes | Again at -> if at > after then tell Unknown in

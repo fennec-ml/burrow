@@ -90,3 +90,36 @@ let area t ~inside = key areas t ~bit:((2 * (deepest - t.level)) - 1) ~last:(Boo
 let is_area key = key <> "" && Char.code key.[0] >= areas
 let first_area t = key areas t ()
 let behind_area t = key areas t ~bit:(2 * (deepest - t.level)) ()
+
+let%fixture any width = Random.float (2. *. width) -. width
+
+(* as many near the poles and the date line, and in one town, as anywhere *)
+let%fixture place () =
+  match Random.int 5 with
+  | 0 -> (any 180., Float.copy_sign (90. -. (10. ** any 3.)) (any 1.) |> Float.max (-90.) |> Float.min 90.)
+  | 1 -> (Float.copy_sign (180. -. Random.float 0.1) (any 1.), any 90.)
+  | 2 -> (13.4 +. any 0.1, 52.5 +. any 0.1)
+  | _ -> (any 180., any 90.)
+
+let%fixture point_of_places (x, y) = Globe.point x y
+
+let%test_unit "keys of cells" =
+  Random.init 4;
+  for _ = 1 to 5000 do
+    let deep = of_point (point_of_places (place ())) in
+    let level = Random.int deepest in
+    let cell = above deep level in
+    let other = of_point (point_of_places (place ())) in
+    let within (c : t) = c.face = cell.face && above c level = cell in
+    let between key first behind = first <= key && key < behind in
+    Hunt_unit.check "it is in the one above" (between (point deep) (first cell) (behind cell));
+    Hunt_unit.check "and another if it is" (between (point other) (first cell) (behind cell) = within other);
+    let part = above deep (level + Random.int (deepest - level)) and other = above other (Random.int deepest) in
+    let inside = Random.bool () in
+    Hunt_unit.check "areas too" (between (area part ~inside) (first_area cell) (behind_area cell));
+    Hunt_unit.check "and no others" (between (area other ~inside) (first_area cell) (behind_area cell) = (other.level >= level && within other));
+    let is_as_its_key a b = Int.compare (compare a b) 0 = Int.compare (String.compare (first a) (first b)) 0 in
+    Hunt_unit.check "in the order of their keys" (is_as_its_key cell other && is_as_its_key other cell && is_as_its_key part cell && is_as_its_key part (above deep level));
+    Hunt_unit.check "inside is next to it" (area part ~inside:false < area part ~inside:true);
+    Hunt_unit.check "so long" (String.length (area part ~inside) = size)
+  done

@@ -1,27 +1,5 @@
-; The pure part of Burrow for JavaScript. The sources are those of lib/core, compiled once more here, where stdlib/ has what
-; JavaScript brings along itself, capitals.ml asks it for the letters, and text_*.ml have no texts. That and the runtime below make
-; it a quarter smaller.
-
 (copy_files#
- (mode fallback)
- (files ../../lib/core/*.{ml,mli}))
-
-(copy_files#
- (mode fallback)
- (files ../../lib/core/query/*.{ml,mli}))
-
-(copy_files#
- (mode fallback)
- (files ../../lib/core/query/expr/*.{ml,mli}))
-
-(copy_files#
- (files stdlib/*.ml))
-
-; refused.ml here has more to say than this one. Its interface stays behind, for that has formats, which are texts here: see
-; stdlib/printf.ml.
-
-(rule
- (copy# ../../lib/core/query/refused.ml refusal.ml))
+ (files ../sources/*.{ml,mli}))
 
 ; What is left out is for a network, or has nothing to do in a browser. Without warning 20, for printf.ml here says nothing of what
 ; follows a text.
@@ -30,6 +8,8 @@
  (name engine)
  (modules :standard \ burrow_core calculation formula gridfs memory url)
  (modes js)
+ (preprocess
+  (pps untested))
  (flags
   (:standard -no-alias-deps -w -20-49))
  (js_of_ocaml

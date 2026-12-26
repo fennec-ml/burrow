@@ -15,3 +15,14 @@ external check : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> documents:Burrow_lmd
 let numbers paths = Array.map (fun path -> Option.value ~default:(-1) (Array.find_index (fun its -> Query.Path.compare its path = 0) paths))
 let noted key = "n" ^ key
 let gone = ""
+
+let%test_unit "nothing is noted twice, and what is not kept is asked of the document" =
+  let t = make (Array.map Query.Path.parse [| "a"; "x.y" |]) in
+  let note doc = note t (Codec.encode (Bson.doc doc)) in
+  let a = ("a", Bson.Int 1) and x v = ("x", v) and y v = Bson.doc [ ("y", v) ] in
+  Hunt_unit.check "of other fields nothing is said" (note [ a; ("b", Bson.Int 1) ] = note [ ("b", Bson.Int 2); a ]);
+  Hunt_unit.check "but of these" (note [ a ] <> note [ ("a", Bson.Int 2) ] && note [ a ] <> note [ ("a", Bson.Float 1.) ]);
+  let long n = Bson.str (String.make n 'l') in
+  Hunt_unit.check "long texts are all the same" (note [ ("a", long 1001) ] = note [ ("a", long 5000) ] && note [ ("a", long 900) ] <> note [ ("a", long 901) ]);
+  Hunt_unit.check "and those with an array on the way" (note [ x (Bson.array [ y (Bson.Int 1) ]) ] = note [ x (Bson.array [ y (Bson.Int 2) ]) ]);
+  Hunt_unit.check "one that has nothing is still there" (note [] <> gone)

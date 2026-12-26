@@ -16,4 +16,10 @@
   ; products are rounded before they are added to something: see unfused.mli
   (flags
    (:standard -O2 -ffp-contract=off)))
- (libraries burrow.core burrow.collation burrow.system burrow_lmdb))
+ (libraries burrow.core burrow.collation burrow.system burrow_lmdb)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

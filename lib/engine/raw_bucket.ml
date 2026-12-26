@@ -102,6 +102,45 @@ let made (series : Kind.series) ?collation ~id meta measurements =
   in
   List.mapi (document series id meta) (List.rev (List.fold_left put [] measurements))
 
+let%fixture series ?(span = Kind.Seconds) () = match Kind.series ~meta:"m" ~span "t" with Series series -> series | _ -> assert false
+let%fixture begun = 1_699_999_980_000L
+let%fixture id () = Bucket.id_with begun 0x1122334455667788L
+let%fixture at n = Bson.Date (Int64.add begun (Int64.of_int (1000 * n)))
+let%fixture measured n fields = Bson.doc (("t", at n) :: fields)
+let%fixture made_of_raw_buckets ?span ?collation docs = made (series ?span ()) ?collation ~id:(id ()) (Some (Bson.int 7)) docs
+let%fixture is what expected got = Hunt_unit.check_eq what ~show:Bson.to_string ~equal:Bson.same ~expected ~got
+let%fixture get path doc = List.fold_left (fun v name -> Option.value ~default:Bson.Null (Bson.get v name)) doc (String.split_on_char '.' path)
+
+(* the buckets that these values of a field are in, each with its least and its greatest *)
+let%fixture bounds_of_raw_buckets ?collation values =
+  let bucket doc = Bson.array [ get "control.min.v" doc; get "control.max.v" doc ] in
+  Bson.array (List.map bucket (made_of_raw_buckets ?collation (List.mapi (fun n v -> measured n [ ("v", v) ]) values)))
+
+let%test_unit "the least and the greatest" =
+  let o fields = Bson.doc fields and nan = Bson.Float nan in
+  let is what values expected = is what (Bson.array (List.map Bson.array expected)) (bounds_of_raw_buckets values) in
+  is "of numbers of any kind" [ Bson.int 3; Float 2.5; Int64 7L; Decimal128 "1.5" ] [ [ Decimal128 "1.5"; Int64 7L ] ];
+  is "one that is none" [ Bson.int 1; nan ] [ [ nan; Bson.int 1 ] ];
+  let ab a b = o [ ("a", Bson.int a); ("b", Bson.int b) ] in
+  is "of objects, by their fields" [ ab 1 2; ab 2 1 ] [ [ ab 1 1; ab 2 2 ] ];
+  is "some of which have others" [ o []; o [ ("a", Bson.int 1) ]; o [ ("b", Bson.int 2) ] ] [ [ ab 1 2; ab 1 2 ] ];
+  is "of arrays, by their places" [ Bson.array [ Bson.int 1; Bson.int 5 ]; Bson.array [ Bson.int 2 ]; Bson.array [ Bson.int 0; Bson.int 7; Bson.int 9 ] ] [ [ Bson.array [ Bson.int 0; Bson.int 5; Bson.int 9 ]; Bson.array [ Bson.int 2; Bson.int 7; Bson.int 9 ] ] ];
+  is "types apart" [ Bson.int 1; Bson.str "x"; Bson.int 2; Null; Bson.str "a" ] [ [ Bson.int 1; Bson.int 2 ]; [ Bson.str "a"; Bson.str "x" ]; [ Null; Null ] ];
+  let a v = o [ ("a", v) ] in
+  is "however deep they are" [ a (Bson.int 1); a (Bson.array []); a (Bson.int 0) ] [ [ a (Bson.int 0); a (Bson.int 1) ]; [ a (Bson.array []); a (Bson.array []) ] ]
+
+let%fixture number what expected got = Hunt_unit.check_eq what ~show:string_of_int ~expected ~got
+
+let%test_unit "where one is not enough" =
+  let large = List.init 20 (fun n -> measured n [ ("v", Bson.str (String.make 20_000 'x')) ]) in
+  let buckets = made_of_raw_buckets large in
+  number "large measurements" 4 (List.length buckets);
+  number "have ids of their own" 4 (List.length (List.sort_uniq compare (List.map (get "_id") buckets)));
+  is "which are the same each time" (Bson.array buckets) (Bson.array (made_of_raw_buckets large));
+  let of_an_hour = made_of_raw_buckets ~span:(Every 3600) (List.init 3 (fun n -> measured (n * 3000) [])) in
+  is "none reaches over the end of a span that is always the same" (Bson.array [ at 0; Date 1_700_002_800_000L ])
+    (Bson.array (List.map (get "control.min.t") of_an_hour))
+
 (* ---- reading them ------------------------------------------------------------------------------------------- *)
 
 type t = { id : Bson.t; meta : Bson.t option; measurements : Bson.t list }
@@ -142,3 +181,18 @@ let read (series : Kind.series) doc =
   List.iter (fun (name, values) -> if name <> series.time then List.iter (enter name) (column name ~most:(List.length times) ~left values)) (List.rev (Bson.fields data));
   let measurements = List.mapi (fun i (_, time) -> Bson.Document ((series.time, time) :: rows.(i))) times in
   { id = Bucket.id_with from own; meta = Option.map Bucket.by_name meta; measurements }
+
+let%test_unit "one bucket" =
+  let values = [ Some (Bson.int 2); None; Some (Bson.Float 1.5) ] in
+  let docs = List.mapi (fun n v -> measured (n + 1) (Option.fold ~none:[] ~some:(fun v -> [ ("v", v) ]) v)) values in
+  let bounds t v = Bson.doc [ ("t", t); ("v", v) ] in
+  let expected =
+    Bson.doc [ ("_id", Bson.oid "6553f0ec1122334455667788");
+        ("control", Bson.doc [ ("version", Bson.int 1); ("min", bounds (at 0) (Float 1.5)); ("max", bounds (at 3) (Bson.int 2)) ]); ("meta", Bson.int 7);
+        ("data", Bson.doc [ ("t", Bson.doc [ ("0", at 1); ("1", at 2); ("2", at 3) ]); ("v", Bson.doc [ ("0", Bson.int 2); ("2", Float 1.5) ]) ]) ]
+  in
+  is "as a mongod has it" (Bson.array [ expected ]) (Bson.array (made_of_raw_buckets docs));
+  let read = read (series ()) expected in
+  is "its measurements" (Bson.array docs) (Bson.array read.measurements);
+  is "its meta" (Bson.int 7) (Option.get read.meta);
+  is "and its id is ours again" (id ()) read.id

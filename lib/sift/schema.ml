@@ -61,3 +61,24 @@ and render_obj fields =
 let of_view view = doc (render view)
 
 let validator codec = doc [ ("$jsonSchema", of_view (Sift.view codec)) ]
+
+let%fixture at codec path = List.fold_left (fun found key -> Option.bind found (fun d -> Bson.get d key)) (Bson.get (validator codec) "$jsonSchema") path
+
+let%test "a variant is one of its cases, which are told apart by the tag" =
+  let codec =
+    Sift.(
+      variant ~tag:"kind"
+        [ case "fixed" (record Fun.id |> field (req "amount" float) Fun.id) ~inj:Option.some ~proj:Fun.id;
+          case "free" (record 0.) ~inj:(fun _ -> None) ~proj:(function None -> Some 0. | Some _ -> None) ])
+  in
+  match at codec [ "oneOf" ] with
+  | Some (Array [ fixed; free ]) ->
+    let kind d = Option.bind (Bson.get d "properties") (fun p -> Option.bind (Bson.get p "kind") (fun k -> Bson.get k "enum")) in
+    kind fixed = Some (Bson.array [ Bson.str "fixed" ]) && kind free = Some (Bson.array [ Bson.str "free" ])
+  | _ -> false
+
+let%test "a map, and a None in a list, which is null there" =
+  at Sift.(str_map (non_empty string)) [ "additionalProperties"; "minLength" ] = Some (Bson.int 1)
+  && (match at Sift.(list (option (enum [ ("x", 1) ]))) [ "items"; "anyOf" ] with
+     | Some (Array [ nothing; it ]) -> Bson.get nothing "bsonType" = Some (Bson.str "null") && Bson.get it "enum" = Some (Bson.array [ Bson.str "x" ])
+     | _ -> false)

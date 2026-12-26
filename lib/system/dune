@@ -6,4 +6,10 @@
  (foreign_stubs
   (language c)
   (names forks))
- (libraries burrow.core burrow.collation unix))
+ (libraries burrow.core burrow.collation unix)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

@@ -207,34 +207,6 @@ let%test_unit "a view of what is known of a collection" =
   ignore (run [ ("aggregate", s "names"); ("pipeline", l [ d [ ("$out", s "written") ] ]); ("cursor", d []) ]);
   is "written" "n" (i there) (run [ ("count", s "written") ])
 
-let%test_unit "what a process may have of the memory" =
-  let limit files = Burrow_system__.Control_group.memory ~read:(fun name -> List.assoc_opt name files) () in
-  let expect what expected files = check_eq what ~show:(Option.fold ~none:"all" ~some:string_of_int) ~expected ~got:(limit files) in
-  let version_2 path = ("/proc/self/cgroup", "0::" ^ path ^ "\n") in
-  expect "nobody says anything" None [];
-  expect "a container is the root of its groups" (Some 67_108_864) [ version_2 "/"; ("/sys/fs/cgroup/memory.max", "67108864\n") ];
-  expect "it has no limit" None [ version_2 "/"; ("/sys/fs/cgroup/memory.max", "max\n") ];
-  expect "the smallest of those around it" (Some 1_000_000)
-    [ version_2 "/system.slice/burrow.service"; ("/sys/fs/cgroup/system.slice/burrow.service/memory.max", "2000000\n");
-      ("/sys/fs/cgroup/system.slice/memory.max", "1000000\n"); ("/sys/fs/cgroup/memory.max", "max\n") ];
-  expect "the first version of groups" (Some 5_000_000)
-    [ ("/proc/self/cgroup", "12:pids:/docker/a\n4:cpu,memory:/docker/a\n1:name=systemd:/docker/a\n"); ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "5000000\n") ];
-  expect "which has a number for none" None [ ("/proc/self/cgroup", "4:memory:/\n"); ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "9223372036854771712\n") ]
-
-let%test_unit "what a process may have of the processors" =
-  let expect what expected files =
-    check_eq what ~show:(Option.fold ~none:"all" ~some:string_of_float) ~expected
-      ~got:(Burrow_system__.Control_group.processors ~read:(fun name -> List.assoc_opt name files) ())
-  in
-  let version_1 quota = [ ("/proc/self/cgroup", "5:cpu,cpuacct:/docker/a\n"); ("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", quota); ("/sys/fs/cgroup/cpu/cpu.cfs_period_us", "100000\n") ] in
-  expect "nobody says anything" None [];
-  expect "so much time in a tenth of a second" (Some 1.5) [ ("/proc/self/cgroup", "0::/\n"); ("/sys/fs/cgroup/cpu.max", "150000 100000\n") ];
-  expect "no limit" None [ ("/proc/self/cgroup", "0::/\n"); ("/sys/fs/cgroup/cpu.max", "max 100000\n") ];
-  expect "the least of those around it" (Some 2.)
-    [ ("/proc/self/cgroup", "0::/pods/a\n"); ("/sys/fs/cgroup/pods/a/cpu.max", "max 100000\n"); ("/sys/fs/cgroup/pods/cpu.max", "200000 100000\n"); ("/sys/fs/cgroup/cpu.max", "800000 100000\n") ];
-  expect "the first version of groups" (Some 0.5) (version_1 "50000\n");
-  expect "which has a number for none" None (version_1 "-1\n")
-
 let%test_unit "the machine" =
   with_client @@ fun _ run ->
   let host = run [ ("hostInfo", i 1) ] in
