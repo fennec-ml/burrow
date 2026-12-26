@@ -90,7 +90,7 @@ jobs:
       - name: build
         run: |
           echo "(version $VERSION)" >> dune-project
-          opam exec -- dune build --profile static bin/main.exe
+          opam exec -- dune build --workspace release.workspace --profile static bin/main.exe
           mkdir made && install -m 755 _build/default/bin/main.exe made/burrow
           strip made/burrow
       - name: it starts and answers, and needs nothing but what every Mac has
@@ -114,8 +114,8 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
-      - run: opam install dune js_of_ocaml-compiler
-      - run: opam exec -- dune build @npm/package
+      - run: opam install dune js_of_ocaml-compiler ppxlib
+      - run: opam exec -- dune build --workspace release.workspace @npm/package
       - run: npm pack ./_build/default/npm
       - uses: actions/upload-artifact@v7
         with:

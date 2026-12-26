@@ -13,19 +13,19 @@
   (:standard \ -open Burrow_core))
  (libraries burrow.db burrow.sift)
  (preprocess
-  (pps burrow-ppx)))
+  (pps burrow.ppx)))
 
 (rule
  (deps
-  (:pages ../../README.md ../../doc/index.mld ../../doc/moving.mld ../../doc/server.mld ../../mongoc/index.mld ../../ppx/index.mld)
+  (:pages ../../README.md ../../doc/index.mld ../../doc/moving.mld ../../doc/server.mld ../../doc/types.mld)
   (:public
    ../../lib/server/burrow_server.mli
    ../../lib/server/role.mli
    ../../lib/server/event.mli
    ../../lib/text/burrow_text.mli
    ../../lib/system/burrow_system.mli
-   ../../mongoc/burrow_mongoc.mli
-   ../../mongoc/mongod.mli
+   ../../lib/mongoc/burrow_mongoc.mli
+   ../../lib/mongoc/mongod.mli
    (glob_files ../../lib/db/*.mli))
   (:core
    ../../lib/core/backend.ml
@@ -44,9 +44,9 @@
   (:within_collation
    (glob_files ../../lib/collation/*.mli))
   (:within_mongoc
-   (glob_files ../../mongoc/*.mli))
+   (glob_files ../../lib/mongoc/*.mli))
   ; Nobody waits for the private modules of another library, for nobody should need them. These examples do.
-  (alias ../../mongoc/check))
+  (alias ../../lib/mongoc/check))
  (action
   (with-stdout-to
    examples.ml
@@ -90,10 +90,10 @@
  (modules examples)
  (modes byte)
  (flags
-  (:standard -w -a+5+6+8+10 -I mongoc/.burrow_mongoc.objs/byte \ -open Burrow_core))
- (libraries names burrow burrow.db burrow.sift burrow.server burrow.javascript burrow.text burrow-mongoc burrow_raw eio_main)
+  (:standard -w -a+5+6+8+10 -I lib/mongoc/.burrow_mongoc.objs/byte \ -open Burrow_core))
+ (libraries names burrow burrow.db burrow.sift burrow.server burrow.javascript burrow.text burrow.mongoc burrow_raw eio_main)
  (preprocess
-  (pps burrow-ppx)))
+  (pps burrow.ppx)))
 
 (rule
  (alias runtest)

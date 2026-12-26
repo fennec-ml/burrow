@@ -24,7 +24,7 @@ several places are what a MongoDB server is for.
 
 ```
  burrow.db          one address, one signature (Backend.S), transactions
-   │        ├──────────── burrow-mongoc    libmongoc; change streams become live queries
+   │        ├──────────── burrow.mongoc    libmongoc; change streams become live queries
    │        ├── burrow.server              MongoDB's protocol
    │        └── burrow                     the engine
    │              ├── lib/raw              the inner loop, in C
@@ -454,7 +454,7 @@ makes the index, and begins again.
 
 ## Live queries
 
-Whoever has a collection tells `Live` what a commit has written, each document as it was and as it is. Memory and disk know that, and `burrow-mongoc`
+Whoever has a collection tells `Live` what a commit has written, each document as it was and as it is. Memory and disk know that, and `burrow.mongoc`
 gets the documents of a change stream, of which there is one for each database however many queries are observed.
 
 - Queries that are the same are one, however many observe them.
@@ -494,7 +494,6 @@ That makes it a quarter smaller than a page of OCaml with the same.
 |---|---|
 | `test/conformance` | The `*.txt` files have questions, and below each what a real `mongod` said. Memory has to give the same answers, with and without indexes; so do the engine, with five kinds of index, and JavaScript. `record.sh` asks again. |
 | `test/contract` | What every kind of database can do, as one program that runs on all of them: memory, disk, `mongod`, and the driver against our own server. |
-| `test/core`, `test/text` | The parts of `lib/core` and `lib/text`, one by one. |
 | `test/raw` | C against OCaml. |
 | `test/places`, `test/numbers` | No tests: they make places and numbers by chance, for the others. |
 | `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. Processes are killed while they write, and the disk fails and is well again. Whatever it says of which pages are in memory, the answers stay the same. |

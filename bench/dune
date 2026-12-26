@@ -9,8 +9,8 @@
  (names engine types databases large places mails driver)
  (flags
   (:standard -open Burrow_core))
- (libraries burrow burrow.db burrow.sift burrow.text burrow-mongoc eio_main unix)
+ (libraries burrow burrow.db burrow.sift burrow.text burrow.mongoc eio_main unix)
  (preprocess
   (per_module
-   ((pps burrow-ppx)
+   ((pps burrow.ppx)
     types))))

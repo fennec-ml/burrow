@@ -11,20 +11,20 @@
 (executable
  (name orphan)
  (modules orphan)
- (libraries burrow.core burrow.db burrow-mongoc eio eio_main unix))
+ (libraries burrow.core burrow.db burrow.mongoc eio eio_main unix))
 
 (test
  (name main)
  (modules :standard \ orphan)
  (deps orphan.exe)
- (package burrow-mongoc)
+ (package burrow)
  (flags
   (:standard -open Burrow_core))
  (libraries
   burrow
   burrow.db
   burrow.server
-  burrow-mongoc
+  burrow.mongoc
   contract
   eio_main
   hunt.unit

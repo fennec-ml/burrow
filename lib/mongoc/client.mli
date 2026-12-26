@@ -9,7 +9,8 @@
 type t
 
 exception Unreachable of { why : string; maybe_done : bool }
-(** The same as {!Burrow_db.Unreachable}. *)
+(** The server cannot be reached, or the connection broke. With [maybe_done] it may have done what was asked: a write that was sent, and whose answer
+    never came. *)
 
 val connect : sw:Eio.Switch.t -> string -> t
 (** Returns before there is a connection, which the first command waits for. For an address with [+srv] it asks which servers that is.
@@ -23,6 +24,13 @@ val run : t -> db:string -> (string * Bson.t) list -> Bson.t
 (**/**)
 
 (** {2 For the driver} *)
+
+exception Try_again of exn
+(** From an operation in a transaction, or its commit: the server gave up on the transaction because another one was in the way,
+    and it can work the next time. Then {!Burrow_db.transaction} does all of it again. *)
+
+val misfit : Bson.t -> string
+(** What the [errInfo] of a server says of a document that a validator does not take, as it stands behind the message. *)
 
 type kind = Raw.kind =
   | Plain  (** to the primary, as it is *)

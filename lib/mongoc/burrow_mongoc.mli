@@ -1,8 +1,6 @@
-(** [mongodb://] addresses for {!Burrow_db}, through MongoDB's own C driver, which is built in.
+(** What is behind the [mongodb://] addresses of {!Burrow_db}: MongoDB's own C driver, which is built in. A program needs nothing from here to use one.
 
     {[
-      let () = Burrow_mongoc.install ()
-      (* and from here on *)
       let db = Burrow_db.connect ~sw "mongodb+srv://shop:secret@cluster0.example.net/shop?retryWrites=true&w=majority"
     ]}
 
@@ -28,7 +26,10 @@
     - [minPoolSize], [maxIdleTimeMS] and [maxConnecting] change nothing. A connection is opened when there is something to do, and tried after
       a rest before anything relies on it. *)
 
-val install : unit -> unit
-
 module Client = Client
 module Mongod = Mongod
+
+(**/**)
+
+(* for Burrow_db *)
+module Driver = Driver

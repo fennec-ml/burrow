@@ -1,5 +1,5 @@
 (** Asks a MongoDB endpoint, Burrow's or another, with commands. For tools and replicas; a program that works with a server's
-    data has [burrow-mongoc].
+    data has [burrow.db].
 
     {[
       let c = Client.connect ~sw ~net ~login:("ops", password) address in

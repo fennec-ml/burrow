@@ -1,7 +1,11 @@
+(** Collections on a MongoDB server, as {!Burrow_db} wants them. *)
+
 type source = Find of Backend.query | Pipeline of { stages : Bson.t list; collation : Bson.t option }
 
+(** What {!Burrow_core.Backend.S} says of them holds here too. *)
 type ops = {
   write : ordered:bool -> ?collation:Bson.t -> Backend.write list -> Backend.written;
+      (** what is inserted has its [_id]. It returns what was refused and does not raise it *)
   find_and_update :
     sort:Bson.t -> fields:Bson.t -> filters:Bson.t list -> upsert:bool -> after:bool -> ?collation:Bson.t -> Bson.t -> Bson.t -> Bson.t option;
   find_and_remove : sort:Bson.t -> fields:Bson.t -> ?collation:Bson.t -> Bson.t -> Bson.t option;
@@ -12,14 +16,20 @@ type ops = {
   distinct : ?collation:Bson.t -> string -> Bson.t -> Bson.t list;
 }
 
-type raw = ..
-type session = { raw : raw; commit : unit -> unit; abort : unit -> unit }
+type session
+(** An open transaction. *)
+
+val commit : session -> unit
+val abort : session -> unit
 
 type collection = {
   direct : ops;
-  within : raw -> ops;
+  within : session -> ops;  (** the same operations as part of that transaction *)
   observe : ?settled:(unit -> unit) -> Backend.query -> (Observer.move -> unit) -> unit -> unit;
+      (** Tells what the query finds before it returns, and from then on what changes, until the result is called. After what was found, and after all that
+          is told at a time, it calls [settled]. *)
   latest : Backend.query -> Bson.t list;
+      (** What the query finds, with all that [observe] has told, whichever server is asked. *)
   watch : (Backend.change -> unit) -> unit -> unit;
   fence : (unit -> unit) -> unit;
   ensure_index :
@@ -31,27 +41,6 @@ type collection = {
   ensure_validator : Bson.t option -> unit;
 }
 
-exception Unreachable of { why : string; maybe_done : bool }
-
-let () =
-  Printexc.register_printer (function
-    | Unreachable { why; maybe_done } -> Some ("MongoDB server: " ^ why ^ if maybe_done then ", and it is not known whether this was done" else "")
-    | _ -> None)
-
-exception Try_again of exn
-
 type database = { collection : string -> collection; begin_ : unit -> session }
-type t = sw:Eio.Switch.t -> uri:string -> db:string -> database
 
-let misfit info = Option.fold ~none:"" ~some:(fun why -> ": " ^ Bson.brief why) (Bson.get info "details")
-
-let installed : t option Atomic.t = Atomic.make None
-let install d = Atomic.set installed (Some d)
-
-let connect ~sw ~uri ~db =
-  match Atomic.get installed with
-  | Some driver -> driver ~sw ~uri ~db
-  | None ->
-    failwith
-      "a mongodb:// address needs the package burrow-mongoc: add burrow-mongoc to the libraries of your program and call \
-       Burrow_mongoc.install () when it starts"
+val connect : sw:Eio.Switch.t -> uri:string -> db:string -> database

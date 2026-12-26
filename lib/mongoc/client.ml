@@ -1,4 +1,13 @@
-exception Unreachable = Burrow_db.Driver.Unreachable
+exception Unreachable of { why : string; maybe_done : bool }
+
+let () =
+  Printexc.register_printer (function
+    | Unreachable { why; maybe_done } -> Some ("MongoDB server: " ^ why ^ if maybe_done then ", and it is not known whether this was done" else "")
+    | _ -> None)
+
+exception Try_again of exn
+
+let misfit info = Option.fold ~none:"" ~some:(fun why -> ": " ^ Bson.brief why) (Bson.get info "details")
 
 let away ?(maybe_done = false) why = Unreachable { why = Advice.unreachable why; maybe_done }
 let unreachable why = raise (away why)
@@ -66,7 +75,7 @@ let refusal d =
   match (number d "code", Bson.get d "errInfo") with
   | (121 as code), Some info ->
     let id = Option.fold ~none:"" ~some:(fun id -> ": " ^ Bson.to_string id) (Bson.get info "failingDocumentId") in
-    Query.Refused.Refused (code, why ^ id ^ Burrow_db.Driver.misfit info)
+    Query.Refused.Refused (code, why ^ id ^ misfit info)
   | code, _ -> Query.Refused.Refused (code, why)
 
 (* What it says of single writes is part of the answer. A transaction can be done again as long as its end is not in doubt, also if
@@ -83,7 +92,7 @@ let understood ~within ({ answer; _ } as o : Raw.outcome) =
   in
   let says label = List.mem (Bson.String label) (list answer "errorLabels") in
   let again = says "TransientTransactionError" || (within && o.whose <> 3 && says "RetryableError") in
-  match error with None -> answer | Some e -> raise (if again then Burrow_db.Driver.Try_again e else e)
+  match error with None -> answer | Some e -> raise (if again then Try_again e else e)
 
 (* ---- commands -------------------------------------------------------------------------------------- *)
 

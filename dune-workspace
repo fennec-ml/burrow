@@ -1,0 +1,7 @@
+(lang dune 3.17)
+
+; The tests that stand in the code. Whoever installs burrow gets neither them nor hunt: that is built with release.workspace.
+(instrument_with hunt.ppx)
+(env
+ (_
+  (inline_tests enabled)))

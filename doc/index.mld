@@ -11,6 +11,7 @@ here begin with [open Burrow_core].
 - {!Burrow_core.Bson}: the values that everything is made of.
 - {!Burrow_core.Minimongo}: a collection in memory, for the browser and for tests.
 - {!Burrow_core.Query}: selectors, updates, projections and pipelines, to be used on any value.
+- {{!page-types} Typed documents}: what a record can say with [burrow.ppx], and the queries, updates and indexes that the compiler reads.
 - {{!page-mongodb} What it has of MongoDB}: every command, stage and operator, what is not here, and what is different.
 - {{!page-operation} Operation}: what to know before it holds data that matters.
 - {{!page-server} The server}: the program [burrow], in the place of a [mongod].
@@ -21,9 +22,9 @@ here begin with [open Burrow_core].
 {t
 | library | | size of a program |
 |---|---|---|
-| [burrow.db] | {!Burrow_db}, for every address. Most programs need only this. | 13 MB, for TLS and the server are in it |
-| [burrow.sift], [burrow-ppx] | {!Burrow_sift}, for documents that are values of your types, and the rewriter that makes it short. | next to nothing |
-| [burrow-mongoc] | {{:https://ocaml.org/p/burrow-mongoc/latest/doc} Burrow_mongoc}, for a MongoDB server behind an address. | 1.5 MB more |
+| [burrow.db] | {!Burrow_db}, for every address. Most programs need only this. | 15 MB, for TLS, the server and MongoDB's driver are in it |
+| [burrow.sift], [burrow.ppx] | {!Burrow_sift}, for documents that are values of your types, and the rewriter that makes it short. | next to nothing |
+| [burrow.mongoc] | {!Burrow_mongoc}, for commands to a MongoDB server that {!Burrow_db} has no function for, and a [mongod] for tests. | in [burrow.db] already |
 | [burrow.text] | {!Burrow_text}, for indexes of texts and [$text] in all kinds of databases. | 0.6 MB more |
 | [burrow.javascript] | {!Burrow_javascript}, for [$where], [$function] and [$accumulator] in all kinds of databases. | 1.2 MB more |
 | [burrow] | {!Burrow.Engine}, the database on disk with copies, sizes, the log and what a query costs, and {!Burrow.Databases}, a directory of them. | 7.5 MB |
@@ -33,12 +34,12 @@ here begin with [open Burrow_core].
 | [burrow.collation] | {!Burrow_collation}, these orders alone. | 0.7 MB more |
 }
 
-What is linked and not used costs nothing but this room. Four of them are asked for when the program starts, with [Burrow_mongoc.install ()],
+What is linked and not used costs nothing but this room. Three of them are asked for when the program starts, with
 [Burrow_text.install ()], [Burrow_javascript.install ()], and [Burrow_system.install ()] if it has nothing but [burrow.core].
 
 {1 Types of your own}
 
-What goes into a collection and comes out of it is a {!Burrow_core.Bson.t}. With the package [burrow-ppx] it is a type of yours, and the compiler reads
+What goes into a collection and comes out of it is a {!Burrow_core.Bson.t}. With [burrow.ppx] it is a type of yours, and the compiler reads
 the queries as well:
 
 {[

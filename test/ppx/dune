@@ -8,7 +8,7 @@
 
 (test
  (name main)
- (package burrow-ppx)
- (libraries burrow.core burrow.sift burrow-ppx burrow_ppx_rules hunt.unit ppxlib)
+ (package burrow)
+ (libraries burrow.core burrow.sift burrow.ppx burrow_ppx_rules hunt.unit ppxlib)
  (preprocess
-  (pps hunt.ppx burrow-ppx)))
+  (pps hunt.ppx burrow.ppx)))

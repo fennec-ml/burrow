@@ -39,7 +39,7 @@ let change r =
 let collections = [ "a"; "b"; "c" ]
 
 (* Much of it is refused, for there is no such collection, or no array, or somebody else has just written the same. *)
-let tried f = try f () with Query.Refused.Refused _ | Burrow_db.Driver.Try_again _ -> ()
+let tried f = try f () with Query.Refused.Refused _ | Client.Try_again _ -> ()
 
 let write r way ~db =
   let name = s (is_among r collections) and id () = d [ ("_id", i (number r 20)) ] in

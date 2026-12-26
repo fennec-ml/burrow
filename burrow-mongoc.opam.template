@@ -1,9 +1,0 @@
-available: os != "win32" & arch != "x86_32" & arch != "arm32"
-# its own, and that of the driver, which is built in
-license: ["MIT" "Apache-2.0"]
-x-maintenance-intent: ["(latest)"]
-# mongoc/vendor/build.sh looks for it here before it asks the network
-extra-source "mongo-c-driver-2.6.1.tar.gz" {
-  src: "https://github.com/mongodb/mongo-c-driver/releases/download/2.6.1/mongo-c-driver-2.6.1.tar.gz"
-  checksum: "sha256=3bf874a0c3070c5fb2790182cf556404244f51f77290f936618ac18cd99383b0"
-}

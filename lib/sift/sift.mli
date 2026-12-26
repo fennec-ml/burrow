@@ -14,7 +14,7 @@
           |> seal)
     ]}
 
-    Nobody has to write that: [[@@deriving model]] of [burrow-ppx] does it, from the type alone.
+    Nobody has to write that: [[@@deriving model]] of [burrow.ppx] does it, from the type alone.
     {[
       module Order = struct
         type t = { id : string; item : string; [@non_empty] total : float; [@min 0.] tags : string list } [@@deriving model]

@@ -11,7 +11,7 @@ let run c ?env prog args =
 
 let () =
   let build = ref "" in
-  C.main ~args:[ ("-build", Arg.Set_string build, "the script that builds libmongoc") ] ~name:"burrow-mongoc" (fun c ->
+  C.main ~args:[ ("-build", Arg.Set_string build, "the script that builds libmongoc") ] ~name:"burrow" (fun c ->
       let prefix = String.trim (run c "sh" [ !build ]) in
       let env = [ "PKG_CONFIG_PATH=" ^ Filename.concat prefix "lib/pkgconfig" ^ ":" ^ Option.value ~default:"" (Sys.getenv_opt "PKG_CONFIG_PATH") ] in
       let pkg_config args = words (run c ~env "pkg-config" args) in

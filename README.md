@@ -63,7 +63,7 @@ Start it again, and there are two orders. To look inside, also while it runs: `b
 
 ## Your types
 
-With `opam install burrow-ppx`, `burrow.sift` among the libraries and `(preprocess (pps burrow-ppx))`, a record is all it takes:
+With `burrow.sift` among the libraries and `(preprocess (pps burrow.ppx))`, a record is all it takes:
 
 ```ocaml
 open Burrow_core
@@ -101,10 +101,9 @@ sends with the same checks, in the browser too. An order with ten fields and fou
 | `:memory:` | In memory, for tests. |
 | `burrow:///var/lib/shop/main` | On disk, in this process. The last part is the name of the database. |
 | `burrow://ops:secret@127.0.0.1:27017/var/lib/shop/main` | The same, and `mongosh`, Compass and every driver can connect. |
-| `mongodb://…`, `mongodb+srv://…` | On a MongoDB server, with `opam install burrow-mongoc`. |
+| `mongodb://…`, `mongodb+srv://…` | On a MongoDB server, a replica set, or Atlas. |
 
-For `mongodb://` a program links `burrow-mongoc` beside `burrow.db` and calls `Burrow_mongoc.install ()` when it starts. MongoDB's C driver is built in, so the machine where it
-runs needs nothing but OpenSSL on Linux.
+Nothing else changes: not the code, not what is linked. MongoDB's own C driver is built in, so the machine where the program runs needs nothing but OpenSSL on Linux.
 
 ## How fast
 
@@ -198,8 +197,8 @@ of MongoDB's driver.
 |---|---|
 | `burrow.db` | `Burrow_db`: one database for every address. Most programs need only this. |
 | `burrow.sift` | `Sift`, `Typed`: documents as values of your types, on all kinds of databases. Runs in the browser. |
-| `burrow-ppx` | Writes the above from a record: `[@@deriving collection]`, `[%q …]`. |
-| `burrow-mongoc` | `Burrow_mongoc`: MongoDB servers, and a `mongod` for tests that ends with the program. |
+| `burrow.ppx` | Writes the above from a record: `[@@deriving collection]`, `[%q …]`. |
+| `burrow.mongoc` | `Burrow_mongoc`: commands to a MongoDB server that `burrow.db` has no function for, and a `mongod` for tests that ends with the program. |
 | `burrow.text` | `Burrow_text`: text indexes and `$text`, on all kinds of databases. |
 | `burrow.javascript` | `Burrow_javascript`: `$where`, `$function` and `$accumulator`, on all kinds of databases. |
 | `burrow` | `Burrow.Engine`: the database on disk, with all that only it can do. |
@@ -219,7 +218,7 @@ A fennec is the fox of the desert, where OCaml lives. [Fennec](https://github.co
 ## License
 
 MIT. Built in are LMDB, under the OpenLDAP Public License, the stemmers of Snowball, under a BSD license, QuickJS, under the MIT license as well, and
-data of Unicode. Whoever passes on a program with Burrow in it passes on [bin/NOTICES](bin/NOTICES) too, which has these licenses and those of the
-packages of OCaml that Burrow is made with. For `burrow-mongoc` there are those of MongoDB's C driver, Apache License 2.0, beside the package's own.
+data of Unicode, and MongoDB's C driver, under the Apache License 2.0. Whoever passes on a program with Burrow in it passes on [bin/NOTICES](bin/NOTICES) too, which has these licenses and those of the
+packages of OCaml that Burrow is made with. Those of the driver are beside them where opam puts the documentation.
 
 Made by [Fox](https://anonyfox.com).

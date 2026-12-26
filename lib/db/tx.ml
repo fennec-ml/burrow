@@ -1,3 +1,7 @@
+module Driver = Burrow_mongoc.Driver
+
+exception Try_again = Burrow_mongoc.Client.Try_again
+
 type local = { db : Burrow.Engine.t; txn : Burrow.Engine.session }
 type remote = { database : Driver.database; session : Driver.session }
 
@@ -58,12 +62,12 @@ let in_engine tx engine =
 
 let in_remote tx (database : Driver.database) =
   match tx.remote with
-  | Some r when r.database == database -> r.session.raw
+  | Some r when r.database == database -> r.session
   | Some _ -> one_database ()
   | None ->
     let session = database.begin_ () in
     tx.remote <- Some { database; session };
-    session.raw
+    session
 
 (* A server gives a transaction up when it refuses something in it. If the function goes on all the same, it hears the reason again
    and not that its transaction is gone. *)
@@ -74,7 +78,7 @@ let step tx f =
 let rollback tx =
   tx.over <- true;
   Option.iter (fun e -> Burrow.Engine.abort_txn e.db e.txn) tx.engine;
-  Option.iter (fun r -> r.session.abort ()) tx.remote
+  Option.iter (fun r -> Driver.abort r.session) tx.remote
 
 let commit tx =
   Option.iter raise tx.refused;
@@ -85,10 +89,10 @@ let commit tx =
   tx.engine <- None;
   Option.iter (fun e -> Burrow.Engine.commit_txn e.db e.txn) engine;
   tx.remote <- None;
-  Option.iter (fun r -> r.session.commit ()) remote;
+  Option.iter (fun r -> Driver.commit r.session) remote;
   if not (Minimongo.publish drafts) then
     if Option.is_none engine && Option.is_none remote then
-      raise (Driver.Try_again (Query.Refused.Refused (112, "WriteConflict: another transaction has changed the same documents")))
+      raise (Try_again (Query.Refused.Refused (112, "WriteConflict: another transaction has changed the same documents")))
     else (* the rest is done and can not be taken back *) List.iter Minimongo.overwrite drafts
 
 (* A server makes no index in a transaction and lets nobody else make one meanwhile where the transaction has been. So it is
@@ -97,10 +101,10 @@ let outside tx what f =
   if not (List.mem what tx.outside) then begin
     let remote = tx.remote in
     tx.remote <- None;
-    Option.iter (fun r -> r.session.abort ()) remote;
+    Option.iter (fun r -> Driver.abort r.session) remote;
     f ();
     tx.outside <- what :: tx.outside;
-    raise (Driver.Try_again (Failure ("a transaction waited too long for " ^ what)))
+    raise (Try_again (Failure ("a transaction waited too long for " ^ what)))
   end
 
 let on_commit f = match current () with Some tx -> tx.on_commit <- f :: tx.on_commit | None -> f ()
@@ -123,10 +127,10 @@ let run f =
         let trace = Printexc.get_raw_backtrace () in
         rollback tx;
         match e with
-        | Driver.Try_again _ when Unix.gettimeofday () < Lazy.force deadline ->
+        | Try_again _ when Unix.gettimeofday () < Lazy.force deadline ->
           if tx.outside == outside then pause ();
           attempt tx.outside
-        | Driver.Try_again e | e -> Printexc.raise_with_backtrace e trace)
+        | Try_again e | e -> Printexc.raise_with_backtrace e trace)
     in
     Atomic.incr running;
     Fun.protect (fun () -> attempt []) ~finally:(fun () -> Atomic.decr running)

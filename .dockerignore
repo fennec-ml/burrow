@@ -1,10 +1,10 @@
 # what the program is not made of
 *
 !burrow.opam
-!burrow-mongoc.opam
-!burrow-mongoc.opam.template
 !burrow.opam.template
 !dune-project
+!release.workspace
 !LICENSE
 !lib
+!untested
 !bin

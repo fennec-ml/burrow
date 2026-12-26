@@ -5,7 +5,7 @@ package, and at last the release on GitHub with its files. Only opam wants a han
 
 ## Before the first one
 
-hunt has to be on opam, [here](https://github.com/ocaml/opam-repository/pull/31533), since opam runs Burrow's tests with it.
+hunt 0.1.4 has to be on opam, since opam runs Burrow's tests with it.
 
 Everybody has to see the repository: npm and GitHub vouch for nothing that comes from a private one. From then on each push runs the tests, which costs
 nothing any more. The second line opens the way for reports that only maintainers read:
@@ -52,7 +52,7 @@ What is out stays as it is, for others have the checksums. A mistake in it is co
 
 ## opam
 
-This shows both packages, asks for a token of GitHub the first time, and opens the pull request. Those who read it want to hear from a person, so its text is
+This shows the package, asks for a token of GitHub the first time, and opens the pull request. Those who read it want to hear from a person, so its text is
 a few sentences by hand.
 
 ```sh

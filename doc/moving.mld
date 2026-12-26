@@ -42,7 +42,7 @@ the moment when the dump ended. Nobody may write into a time series of a [mongod
 
 {1 By a program}
 
-A program can choose, or change the documents on their way. With {{:https://ocaml.org/p/burrow-mongoc/latest/doc} [burrow-mongoc]} it opens both, one by
+A program can choose, or change the documents on their way. It opens both, one by
 ["mongodb://localhost:27017/shop"] and the other one by ["burrow:///var/lib/app/shop"], and copies each collection that it wants:
 
 {[

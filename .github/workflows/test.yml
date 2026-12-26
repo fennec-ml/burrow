@@ -27,7 +27,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.cache/burrow-mongoc
-          key: libmongoc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mongoc/vendor/build.sh') }}
+          key: libmongoc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lib/mongoc/vendor/build.sh') }}
       # where there is none, the tests that need it are skipped
       - name: mongod and mongosh
         if: runner.os == 'Linux'
@@ -38,7 +38,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y mongodb-org-server mongodb-mongosh
       # until opam has it
-      - run: opam pin add --no-action hunt.0.1.3 https://github.com/fennec-ml/hunt.git#0.1.3
+      - run: opam pin add --no-action hunt https://github.com/fennec-ml/hunt.git#main
       - run: opam install . --deps-only --with-test --with-doc
       - run: opam exec -- dune build @default @runtest @doc
       - run: opam exec -- sh test/installed.sh
@@ -56,11 +56,11 @@ jobs:
           ocaml-compiler: "5.2.0"
       # exactly the versions the package names as the lowest, and built as opam does it for whoever does not ask for the tests
       - run: |
-          sed -nE 's/^  "([^"]+)" \{>= "([^"]+)"\}$/\1.\2/p' burrow.opam | grep -vE '^(ocaml|dune)\.' | xargs opam install dune.3.17.2
-          opam exec -- dune build -p burrow @install
+          sed -nE 's/^  "([^"]+)" \{>= "([^"]+)"\}$/\1.\2/p' burrow.opam | grep -vE '^(ocaml|dune)\.' | xargs opam install dune.3.17.2 dune-configurator.3.17.2 conf-cmake conf-libssl conf-pkg-config
+          opam exec -- dune build -p burrow --workspace release.workspace @install
       # the same with the tests, for which js_of_ocaml wants another dune
-      - run: opam pin add --no-action hunt.0.1.3 https://github.com/fennec-ml/hunt.git#0.1.3
+      - run: opam pin add --no-action hunt https://github.com/fennec-ml/hunt.git#main
       - run: |
-          sed -nE 's/^  "([^"]+)" \{>= "([^"]+)".*/\1.\2/p' burrow.opam burrow-mongoc.opam burrow-ppx.opam | grep -vE '^(ocaml|dune)\.' | sort -u |
+          sed -nE 's/^  "([^"]+)" \{>= "([^"]+)".*/\1.\2/p' burrow.opam | grep -vE '^(ocaml|dune)\.' | sort -u |
             xargs opam install conf-cmake conf-libssl conf-pkg-config dune-configurator
       - run: opam exec -- dune build @default @runtest

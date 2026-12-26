@@ -16,7 +16,7 @@ RUN opam update --quiet && opam install --yes --confirm-level=unsafe-yes --deps-
 COPY --chown=opam . .
 ARG VERSION
 RUN if [ -n "$VERSION" ]; then echo "(version $VERSION)" >> dune-project; fi \
- && opam exec -- dune build --root . --profile static bin/main.exe \
+ && opam exec -- dune build --root . --workspace release.workspace --profile static bin/main.exe \
  && mkdir out && cp _build/default/bin/main.exe out/burrow && chmod u+w out/burrow && strip out/burrow \
  && if ldd out/burrow 2>/dev/null; then echo "it is not static" >&2; exit 1; fi \
  && out/burrow --version && sudo mv out /out

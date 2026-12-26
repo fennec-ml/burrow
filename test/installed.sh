@@ -1,5 +1,5 @@
 #!/bin/sh
-# Three programs outside of this repository, with the packages as they are installed and nothing left of their build: the first one of the README,
+# Three programs outside of this repository, with the package as it is installed and nothing left of their build: the first one of the README,
 # one with a type of its own, and one for a MongoDB server. CI runs it, and it takes a minute or two.
 
 set -eu
@@ -21,7 +21,8 @@ first ocaml | sed "s|/tmp/shop|$there/data|" > "$there/shop/shop.ml"
 state=$(git stash create)
 git archive "${state:-HEAD}" | tar xf - -C "$there/source"
 cd "$there/source"
-dune build --root . --profile release @install
+dune build --root . --profile release --workspace release.workspace @install
+if grep -n hunt _build/default/META.burrow; then echo "whoever installs burrow would get hunt" >&2; exit 1; fi
 dune install --root . --profile release --prefix "$there/prefix" --display quiet
 rm -rf "$there/source"
 # what a switch of opam knows by itself
@@ -32,7 +33,7 @@ cd "$there/shop"
 dune exec --root . ./shop.exe
 
 cd "$there/types"
-echo '(executable (name types) (libraries burrow.sift) (preprocess (pps burrow-ppx)))' > dune
+echo '(executable (name types) (libraries burrow.sift) (preprocess (pps burrow.ppx)))' > dune
 cat > types.ml <<'END'
 open Burrow_core
 open Burrow_sift
@@ -51,10 +52,9 @@ END
 [ "$(dune exec --root . ./types.exe)" = Ada ]
 
 cd "$there/cluster"
-echo '(executables (names cluster) (modes byte exe) (libraries burrow.db burrow-mongoc eio_main))' > dune
+echo '(executables (names cluster) (modes byte exe) (libraries burrow.db eio_main))' > dune
 cat > cluster.ml <<'END'
 let () =
-  Burrow_mongoc.install ();
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
   let db = Burrow_db.connect ~sw "mongodb://127.0.0.1:1/shop?serverSelectionTimeoutMS=200" in

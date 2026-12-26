@@ -5,6 +5,7 @@
   (:standard -open Burrow_core))
  (libraries
   (re_export burrow)
+  burrow.mongoc
   burrow.server
   burrow.system
   eio

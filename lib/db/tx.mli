@@ -19,4 +19,4 @@ val in_memory : t -> Minimongo.t -> Minimongo.t
 (* the collection as the transaction sees it, for all that reads or writes *)
 
 val in_engine : t -> Burrow.Engine.t -> Burrow.Engine.session
-val in_remote : t -> Driver.database -> Driver.raw
+val in_remote : t -> Burrow_mongoc.Driver.database -> Burrow_mongoc.Driver.session

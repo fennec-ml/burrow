@@ -8,7 +8,7 @@
       Burrow_db.count tasks (Bson.doc [])
     ]}
 
-    [burrow://] is on the disk of this process, [:memory:] is for tests, and [mongodb://] a server, through [burrow-mongoc].
+    [burrow://] is on the disk of this process, [:memory:] is for tests, and [mongodb://] a MongoDB server: {!Burrow_mongoc} says what such an address can have.
     {!Burrow_core.Url} has all addresses.
 
     A call can let other fibers go on: while it waits for a server, and on the disk of this process every two milliseconds. In a
@@ -133,6 +133,3 @@ module Files : sig
   val all : t -> Burrow_core.Bson.t list
   val remove : t -> string -> unit
 end
-
-(** For a package that provides [mongodb://]. *)
-module Driver = Driver

@@ -2,8 +2,6 @@ include Hunt_unit
 module Client = Burrow_mongoc.Client
 module Mongod = Burrow_mongoc.Mongod
 
-let () = Burrow_mongoc.install ()
-
 (* where opam builds packages on macOS there are no ports *)
 let may_listen () =
   let s = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in

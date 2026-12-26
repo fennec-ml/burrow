@@ -80,7 +80,6 @@ let measure uri =
   show "Burrow_db" (collections db)
 
 let () =
-  Burrow_mongoc.install ();
   match Sys.getenv_opt "DRIVER_URI" with
   | Some uri -> measure uri
   | None -> Burrow_mongoc.Mongod.with_ (fun server -> measure (Burrow_mongoc.Mongod.uri ~db:"b" server))

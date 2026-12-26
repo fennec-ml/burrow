@@ -61,7 +61,6 @@ let mongod ~name address measure =
 (* What [measure] says of both: the times, and the size on disk. The mongod is the one at the address, or one of its own if one is
    installed. *)
 let table ~name ~title ?address measure =
-  Burrow_mongoc.install ();
   let ours, our_size = burrow measure in
   let theirs =
     match address with

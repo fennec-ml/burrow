@@ -1,8 +1,0 @@
-; What burrow-ppx does, for a rewriter that does more in the same pass.
-(library
- (name burrow_ppx_rules)
- (public_name burrow-ppx.rules)
- (synopsis "The rules of burrow-ppx, for a rewriter that includes them")
- (libraries ppxlib)
- (preprocess
-  (pps ppxlib.metaquot)))

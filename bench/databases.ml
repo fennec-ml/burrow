@@ -50,7 +50,6 @@ let measure db =
   List.map run cases
 
 let () =
-  Burrow_mongoc.install ();
   let dir = Filename.temp_dir "burrow-bench" "" in
   let on address = Eio_main.run (fun _ -> Eio.Switch.run (fun sw -> measure (Burrow_db.connect ~sw address))) in
   let disk level = ("sync=" ^ level, on (Printf.sprintf "burrow://%s/%s/main?sync=%s" dir level level)) in

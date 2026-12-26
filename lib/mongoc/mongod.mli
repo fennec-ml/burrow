@@ -1,7 +1,7 @@
 (** A MongoDB server of our own on this computer, for development and tests. It runs as a replica set of one, so that transactions
     and live queries work, and only programs on this computer reach it. It ends when this program does, however that ends.
 
-    This is a whole test. In its [dune] file it has [(libraries burrow.core burrow.db burrow-mongoc eio_main)].
+    This is a whole test. In its [dune] file it has [(libraries burrow.core burrow.db burrow.mongoc eio_main)].
 
     {[
       open Burrow_core
@@ -16,7 +16,7 @@
         assert (Burrow_db.count orders (Bson.doc [ ("paid", Bson.bool false) ]) = 1)
     ]}
 
-    These functions block, and need no scheduler. Who starts a server need not call {!Burrow_mongoc.install}. *)
+    These functions block, and need no scheduler. *)
 
 type t
 

@@ -1,3 +1,14 @@
 # the file on disk is mapped into memory, and can be larger than 32 bits reach
 available: os != "win32" & arch != "x86_32" & arch != "arm32"
 x-maintenance-intent: ["(latest)"]
+# lib/mongoc/vendor/build.sh looks for it here before it asks the network
+extra-source "mongo-c-driver-2.6.1.tar.gz" {
+  src: "https://github.com/mongodb/mongo-c-driver/releases/download/2.6.1/mongo-c-driver-2.6.1.tar.gz"
+  checksum: "sha256=3bf874a0c3070c5fb2790182cf556404244f51f77290f936618ac18cd99383b0"
+}
+# the tests stand in the code, so the library that is installed is built without them, and without hunt (release.workspace)
+build: [
+  ["dune" "subst"] {dev}
+  ["dune" "build" "-p" name "-j" jobs "--workspace" "release.workspace" "@install" "@doc" {with-doc}]
+  ["dune" "build" "-p" name "-j" jobs "--build-dir" "_test" "@runtest"] {with-test}
+]

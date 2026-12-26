@@ -1,7 +1,7 @@
-{0 burrow-ppx}
+{0 Typed documents}
 
-Typed documents from an OCaml record, for {{:https://ocaml.org/p/burrow/latest/doc} burrow} and MongoDB. Its documentation has the page of [Burrow_sift], with every module that is named here. List it in [(preprocess (pps burrow-ppx))] and link
-[burrow.sift]:
+[burrow.ppx] makes documents of an OCaml record. {!Burrow_sift} has every module that is named here. A library or a program links [burrow.sift], and has
+[(preprocess (pps burrow.ppx))]:
 
 {[
   open Burrow_sift

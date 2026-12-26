@@ -1,13 +1,9 @@
-; burrow-ppx: what a project lists in (pps ...).
-
-(documentation
- (package burrow-ppx)
- (mld_files index))
+; burrow.ppx: what a project lists in (pps ...).
 
 (library
  (name burrow_ppx)
- (public_name burrow-ppx)
+ (public_name burrow.ppx)
  (kind ppx_rewriter)
  (synopsis "Typed documents from a record: [@@deriving model], [@@deriving collection], [%q], [%sort], [%set], [%fields], [%index]")
  (ppx_runtime_libraries burrow.sift)
- (libraries burrow-ppx.rules ppxlib))
+ (libraries burrow.ppx.rules ppxlib))

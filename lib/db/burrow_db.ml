@@ -1,8 +1,8 @@
-module Driver = Driver
+module Driver = Burrow_mongoc.Driver
 module Engine = Burrow.Engine
 module Validation = Burrow.Validation
 
-exception Unreachable = Driver.Unreachable
+exception Unreachable = Burrow_mongoc.Client.Unreachable
 
 type tier =
   | Memory of (string, Minimongo.t) Hashtbl.t * Mutex.t
@@ -18,7 +18,7 @@ type collection =
 
 let () =
   Burrow_system.install ();
-  Query.Invalid.why := fun ?collation ~rule doc -> Driver.misfit (Burrow_server.misfit ?collation ~rule doc)
+  Query.Invalid.why := fun ?collation ~rule doc -> Burrow_mongoc.Client.misfit (Burrow_server.misfit ?collation ~rule doc)
 
 let in_memory () = Memory (Hashtbl.create 16, Mutex.create ())
 let embedded engine = Embedded engine

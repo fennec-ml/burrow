@@ -2,7 +2,39 @@
 
 open Bson
 
-type Burrow_db.Driver.raw += Transaction of { tx : Client.transaction; mutable changed : string list }
+type source = Find of Backend.query | Pipeline of { stages : Bson.t list; collation : Bson.t option }
+
+type ops = {
+  write : ordered:bool -> ?collation:Bson.t -> Backend.write list -> Backend.written;
+  find_and_update :
+    sort:Bson.t -> fields:Bson.t -> filters:Bson.t list -> upsert:bool -> after:bool -> ?collation:Bson.t -> Bson.t -> Bson.t -> Bson.t option;
+  find_and_remove : sort:Bson.t -> fields:Bson.t -> ?collation:Bson.t -> Bson.t -> Bson.t option;
+  all : source -> Bson.t list;
+  iter : source -> size:int -> (Bson.t -> unit) -> unit;
+  count : ?collation:Bson.t -> Bson.t -> int;
+  estimated_count : unit -> int;
+  distinct : ?collation:Bson.t -> string -> Bson.t -> Bson.t list;
+}
+
+type session = { tx : Client.transaction; live : Changes.t; mutable changed : string list }
+
+type collection = {
+  direct : ops;
+  within : session -> ops;
+  observe : ?settled:(unit -> unit) -> Backend.query -> (Observer.move -> unit) -> unit -> unit;
+  latest : Backend.query -> Bson.t list;
+  watch : (Backend.change -> unit) -> unit -> unit;
+  fence : (unit -> unit) -> unit;
+  ensure_index :
+    ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?collation:Bson.t -> name:string -> keys:Bson.t -> unique:bool ->
+    sparse:bool -> unit -> unit;
+  drop_index : name:string -> unit;
+  index_names : unit -> string list;
+  ensure_collation : Bson.t -> unit;
+  ensure_validator : Bson.t option -> unit;
+}
+
+type database = { collection : string -> collection; begin_ : unit -> session }
 
 let written answer = Client.stamp answer "operationTime"
 
@@ -31,12 +63,12 @@ let target stages =
 
 (* [reads] is for outside a transaction, where another server than the primary may answer. [wrote] is told of each collection that
    is not as it was, with the answer. *)
-let ops ~db ~name ~mixes way ~(reads : Client.kind) ~wrote : Burrow_db.Driver.ops =
+let ops ~db ~name ~mixes way ~(reads : Client.kind) ~wrote : ops =
   let read command = function
     | None -> Client.all way reads ~db command
     | Some (size, f) -> Client.batches way reads ~db ~size command (List.iter f); []
   in
-  let from ?parts : Burrow_db.Driver.source -> Bson.t list = function
+  let from ?parts : source -> Bson.t list = function
     | Find q -> read (find_command name q) parts
     | Pipeline { stages; collation } -> (
       let command = aggregate_command name ?collation stages in
@@ -124,16 +156,14 @@ let index_names client ~db name =
 
 (* ------------------------------------------------------------------------------------------------------------ *)
 
-let collection client live ~db ~mixes name : Burrow_db.Driver.collection =
+let collection client live ~db ~mixes name : collection =
   let any = Client.any client in
   let run = Client.ask any Write ~db in
   { direct = ops ~db ~name ~mixes any ~reads:Read ~wrote:(fun name answer -> Changes.wrote live name ~at:(written answer));
     within =
-      (function
-       | Transaction t ->
-         let wrote name _ = if not (List.mem name t.changed) then t.changed <- name :: t.changed in
-         ops ~db ~name ~mixes (Client.within t.tx) ~reads:Plain ~wrote
-       | _ -> invalid_arg "Burrow_mongoc: a transaction of another driver");
+      (fun session ->
+        let wrote name _ = if not (List.mem name session.changed) then session.changed <- name :: session.changed in
+        ops ~db ~name ~mixes (Client.within session.tx) ~reads:Plain ~wrote);
     observe = Changes.observe live name ~collation:(fun () -> collation client ~db name) ~command:(find_command name);
     latest = (fun q -> Changes.latest live (find_command name q));
     watch = Changes.watch live name;
@@ -144,18 +174,13 @@ let collection client live ~db ~mixes name : Burrow_db.Driver.collection =
     ensure_collation = ensure_collation client ~db name;
     ensure_validator = ensure_validator client ~db name }
 
-let connect ~sw ~uri ~db : Burrow_db.Driver.database =
+let commit { tx; live; changed } =
+  let at = written (Client.commit tx) in
+  List.iter (Changes.wrote live ~at) changed
+
+let abort session = Client.abort session.tx
+
+let connect ~sw ~uri ~db =
   let client = Client.connect ~sw uri in
   let live = Changes.create ~sw client ~db in
-  { collection = collection client live ~db ~mixes:(Atomic.make true);
-    begin_ =
-      (fun () ->
-        let tx = Client.begin_ client in
-        let raw = Transaction { tx; changed = [] } in
-        let commit () =
-          let at = written (Client.commit tx) in
-          match raw with Transaction t -> List.iter (Changes.wrote live ~at) t.changed | _ -> ()
-        in
-        { raw; commit; abort = (fun () -> Client.abort tx) }) }
-
-let install () = Burrow_db.Driver.install connect
+  { collection = collection client live ~db ~mixes:(Atomic.make true); begin_ = (fun () -> { tx = Client.begin_ client; live; changed = [] }) }
