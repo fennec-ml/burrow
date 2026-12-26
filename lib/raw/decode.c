@@ -108,6 +108,7 @@ static value decimal_text(task *t, bytes p, size_t more) {
   char s[LONGEST_SPELLED];
   const decimal d = decimal_at(p);
   const size_t n = (size_t)spell_decimal(&d, s), words = string_words(n) + 3;
+  if (n > sizeof s) __builtin_unreachable(); /* or gcc warns of what cannot be */
   room(&t->h, words + more, more + about(t, p));
   return block1(&t->h, Decimal128, string(&t->h, (bytes)s, n, last_word((bytes)s, n, (bytes)s + sizeof s)));
 }

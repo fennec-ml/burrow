@@ -65,6 +65,7 @@ let%test_unit "a child finds others that help it" =
       are_right "and after" (txn, table))
 
 let%test_unit "it can be forked while they are at it" =
+  if Sys.getenv_opt "ASAN_OPTIONS" <> None then skip "under test/sanitized.sh the child waits for a lock of the checker, which a thread of its parent had";
   with_table (fun txn table ->
       let is_over = Atomic.make false and failed = Atomic.make None in
       let go_on () = while not (Atomic.get is_over) do are_right "of the other thread" (txn, table) done in

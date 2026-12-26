@@ -42,7 +42,8 @@ static inline int compare_text(const void *a, size_t n, const void *b, size_t m)
     uint64_t x = load_big(a), y = load_big(b);
     if (x != y) return x < y ? -1 : 1;
   }
-  int c = memcmp(a, b, n < m ? n : m);
+  const size_t both = n < m ? n : m;
+  int c = both == 0 ? 0 : memcmp(a, b, both); /* an empty text may be nowhere */
   return c ? (c > 0) - (c < 0) : (n > m) - (n < m);
 }
 

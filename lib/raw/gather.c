@@ -163,7 +163,14 @@ typedef struct { bytes at, end; uint32_t row, left; } turn;
 /* A step reads some bytes behind the end of its document, for that is quicker than to ask whether they belong to it. They are there if they are in the same
    page of memory. */
 enum { PAGE = 4096, BEHIND = 32 };
-static inline int has_room_behind(bytes end) { return ((uintptr_t)end & (PAGE - 1)) <= PAGE - BEHIND; }
+static inline int has_room_behind(bytes end) {
+#if defined(__SANITIZE_ADDRESS__)
+  /* a check of all that is read (test/sanitized.sh) lets nobody read what is not his: there they do have to belong to it */
+  void *__asan_region_is_poisoned(void *, size_t);
+  if (__asan_region_is_poisoned((void *)end, BEHIND)) return 0;
+#endif
+  return ((uintptr_t)end & (PAGE - 1)) <= PAGE - BEHIND;
+}
 
 /* So many bits a value has that is all in its slot. A table and no branch, for one field can have values of many types. */
 static const uint8_t bits_here[256] = { [DOUBLE] = 64, [INT64] = 64, [DATE] = 64, [INT32] = 32, [BOOL] = 8 };

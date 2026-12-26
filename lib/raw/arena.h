@@ -35,7 +35,7 @@ static inline void *allot(arena **all, size_t size) {
 /* a copy, or NULL */
 static inline void *keep(arena **all, const void *p, size_t size) {
   void *to = allot(all, size);
-  return to ? memcpy(to, p, size) : NULL;
+  return to && size > 0 ? memcpy(to, p, size) : to;
 }
 
 /* All of one goes to another, behind the piece in which that has room. */

@@ -59,7 +59,7 @@
  (action
   (with-stdout-to
    %{target}
-   (run awk "/^ *\\/\\//{next} {gsub(/^ +/, \"\"); gsub(/\\\\/, \"\\\\\\\\\"); gsub(/\"/, \"\\\\\\\"\"); print \"\\\"\" $0 \"\\\\n\\\"\"}" %{dep:helpers.js}))))
+   (run awk -f %{dep:helpers.awk} %{dep:helpers.js}))))
 
 (library
  (name burrow_javascript)

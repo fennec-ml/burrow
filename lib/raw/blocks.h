@@ -18,7 +18,7 @@
 
 /* rows in a block: numbers of two bytes fit twice into a page of LMDB then, those of four once, and those of eight into two pages */
 enum { FULL = 960 };
-_Static_assert(FULL <= ROWS, "a block is a batch, if nothing is noted of it");
+_Static_assert((int)FULL <= (int)ROWS, "a block is a batch, if nothing is noted of it");
 
 /* ---- the keys of its records ---------------------------------------------------------------------------------- */
 

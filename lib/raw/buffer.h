@@ -25,7 +25,7 @@ static inline uint8_t *more(buffer *b, size_t n) {
 
 static inline int put(buffer *b, const void *p, size_t n) {
   uint8_t *to = more(b, n);
-  if (to) memcpy(to, p, n);
+  if (to && n > 0) memcpy(to, p, n);
   return to || n == 0;
 }
 

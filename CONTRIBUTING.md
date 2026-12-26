@@ -7,6 +7,8 @@ opam install . --deps-only --with-test
 dune build @default @runtest
 ```
 
+Whoever touches C code also runs `test/sanitized.sh`: the same tests, with each read, write and calculation checked.
+
 What needs a `mongod`, `mongosh` or Node.js is skipped where there is none.
 
 - [doc/design.md](doc/design.md) says how it works, what must stay true, and which tests there are.

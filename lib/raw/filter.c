@@ -206,7 +206,7 @@ static answer has_bits(raw v, int set, int all, value at) {
   if (!whole_in(v, 0, &n)) return NO;
   for (; at != Val_emptylist; at = Field(at, 1)) {
     const long p = Long_val(Field(at, 0));
-    if ((n >> (p < 63 ? p : 63) & 1) == set != all) return yes(!all);
+    if (((n >> (p < 63 ? p : 63) & 1) == set) != all) return yes(!all);
   }
   return yes(all);
 }

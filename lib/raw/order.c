@@ -18,12 +18,11 @@ static int compare_others_at(const slot *a, const slot *b, value letters, buffer
 /* Two documents or two arrays, by what is in them: of a field its type, then its name, and then its value. */
 static int compare_inside(raw a, raw b, value letters, buffer *written, int *c, int levels) {
   rest x = inside(a), y = inside(b);
+  field f = { 0 }, g = { 0 };
   if (levels == 0) return 0;
   for (;;) {
-    field f, g;
     const int more = next(&x, &f), also = next(&y, &g);
-    if (more == BROKEN || also == BROKEN) return 0;
-    if (more != FOUND || also != FOUND) { *c = (more == FOUND) - (also == FOUND); return 1; }
+    if (more != FOUND || also != FOUND) { *c = (more == FOUND) - (also == FOUND); return more != BROKEN && also != BROKEN; }
     if (a.type == DOCUMENT) {
       if ((*c = raw_rank(f.value.type) - raw_rank(g.value.type))) return 1;
       if ((*c = compare_text(f.name, f.name_size, g.name, g.name_size))) return 1;
