@@ -49,6 +49,10 @@ type collection
 val collection : t -> string -> collection
 (** Nothing is written for a new one before its first document. *)
 
+val collection_names : t -> string list
+(** Those that are there, in the order of the alphabet. On disk and on a server an empty one can be among them. What a transaction has made is not,
+    before it is over. *)
+
 include Burrow_core.Backend.S with type collection := collection
 (** A document without an [_id] gets a string, whatever the database, that of an upsert too. *)
 

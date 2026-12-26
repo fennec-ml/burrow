@@ -67,6 +67,13 @@ let collection t name =
   | Remote db -> Rem (db, db.collection name, name)
   | Embedded e -> Emb (e, Engine.collection e name)
 
+let collection_names t =
+  List.sort compare
+    (match t with
+     | Memory (all, lock) -> Mutex.protect lock (fun () -> Hashtbl.fold (fun name c names -> if Memory.estimated_count c = 0 then names else name :: names) all [])
+     | Remote db -> db.collection_names ()
+     | Embedded e -> List.filter (fun name -> not (String.starts_with ~prefix:"system." name || Engine.is_view (Engine.collection e name))) (Engine.collection_names e))
+
 let transaction = Tx.run
 let on_commit = Tx.on_commit
 let in_transaction () = Option.is_some (Tx.current ())

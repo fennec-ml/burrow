@@ -903,7 +903,14 @@ module Typed_documents = struct
     equal "left" 1 (Db.count c ())
 end
 
+let named db =
+  let others = collection_names db in
+  ignore (insert (collection db "named") (person "ada"));
+  ignore (find (collection db "never_written") (query ()));
+  equal "one is there with its first document" (List.sort compare ("named" :: others)) (collection_names db)
+
 let run ?(settle = fun _ -> ()) db =
+  named db;
   let on name check = check (collection db name) in
   Typed_documents.check db;
   without_transactions db ~settle;

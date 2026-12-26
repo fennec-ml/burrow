@@ -34,7 +34,7 @@ type collection = {
   ensure_validator : Bson.t option -> unit;
 }
 
-type database = { collection : string -> collection; begin_ : unit -> session }
+type database = { collection : string -> collection; collection_names : unit -> string list; begin_ : unit -> session }
 
 let written answer = Client.stamp answer "operationTime"
 
@@ -154,6 +154,10 @@ let index_names client ~db name =
   unless_missing [] (fun () ->
       List.filter_map (fun d -> get_string d "name") (Client.all (Client.any client) Primary ~db [ ("listIndexes", String name) ]))
 
+let collection_names client ~db =
+  let there = Client.all (Client.any client) Primary ~db [ ("listCollections", Int 1); ("nameOnly", Bool true); ("filter", Document [ ("type", String "collection") ]) ] in
+  List.filter (fun name -> not (String.starts_with ~prefix:"system." name)) (List.filter_map (fun one -> get_string one "name") there)
+
 (* ------------------------------------------------------------------------------------------------------------ *)
 
 let collection client live ~db ~mixes name : collection =
@@ -183,4 +187,4 @@ let abort session = Client.abort session.tx
 let connect ~sw ~uri ~db =
   let client = Client.connect ~sw uri in
   let live = Changes.create ~sw client ~db in
-  { collection = collection client live ~db ~mixes:(Atomic.make true); begin_ = (fun () -> { tx = Client.begin_ client; live; changed = [] }) }
+  { collection = collection client live ~db ~mixes:(Atomic.make true); collection_names = (fun () -> collection_names client ~db); begin_ = (fun () -> { tx = Client.begin_ client; live; changed = [] }) }

@@ -41,6 +41,6 @@ type collection = {
   ensure_validator : Bson.t option -> unit;
 }
 
-type database = { collection : string -> collection; begin_ : unit -> session }
+type database = { collection : string -> collection; collection_names : unit -> string list; begin_ : unit -> session }
 
 val connect : sw:Eio.Switch.t -> uri:string -> db:string -> database
