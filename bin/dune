@@ -8,7 +8,13 @@
  (foreign_stubs
   (language c)
   (names open_files))
- (libraries burrow burrow.javascript burrow.server burrow.system burrow.text eio eio.unix eio_main ptime tls unix x509))
+ (libraries burrow burrow.javascript burrow.server burrow.system burrow.text eio eio.unix eio_main ptime tls unix x509)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))
 
 (rule
  (with-stdout-to

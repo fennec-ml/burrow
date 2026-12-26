@@ -22,7 +22,7 @@ here begin with [open Burrow_core].
 {t
 | library | | size of a program |
 |---|---|---|
-| [burrow.db] | {!Burrow_db}, for every address. Most programs need only this. | 15 MB, for TLS, the server and MongoDB's driver are in it |
+| [burrow.db] | {!Burrow_db}, for every address. Most programs need only this. | 16 MB, for TLS, the server and MongoDB's driver are in it |
 | [burrow.sift], [burrow.ppx] | {!Burrow_sift}, for documents that are values of your types, and the rewriter that makes it short. | next to nothing |
 | [burrow.mongoc] | {!Burrow_mongoc}, for commands to a MongoDB server that {!Burrow_db} has no function for, and a [mongod] for tests. | in [burrow.db] already |
 | [burrow.text] | {!Burrow_text}, for indexes of texts and [$text] in all kinds of databases. | 0.6 MB more |

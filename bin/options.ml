@@ -159,6 +159,9 @@ let value t ~shown text : Bson.t =
 
 (* ---- finding them ------------------------------------------------------------------------------------------------ *)
 
+let%test "every option says what it does, or why not" =
+  List.for_all (fun o -> match o.use with Used -> o.help <> "" | Idle why | Refused why -> why <> "") all
+
 let by_name name = List.find_opt (fun t -> List.mem name t.names) all
 
 (* the names that these had until TLS was called that *)

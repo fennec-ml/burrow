@@ -182,6 +182,17 @@ let parse text =
     given
   end
 
+let%test_unit "what is wrong with a file" =
+  let wrong_file text expected =
+    Hunt_unit.check_raises expected (function Options.Wrong why -> Hunt_unit.contains why expected | _ -> false) (fun () -> parse text)
+  in
+  wrong_file "net:\n  prot: 1" "Unrecognized option: net.prot";
+  wrong_file "net:\n  port: many" "Error parsing option \"net.port\" as int";
+  wrong_file "net:\n  port: [1, 2]" "net.port";
+  wrong_file "net: port: 1" "line 1";
+  wrong_file "net:\n    port: 1\n  bindIp: localhost" "line 3";
+  wrong_file "security:\n  authorization: yes please\n  authorization: enabled" "security.authorization"
+
 let read file =
   match In_channel.with_open_bin file In_channel.input_all with
   | text -> parse text

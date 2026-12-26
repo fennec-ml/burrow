@@ -203,3 +203,96 @@ let of_command_line (line : Command_line.t) =
   | Some file ->
     let more = List.filter (fun (key, _) -> not (List.mem_assoc key given)) (Config_file.read file) in
     of_given ((("config", Bson.String file) :: given) @ more)
+
+let%fixture settings ?file args =
+  let given args = of_command_line (Command_line.parse args) in
+  match file with
+  | None -> given args
+  | Some text -> Hunt_unit.with_files [ ("conf", text) ] (fun dir -> given ("--config" :: Filename.concat dir "conf" :: args))
+
+let%fixture not_so code expected f =
+  Hunt_unit.check_raises expected (function Refused (n, why) -> n = code && Hunt_unit.contains why expected | _ -> false) f
+
+let%fixture listens_to expected got = Hunt_unit.check_eq "the hosts" ~show:(String.concat " ") ~expected ~got:got.hosts
+
+let%test_unit "what is refused" =
+  not_so 2 "net.port must be less than or equal to 65535" (fun () -> settings [ "--port"; "70000" ]);
+  not_so 2 "--fork has to be used with --logpath" (fun () -> settings [ "--fork" ]);
+  not_so 2 "unknown storage engine: rocksdb" (fun () -> settings [ "--storageEngine"; "rocksdb" ]);
+  not_so 2 "--tlsMode requireTLS" (fun () -> settings [ "--tlsCertificateKeyFile"; "x" ]);
+  not_so 2 "needs --tlsCertificateKeyFile" (fun () -> settings [ "--tlsMode"; "requireTLS" ])
+
+let%test_unit "where it listens" =
+  let open Hunt_unit in
+  listens_to [ "127.0.0.1" ] (settings []);
+  listens_to [ "127.0.0.1"; "::1" ] (settings [ "--ipv6" ]);
+  listens_to [ "0.0.0.0" ] (settings [ "--bind_ip_all" ]);
+  listens_to [ "0.0.0.0"; "::" ] (settings [ "--bind_ip_all"; "--ipv6" ]);
+  listens_to [ "0.0.0.0" ] (settings [ "--bind_ip"; "*" ]);
+  listens_to [ "127.0.0.1"; "db.example" ] (settings [ "--bind_ip"; "localhost,db.example, 127.0.0.1" ]);
+  check "and in the file system" ((settings []).socket = Some ("/tmp", 0o700));
+  check "elsewhere" ((settings [ "--unixSocketPrefix"; "/run"; "--filePermissions"; "0777" ]).socket = Some ("/run", 0o777));
+  check "or not" ((settings [ "--nounixsocket" ]).socket = None)
+
+let%test_unit "in memory, and who has to log in" =
+  let open Hunt_unit in
+  check "/data/db" ((settings []).directory = Some "/data/db");
+  check "in memory" ((settings [ "--memory" ]).directory = None);
+  check "the storage engine of MongoDB for that" ((settings [ "--storageEngine"; "inMemory"; "--dbpath"; "/d" ]).directory = None);
+  check "everybody" (not (settings []).login_needed);
+  check "--auth" (settings [ "--auth" ]).login_needed;
+  check "a key file" (settings [ "--keyFile"; "/key" ]).login_needed;
+  not_so 2 "security.authorization cannot be both" (fun () -> settings [ "--auth"; "--noauth" ])
+
+let%fixture file =
+  {|# as a package for Debian has it, with a few more
+storage:
+  dbPath: /var/lib/mongodb
+  journal:
+    enabled: true
+  wiredTiger:
+    engineConfig: { cacheSizeGB: 0.5 }
+systemLog:
+  destination: file
+  logAppend: true
+  path: "/var/log/mongodb/mongod.log"   # quoted
+net:
+  port: 27018
+  bindIp: 127.0.0.1,::1
+processManagement:
+  timeZoneInfo: '/usr/share/it''s here'
+security: {authorization: enabled}
+replication:
+  replSetName: "rs0"
+setParameter:
+  ttlMonitorSleepSecs: 5
+|}
+
+let%test_unit "a configuration file" =
+  let open Hunt_unit in
+  let got = settings ~file [] in
+  check "the directory" (got.directory = Some "/var/lib/mongodb");
+  check "the port" (got.port = 27018);
+  listens_to [ "127.0.0.1"; "::1" ] got;
+  check "the log" (got.log = { file = Some "/var/log/mongodb/mongod.log"; append = true; reopen = false; utc = false });
+  check "login" got.login_needed;
+  check "the replica set" (got.replica_set = Some "rs0");
+  check "the time zones" (got.time_zones = Some "/usr/share/it's here");
+  check "parameters" (got.parameters = [ ("ttlMonitorSleepSecs", "5") ]);
+  let part v name = Option.bind v (fun v -> Bson.get v name) in
+  check "all as it was given" (List.fold_left part (Some got.given) [ "storage"; "wiredTiger"; "engineConfig"; "cacheSizeGB" ] = Some (Bson.Float 0.5));
+  check "what makes no difference is said" (List.mem_assoc "storage.wiredTiger.engineConfig.cacheSizeGB" got.without_effect);
+  check "the command line has the last word" ((settings ~file [ "--port"; "4000" ]).port = 4000);
+  check "JSON is YAML" ((settings ~file:{|{"net": {"port": 4000}, "storage": {"dbPath": "/d"}}|} []).port = 4000);
+  check "the names that TLS had" ((settings ~file:"net:\n  ssl: {mode: requireSSL, PEMKeyFile: /pem}" []).tls <> None);
+  listens_to [ "127.0.0.1"; "10.0.0.5" ] (settings ~file:"net:\n  bindIp: localhost,10.0.0.5   # a comma is a part of it" []);
+  check "the form of long ago" ((settings ~file:"port = 4000\nauth = true\n" []).port = 4000);
+  check "a parameter" ((settings [ "--setParameter"; "a=1"; "--setParameter"; "b=x=y" ]).parameters = [ ("a", "1"); ("b", "x=y") ]);
+  not_so 2 "security.authorization" (fun () -> settings ~file:"security:\n  authorization: yes" [])
+
+let%test_unit "what would not be what was asked for" =
+  let burrow_has_no option args = not_so 72 ("Burrow does not have the option --" ^ option) (fun () -> settings args) in
+  burrow_has_no "notablescan" [ "--notablescan" ];
+  burrow_has_no "repair" [ "--repair" ];
+  burrow_has_no "tlsFIPSMode" [ "--tlsMode"; "requireTLS"; "--tlsCertificateKeyFile"; "x"; "--tlsFIPSMode" ];
+  not_so 72 "cannot be part of a sharded cluster" (fun () -> settings [ "--shardsvr" ])

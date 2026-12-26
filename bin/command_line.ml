@@ -58,3 +58,28 @@ let parse args =
   in
   go args;
   { action = !action; config = !config; given = List.rev !given }
+
+let%test_unit "the forms of an option" =
+  let open Hunt_unit in
+  let given args = (parse args).given in
+  let same what args = check what (given args = [ ("net.port", Bson.Int 4000); ("storage.dbPath", String "/d") ]) in
+  same "with a space" [ "--port"; "4000"; "--dbpath"; "/d" ];
+  same "with =" [ "--port=4000"; "--dbpath=/d" ];
+  check "-vvv" (given [ "-vvv" ] = [ ("systemLog.verbosity", Bson.Int 3) ]);
+  check "--verbose" (given [ "--verbose" ] = [ ("systemLog.verbosity", Bson.Int 1) ]);
+  check "--verbose=vv" (given [ "--verbose=vv" ] = [ ("systemLog.verbosity", Bson.Int 2) ]);
+  check "-f" ((parse [ "-f"; "/etc/mongod.conf" ]).config = Some "/etc/mongod.conf");
+  check "help before everything" ((parse [ "--version"; "--help"; "--shutdown" ]).action = Show_help)
+
+let%test_unit "what is wrong with one" =
+  let wrong expected args =
+    Hunt_unit.check_raises expected (function Options.Wrong why | Invalid_command why -> Hunt_unit.contains why expected | _ -> false) (fun () -> parse args)
+  in
+  wrong "unrecognised option '--prot'" [ "--prot"; "1" ];
+  wrong "the required argument for option '--port' is missing" [ "--port" ];
+  wrong "the required argument for option '--dbpath' is missing" [ "--dbpath"; "--auth" ];
+  wrong "Multiple occurrences of option \"--port\"" [ "--port"; "1"; "--port"; "2" ];
+  wrong "option '--auth' does not take any arguments" [ "--auth=1" ];
+  wrong "Error parsing option \"port\" as int" [ "--port"; "27017x" ];
+  wrong "Illegal option assignment: \"ttl\"" [ "--setParameter"; "ttl" ];
+  wrong "start" [ "start" ]
