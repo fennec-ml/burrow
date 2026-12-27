@@ -14,6 +14,7 @@
 #include <unistd.h>
 #ifdef MONGOC_ENABLE_SSL_OPENSSL
 #include <openssl/crypto.h>
+#include <openssl/x509.h>
 #endif
 
 #include <caml/mlvalues.h>
@@ -729,6 +730,17 @@ static void read_address(pool *p, const mongoc_uri_t *address) {
   mongoc_session_opts_set_causal_consistency(p->session, false);
 }
 
+/* OpenSSL looks for the authorities where it was built to look. A program that has OpenSSL inside may run on another system, which has them elsewhere. */
+static const char *authorities(void) {
+#ifdef MONGOC_ENABLE_SSL_OPENSSL
+  static const char *const files[] = { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem" };
+  bool said = getenv(X509_get_default_cert_file_env()) || getenv(X509_get_default_cert_dir_env());
+  if (said || !access(X509_get_default_cert_file(), R_OK) || !access(X509_get_default_cert_dir(), R_OK)) return NULL;
+  for (size_t i = 0; i < sizeof files / sizeof *files; i++) if (!access(files[i], R_OK)) return files[i];
+#endif
+  return NULL;
+}
+
 /* What libmongoc has to do differently, because it is done here. */
 static void change_address(const pool *p, mongoc_uri_t *address) {
   mongoc_read_concern_t *none = mongoc_read_concern_new();
@@ -738,6 +750,9 @@ static void change_address(const pool *p, mongoc_uri_t *address) {
   /* A connection that broke says nothing of the server. libmongoc looks after it at once, unless the monitor waits for news from it:
      then that takes a second. News would tell of another primary half a second earlier, which is rarer. */
   if (!strcmp(mongoc_uri_get_server_monitoring_mode(address), "auto")) mongoc_uri_set_server_monitoring_mode(address, "poll");
+  bool names_them = mongoc_uri_get_option_as_utf8(address, MONGOC_URI_TLSCAFILE, NULL);
+  const char *known = mongoc_uri_get_tls(address) && !names_them ? authorities() : NULL;
+  if (known) mongoc_uri_set_option_as_utf8(address, MONGOC_URI_TLSCAFILE, known);
 }
 
 /* An address with +srv is looked up, which waits for the network. */
