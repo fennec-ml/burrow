@@ -14,7 +14,8 @@ type use = private { mutable ops : int; since : float }
 type scans = private { mutable total : int; mutable tails : int  (** those among them that wait for more *) }
 type t
 
-val none : unit -> t
+val none : since:float -> t
+(** The server's start: an index that was there already is counted from then on. *)
 
 val note : t -> tailable:bool -> Effort.look -> unit
 

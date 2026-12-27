@@ -69,7 +69,7 @@ let sections ~commands ~up (ask : Ask.t) : (string * (unit -> Bson.t)) list =
 (* ---- all of it ------------------------------------------------------------------------------------------------- *)
 
 let told ~commands (ask : Ask.t) cmd : (string * Bson.t) list =
-  let up = Unix.gettimeofday () -. Status.started in
+  let up = Unix.gettimeofday () -. ask.server.started in
   let is_wanted name = match Bson.get cmd name with Some v -> Expr.truthy v | None -> not (Fields.flag cmd "none") in
   [ ("host", Bson.String (Status.host ask)); ("version", String Status.version); ("process", String "mongod"); ("pid", long (Unix.getpid ()));
     ("uptime", Float (Float.round up)); ("uptimeMillis", long (int_of_float (up *. 1000.))); ("uptimeEstimate", long (int_of_float up)); ("localTime", Answer.now ()) ]

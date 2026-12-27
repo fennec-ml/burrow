@@ -4,17 +4,16 @@ open Query
 type use = { mutable ops : int; since : float }
 type scans = { mutable total : int; mutable tails : int }
 type uses = { indexes : (string, use) Hashtbl.t; whole : scans }
-type t = (string, uses) Hashtbl.t
+type t = { started : float; collections : (string, uses) Hashtbl.t }
 
-let started = Unix.gettimeofday ()
-let none () = Hashtbl.create 16
+let none ~since = { started = since; collections = Hashtbl.create 16 }
 
 let of_collection t collection =
-  match Hashtbl.find_opt t collection with
+  match Hashtbl.find_opt t.collections collection with
   | Some uses -> uses
   | None ->
     let uses = { indexes = Hashtbl.create 4; whole = { total = 0; tails = 0 } } in
-    Hashtbl.replace t collection uses;
+    Hashtbl.replace t.collections collection uses;
     uses
 
 let is_whole (scan : _ Plan.scan) = scan.source = Records && Plan.is_everything scan
@@ -36,7 +35,7 @@ let note t ~tailable (look : Effort.look) =
   let of_index name =
     match Hashtbl.find_opt uses.indexes name with
     | Some use -> use.ops <- use.ops + look.times
-    | None -> Hashtbl.replace uses.indexes name { ops = look.times; since = started }
+    | None -> Hashtbl.replace uses.indexes name { ops = look.times; since = t.started }
   in
   List.iter of_index (indexes_of look.plan);
   if List.exists is_whole look.plan.scans then begin
@@ -45,10 +44,10 @@ let note t ~tailable (look : Effort.look) =
   end
 
 let made t ~collection name = Hashtbl.replace (of_collection t collection).indexes name { ops = 0; since = Unix.gettimeofday () }
-let gone t ~collection = Hashtbl.remove t collection
+let gone t ~collection = Hashtbl.remove t.collections collection
 
 let of_ t ~collection name =
-  let use = Option.bind (Hashtbl.find_opt t collection) (fun uses -> Hashtbl.find_opt uses.indexes name) in
-  Option.value ~default:{ ops = 0; since = started } use
+  let use = Option.bind (Hashtbl.find_opt t.collections collection) (fun uses -> Hashtbl.find_opt uses.indexes name) in
+  Option.value ~default:{ ops = 0; since = t.started } use
 
-let none_of_them t ~collection = Option.fold ~none:{ total = 0; tails = 0 } ~some:(fun uses -> uses.whole) (Hashtbl.find_opt t collection)
+let none_of_them t ~collection = Option.fold ~none:{ total = 0; tails = 0 } ~some:(fun uses -> uses.whole) (Hashtbl.find_opt t.collections collection)

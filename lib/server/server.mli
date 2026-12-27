@@ -8,6 +8,7 @@ type t = {
   read_only : bool;
   max_message_bytes : int;
   most_connections : int;
+  started : float;
   accounts : Accounts.t;
   tuning : Tuning.t;
   secret : string;  (** makes up an answer for a user that there is not *)

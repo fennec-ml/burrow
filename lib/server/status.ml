@@ -6,7 +6,6 @@ let wire_version = 28
 let compatibility = "8.3"
 let largest_document = 16 * 1024 * 1024
 let largest_batch = 100_000
-let started = Unix.gettimeofday ()
 let hostname = Unix.gethostname ()
 
 (* the port is said if it is not the usual one *)

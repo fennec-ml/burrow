@@ -7,6 +7,7 @@ type t = {
   read_only : bool;
   max_message_bytes : int;
   most_connections : int;
+  started : float;
   accounts : Accounts.t;
   tuning : Tuning.t;
   secret : string;
@@ -39,11 +40,11 @@ let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ~
   let topology = Bson.doc [ ("processId", Object_id (Id.object_id ())); ("counter", Int64 0L) ] in
   let transactions = Transaction.none ~bytes:tuning.Tuning.transaction_memory ~databases:(fun () -> Databases.opened databases) in
   Eio.Switch.on_release sw (Databases.whenever_opened databases (Transaction.opened transactions));
-  let sweeping = Sweeping.make ~sw in
-  { sw; databases; read_only; max_message_bytes; most_connections; accounts; tuning; secret = Mirage_crypto_rng.generate 32; replica_set; topology; program;
+  let sweeping = Sweeping.make ~sw and started = Unix.gettimeofday () in
+  { sw; databases; read_only; max_message_bytes; most_connections; started; accounts; tuning; secret = Mirage_crypto_rng.generate 32; replica_set; topology; program;
     defaults = (if replica_set = None then Defaults.none else Defaults.usual);
     failing = (if test_commands then Some (Failing.make ~topology) else None); peers = Hashtbl.create 64; sessions = Session.none ();
-    snapshots = Snapshots.none (); transactions; counts = Counts.create (); metrics = Metrics.none (); uses = Index_uses.none ();
+    snapshots = Snapshots.none (); transactions; counts = Counts.create (); metrics = Metrics.none (); uses = Index_uses.none ~since:started;
     profiles = Profiles.make ~sw ~usual:profiling databases; listeners = Listeners.make ~sw (); arrivals = Arrivals.make ~sw ~alone:(program <> None);
     cursors = Cursors.create ~leaves:(Sweeping.left sweeping) (); frozen = Frozen.none (); sweeping; top = None; ending; end_ }
 

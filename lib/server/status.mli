@@ -7,7 +7,6 @@ val wire_version : int
 
 val largest_document : int
 val largest_batch : int
-val started : float
 
 val host : Ask.t -> string
 (** The name of this machine, and the port that was reached. *)

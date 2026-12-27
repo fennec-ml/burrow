@@ -7,10 +7,10 @@ let find () =
   List.find_opt executable (List.map (fun d -> Filename.concat d "mongod") (path @ [ "/opt/homebrew/bin"; "/usr/local/bin"; "/usr/bin"; "/snap/bin" ]))
 
 (* Below the ports that systems give to connections, from 32768 on: one of those could be gone again before the server has it. *)
-let ports = Random.State.make_self_init ()
+let ports = lazy (Random.State.make_self_init ()) (* each fork of a program has its own *)
 
 let rec free_port () =
-  let port = 20_000 + Random.State.int ports 12_000 and s = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
+  let port = 20_000 + Random.State.int (Lazy.force ports) 12_000 and s = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
   let free = Fun.protect ~finally:(fun () -> Unix.close s) (fun () ->
       match Unix.bind s (ADDR_INET (Unix.inet_addr_loopback, port)) with () -> true | exception Unix.Unix_error ((EADDRINUSE | EACCES), _, _) -> false)
   in
