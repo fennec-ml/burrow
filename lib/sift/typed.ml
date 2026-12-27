@@ -49,15 +49,14 @@ module Make (D : Store) = struct
 
   let prepare ?(failed = fun _ refused -> raise refused) t =
     let trying what f = try f () with refused -> failed what refused in
-    let declared = Collection.indexes t.of_ and there = D.index_names t.at in
+    let declared = List.map (fun i -> (Index.name i, i)) (Collection.indexes t.of_) and there = D.index_names t.at in
     List.iter
-      (fun i ->
-        let name = Index.name i in
+      (fun (name, i) ->
         if not (List.mem name there) then
           trying name (fun () ->
               D.ensure_index ?partial:(Index.partial i) ~options:(Index.options i) ~name ~unique:(Index.is_unique i) t.at ~keys:(Index.keys_bson i)))
       declared;
-    let is_gone name = Index.is_declared name && not (List.exists (fun i -> Index.name i = name) declared) in
+    let is_gone name = Index.is_declared name && not (List.mem_assoc name declared) in
     List.iter (fun name -> if is_gone name then trying name (fun () -> D.drop_index t.at ~name)) there;
     trying "the validator" (fun () -> D.ensure_validator t.at (Some (Collection.validator t.of_)))
 

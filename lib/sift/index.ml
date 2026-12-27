@@ -41,11 +41,11 @@ let partial = function
   | Keys _ | Columns _ -> None
 
 let name i =
-  let named kind parts = Printf.sprintf "fx_%s_%s" kind (String.concat "__" parts) in
+  let named kind parts = "fx_" ^ kind ^ "_" ^ String.concat "__" parts in
   match i with
   | Columns fields -> named "c" fields
   | Keys { keys; unique } ->
-    named (if partial i <> None then "up" else if unique then "u" else "m") (List.map (fun k -> Printf.sprintf "%s_%d" k.field k.direction) keys)
+    named (if partial i <> None then "up" else if unique then "u" else "m") (List.map (fun k -> k.field ^ "_" ^ string_of_int k.direction) keys)
 
 (* burrow and a MongoDB both say "… index: NAME dup key: …" *)
 let taken_in indexes refusal =
