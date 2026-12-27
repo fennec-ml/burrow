@@ -157,15 +157,17 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
   if not stored then check_name ~of_series ~name keys;
   let kinds = List.map Key_pattern.kind given in
   let kind = Option.value ~default:Ordered (List.find_opt (( <> ) Ordered) kinds) in
-  let of_paths = kind = Wildcard || kind = Columns and its_name = if kind = Columns then "columnstore" else "wildcard" in
-  let no option = Printf.sprintf "Index type '%s' does not support the '%s' option" its_name option in
-  refuse_if (of_paths && sparse) 67 (no "sparse");
-  refuse_if (of_paths && unique) 67 (no "unique");
-  refuse_if (kind = Columns && prepare_unique) 67 (no "prepareUnique");
-  refuse_if (kind = Columns && partial <> None) 67 (no "partialFilterExpression");
-  let listed = List.filter_map listed options in
-  refuse_if (of_paths && List.mem_assoc "v" listed) 67 (Printf.sprintf "Index type '%s' is not allowed with index version v: 1" its_name);
-  refuse_if (of_paths && expires) 67 ("cannot make a TTL index :: caused by :: " ^ no "expireAfterSeconds");
+  let of_paths = kind = Wildcard || kind = Columns and listed = List.filter_map listed options in
+  if of_paths then begin
+    let its_name = if kind = Columns then "columnstore" else "wildcard" in
+    let no option = Printf.sprintf "Index type '%s' does not support the '%s' option" its_name option in
+    refuse_if sparse 67 (no "sparse");
+    refuse_if unique 67 (no "unique");
+    refuse_if (kind = Columns && prepare_unique) 67 (no "prepareUnique");
+    refuse_if (kind = Columns && partial <> None) 67 (no "partialFilterExpression");
+    refuse_if (List.mem_assoc "v" listed) 67 (Printf.sprintf "Index type '%s' is not allowed with index version v: 1" its_name);
+    refuse_if expires 67 ("cannot make a TTL index :: caused by :: " ^ no "expireAfterSeconds")
+  end;
   refuse_if (unique && prepare_unique) 67 "cannot create an index with the 'unique' option and the 'prepareUnique' option";
   refuse_if (sparse && partial <> None) 67 "cannot mix \"partialFilterExpression\" and \"sparse\" options";
   refuse_if (not (Option.fold ~none:true ~some:can_be_partial partial)) 67 no_filter;
