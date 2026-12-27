@@ -2,7 +2,8 @@ open Query
 
 type level = Off | Moderate | Strict
 type action = Error | Warn | Error_and_log
-type t = { options : Bson.t; rule : (Bson.t * Matcher.t) option; level : level; action : action }
+(* A database has many of them, and most are asked nothing: so what is stored is compiled when the first document is judged. *)
+type t = { options : Bson.t; rule : (Bson.t * Matcher.t Once.t) option; level : level; action : action }
 
 let levels = [ (Off, "off"); (Moderate, "moderate"); (Strict, "strict") ]
 let actions = [ (Error, "error"); (Warn, "warn"); (Error_and_log, "errorAndLog") ]
@@ -36,7 +37,9 @@ let compile ?collation rule =
   List.iter refuse (operators rule);
   Matcher.compile ~vars:{ Vars.none with collation } rule
 
-let of_options d =
+let ready ?collation rule = (rule, Once.make (fun () -> compile ?collation rule))
+
+let stored d =
   let given name = match Bson.get d name with None | Some Bson.Null -> None | v -> v in
   let rule = match given "validator" with Some rule when rule <> empty -> Some rule | _ -> None in
   let fields = [ ("validator", rule); ("validationLevel", given "validationLevel"); ("validationAction", given "validationAction") ] in
@@ -46,19 +49,22 @@ let of_options d =
     let options = Bson.Document fields in
     let named names field ~usual = Option.fold ~none:usual ~some:fst (List.find_opt (fun (_, name) -> Bson.get_string options field = Some name) names) in
     Some
-      { options; rule = Option.map (fun rule -> (rule, compile rule)) rule; level = named levels "validationLevel" ~usual:Strict;
+      { options; rule = Option.map ready rule; level = named levels "validationLevel" ~usual:Strict;
         action = named actions "validationAction" ~usual:Error }
+
+let check t = Option.iter (fun (_, rule) -> ignore (Once.get rule)) t.rule
+let of_options d = let t = stored d in Option.iter check t; t
 
 let make ?(level = Strict) ?(action = Error) rule =
   let level = if level = Strict then [] else [ ("validationLevel", Bson.str (List.assoc level levels)) ] in
   let action = if action = Error then [] else [ ("validationAction", Bson.str (List.assoc action actions)) ] in
-  of_options (Bson.Document (("validator", rule) :: (level @ action)))
+  stored (Bson.Document (("validator", rule) :: (level @ action)))
 
 let%fixture refused n f = Hunt_unit.check_raises (Printf.sprintf "refused with %d" n) (function Refused.Refused (m, _) -> m = n | _ -> false) f
 
 let%test_unit "a rule is about one document by itself" =
   let expr e = Bson.doc [ ("$expr", e) ] in
-  let wrong n rule = refused n (fun () -> make rule) in
+  let wrong n rule = refused n (fun () -> check (Option.get (make rule))) in
   wrong 5626500 (Bson.doc [ ("a", Bson.doc [ ("$near", Bson.array [ Bson.int 0; Bson.int 0 ]) ]) ]);
   wrong 2 (Bson.doc [ ("$or", Bson.array [ Bson.doc [ ("$where", Bson.str "true") ] ]) ]);
   wrong 3040500 (Bson.doc [ ("$sampleRate", Float 0.5) ]);
@@ -66,7 +72,7 @@ let%test_unit "a rule is about one document by itself" =
   Hunt_unit.check "a word is not an operator" (make (expr (Bson.doc [ ("$eq", Bson.array [ Bson.str "$a"; Bson.doc [ ("$literal", Bson.doc [ ("$rand", Bson.int 1) ]) ] ]) ])) <> None)
 
 let collated collation t =
-  if Option.is_none collation then t else { t with rule = Option.map (fun (rule, _) -> (rule, compile ?collation rule)) t.rule }
+  if Option.is_none collation then t else { t with rule = Option.map (fun (rule, _) -> ready ?collation rule) t.rule }
 
 let options t = t.options
 let rule t = Option.map fst t.rule
@@ -95,7 +101,7 @@ type verdict = Fits | Taken | Not_taken
 
 let judge t ?before doc =
   match t.rule with
-  | Some (_, rule) when t.level <> Off && not (meets rule doc) ->
-    let was_unfit () = match before with Some d -> not (meets rule d) | None -> false in
+  | Some (_, rule) when t.level <> Off && not (meets (Once.get rule) doc) ->
+    let was_unfit () = match before with Some d -> not (meets (Once.get rule) d) | None -> false in
     if t.action = Warn || (t.level = Moderate && was_unfit ()) then Taken else Not_taken
   | _ -> Fits

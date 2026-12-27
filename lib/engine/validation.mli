@@ -17,10 +17,17 @@ type action =
   | Error_and_log
 
 val make : ?level:level -> ?action:action -> Bson.t -> t option
-(** By default strict, and what does not fit is refused. An empty selector demands nothing. *)
+(** By default strict, and what does not fit is refused. An empty selector demands nothing. One that cannot be a rule is refused
+    when a collection is to have it. *)
 
 val of_options : Bson.t -> t option
-(** From [{validator, validationLevel, validationAction}]. *)
+(** From [{validator, validationLevel, validationAction}]. What cannot be a rule is refused. *)
+
+val stored : Bson.t -> t option
+(** The same of what was accepted before: it is looked at when the first document is judged. *)
+
+val check : t -> unit
+(** Refuses what cannot be a rule. *)
 
 val collated : Query.Collation.t option -> t -> t
 (** As it is in a collection whose texts are compared so. *)

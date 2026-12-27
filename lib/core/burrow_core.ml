@@ -35,3 +35,4 @@ module Routes = Routes
 module Hearer = Hearer
 module Fanout = Fanout
 module Writes = Writes
+module Once = Once

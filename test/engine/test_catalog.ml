@@ -33,6 +33,26 @@ let%test_unit "names that could be taken for one another" =
       ignore (Engine.insert db a (d [ ("_id", i 1); ("x", i 1) ]));
       check "nothing in the other" (Engine.find db ab (d [ ("x", i 1) ]) = []))
 
+let%test_unit "opened again, each collection has its own indexes and its rule, and one that cannot be a rule never was" =
+  let dir = directory () in
+  let names = [ "a"; "a1"; "ab"; "b" ] and paths = [ "z"; "y"; "x" ] in
+  let rule = d [ ("z", d [ ("$gte", i 0) ]) ] in
+  let of_all db = List.map (fun name -> List.sort compare (Engine.index_names (Engine.collection db name))) names in
+  let before =
+    with_db ~dir (fun db ->
+        List.iteri (fun n name -> List.iter (fun path -> index db (Engine.collection db name) [ (path, up) ]) (List.filteri (fun k _ -> k <= n) paths)) names;
+        let c = Engine.collection db "ab" in
+        Engine.set_validation db c (Validation.make rule);
+        refused 2 (fun () -> Engine.set_validation db c (Validation.make (d [ ("z", d [ ("$gte_", i 0) ]) ])));
+        of_all db)
+  in
+  with_db ~dir (fun db ->
+      check "the indexes" (of_all db = before && List.map List.length before |> List.sort_uniq compare |> List.length = 3);
+      let c = Engine.collection db "ab" in
+      check "the rule" (Option.bind (Engine.validation c) Validation.rule = Some rule);
+      refused 121 (fun () -> Engine.insert db c (d [ ("z", i (-1)) ]));
+      ignore (Engine.insert db c (d [ ("z", i 1) ])))
+
 let%test_unit "a file of another version is refused, and stays as it is" =
   let dir = directory () in
   let write f = eio (fun _ -> let store = Store.open_ ~durability:No_sync dir in let txn = Store.begin_write store in f txn (Store.db txn "meta"); ignore (Store.commit txn); Store.close store) in

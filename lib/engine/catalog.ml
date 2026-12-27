@@ -245,10 +245,10 @@ let new_uuid () =
 let for_readers (c : collection) ~since =
   { c with indexes = List.map (fun (i : index) -> { i with building = None }) c.indexes; since; still = Atomic.make None }
 
-let nothing t name =
+let nothing ?uuid t name =
   let c =
     { name; records = None; number = 0; listed = false; life = 0; long_ids = false; indexes = []; collation = None; validation = None; kind = Kind.ordinary;
-      images = false; storage = None; uuid = new_uuid (); live = Live.create (); bell = Bell.make ~above:t.bell (); logged = Atomic.make 0;
+      images = false; storage = None; uuid = (match uuid with Some uuid -> uuid | None -> new_uuid ()); live = Live.create (); bell = Bell.make ~above:t.bell (); logged = Atomic.make 0;
       still = Atomic.make None; since = -1 }
   in
   if Option.is_none t.own then Atomic.set c.still (Some (for_readers c ~since:0));
@@ -287,11 +287,19 @@ let blocks (spec : Query.Key.spec) = if spec.kind = Columns then Some (lazy (Blo
 let there = function Some v -> v | None -> raise Store.Damaged
 
 let flag doc name = Bson.get_bool doc name = Some true
-let under t txn prefix = Store.entries_of txn t.meta { lo = prefix ^ "\000"; hi = Some (prefix ^ "\001") }
+let below prefix : Store.range = { lo = prefix ^ "\000"; hi = Some (prefix ^ "\001") }
+let under t txn prefix = Store.entries_of txn t.meta (below prefix)
+
+(* A database can have thousands of collections, and all of them are read whenever it is opened. *)
+let decoded t txn prefix =
+  let scan, close = Store.walk txn t.meta (below prefix) in
+  let rec go all = if Scan.at_end scan then List.rev all else go (List.rev_append (List.map (fun raw -> (Raw.key raw, Raw.decode raw)) (Scan.next scan None ~most:64)) all) in
+  Fun.protect ~finally:close (fun () -> go [])
+
+let uuid_in doc = match Bson.get doc "uuid" with Some (Bson.Binary { data; _ }) -> Some data | _ -> None
 let name_in key = String.sub key 2 (String.length key - 2)
 
-let read_index txn kind data =
-  let doc = Codec.decode data in
+let read_index txn kind doc =
   let part name = Option.value ~default:Bson.Null (Bson.get doc name) and number = number_in doc in
   let shown = Query.Key.of_description ~stored:true ~of_series:(Kind.is_series kind) (part "spec") and flags = part "flags" in
   let table = there (Store.existing txn (entries_table number)) and spec, of_rows = laid_out kind shown in
@@ -301,10 +309,9 @@ let read_index txn kind data =
   { spec; shown; of_rows; table; number; made; arrays; cut = flag flags "cut"; ready; building = filling ~ready; blocks = blocks spec }
 
 (* [c] as it is in the file, which says this of it *)
-let read t txn c data =
-  let doc = Codec.decode data in
+let read t txn c doc ~indexes =
   let table = there (Store.existing txn (documents_table (number_in doc))) in
-  let uuid = match Bson.get doc "uuid" with Some (Binary { data; _ }) -> data | _ -> c.uuid in
+  let uuid = Option.value ~default:c.uuid (uuid_in doc) in
   (* somebody else can have dropped it and made it again *)
   if c.listed && uuid <> c.uuid then c.life <- c.life + 1;
   c.uuid <- uuid;
@@ -313,27 +320,30 @@ let read t txn c data =
   know t c.number table;
   c.long_ids <- flag doc "longIds";
   c.collation <- Create_options.collation doc;
-  c.validation <- Option.map (Validation.collated c.collation) (Validation.of_options doc);
+  c.validation <- Option.map (Validation.collated c.collation) (Validation.stored doc);
   c.kind <- Kind.of_options doc;
   c.images <- Create_options.has_images doc;
   c.storage <- Create_options.storage doc;
-  c.indexes <- List.map (fun (_, data) -> read_index txn c.kind data) (List.of_seq (under t txn ("i\000" ^ c.name)));
+  c.indexes <- List.map (read_index txn c.kind) indexes;
   c.listed <- true
 
 (* An index that is still being built is nothing to a draft: when it is brought where all are, its documents get the entries of those that there are then. *)
 let read_own t c { draft; _ } =
-  Option.iter (read t draft c) (Store.get draft t.meta (collection_key c.name));
+  let indexes () = List.map snd (decoded t draft ("i\000" ^ c.name)) in
+  Option.iter (fun data -> read t draft c (Codec.decode data) ~indexes:(indexes ())) (Store.get draft t.meta (collection_key c.name));
   c.indexes <- List.filter (fun i -> i.ready) c.indexes
 
-let rec collection t name =
+let rec the_one ?uuid t name =
   let known = Atomic.get t.collections in
   match Names.find_opt name known with
   | Some c -> c
   | None when t.since >= 0 -> for_readers (nothing t name) ~since:0
   | None ->
-    let c = nothing t name in
+    let c = nothing ?uuid t name in
     Option.iter (read_own t c) t.own;
-    if Atomic.compare_and_set t.collections known (Names.add name c known) then c else collection t name
+    if Atomic.compare_and_set t.collections known (Names.add name c known) then c else the_one t name
+
+let collection t name = the_one t name
 
 let passing t name = nothing t name
 
@@ -373,8 +383,15 @@ let seen t (c : collection) =
 let at_rest (c : collection) = Option.value ~default:c (Atomic.get c.still)
 
 let load t txn =
-  let one there (key, data) = let c = collection t (name_in key) in read t txn c data; Names.add c.name c there in
-  let there = List.fold_left one Names.empty (List.of_seq (under t txn "c")) in
+  let indexes = Hashtbl.create 64 in
+  let of_collection (key, doc) = Hashtbl.add indexes (String.sub key 2 (String.index_from key 2 '\000' - 2)) doc in
+  List.iter of_collection (List.rev (decoded t txn "i"));
+  let one there (key, doc) =
+    let c = the_one ?uuid:(uuid_in doc) t (name_in key) in
+    read t txn c doc ~indexes:(Hashtbl.find_all indexes c.name);
+    Names.add c.name c there
+  in
+  let there = List.fold_left one Names.empty (decoded t txn "c") in
   Names.iter (fun name c -> if not (Names.mem name there) then forget c) (Atomic.get t.collections);
   Atomic.set t.generation (generation t.meta txn);
   show_in Names.empty t (asked t)
@@ -506,7 +523,11 @@ let set t w c ~was ~now assign =
   w.undo <- (fun () -> assign was) :: w.undo;
   save_collection t w c
 
-let set_validation t w c v = set t w c ~was:c.validation ~now:(Option.map (Validation.collated c.collation) v) (fun v -> c.validation <- v)
+let set_validation t w (c : collection) v =
+  let now = Option.map (Validation.collated c.collation) v in
+  Option.iter Validation.check now;
+  set t w c ~was:c.validation ~now (fun v -> c.validation <- v)
+
 let set_images t w c images = set t w c ~was:c.images ~now:images (fun images -> c.images <- images)
 let set_storage t w c engine = set t w c ~was:c.storage ~now:engine (fun engine -> c.storage <- engine)
 
