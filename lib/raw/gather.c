@@ -163,6 +163,11 @@ typedef struct { bytes at, end; uint32_t row, left; } turn;
 /* A step reads some bytes behind the end of its document, for that is quicker than to ask whether they belong to it. They are there if they are in the same
    page of memory. */
 enum { PAGE = 4096, BEHIND = 32 };
+#if defined(__has_feature) /* gcc says it by a name, and clang only when it is asked */
+#if __has_feature(address_sanitizer) && !defined(__SANITIZE_ADDRESS__)
+#define __SANITIZE_ADDRESS__ 1
+#endif
+#endif
 static inline int has_room_behind(bytes end) {
 #if defined(__SANITIZE_ADDRESS__)
   /* a check of all that is read (test/sanitized.sh) lets nobody read what is not his: there they do have to belong to it */

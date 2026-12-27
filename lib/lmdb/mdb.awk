@@ -50,6 +50,16 @@ function put(from, to,    at) {
   put("for (i = CORE_DBS; i < txn->mt_numdbs; i++) {", "for (int k = used_tables(txn); --k >= CORE_DBS; ) { i = used_table(txn, k);")
   put("for (i = n; --i >= CORE_DBS;) {", "for (i = n; --i >= (int)__atomic_load_n(&env->me_numdbs, __ATOMIC_RELAXED);) {") # the new ones are behind the others
 
+  # It looks for the name of a table among those of all that are open. Here only those are compared that come to the same number, see tables.h.
+  put("MDB_val\t\tmd_name;", "MDB_dbi\t\tmd_next; MDB_val\t\tmd_name;")
+  put("MDB_dbx\t\t*me_dbxs;", "MDB_dbi\t\tme_named[1024]; unsigned me_naming, me_holes; MDB_dbx\t\t*me_dbxs;")
+  put("/* Is the DB already open? */", "int is_sure; if ((i = table_named(txn, name, strlen(name) + 1, &is_sure))) { *dbi = i; return MDB_SUCCESS; }")
+  put("size = strlen(name) + 1;", "size = strlen(name) + 1; if (is_sure && !txn->mt_env->me_holes) goto not_open;")
+  put("/* If no free slot and max hit, fail */", "not_open:")
+  put("txn->mt_dbxs[slot].md_name.mv_size = size;", "txn->mt_dbxs[slot].md_name.mv_size = size; note_name(txn->mt_env, slot, unused != 0);")
+  put("env->me_dbxs[i].md_name.mv_size = 0;", "forget_name(env, i, ptr); env->me_dbxs[i].md_name.mv_size = 0;")
+  put("env->me_dbxs[dbi].md_name.mv_size = 0;", "forget_name(env, dbi, ptr); env->me_dbxs[dbi].md_name.mv_size = 0;")
+
   # Others read while tables are opened and the map grows. Who finds more tables, or room for more pages, finds all that belongs to them: how many there
   # are is written last, and read first. For the pages that were there before any of the maps will do, and the first one always has the two meta pages.
   put("env->me_numdbs = n;", "__atomic_store_n(&env->me_numdbs, n, __ATOMIC_RELEASE);")
@@ -66,4 +76,4 @@ function put(from, to,    at) {
   print
 }
 
-END { exit changes != 39 }
+END { exit changes != 47 }

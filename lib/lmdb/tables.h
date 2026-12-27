@@ -53,3 +53,48 @@ static void set_up_tables(MDB_txn *txn) {
   txn->mt_known = txn->mt_numdbs;
   txn->mt_records = reads ? state : none; /* until it is committed */
 }
+
+/* The open tables by their names. Those whose names come to the same number are a chain, from the last one that was opened to the first.
+   One at a time opens tables, and others may look for theirs meanwhile. So it is counted before and after a chain is changed, and who sees the count
+   change, or finds it odd, looks at all tables as LMDB does. */
+
+static MDB_dbi *chain_of(MDB_env *env, const char *name) {
+  enum { CHAINS = sizeof env->me_named / sizeof *env->me_named };
+  unsigned n = 2166136261u;
+  for (; *name; name++) n = (n ^ (unsigned char)*name) * 16777619u;
+  return env->me_named + (n ^ n >> 15) % CHAINS;
+}
+
+static void change_chain(MDB_env *env, MDB_dbi *at, MDB_dbi table) {
+  __atomic_add_fetch(&env->me_naming, 1, __ATOMIC_SEQ_CST);
+  __atomic_store_n(at, table, __ATOMIC_RELEASE);
+  __atomic_add_fetch(&env->me_naming, 1, __ATOMIC_SEQ_CST);
+}
+
+static void note_name(MDB_env *env, MDB_dbi table, int was_hole) {
+  MDB_dbi *chain = chain_of(env, env->me_dbxs[table].md_name.mv_data);
+  if (was_hole) env->me_holes--;
+  change_chain(env, &env->me_dbxs[table].md_next, *chain);
+  change_chain(env, chain, table);
+}
+
+static void forget_name(MDB_env *env, MDB_dbi table, const char *name) {
+  MDB_dbi *at = chain_of(env, name);
+  while (*at && *at != table) at = &env->me_dbxs[*at].md_next;
+  if (*at) change_chain(env, at, env->me_dbxs[table].md_next);
+  if (table < env->me_numdbs) env->me_holes++; /* behind them there is room anyway */
+}
+
+/* 0 when there is none, and that is only sure when nobody has changed a chain meanwhile. What is not this transaction's yet is not looked at. */
+static MDB_dbi table_named(MDB_txn *txn, const char *name, size_t size, int *is_sure) {
+  MDB_env *env = txn->mt_env;
+  const unsigned count = __atomic_load_n(&env->me_naming, __ATOMIC_SEQ_CST);
+  MDB_dbi table = __atomic_load_n(chain_of(env, name), __ATOMIC_ACQUIRE);
+  for (unsigned steps = 0; table && steps < env->me_maxdbs; steps++) {
+    const MDB_dbx *it = env->me_dbxs + table;
+    if (table < txn->mt_numdbs && it->md_name.mv_size == size && !strcmp(name, it->md_name.mv_data)) return table;
+    table = __atomic_load_n(&it->md_next, __ATOMIC_ACQUIRE);
+  }
+  *is_sure = !(count & 1) && __atomic_load_n(&env->me_naming, __ATOMIC_SEQ_CST) == count;
+  return 0;
+}

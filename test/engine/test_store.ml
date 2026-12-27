@@ -202,6 +202,30 @@ let%test_unit "who does not know all tables opens none" =
       let its table = Store.read store (fun txn -> Store.get txn table "name") in
       check "each has its own" (its a = Some "a" && its b = Some "b"))
 
+(* some are given up, and leave a place among those that are open *)
+let%prop "a name leads to its own table, whoever was given up before" [@count 60] =
+  let open Hunt_prop in
+  let work = Gen.(pair bool (list_size (int_range 1 30) (int_range 0 1500))) in
+  forall ~print:Print.(list (pair bool (list int))) Gen.(list_size (int_range 1 12) work) @@ fun all ->
+  let name n = Printf.sprintf "documents:%d" n and dir = directory () in
+  let within f = let store = Store.open_ ~durability:No_sync ~max_dbs:2000 dir in Fun.protect ~finally:(fun () -> Store.close store) (fun () -> f store) in
+  let are_right store there =
+    Store.read store (fun txn ->
+        List.for_all (fun n -> Option.bind (Store.existing txn (name n)) (fun t -> Store.get txn t "name") = if List.mem n there then Some (name n) else None) (List.concat_map snd all))
+  in
+  let there =
+    within (fun store ->
+        let one there (is_kept, names) =
+          let txn = Store.begin_write store in
+          List.iter (fun n -> Store.put txn (Store.db txn (name n)) "name" (name n)) names;
+          if is_kept then ignore (Store.commit txn) else Store.abort txn;
+          let there = if is_kept then names @ there else there in
+          if are_right store there then there else failwith "while it is open"
+        in
+        List.fold_left one [] all)
+  in
+  within (fun store -> are_right store there)
+
 let%test_unit "readers in several domains" =
   with_store (fun store ->
       let t = filled store in

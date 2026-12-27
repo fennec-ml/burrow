@@ -114,8 +114,9 @@ static int write_document(grouped *g, const record *r, const output *of, uint32_
     size += size_with_name(of[k].name_size, &values[k]);
   }
   if (size > INT32_MAX) return EFBIG;
-  uint8_t *at = allot(&g->made, size), *end = at + 4;
+  uint8_t *at = allot(&g->made, size);
   if (!at) return ENOMEM;
+  uint8_t *end = at + 4;
   for (uint32_t k = 0; k < n; k++) if (values[k].type != ABSENT) end = write_field(end, of[k].name, of[k].name_size, &values[k]);
   *to = written(at, end, DOCUMENT);
   return 0;

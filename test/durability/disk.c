@@ -305,7 +305,8 @@ int burrow_disk_send_names(int names) {
   if (!rc) note(NAMES_DONE, data, 0, NULL, 0);
   else {
     char all_of_them[A_NAME];
-    snprintf(all_of_them, sizeof all_of_them, "%.*snames", (int)(strrchr(all->name[names], '/') + 1 - all->name[names]), all->name[names]);
+    const char *slash = strrchr(all->name[names], '/');
+    snprintf(all_of_them, sizeof all_of_them, "%.*snames", slash ? (int)(slash + 1 - all->name[names]) : 0, all->name[names]);
     note(FAILED, (file){ DECISION, number_of(all_of_them) }, (off_t)atomic_load(&all->number), NULL, 0);
   }
   leave();
