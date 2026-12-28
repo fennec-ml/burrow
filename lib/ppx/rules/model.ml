@@ -423,6 +423,9 @@ let expand_model ~ctxt (_rec : rec_flag) (tds : type_declaration list) : structu
   match tds with
   | [ ({ ptype_kind = Ptype_record labels; ptype_name; _ } as td) ] when ptype_name.txt = "t" -> model_core ~loc td labels
   | [ ({ ptype_kind = Ptype_variant cds; _ } as td) ] -> enum_core ~loc td cds
+  | [ { ptype_kind = Ptype_record _; ptype_name = { txt; _ }; _ } ] ->
+      Location.raise_errorf ~loc "a model is a record type named t. Another one in this file gets a module of its own: module %s = struct type t = { … } [@@@@deriving model] end"
+        (String.capitalize_ascii txt)
   | _ ->
       Location.raise_errorf ~loc
         "a model is one record type named t, or an enum: a type whose cases have no data"
