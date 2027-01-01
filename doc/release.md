@@ -7,11 +7,9 @@ package, and at last the release on GitHub with its files. Only opam wants a han
 
 hunt 0.1.4 has to be on opam, since opam runs Burrow's tests with it.
 
-Everybody has to see the repository: npm and GitHub vouch for nothing that comes from a private one. From then on each push runs the tests, which costs
-nothing any more. The second line opens the way for reports that only maintainers read:
+This opens the way for reports that only maintainers read, which CONTRIBUTING.md names:
 
 ```sh
-gh repo edit fennec-ml/burrow --visibility public --accept-visibility-change-consequences
 gh api --method PUT repos/fennec-ml/burrow/private-vulnerability-reporting
 ```
 

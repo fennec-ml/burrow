@@ -179,7 +179,7 @@ let%fixture code bytes = match parsed bytes with { command = Ok _; _ } -> 0 | { 
 let%fixture is what expected bytes = Hunt_unit.check_eq what ~show:string_of_int ~expected ~got:(code bytes)
 let%fixture nested n = String.concat "" (List.init n (fun k -> int32_of_frame (5 + (8 * (n - k))) ^ "\003a\000")) ^ int32_of_frame 5 ^ String.make (n + 1) '\000'
 
-let%test_unit "what is wrong with a message" =
+let%test_unit "what is wrong with a message [budget 500ms: messages as large as they may be]" =
   let msg ?(flags = 0) sections = message_of_frame 2013 (int32_of_frame flags ^ String.concat "" sections) in
   let longer n = String.mapi (fun i c -> if i = 1 then Char.chr (Char.code c + n) else c) in
   is "one that may have more answers" 0 (msg ~flags:0x10000 [ body () ]);

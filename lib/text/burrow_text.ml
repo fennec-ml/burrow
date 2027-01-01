@@ -160,7 +160,7 @@ let%test_unit "documents come, change and go [budget 7000ms: 1,500 searches by c
     for _ = 1 to 20 do compare_all s (pick prefixes) done
   done
 
-let%test_unit "others write while somebody reads" =
+let%test_unit "others write while somebody reads [budget 400ms: 20 indexes by chance]" =
   for seed = 1 to 20 do
     Random.init seed;
     let s = state () in
