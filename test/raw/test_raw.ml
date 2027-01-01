@@ -417,6 +417,7 @@ let%test_unit "several scans at a time" =
 
 (* Each thread keeps some room for its next scan, until it ends. *)
 let%test_unit "a thread that is over leaves nothing" =
+  if Sys.getenv_opt "ASAN_OPTIONS" <> None then Hunt_unit.skip "test/sanitized.sh keeps something of each thread itself";
   let resident () =
     let ps = Unix.open_process_in (Printf.sprintf "ps -o rss= -p %d" (Unix.getpid ())) in
     let kilobytes = String.trim (In_channel.input_all ps) in
